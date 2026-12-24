@@ -9,7 +9,7 @@ struct Table { stage: Stage, canvas: Canvas, paint: Paint, link: Link }
 impl Table {
     fn new() -> Table {
         let stage = Stage::new();
-        let canvas = Canvas::open(None, (480, 270), Renderer::Processor, Craft { quality: 1, sharpness: 1.0, vsync: false }, &stage, 2).unwrap();
+        let canvas = Canvas::open(None, (480, 270), Renderer::Processor, Craft { quality: 1, sharpness: 1.0, half: false, vsync: false }, &stage, 2).unwrap();
         Table { stage, canvas, paint: Paint::new(), link: Link::start() }
     }
     fn begin(&mut self, seed: u64, size: u16) {
@@ -23,13 +23,16 @@ impl Table {
         (self.stage.want.at, self.stage.want.dist) = (at, dist);
         self.stage.cam = self.stage.want;
         self.stage.move_camera(0.016);
-        let inner = self.canvas.inner();
-        self.stage.look(vec2(480.0, 270.0), vec2(inner.0 as f32, inner.1 as f32), self.canvas.grain(), true);
+        self.draw(aim);
+        true
+    }
+    fn draw(&mut self, aim: f32) {
+        let (w, h) = self.canvas.size();
+        self.stage.look(vec2(w as f32, h as f32), self.canvas.half(), self.canvas.grain(), true);
         let veil = self.stage.lay(0.016);
         self.stage.compose(Focus::None, 0.6, self.canvas.halo(), self.canvas.pool());
         self.canvas.sync(&mut self.stage, veil);
         self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).unwrap();
-        true
     }
     fn picture(&mut self) -> Vec<u8> { self.canvas.shot().unwrap().2 }
 }
@@ -46,6 +49,47 @@ fn another_world_may_be_smaller_or_larger() {
         let p = t.picture();
         let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
         assert!(bright > dark + 40, "world {i} shows nothing but one colour ({dark} to {bright})");
+    }
+}
+
+/// However few points are drawn anew each time, a view at rest ends up as the same picture. Averages of small squares are
+/// compared, and how much they may differ is told by the picture itself, moved a little to the side.
+#[test]
+fn a_still_picture_does_not_depend_on_how_it_is_made() {
+    let mut t = Table::new();
+    t.begin(7, 128);
+    let mut n = 0;
+    while n < 6 { n += t.turn(vec2(60.0, 70.0), 46.0, 0.0) as usize; }
+    // The camera comes to rest first: while it moves the ground may be plainer.
+    for _ in 0..600 { t.stage.move_camera(0.016); }
+    // Every picture is cut into 79 × 45 squares, the last column is left out.
+    let squares = |p: &[u8], w: usize, by: usize| {
+        let side = w / 80;
+        let mut squares = vec![[0.0f32; 3]; 79 * 45];
+        for y in 0..45 * side { for x in 0..79 * side { let q = &mut squares[y / side * 79 + x / side]; for k in 0..3 { q[k] += p[(y * w + x + by) * 4 + k] as f32 / (side * side) as f32; } } }
+        squares
+    };
+    let apart = |a: &[[f32; 3]], b: &[[f32; 3]]| a.iter().zip(b).map(|(a, b)| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max)).sum::<f32>() / a.len() as f32;
+    let mut see = |w: u32, sharpness: f32, half: bool| {
+        t.canvas.resize(w, w * 9 / 16);
+        t.canvas.set(Craft { quality: 1, sharpness, half, vsync: false });
+        for _ in 0..t.canvas.whole() + 3 { t.draw(0.0); }
+        t.picture()
+    };
+    let first = see(480, 1.0, false);
+    let whole = squares(&first, 480, 0);
+    let moved = apart(&whole, &squares(&first, 480, 1));
+    for sharpness in [0.5, 0.33, 0.25] {
+        let d = apart(&whole, &squares(&see(480, sharpness, false), 480, 0));
+        println!("{sharpness}: {d:.2}, moved by a point {moved:.2}");
+        assert!(d < moved, "with sharpness {sharpness} the picture differs by {d:.2}, more than one moved by a point ({moved:.2})");
+    }
+    // Half of the rows and columns, enlarged, must look like a window of half the size.
+    let small = squares(&see(480, 1.0, false), 480, 0);
+    for sharpness in [1.0, 0.5] {
+        let d = apart(&small, &squares(&see(960, sharpness, true), 960, 0));
+        println!("{sharpness}, enlarged: {d:.2}");
+        assert!(d < moved, "enlarged with sharpness {sharpness} the picture differs by {d:.2}, more than one moved by a point ({moved:.2})");
     }
 }
 

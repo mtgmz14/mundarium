@@ -1,7 +1,7 @@
 //! Last touches on every tile: smooth edges, and off to the picture that goes to the window.
 use super::art::blend;
 pub use crate::ui::soft::BAND;
-use super::loom::{Line, Under};
+use super::loom::{EVEN, Line, Under, cubic};
 use super::raster::*;
 use crate::pool::Split;
 use mundarium_sim::util::smooth;
@@ -49,22 +49,22 @@ pub fn keep(t: &Tile, cx: usize, cy: usize, cw: usize, ch: usize, width: usize, 
         unsafe { deep.range(o, cw) }.copy_from_slice(&t.dep[src..src + cw]);
     }
 }
-/// The parts of a piece of a band that matter: squares of 16 × 8 points, one bit for each.
+/// The parts of a piece of a band that matter: squares of 8 × 8 points, one bit for each.
 #[derive(Default)]
 pub struct Patches([u32; BAND / 8]);
 impl Patches {
     /// Marks everything between two corners, given in points from the corner of the piece, with some room around them.
     #[inline]
     pub fn touch(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let (a, b) = ((x0 as i32 - 3) >> 4, (x1 as i32 + 4) >> 4);
+        let (a, b) = ((x0 as i32 - 3) >> 3, (x1 as i32 + 4) >> 3);
         let (c, d) = ((y0 as i32 - 3) >> 3, (y1 as i32 + 4) >> 3);
-        if b < 0 || a > 15 { return; }
-        let m = (0xffffu32 >> (15 - b.min(15))) & (0xffffu32 << a.max(0));
+        if b < 0 || a > 31 { return; }
+        let m = (u32::MAX >> (31 - b.min(31))) & (u32::MAX << a.max(0));
         for r in c.max(0)..=d.min(BAND as i32 / 8 - 1) { self.0[r as usize] |= m; }
     }
     /// Marked stretches of a row, in points; the row may lie a little outside.
     fn row(&self, y: i32) -> u32 { self.0[(y >> 3).clamp(0, BAND as i32 / 8 - 1) as usize] }
-    fn runs(mut m: u32, mut f: impl FnMut(i32, i32)) { while m != 0 { let a = m.trailing_zeros(); let n = (m >> a).trailing_ones(); f((a * 16) as i32, ((a + n) * 16) as i32); m &= !(((1u32 << n) - 1) << a); } }
+    fn runs(mut m: u32, mut f: impl FnMut(i32, i32)) { while m != 0 { let a = m.trailing_zeros(); let n = (m >> a).trailing_ones(); f((a * 8) as i32, ((a + n) * 8) as i32); m &= !((u32::MAX >> (32 - n)) << a); } }
 }
 /// Turns the marked parts of a piece of a woven band into a tile on which living things can be put. Tells whether something
 /// floats above it.
@@ -194,117 +194,76 @@ fn ease(px: &[u32], o: usize) -> u32 {
     half(half(s, m), s) & 0xffffff
 }
 
-/// Enlarges a picture smoothly, with a slight gain at edges (Catmull and Rom), for screens with more points than the
-/// processor can draw in time. `then` may add something to every finished band of `BAND` rows before it leaves: it gets
-/// the number of the band and its pixels.
-pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32, u32), pool: &crate::pool::Pool, then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
-    let (sw, sh, w, h) = (sw as usize, sh as usize, w as usize, h as usize);
-    // Four neighbours and their weights in 1/64 for every column and row.
-    let plan = |n: usize, m: usize| -> Vec<(i32, [i8; 4])> {
-        (0..n).map(|i| {
-            let x = (i as f32 + 0.5) * m as f32 / n as f32 - 0.5;
-            let (f, t) = (x.floor(), x - x.floor());
-            let c = [((-0.5 * t + 1.0) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1.0, ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t];
-            let mut k = c.map(|v| (v * 64.0).round() as i32);
-            let big = if k[1] >= k[2] { 1 } else { 2 };
-            k[big] += 64 - k.iter().sum::<i32>();
-            (f as i32 - 1, k.map(|v| v as i8))
-        }).collect()
-    };
-    let (cols, rows) = (plan(w, sw), plan(h, sh));
+/// Makes a picture twice as large, smoothly and with a slight gain at edges (Catmull and Rom), for windows with more points
+/// than the processor can put together in time. Without the last row or column when the window has an odd number of them.
+/// `then` may add something to every finished band of `BAND` rows before it leaves: it gets the number of the band and its points.
+pub fn double(src: &[u32], out: &mut [u32], (w, h): (usize, usize), pool: &crate::pool::Pool, then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
+    let (sw, sh) = (w.div_ceil(2), h.div_ceil(2));
+    assert!(src.len() == sw * sh && out.len() == w * h);
+    // New points lie a quarter of the way from an old one to the next, or three quarters. Weights in 1/64.
+    const NEAR: [i8; 4] = [-4, 55, 15, -2];
+    const FAR: [i8; 4] = [-2, 15, 55, -4];
     let out = Split::new(out);
     pool.run(h.div_ceil(BAND), |_, b| {
         let (y0, y1) = (b * BAND, ((b + 1) * BAND).min(h));
-        ROOM.with_borrow_mut(|room| {
-        room.resize(BAND * w, 0);
-        // Rows already stretched sideways; neighbouring rows of the result use the same ones.
-        let mut ready: [(i32, Vec<u32>); 4] = std::array::from_fn(|_| (i32::MIN, vec![0u32; w]));
-        let mut line = vec![0u32; sw + 8];
-        for y in y0..y1 {
-            let (first, ky) = rows[y];
-            for r in first..first + 4 {
-                let slot = r.rem_euclid(4) as usize;
-                if ready[slot].0 == r { continue; }
-                let s = r.clamp(0, sh as i32 - 1) as usize * sw;
-                line[4..4 + sw].copy_from_slice(&src[s..s + sw]);
-                for i in 0..4 { line[i] = src[s]; line[4 + sw + i] = src[s + sw - 1]; }
-                ready[slot].0 = r;
-                across(&line, &cols, &mut ready[slot].1);
+        ROOM.with_borrow_mut(|[room, line, even, odd]| {
+            room.resize(BAND * w, 0); line.resize(sw + 4, 0); even.resize(sw, 0); odd.resize(sw, 0);
+            for y in y0..y1 {
+                let (first, k) = if y % 2 == 0 { (y as i32 / 2 - 2, FAR) } else { (y as i32 / 2 - 1, NEAR) };
+                let row = |i: i32| &src[(first + i).clamp(0, sh as i32 - 1) as usize * sw..][..sw];
+                cubic([row(0), row(1), row(2), row(3)], k, EVEN, &mut line[2..2 + sw]);
+                (line[0], line[1], line[sw + 2], line[sw + 3]) = (line[2], line[2], line[sw + 1], line[sw + 1]);
+                cubic([line, &line[1..], &line[2..], &line[3..]], FAR, EVEN, even);
+                line.push(line[sw + 1]);
+                cubic([&line[1..], &line[2..], &line[3..], &line[4..]], NEAR, EVEN, odd);
+                line.pop();
+                let to = &mut room[(y - y0) * w..][..w];
+                for (o, (a, b)) in to.chunks_exact_mut(2).zip(even.iter().zip(odd.iter())) { o[0] = *a; o[1] = *b; }
+                if w % 2 == 1 { to[w - 1] = even[sw - 1]; }
             }
-            let at = |i: i32| ready[(first + i).rem_euclid(4) as usize].1.as_slice();
-            down([at(0), at(1), at(2), at(3)], ky, &mut room[(y - y0) * w..(y - y0 + 1) * w]);
-        }
-        // Put together close at hand and sent off in one go: memory is slower than all of the sums above.
-        then(b, &mut room[..(y1 - y0) * w]);
-        copy(unsafe { out.range(y0 * w, (y1 - y0) * w) }, &room[..(y1 - y0) * w]);
+            // Put together close at hand and sent off in one go: memory is slower than all of the sums above.
+            then(b, &mut room[..(y1 - y0) * w]);
+            copy(unsafe { out.range(y0 * w, (y1 - y0) * w) }, &room[..(y1 - y0) * w]);
         });
     });
 }
-thread_local! { static ROOM: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) }; }
-fn mix4(p: [u32; 4], k: [i8; 4]) -> u32 { let mut o = 0; for s in [0, 8, 16] { let v: i32 = (0..4).map(|i| (p[i] >> s & 255) as i32 * k[i] as i32).sum(); o |= ((v + 32 >> 6).clamp(0, 255) as u32) << s; } o }
-#[cfg(target_arch = "x86_64")]
-fn across(line: &[u32], cols: &[(i32, [i8; 4])], out: &mut [u32]) {
-    use std::arch::x86_64::*;
-    unsafe {
-        let order = _mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
-        let half = _mm_set1_epi16(32);
-        // Four points at a time: products of neighbours are added sideways, two points per register.
-        let one = |c: &(i32, [i8; 4])| {
-            let at = ((c.0 + 4).max(0) as usize).min(line.len() - 4);
-            let p = _mm_shuffle_epi8(_mm_loadu_si128(line.as_ptr().add(at) as *const _), order);
-            _mm_maddubs_epi16(p, _mm_set1_epi32(i32::from_le_bytes(c.1.map(|v| v as u8))))
-        };
-        let two = |a: &(i32, [i8; 4]), b: &(i32, [i8; 4])| _mm_srai_epi16::<6>(_mm_add_epi16(_mm_hadd_epi16(one(a), one(b)), half));
-        let n = cols.len().min(out.len());
-        for (c, o) in cols[..n].chunks_exact(4).zip(out.chunks_exact_mut(4)) { _mm_storeu_si128(o.as_mut_ptr() as *mut _, _mm_packus_epi16(two(&c[0], &c[1]), two(&c[2], &c[3]))); }
-        for i in n & !3..n { let v = two(&cols[i], &cols[i]); out[i] = _mm_cvtsi128_si32(_mm_packus_epi16(v, v)) as u32; }
-    }
-}
-#[cfg(not(target_arch = "x86_64"))]
-fn across(line: &[u32], cols: &[(i32, [i8; 4])], out: &mut [u32]) { for ((x, k), o) in cols.iter().zip(out) { let at = (x + 4).max(0) as usize; let p = std::array::from_fn(|i| line[(at + i).min(line.len() - 1)]); *o = mix4(p, *k); } }
-#[cfg(target_arch = "x86_64")]
-fn down(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) {
-    use std::arch::x86_64::*;
-    let n = out.len();
-    assert!(r.iter().all(|r| r.len() >= n));
-    unsafe {
-        let pair = |a: i8, b: i8| _mm_set1_epi16(i16::from_le_bytes([a as u8, b as u8]));
-        let (ka, kb, half) = (pair(k[0], k[1]), pair(k[2], k[3]), _mm_set1_epi16(32));
-        for i in 0..n / 4 {
-            let at = |j: usize| _mm_loadu_si128(r[j].as_ptr().add(i * 4) as *const _);
-            let (a, b, c, d) = (at(0), at(1), at(2), at(3));
-            let lo = _mm_adds_epi16(_mm_maddubs_epi16(_mm_unpacklo_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpacklo_epi8(c, d), kb));
-            let hi = _mm_adds_epi16(_mm_maddubs_epi16(_mm_unpackhi_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpackhi_epi8(c, d), kb));
-            let v = _mm_packus_epi16(_mm_srai_epi16::<6>(_mm_adds_epi16(lo, half)), _mm_srai_epi16::<6>(_mm_adds_epi16(hi, half)));
-            _mm_storeu_si128(out.as_mut_ptr().add(i * 4) as *mut _, _mm_and_si128(v, _mm_set1_epi32(0xffffff)));
-        }
-    }
-    for i in n & !3..n { out[i] = mix4(std::array::from_fn(|j| r[j][i]), k); }
-}
-#[cfg(not(target_arch = "x86_64"))]
-fn down(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) { for (i, o) in out.iter_mut().enumerate() { *o = mix4(std::array::from_fn(|j| r[j][i]), k); } }
+thread_local! { static ROOM: std::cell::RefCell<[Vec<u32>; 4]> = const { std::cell::RefCell::new([vec![], vec![], vec![], vec![]]) }; }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     /// Flat colours stay exact, a ramp stays a ramp, and nothing is read outside the picture.
     #[test]
-    fn enlarging() {
+    fn twice_as_large() {
         let pool = crate::pool::Pool::new(3);
-        let (sw, sh) = (131u32, 73u32);
-        let src: Vec<u32> = (0..sw * sh).map(|i| { let (x, y) = (i % sw, i / sw); if y < 20 { 0x204060 } else { x | (y << 8) | 0x800000 } }).collect();
-        for (w, h) in [(262u32, 146u32), (200, 111), (132, 74), (393, 219)] {
-            let mut out = vec![0u32; (w * h) as usize];
-            enlarge(&src, (sw, sh), &mut out, (w, h), &pool, &|_, _| {});
+        for (w, h) in [(262usize, 146usize), (201, 111), (64, 81), (3, 2), (1, 1)] {
+            let (sw, sh) = (w.div_ceil(2), h.div_ceil(2));
+            let src: Vec<u32> = (0..sw * sh).map(|i| { let (x, y) = (i % sw, i / sw); if y < 20 { 0x204060 } else { (x | (y << 8) | 0x800000) as u32 } }).collect();
+            let mut out = vec![0u32; w * h];
+            double(&src, &mut out, (w, h), &pool, &|_, _| {});
             for y in 0..h { for x in 0..w {
-                let c = out[(y * w + x) as usize];
-                let sy = (y as f32 + 0.5) * sh as f32 / h as f32 - 0.5;
+                let c = out[y * w + x];
+                // The middle of a new point, counted in old ones.
+                let (sx, sy) = ((x as f32 + 0.5) / 2.0 - 0.5, (y as f32 + 0.5) / 2.0 - 0.5);
                 if sy < 17.0 { assert_eq!(c, 0x204060, "{x} {y}"); }
-                if sy > 22.0 && sy < 71.0 {
-                    let sx = ((x as f32 + 0.5) * sw as f32 / w as f32 - 0.5).clamp(0.0, 130.0);
-                    assert!(((c & 255) as f32 - sx).abs() < 1.6 && ((c >> 8 & 255) as f32 - sy).abs() < 1.6 && c >> 16 == 0x80, "{x} {y}: {c:06x} instead of {sx} {sy}");
+                if sy > 22.0 && sy < sh as f32 - 2.0 {
+                    let sx = sx.clamp(0.0, sw as f32 - 1.0);
+                    assert!(((c & 255) as f32 - sx).abs() < 1.1 && ((c >> 8 & 255) as f32 - sy).abs() < 1.1 && c >> 16 == 0x80, "{x} {y}: {c:06x} instead of {sx} {sy}");
                 }
             } }
+        }
+    }
+    #[test]
+    #[ignore = "measures, checks nothing"]
+    fn speed_of_doubling() {
+        let (w, h) = (3840, 2160);
+        let src: Vec<u32> = (0..w * h / 4).map(|i| (i as u32).wrapping_mul(2654435761) >> 8).collect();
+        let mut out = vec![0u32; w * h];
+        for threads in [1, 4] {
+            let pool = crate::pool::Pool::new(threads);
+            let mut best = f32::MAX;
+            for _ in 0..12 { let t = std::time::Instant::now(); double(&src, &mut out, (w, h), &pool, &|_, _| {}); best = best.min(t.elapsed().as_secs_f32() * 1000.0); }
+            println!("{threads} threads: {best:.2} ms");
         }
     }
     /// A stair between dark and bright gets steps of grey, flat areas stay untouched.

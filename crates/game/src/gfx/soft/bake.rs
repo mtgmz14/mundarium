@@ -20,7 +20,7 @@ pub fn span(lv: usize) -> usize { 128 >> lv }
 /// What the ground is made of, whatever the season.
 #[derive(Default, Clone)]
 pub struct Paint {
-    /// square root of the lasting colour; shore distance (over 127 in water), 0 for what glows by itself
+    /// square root of the lasting colour; over 127 in water, the more the shallower it is, and 0 for what glows by itself
     pub a: Vec<[u8; 4]>,
     /// share of lush grass, faded grass and woodland (in 2/3), how well snow lies
     pub b: Vec<[u8; 4]>,
@@ -342,7 +342,8 @@ impl Painter<'_> {
                     lie = F4::pick(under, F4::all(0.92) - sm(0.80, 0.97, m[2]) * 0.30 + (f[1] - 0.5) * 0.12, lie);
                     // Rivers keep out of the range where surf rolls.
                     let surf = (d * 50.0).min(F4::all(127.0)).max(sm(0.03, 0.12, run) * 80.0);
-                    code = F4::pick(under, surf + 128.0, code);
+                    // Between land and a river lie the numbers of deep water, which is smooth, and not those of the foam at a beach.
+                    code = F4::pick(under, F4::all(255.0) - surf, code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();
                 let byte = |v: F4, k: f32| (v.max(F4::all(0.0)) * k + 0.5).min(F4::all(255.0)).ints();

@@ -1,5 +1,5 @@
 //! Where pictures end up: a window drawn by the graphics card, a window drawn by the processor, or memory.
-use crate::gfx::{gpu::{Gpu, Quality}, soft::{Soft, loom::Grain}};
+use crate::gfx::{gpu::{Gpu, Quality}, soft::{Soft, finish::double, loom::Grain}};
 use crate::stage::Stage;
 use crate::store::Renderer;
 use crate::ui::paint::Paint;
@@ -9,7 +9,7 @@ use winit::window::Window;
 
 /// Settings that decide how a picture is made.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Craft { pub quality: u8, pub sharpness: f32, pub vsync: bool }
+pub struct Craft { pub quality: u8, pub sharpness: f32, /** The processor puts the world together with half of the rows and columns. */ pub half: bool, pub vsync: bool }
 impl Craft {
     fn card(self) -> Quality {
         let q = match self.quality { 0 => Quality { msaa: 1, shadow: 0, bloom: false, detail: 0.0, scale: 1.0 }, 1 => Quality { msaa: 4, shadow: 1024, bloom: true, detail: 0.6, scale: 1.0 }, 2 => Quality { msaa: 4, shadow: 2048, bloom: true, detail: 1.0, scale: 1.0 }, _ => Quality { msaa: 4, shadow: 4096, bloom: true, detail: 1.5, scale: 1.0 } };
@@ -22,7 +22,7 @@ impl Craft {
 
 /// What the processor's window shows its pictures with.
 struct Easel { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, size: (u32, u32) }
-enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, keep: Vec<u32>, layers: crate::ui::soft::Layers } }
+enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, keep: Vec<u32>, /** The picture with half of the rows and columns. */ cloth: Vec<u32>, layers: crate::ui::soft::Layers } }
 
 pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
 
@@ -41,7 +41,7 @@ impl Canvas {
         }
         let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
         let soft = Soft::new(&stage.lib, threads);
-        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], layers: Default::default() }, craft, size, why, shot: None, laps: [0.0; 4] })
+        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], cloth: vec![], layers: Default::default() }, craft, size, why, shot: None, laps: [0.0; 4] })
     }
     /// Threads that can help with other work between two pictures.
     pub fn pool(&self) -> Option<&crate::pool::Pool> { if let Back::Mill { soft, .. } = &self.back { Some(soft.pool()) } else { None } }
@@ -52,10 +52,10 @@ impl Canvas {
     pub fn size(&self) -> (u32, u32) { self.size }
     pub fn set(&mut self, c: Craft) { if c == self.craft { return; } let v = c.vsync != self.craft.vsync; self.craft = c; if let Back::Card(g) = &mut self.back { g.set_quality(c.card()); if v { g.vsync(c.vsync); } } }
     pub fn resize(&mut self, w: u32, h: u32) { self.size = (w.max(1), h.max(1)); if let Back::Card(g) = &mut self.back { g.resize(w, h); } }
-    /// Size at which the world is drawn, which is also the size the camera has to know.
-    pub fn inner(&self) -> (u32, u32) { self.grain().low(self.size) }
-    /// Which points of the window come next.
-    pub fn grain(&self) -> Grain { match &self.back { Back::Mill { soft, .. } if self.size.0 >= 64 && self.size.1 >= 64 => soft.loom.grain(self.craft.grain()), _ => Grain::ALL } }
+    /// Whether the world is put together with half of the rows and columns of the window.
+    pub fn half(&self) -> bool { self.craft.half && !self.card() }
+    /// Which points come next.
+    pub fn grain(&self) -> Grain { match &self.back { Back::Mill { soft, .. } if self.size.0 >= 128 && self.size.1 >= 128 => soft.loom.grain(self.craft.grain()), _ => Grain::ALL } }
     /// Pictures that a view at rest needs until it is as sharp as it can be.
     pub fn whole(&self) -> usize { crate::gfx::soft::loom::Loom::whole(self.grain().n) }
     /// Forgets the pictures of the old world.
@@ -75,7 +75,7 @@ impl Canvas {
     pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<(), String> {
         let (w, h) = self.size;
         let zoom = s.cam.zoom();
-        let inner = self.inner();
+        let half = self.half();
         let mut last = std::time::Instant::now();
         let mut lap = || { let n = std::time::Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         match &mut self.back {
@@ -83,7 +83,7 @@ impl Canvas {
                 g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap)?;
                 if snap.is_some() { self.shot = Some((w, h, g.pixels())); }
             }
-            Back::Mill { soft, easel, keep, layers } => {
+            Back::Mill { soft, easel, keep, cloth, layers } => {
                 let n = (w * h) as usize;
                 let mut buffer = match easel {
                     Some(e) => {
@@ -97,16 +97,27 @@ impl Canvas {
                 let mut done = false;
                 self.laps[3] = lap();
                 if !world { out.fill(0x0a0706); }
-                else if inner == (w, h) { soft.loom.clear(); soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, None, Some(&s.ahead), zoom, aim, s.veil_goal()); self.laps[0] = lap(); }
                 else {
-                    soft.loom.set((w, h), s.drawn.fine as usize);
-                    let mut low = std::mem::take(&mut soft.loom.low);
-                    soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.view), Some(&s.ahead), zoom, aim, s.veil_goal());
-                    soft.loom.low = low;
-                    self.laps[0] = lap();
-                    // The interface goes over every band at once, unless a picture without it is wanted.
-                    done = snap != Some(false);
-                    soft.weave(&s.view, out, &|b, rows| if done { bands.band(b, rows) });
+                    let mesh = (s.cloth.size.x as u32, s.cloth.size.y as u32);
+                    cloth.resize(if half { (mesh.0 * mesh.1) as usize } else { 0 }, 0);
+                    // The interface goes over every band as soon as it is ready, unless a picture without it is wanted.
+                    let over = snap != Some(false);
+                    let to: &mut [u32] = if half { cloth } else { &mut *out };
+                    let inner = (s.drawn.size.x as u32, s.drawn.size.y as u32);
+                    if s.drawn.fine <= 1.0 {
+                        soft.loom.clear();
+                        soft.draw(to, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, None, Some(&s.ahead), zoom, aim, s.veil_goal());
+                        self.laps[0] = lap();
+                    } else {
+                        soft.loom.set(mesh, s.drawn.fine as usize);
+                        let mut low = std::mem::take(&mut soft.loom.low);
+                        soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.cloth), Some(&s.ahead), zoom, aim, s.veil_goal());
+                        soft.loom.low = low;
+                        self.laps[0] = lap();
+                        done = over && !half;
+                        soft.weave(&s.cloth, to, &|b, rows| if done { bands.band(b, rows) });
+                    }
+                    if half { done = over; double(cloth, out, (w as usize, h as usize), soft.pool(), &|b, rows| if done { bands.band(b, rows) }); }
                 }
                 self.laps[1] = lap();
                 if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }

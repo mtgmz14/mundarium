@@ -605,12 +605,12 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
 /// One row of a tree. `u` holds the first place in `line` and the step, both in 1/65536 of a point.
 fn leaves(col: &mut [u32], dep: &mut [f32], line: &[u32], (mut u, us): (i32, i32), z: f32, tint: [u16; 3]) {
     let last = line.len() as i32 - 1;
-    let n = col.len();
     #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
     let mut i = 0;
     #[cfg(target_arch = "x86_64")]
     unsafe {
         use std::arch::x86_64::*;
+        let n = col.len();
         assert!(dep.len() == n && last >= 0);
         let (zero, z4, faint) = (_mm_setzero_si128(), _mm_set1_ps(z), _mm_set1_epi32(FAINT as i32 - 1));
         let light = _mm_set_epi16(0, (tint[0] << 4) as i16, (tint[1] << 4) as i16, (tint[2] << 4) as i16, 0, (tint[0] << 4) as i16, (tint[1] << 4) as i16, (tint[2] << 4) as i16);

@@ -321,7 +321,7 @@ impl Menu {
                 l.note(u, &match &facts.why { Some(w) if set.renderer != Renderer::Processor => say!("Teraz: {now}. Karta graficzna niedostępna: {w}", "Now: {now}. No graphics card: {w}"), _ => say!("Teraz: {now}", "Now: {now}") });
                 let mut v = set.quality as usize;
                 if l.choice(u, t("Jakość", "Quality"), t("Cienie, wygładzanie krawędzi, poświata i liczba drobiazgów na ziemi.", "Shadows, smooth edges, glow and the amount of small things on the ground."), &[t("Prosta", "Plain"), t("Średnia", "Medium"), t("Dobra", "Good"), t("Najlepsza", "Best")], &mut v) { set.quality = v as u8; }
-                l.toggle(u, t("Sama dobiera ostrość", "Adjusts sharpness by itself"), t("Gdy komputer nie nadąża, świat rysuje się w mniejszej rozdzielczości. Napisy zostają ostre.", "When the computer cannot keep up, the world is drawn at a lower resolution. Text stays sharp."), &mut set.adapt);
+                l.toggle(u, t("Sama dobiera ostrość", "Adjusts sharpness by itself"), t("Gdy komputer nie nadąża, w każdym obrazie odświeża tylko część punktów. Napisy zostają ostre.", "When the computer cannot keep up, every frame renews only some of the points. Text stays sharp."), &mut set.adapt);
                 l.slide(u, t("Ostrość", "Sharpness"), &mut set.sharpness, 0.4, 1.0, 0.05, &|v| format!("{}%", (v * 100.0).round()));
                 let mut v = [30, 60, 120, 0].iter().position(|f| *f == set.fps).unwrap_or(1);
                 if l.choice(u, t("Obrazy na sekundę", "Frames per second"), "", &["30", "60", "120", t("bez limitu", "no limit")], &mut v) { set.fps = [30, 60, 120, 0][v]; }

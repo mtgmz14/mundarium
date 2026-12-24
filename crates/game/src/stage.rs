@@ -67,8 +67,9 @@ pub struct Stage {
     /// There is radiation somewhere in the world.
     pub tainted: bool,
     pub env: Env,
-    /// The view in points of the window, and the same view in points of the drawn picture.
+    /// The view in points of the window, in points of the picture that is put together, and in points drawn anew each time.
     pub view: View,
+    pub cloth: View,
     pub drawn: View,
     /// What will be seen next, for renderers that have to prepare it.
     pub ahead: Ahead,
@@ -135,7 +136,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -236,19 +237,28 @@ impl Stage {
     pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
 
     /// Light, air and the final position of the camera for this picture.
-    pub fn look(&mut self, size: Vec2, inner: Vec2, grain: Grain, shake: bool) {
+    /// With `half` the world is put together with half as many rows and columns as the window has.
+    pub fn look(&mut self, size: Vec2, half: bool, grain: Grain, shake: bool) {
         let mut cam = self.cam;
         if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
         self.view = cam.view(size);
-        self.drawn = if grain.n > 1 { self.view.every(grain.n, grain.at) } else { cam.view(inner) };
+        // Every point stands for the middle of four.
+        self.cloth = if half { View { fine: 1.0, land: 1.0, ..self.view.every(2, Vec2::splat(0.5)) } } else { self.view };
+        self.drawn = if grain.n > 1 { self.cloth.every(grain.n, vec2(grain.at.0 as f32, grain.at.1 as f32)) } else { self.cloth };
+        let (inner, fine) = (self.drawn.size, self.drawn.fine);
+        // Nobody sees the grain of the ground while it rushes past. Until it stops, there is less of it to paint.
+        let m = self.motion;
+        let rush = vec2(m[0], m[1]).length() * self.view.scale / cam.dist + m[2].abs() * size.y * 0.5 + m[3].abs() * size.x * 0.5;
+        self.drawn.land = fine.powf(1.0 - 0.5 * smooth(350.0, 1400.0, rush));
+        let land = self.drawn.land;
         // What will be seen next: the end of a flight, or else the way things are moving now, with a rim around the picture.
         self.ahead = match self.flight.as_ref().map(Flight::goal) {
-            Some((goal, left)) => Ahead { view: goal.view(inner), at: goal.at, dist: goal.dist, soon: left < 0.7 },
+            Some((goal, left)) => Ahead { view: View { fine, land: fine, ..goal.view(inner) }, at: goal.at, dist: goal.dist, soon: left < 0.7 },
             None => {
                 let (c, m, s) = (self.cam, self.motion, 0.55);
                 let by = (vec2(m[0], m[1]) * s).clamp_length_max(c.dist * 0.8);
                 let to = Camera { at: c.at + by, dist: (c.dist * (m[2] * s).clamp(-0.7, 0.7).exp()).clamp(Camera::NEAR, c.farthest()), yaw: c.yaw + (m[3] * s).clamp(-0.5, 0.5), ..c };
-                Ahead { view: to.wide(inner, 1.12), at: to.at, dist: to.dist, soon: false }
+                Ahead { view: View { fine, land, ..to.wide(inner, 1.12) }, at: to.at, dist: to.dist, soon: false }
             }
         };
         let Some(p) = &self.parcel else { return };

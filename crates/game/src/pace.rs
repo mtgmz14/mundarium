@@ -31,80 +31,118 @@ impl Pace {
     pub fn forget(&mut self) { *self = Pace::default(); }
 }
 
-/// Work of the processor, which knows how long it takes: it draws every point of the window itself, or one of four, of
-/// nine or of sixteen, and the pictures before supply the rest. The number tried here is the side of such a square.
-pub struct Share { /** Mean time of a picture, how far pictures depart from it, and the part that grows with the points. */ work: f32, stray: f32, points: f32, slow: f32, fast: f32, patience: f32, since: f32 }
-impl Default for Share { fn default() -> Self { Share { work: 0.0, stray: 1.5, points: 0.0, slow: 0.0, fast: 0.0, patience: 3.0, since: 1e6 } } }
+/// How much of a window the processor draws anew in every picture. The pictures before supply the rest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Step { /** One point out of so many in every row and in every column. */ pub side: usize, /** The world is put together with half of the rows and columns of the window, and then enlarged. */ pub half: bool }
+impl Step {
+    /// From the finest to the coarsest.
+    const ALL: [Step; 7] = { const fn s(side: usize, half: bool) -> Step { Step { side, half } } [s(1, false), s(2, false), s(3, false), s(4, false), s(2, true), s(3, true), s(4, true)] };
+    /// Number of the coarsest step. Only a window with more points than anyone can tell apart is ever put together in halves.
+    fn last(area: f32) -> usize { if area > 5e6 { 6 } else { 3 } }
+    /// Points drawn anew, as a part of all.
+    fn dots(self) -> f32 { 1.0 / (self.side * self.side * if self.half { 4 } else { 1 }) as f32 }
+    /// Work of putting the picture together, compared with a full one. Enlarging has a price as well.
+    fn cloth(self) -> f32 { if self.half { 0.42 } else { 1.0 } }
+}
+
+/// Work of the processor, which knows how long it takes, and so can choose a [`Step`].
+pub struct Share {
+    now: usize, last: usize,
+    /// Mean time of a picture, how far pictures depart from it, the part that grows with the points drawn anew, and the part
+    /// that grows with the picture that is put together.
+    work: f32, stray: f32, points: f32, cloth: f32,
+    slow: f32, fast: f32, patience: f32, since: f32,
+}
 impl Share {
-    pub const MOST: usize = 4;
     /// Where to start with a window of so many points.
-    pub fn first(points: f32, threads: usize) -> usize { ((points / (150_000.0 * threads.max(2) as f32)).sqrt().ceil() as usize).clamp(1, Self::MOST) }
+    pub fn new(area: f32, threads: usize) -> Share {
+        let threads = threads.max(2) as f32;
+        let last = Step::last(area);
+        let fits = |s: &Step| s.dots() * area <= 150_000.0 * threads && s.cloth() * area <= 900_000.0 * threads;
+        Share { now: Step::ALL[..=last].iter().position(fits).unwrap_or(last), last, work: 0.0, stray: 1.5, points: 0.0, cloth: 0.0, slow: 0.0, fast: 0.0, patience: 3.0, since: 1e6 }
+    }
+    pub fn step(&self) -> Step { Step::ALL[self.now] }
     pub fn work(&self) -> f32 { self.work }
-    /// One picture took `work` milliseconds, `points` of them for drawing points, and one that comes `dt` seconds after the
-    /// last may take `budget`. With `climb` there may be more to draw than now. Returns a new side when it should change.
-    pub fn turn(&mut self, work: f32, points: f32, dt: f32, budget: f32, side: usize, climb: bool) -> Option<usize> {
-        if self.work == 0.0 { (self.work, self.points) = (work, points); }
+    /// By how much a picture would take longer with another step.
+    fn change(&self, to: usize) -> f32 { let (a, b) = (self.step(), Step::ALL[to]); self.points * (b.dots() / a.dots() - 1.0) + self.cloth * (b.cloth() / a.cloth() - 1.0) }
+    /// One picture took `work` milliseconds, `points` of them for drawing points and `cloth` for putting it together, and one that
+    /// comes `dt` seconds after the last may take `budget`. With `climb` there may be more to draw than now. Tells whether the
+    /// step has changed.
+    pub fn turn(&mut self, work: f32, (points, cloth): (f32, f32), dt: f32, budget: f32, climb: bool) -> bool {
+        if self.work == 0.0 { (self.work, self.points, self.cloth) = (work, points, cloth); }
         self.work += (work - self.work) * 0.08;
         self.points += (points - self.points) * 0.05;
+        self.cloth += (cloth - self.cloth) * 0.05;
         self.stray += ((work - self.work).abs() - self.stray) * 0.05;
         self.since += dt;
         // Four pictures out of five should come in time; a late one is made up for by the next.
         let load = self.work + self.stray;
-        let square = |n: usize| (n * n) as f32;
-        // Fewer points are no help where something else takes the time.
-        let late = load > budget * 0.97 && side < Self::MOST && self.points * (1.0 - square(side) / square(side + 1)) > load * 0.06;
-        let room = climb && side > 1 && load + self.points * (square(side) / square(side - 1) - 1.0) < budget * 0.92;
+        // Less to draw is no help where something else takes the time.
+        let late = load > budget * 0.97 && self.now < self.last && self.change(self.last) < load * -0.06;
+        let room = climb && self.now > 0 && load + self.change(self.now - 1) < budget * 0.92;
         (self.slow, self.fast) = if late { (self.slow + dt, 0.0) } else if room { (0.0, self.fast + dt) } else { ((self.slow - dt).max(0.0), 0.0) };
         if self.since > 40.0 { self.patience = 3.0; }
         let to = if self.slow > 1.0 {
             // What has just been tried in vain is not tried again so soon.
             if self.since < 15.0 { self.patience = (self.patience * 2.0).min(60.0); }
-            side + 1
-        } else if self.fast > self.patience { self.since = 0.0; side - 1 } else { return None };
-        let less = square(side) / square(to);
-        self.work += self.points * (less - 1.0);
-        self.points *= less;
-        (self.slow, self.fast) = (0.0, 0.0);
-        Some(to)
+            self.now + 1
+        } else if self.fast > self.patience { self.since = 0.0; self.now - 1 } else { return false };
+        let (a, b) = (self.step(), Step::ALL[to]);
+        self.work += self.change(to);
+        self.points *= b.dots() / a.dots();
+        self.cloth *= b.cloth() / a.cloth();
+        (self.slow, self.fast, self.now) = (0.0, 0.0, to);
+        true
     }
-    /// Another window or another world.
-    pub fn forget(&mut self) { *self = Share::default(); }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Pace, Share};
-    /// Plays for `seconds` on a processor that needs `fixed` milliseconds for a picture and `all` for its points when it
-    /// draws all of them. Returns the side of the squares at the end, the mean work of the last third and the number of changes.
-    fn mill(fixed: impl Fn(f32) -> f32, all: f32, seconds: f32) -> (usize, f32, usize) {
-        let (mut s, mut side, mut t, mut changes, mut late) = (Share::default(), 2, 0.0f32, 0, vec![]);
+    use super::{Pace, Share, Step};
+    /// Plays for `seconds` on a processor that needs `fixed` milliseconds for a picture, `all` for its points when it draws all of
+    /// them and `cloth` for putting it together. Returns the step at the end, the mean work of the last third and the number of changes.
+    fn mill(area: f32, fixed: impl Fn(f32) -> f32, all: f32, cloth: f32, seconds: f32) -> (Step, f32, usize) {
+        let (mut s, mut t, mut changes, mut late) = (Share::new(area, 4), 0.0f32, 0, vec![]);
         let mut rng = mundarium_sim::util::Rng::new(4);
         while t < seconds {
-            let points = all / (side * side) as f32;
-            let work = (fixed(t) + points) * rng.range(0.9, 1.12);
+            let (points, cloth) = (all * s.step().dots(), cloth * s.step().cloth());
+            let work = (fixed(t) + points + cloth) * rng.range(0.9, 1.12);
             let dt = (work / 1000.0).max(1.0 / 60.0);
             t += dt;
             if t > seconds * 0.67 { late.push(work); }
-            if let Some(n) = s.turn(work, points, dt, 1000.0 / 60.0, side, true) { assert!(n.abs_diff(side) == 1 && (1..=4).contains(&n)); side = n; changes += 1; }
+            let before = s.now;
+            if s.turn(work, (points, cloth), dt, 1000.0 / 60.0, true) { assert!(s.now.abs_diff(before) == 1 && s.now <= s.last); changes += 1; }
         }
-        (side, late.iter().sum::<f32>() / late.len() as f32, changes)
+        (s.step(), late.iter().sum::<f32>() / late.len() as f32, changes)
     }
     #[test]
     fn the_processor_takes_as_much_as_it_can_bear() {
         for (fixed, all, side) in [(2.0, 8.0, 1), (6.0, 24.0, 2), (8.0, 45.0, 3), (9.0, 90.0, 4), (30.0, 60.0, 4), (30.0, 8.0, 2)] {
-            let (n, work, changes) = mill(|_| fixed, all, 120.0);
-            assert_eq!(n, side, "{fixed} ms and {all} ms for points");
+            let (n, work, changes) = mill(2e6, |_| fixed, all, 0.0, 120.0);
+            assert_eq!(n, Step { side, half: false }, "{fixed} ms and {all} ms for points");
             assert!(changes <= 4 && (fixed > 20.0 || side == 4 || work < 16.0), "{changes} changes, {work} ms");
+        }
+    }
+    /// Halves are taken when putting the picture together is what takes the time, and only in a very large window.
+    #[test]
+    fn halves_are_for_very_large_windows() {
+        for (area, fixed, all, cloth, to) in [(8.3e6, 7.0, 150.0, 24.0, (4, true)), (8.3e6, 4.0, 50.0, 24.0, (3, true)), (8.3e6, 3.0, 40.0, 15.0, (2, true)), (8.3e6, 6.0, 70.0, 15.0, (3, true)), (8.3e6, 2.0, 40.0, 6.0, (3, false)), (8.3e6, 1.0, 5.0, 5.0, (1, false)), (3.7e6, 6.0, 40.0, 12.0, (4, false))] {
+            let (n, _, changes) = mill(area, |_| fixed, all, cloth, 120.0);
+            assert_eq!(n, Step { side: to.0, half: to.1 }, "{area} points, {fixed} ms, {all} ms and {cloth} ms");
+            assert!(changes <= 8, "{changes} changes");
         }
     }
     /// When the work changes all the time, the picture does not jump to and fro with it.
     #[test]
     fn the_processor_does_not_waver() {
-        let (_, _, changes) = mill(|t| if (t * 0.25).fract() < 0.5 { 5.0 } else { 10.5 }, 24.0, 600.0);
+        let (_, _, changes) = mill(2e6, |t| if (t * 0.25).fract() < 0.5 { 5.0 } else { 10.5 }, 24.0, 0.0, 600.0);
         assert!(changes < 45, "{changes} changes in ten minutes");
     }
     #[test]
-    fn small_windows_start_with_every_point() { assert_eq!([Share::first(480.0 * 270.0, 4), Share::first(1920.0 * 1080.0, 4), Share::first(3840.0 * 2160.0, 4), Share::first(1920.0 * 1080.0, 16)], [1, 2, 4, 1]); }
+    fn small_windows_start_with_every_point() {
+        let first = |w: f32, h: f32, threads| { let s = Share::new(w * h, threads).step(); (s.side, s.half) };
+        assert_eq!([first(480.0, 270.0, 4), first(1920.0, 1080.0, 4), first(3840.0, 2160.0, 4), first(1920.0, 1080.0, 16), first(3840.0, 2160.0, 16)], [(1, false), (2, false), (2, true), (1, false), (2, false)]);
+    }
     /// Plays for `seconds` on a card that needs `fixed + fill * sharpness²` seconds for a picture, on a screen with 60 pictures a second.
     /// Returns the sharpness at the end, the mean time between pictures of the last third, and how often the sharpness changed.
     fn play(fixed: f32, fill: f32, synced: bool, seconds: f32) -> (f32, f32, usize) {

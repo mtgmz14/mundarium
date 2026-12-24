@@ -501,6 +501,7 @@ pub fn dot(t: &mut impl Floor, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u3
 /// Draws the triangles of one tile. They lie in the caches of other cores, so they are asked for a little ahead.
 pub fn paint_all(t: &mut Tile, o: &Out, bin: usize, art: &Art) {
     let list = &o.bins[bin][..];
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
     for (n, &i) in list.iter().enumerate() {
         #[cfg(target_arch = "x86_64")]
         if let Some(&next) = list.get(n + 6) && let Some(k) = o.tris.get(next as usize) {

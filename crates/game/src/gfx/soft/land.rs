@@ -198,12 +198,14 @@ impl Land {
     fn shape(&mut self, g: &Ground, v: &View) {
         let c = g.cols();
         let far = self.seen.1 / 0.35;
+        // A square has its price too, however few of its points are drawn anew.
+        let least = 21.0 * v.fine.sqrt();
         for (i, f) in self.form.iter_mut().enumerate() {
             let b = self.bounds[i];
             let mid = vec3(((i % c) * CHUNK) as f32 + 8.0, (b[0] + b[1]) * 0.5, ((i / c) * CHUNK) as f32 + 8.0);
-            let px = v.scale / ((mid - v.eye).dot(v.fwd) - 8.0).max(far * 0.5).max(v.near);
+            let px = v.scale * v.fine / ((mid - v.eye).dot(v.fwd) - 8.0).max(far * 0.5).max(v.near);
             // Larger squares may depart further from the truth, and very small ones are not worth their cost.
-            let off = |e: usize| { let s = (1 << e) as f32 / FINE as f32 * px; let k = 21.0 / s; self.rough[i][e] * px / (s * 0.10).clamp(1.2, 2.6).max(2.6 * k * k * k * k) };
+            let off = |e: usize| { let s = (1 << e) as f32 / FINE as f32 * px; let k = least / s; self.rough[i][e] * px / (s * 0.10).clamp(1.2, 2.6).max(2.6 * k * k * k * k) };
             let mut e = 0;
             while e < TOPE && off(e + 1) <= 1.0 { e += 1; }
             *f = (e as u8, if e == TOPE { 1.0 } else { ((off(e + 1) - 1.0) / 0.6).clamp(0.0, 1.0) });
@@ -287,7 +289,7 @@ impl Land {
         let mid = (a + b) * 0.5;
         let px = Self::near(v, a, b);
         let have = self.ready(g, lv, tx, tz).map(|k| (k, lv)).or(over);
-        if texels(lv) < px * v.fine.sqrt() * 0.62 * self.ease && lv < LEVELS - 1 {
+        if texels(lv) < px * v.land * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.visit(g, v, lv + 1, tx * 2 + dx, tz * 2 + dz, have); }
             return;
         }
@@ -312,7 +314,7 @@ impl Land {
             let k = z / CHUNK * c + x / CHUNK;
             if part < span(lv) { let b = self.bounds[k]; if !Self::seen(v, vec3(x as f32, b[0], z as f32), vec3((x + part) as f32, b[1], (z + part) as f32)) { continue; } }
             let n = (part * FINE >> self.form[k].0).max(if part as f32 * px > 110.0 { 2 } else { 1 }).min(part * FINE);
-            self.items.push(Item { slot, x, z, size: part, n, first: 0, bbox: [0; 4], px });
+            self.items.push(Item { slot, x, z, size: part, n, first: 0, bbox: [0; 4], px: px * v.fine });
         } }
         let bw = g.map.w / 4;
         for z in z0 / 4..((z0 + span(lv)).div_ceil(4)).min(g.map.h / 4) { for x in x0 / 4..((x0 + span(lv)).div_ceil(4)).min(bw) { self.cover[z * bw + x] = shown as u8; } }
@@ -328,7 +330,7 @@ impl Land {
         let (p, q) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
         if !Self::seen(v, p, q) { return; }
         let px = Self::near(v, p, q);
-        if texels(lv) < px * v.fine.sqrt() * 0.62 * self.ease && lv < LEVELS - 1 {
+        if texels(lv) < px * v.land * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.foresee(g, a, lv + 1, tx * 2 + dx, tz * 2 + dz, room); }
             return;
         }
@@ -632,7 +634,7 @@ impl Land {
         self.nodes = nodes_;
         self.items = items_;
         // Ripples come out slowly between 2.6 and 7 pixels per cell.
-        self.haze = [view.scale / 4.4, 2.6 / 4.4];
+        self.haze = [view.scale * view.fine / 4.4, 2.6 / 4.4];
         self.mist = Vec3::from_array(art.show(env.fog).map(|v| v as f32));
     }
     fn water(&mut self, env: &Env, art: &Art, pool: &Pool) {
@@ -664,7 +666,7 @@ impl Land {
             // At the very edge there is none: between land and water a texel is neither.
             let foam = line.max(edge) * 235.0 * smooth(0.0, 0.07, d);
             let gain = (0.35 + 0.65 * smooth(0.1, 1.6, d)) * windy.min(1.2) * 46.0 * smooth(-0.02, 0.10, d);
-            self.sea.code[128 + c] = gain as u32 | (foam as u32) << 16;
+            self.sea.code[255 - c] = gain as u32 | (foam as u32) << 16;
         }
         let foam = art.show(palette(env.season, 0.0)[19].map(|v| v).into_iter().take(3).collect::<Vec<_>>().try_into().map(|c: [f32; 3]| Vec3::from_array(c) * (was.sun_col * was.sun.y.max(0.15) * 0.80 + was.sky)).unwrap());
         self.sea.white = [foam[2] as i16, foam[1] as i16, foam[0] as i16];

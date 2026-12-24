@@ -2,6 +2,8 @@
 //! second row, each time starting from another one. What the pictures before have shown stays where it was, or moves
 //! along with the camera, until something else is seen in its place. So whatever stands still becomes as sharp as the
 //! window after a few pictures. What moves by itself is not woven: it is drawn over the result, point by point.
+// Quick ways exist for one kind of processor; on others a loop starts where they would have ended.
+#![cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
 use super::super::cam::View;
 use crate::pool::{Pool, Split};
 use crate::ui::soft::BAND;
@@ -492,7 +494,7 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
     }
 }
 /// Brightness is left as it is.
-const EVEN: i16 = 512;
+pub const EVEN: i16 = 512;
 /// Fetches a rectangle of the last picture that has moved by `k` and becomes brighter by `share` / `EVEN`.
 #[allow(clippy::too_many_arguments)]
 fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (usize, usize), (cols, rows): (usize, usize), to: &mut [u32], step: usize, part: &mut Vec<u32>) {
@@ -565,7 +567,7 @@ fn glide(from: &[u32], w: usize, (across, down, share): ([i8; 4], [i8; 4], i16),
     }
 }
 /// Weighs four rows of points together and makes the sum brighter by `share` / `EVEN`.
-fn cubic(r: [&[u32]; 4], k: [i8; 4], share: i16, out: &mut [u32]) {
+pub fn cubic(r: [&[u32]; 4], k: [i8; 4], share: i16, out: &mut [u32]) {
     let n = out.len();
     let mut i = 0;
     #[cfg(target_arch = "x86_64")]
