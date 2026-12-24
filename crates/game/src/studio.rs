@@ -26,6 +26,10 @@ pub fn world() -> World {
 }
 
 pub fn run() {
+    if std::env::args().any(|a| a == "--help") {
+        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
+        return;
+    }
     if std::env::args().any(|a| a == "--icons") { return icons(); }
     if let Some(d) = arg("--emblem") { for n in [16u32, 24, 32, 48, 64, 128, 256, 512, 1024] { 
         let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(format!("{d}/emblem-{n}.png")).unwrap()), n, n);

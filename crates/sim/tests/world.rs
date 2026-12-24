@@ -56,6 +56,27 @@ fn loading_continues_the_same_history() {
     play(&mut b, 4000);
     assert_eq!(a.digest(), b.digest(), "and goes on exactly as the original would");
 }
+/// What a player would miss if it came back different: the land, the people with their families, and the towns with their goods.
+fn essence(w: &World) -> u64 {
+    let mut f = mundarium_sim::util::Fnv::default();
+    f.bytes(format!("{} {} {:?}", w.cfg.map.seed, w.tick, w.map.h).as_bytes());
+    for (id, p) in w.people.iter() { f.bytes(format!("{id:?} {:?} {} {} {} {:?} {:?} {:?} {:?} {:?} {}", p.pos, p.born, p.seed, p.line, p.culture, p.town, p.spouse, p.kids, p.job, p.hp).as_bytes()); }
+    for (id, t) in w.towns.iter() { f.bytes(format!("{id:?} {} {:?} {:?} {} {:?} {}", t.name, t.pos, t.state, t.founded, t.stock, t.buildings.len()).as_bytes()); }
+    f.0
+}
+/// A world kept by version 1.0 of the game. This file never changes: when the stored data take another shape, `VERSION` rises and
+/// `read` learns to convert, so that nobody loses a world to an update.
+#[test]
+fn worlds_of_the_first_format_still_open() {
+    let file = include_bytes!("data/format-1.mun");
+    let (head, mut w) = save::read(&mut &file[..]).expect("a world saved by version 1.0 no longer opens");
+    assert_eq!((head.year, head.size, head.seed), (70, 128, 5));
+    assert_eq!((w.people.len(), w.towns.len(), w.states.len()), (head.people as usize, head.towns as usize, head.states as usize));
+    assert_eq!(format!("{:016x}", essence(&w)), include_str!("data/format-1.txt").trim());
+    run(&mut w, 1200);
+    assert!(!w.people.is_empty());
+}
+
 #[test]
 fn damaged_and_foreign_files_are_refused() {
     let w = World::new(cfg(1, 128));

@@ -71,6 +71,7 @@ pub fn one() {
         println!("{:<14} {:?} of {:<12} pop {:>3} houses {:>2} fields {:>2} herd {:>3} | food {:>5.0} in {:>5.0} out {:>5.0} wood {:>4.0} stone {:>4.0} ore {:>3.0} tools {:>3.0} wares {:>3.0} | mood {:.2} unrest {:.2} hunger {:.2} r {:.0} | jobs {:?}", t.name, t.culture, s.map_or("?", |s| &s.name), t.people.len(), t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.kind == Kind::House)).count(), t.fields.len(), t.herd,
             t.stock[0], t.food_in[1], t.food_out[1], t.stock[1], t.stock[2], t.stock[3], t.stock[4], t.stock[5], t.mood, t.unrest, t.hunger, t.radius, &t.jobs[1..]);
     } }
+    if let Some(p) = arg("--store") { mundarium_sim::save::write(&w, &mundarium_sim::save::header_of(&w), &mut std::fs::File::create(p).unwrap()).unwrap(); }
     println!("digest {:016x}", w.digest());
 }
 
