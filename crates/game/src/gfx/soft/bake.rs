@@ -29,8 +29,12 @@ pub struct Paint {
 }
 
 /// Everything the light depends on at one moment.
-pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, pub near: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
+pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, pub near: Shade, /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
 
+impl Light {
+    /// The land of a chunk has moved.
+    pub fn mend(&mut self, g: &Ground, x: usize, z: usize) { for s in [&mut self.wide, &mut self.near, &mut self.hills] { s.mend(g, x, z, CHUNK); } }
+}
 type C3 = [F4; 3];
 #[inline(always)] fn c3(v: [f32; 4]) -> C3 { [F4::all(v[0]), F4::all(v[1]), F4::all(v[2])] }
 #[inline(always)] fn mix3(a: C3, b: C3, t: F4) -> C3 { [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)] }

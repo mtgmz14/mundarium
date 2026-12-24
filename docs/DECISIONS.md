@@ -304,3 +304,12 @@ Po 25 latach w świecie krytyka zbieracze to 39 % dorosłych w wielkich miastach
 ## D61. Bezdomni śpią pod dachem
 Kto nie miał domu, kładł się na środku rynku, także w dzień, i wyglądał jak ofiara zarazy. Teraz dostaje stały kąt u innych, w
 sali albo w koszarach. Na ziemi śpi tylko nowy obóz. Pod gołym niebem leży 0,1 % ludzi zamiast 2,7 %.
+
+## D62. Cień góry nie jest czarny
+Drzewa i łąki w cieniu gór były na procesorze o około 27 % ciemniejsze niż na karcie graficznej, choć w słońcu oba obrazy
+zgadzały się co do jedności. Przyczyny były dwie. Cień chmur przyciemniał też ziemię, na którą słońce i tak nie pada, a
+drzewa malowane w pełnym słońcu były w cieniu mnożone przez jedną liczbę, więc ich ciemna strona ciemniała drugi raz. Teraz
+chmura zabiera tylko słońce, które naprawdę dociera do ziemi (wie o tym mała tablica cieni samych wzgórz), a każdy obraz
+drzewa pamięta, ile zostaje z jego barw bez słońca. Liście w obu silnikach dostają więcej światła nieba, bo przepuszczają je
+do wnętrza korony. O dziewięciu porach dnia średnia jasność obu obrazów różni się najwyżej o 2 na 255, a płynność się nie
+zmieniła.

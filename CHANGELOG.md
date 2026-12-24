@@ -27,6 +27,7 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - Town walls close around the town and are mended after a war. / Mury otaczają całe miasto i są łatane po wojnie.
 - Animals have their own outlines and coats of different colours. / Zwierzęta mają własne sylwetki i różną sierść.
 - The card of a person says what they are really doing. / Karta osoby mówi, co ona naprawdę robi.
+- Woods and meadows in the shade of a mountain keep their colours. / Lasy i łąki w cieniu góry zachowują barwy.
 
 ## 0.9.0-beta.2
 

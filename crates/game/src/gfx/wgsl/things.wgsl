@@ -148,7 +148,8 @@ fn dye(seed: f32) -> vec3<f32> {
       col = mix(col, vec3(0.20, 0.27, 0.34), 0.35);
     }
     case 3u, 8u: {
-      ao = 0.60 + 0.40 * sm(0.15, 1.35, in.local.y);
+      // Light falls through leaves: more of the sky gets to them than to a wall.
+      ao = 0.80 + 0.54 * sm(0.15, 1.35, in.local.y);
       let leafy = select(0.0, 1.0, mat == 3u);
       let fall = in.extra.z * leafy;
       var warm = mix(vec3(0.62, 0.36, 0.05), vec3(0.50, 0.13, 0.03), sm(0.35, 0.8, seed));

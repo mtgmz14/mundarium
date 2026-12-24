@@ -16,7 +16,7 @@ pub const LOOKS: usize = 6;
 const SNOWS: usize = 3;
 const KINDS: usize = 10;
 
-pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, made: Made }
+pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, /** What is left of the colours when no sun falls on the tree. */ pub shade: Vec3, made: Made }
 #[derive(Clone, Copy)]
 struct Made { sun: Vec3, pub light: Vec3, autumn: f32, bare: f32, fwd: Vec3, at: u64 }
 
@@ -98,7 +98,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, seed: f32, two: f32, made: Made) -> Image {
-    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], made }; }
+    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made }; }
     let ss = if ppu > 100.0 { 1 } else { 2 };
     let k = ppu * ss as f32;
     let (s, c) = yaw.sin_cos();
@@ -135,6 +135,8 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
     let (gaps, hk) = art.noise(0.9, 1.0 / k);
     let mut dep = vec![-1e9f32; sw * sh];
     let mut col = vec![[0u8; 3]; sw * sh];
+    // Every other sample of every other row once more, as it looks without the sun.
+    let mut dull = vec![[0u8; 3]; sw.div_ceil(2) * sh.div_ceil(2)];
     let sun = Vec3A::from(e.sun_col);
     let (sky, low) = (Vec3A::from(e.sky), Vec3A::from(e.low));
     let bounce = sun * (e.sun.y.max(0.0) * 0.055 * (1.0 + 3.0 * snow));
@@ -179,7 +181,8 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
                     if made.bare * 1.04 > smooth(0.18, 0.82, ga * 0.62 + gr * 0.38) { continue; }
                 }
                 if leafy && n.dot(eye) < 0.42 * fa { continue; }
-                ao = 0.60 + 0.40 * smooth(0.15, 1.35, l.y);
+                // Light falls through leaves: more of the sky gets to them than to a wall.
+                ao = 0.80 + 0.54 * smooth(0.15, 1.35, l.y);
                 c *= mixv(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two);
                 if leafy { c = mixv(c, warm * (0.30 + raw[0] * b0 + raw[1] * b1 + raw[2] * b2), smooth(seed * 0.55, seed * 0.55 + 0.45, made.autumn)); c = mixv(c, vec3a(0.16, 0.12, 0.085), made.bare * 0.8); }
                 c *= 0.58 + 0.80 * fr;
@@ -197,17 +200,22 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             let mut lit = 0.0;
             for (dx, dy) in [(-0.6f32, -0.6f32), (0.6, -0.6), (0.0, 0.7)] { let (u, w) = ((sp.x + dx).clamp(0.0, SUN as f32 - 1.0) as usize, (sp.y + dy).clamp(0.0, SUN as f32 - 1.0) as usize); if deep[w * SUN + u] - sp.z < 0.09 { lit += 1.0 / 3.0; } }
             let h = n.y * 0.5 + 0.5;
-            let light = sun * (n.dot(e.sun).max(0.0) * lit) + (low + (sky - low) * h) * ao + bounce * ((1.0 - n.y * 0.6) * ao);
-            let mut out = c * light;
+            let still = (low + (sky - low) * h) * ao + bounce * ((1.0 - n.y * 0.6) * ao);
+            if x % 2 == 0 && y % 2 == 0 { dull[y as usize / 2 * sw.div_ceil(2) + x as usize / 2] = art.show(Vec3::from(c * still)); }
+            let mut out = c * (sun * (n.dot(e.sun).max(0.0) * lit) + still);
             if leafy || mt == mat::NEEDLE { out += c * sun * (v.fwd.dot(e.sun).max(0.0).powi(3) * 0.25); }
             col[o] = art.show(Vec3::from(out));
         });
     }
+    let (mut full, mut less) = (Vec3::splat(1.0), Vec3::splat(1.0));
+    for y in (0..sh).step_by(2) { for x in (0..sw).step_by(2) {
+        if dep[y * sw + x] > -1e8 { let v = |c: [u8; 3]| vec3(c[0] as f32, c[1] as f32, c[2] as f32); full += v(col[y * sw + x]); less += v(dull[y / 2 * sw.div_ceil(2) + x / 2]); }
+    } }
     let mut tex = vec![0u32; w * h];
     for y in 0..h { for x in 0..w {
         let (mut s, mut n) = ([0u32; 3], 0u32);
         for j in 0..ss { for i in 0..ss { let o = (y * ss + j) * sw + x * ss + i; if dep[o] > -1e8 { n += 1; for c in 0..3 { s[c] += col[o][c] as u32; } } } }
         if n > 0 { tex[y * w + x] = (n * 255 / (ss * ss) as u32) << 24 | (s[0] / n) << 16 | (s[1] / n) << 8 | s[2] / n; }
     } }
-    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, rim: super::raster::rims(&tex, w), tex, made }
+    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, rim: super::raster::rims(&tex, w), tex, shade: less / full, made }
 }

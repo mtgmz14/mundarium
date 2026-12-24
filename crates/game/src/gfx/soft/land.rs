@@ -150,8 +150,7 @@ impl Land {
                 let b = self.bounds[i];
                 if was != [0.0; 2] && ((b[0] - was[0]).abs() > 1.0 || (b[1] - was[1]).abs() > 1.0) { jumps += 1; }
                 // Shadows laid before the land moved would leave it in the dark.
-                if let Some(m) = &mut self.now { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
-                if let Some(m) = &mut self.next { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
+                for m in [&mut self.now, &mut self.next].into_iter().flatten() { m.light.mend(g, cx, cz); }
                 self.moved.push(i as u32);
                 self.shifted = true;
             }
@@ -416,9 +415,13 @@ impl Land {
         self.shifted = false;
         self.moved.clear();
         // Large tables of the moment gone by are used again.
-        let (wide, near) = old.map(|m| (m.light.wide, m.light.near)).unwrap_or_default();
+        let (wide, near, mut hills) = old.map(|m| (m.light.wide, m.light.near, m.light.hills)).unwrap_or_default();
+        // Coarse enough to be made at once.
+        hills.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 0.5, env.sun);
+        hills.land(g, 0, hills.h);
+        while !hills.sweep(64, None) {}
         let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, map: self.over.clone(), over };
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, hills, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
         // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
         let half = (dist * 0.62).clamp(14.0, 128.0);
@@ -444,7 +447,7 @@ impl Land {
             let n = self.next.as_mut().unwrap();
             self.moved.sort_unstable();
             self.moved.dedup();
-            for i in std::mem::take(&mut self.moved) { let (x, z) = (i as usize % g.cols() * CHUNK, i as usize / g.cols() * CHUNK); n.light.wide.mend(g, x, z, CHUNK); n.light.near.mend(g, x, z, CHUNK); }
+            for i in std::mem::take(&mut self.moved) { let (x, z) = (i as usize % g.cols() * CHUNK, i as usize / g.cols() * CHUNK); n.light.mend(g, x, z); }
         }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
@@ -617,8 +620,8 @@ impl Land {
             let out = unsafe { nodes.range(it.first, (n + 1) * (n + 1)) };
             let mut bb = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
             let part = |v: Vec3| curve(v).map(|v| 1.0 / v.max(0.004));
-            // Without lamps the light of the picture is the same everywhere.
-            let was = part(s0 + k0);
+            // Without lamps and clouds the light of the picture is the same everywhere.
+            let open = part(s0 + k0);
             for j in 0..=n { for i in 0..=n {
                 let (fx, fz) = (it.x * FINE + i * step, it.z * FINE + j * step);
                 let (x, z) = (fx as f32 / FINE as f32, fz as f32 / FINE as f32);
@@ -630,10 +633,12 @@ impl Land {
                 let (sx, sy) = ((c.x * w * 0.5 + 0.5) * view.size.x, (0.5 - c.y * w * 0.5) * view.size.y);
                 bb = [bb[0].min(sx as i32 - 1), bb[1].min(sy as i32 - 1), bb[2].max(sx as i32 + 1), bb[3].max(sy as i32 + 1)];
                 let over = cloud(vec2(x, z));
-                let mut b = s1 * over + k1;
-                let mut was = was;
+                // A cloud takes the sun away only where it shines: what lies in the shade of a hill gets no darker.
+                let sunny = if over < 0.99 { now.hills.sun(p + Vec3::Y * 0.3).unwrap_or(1.0) } else { 1.0 };
+                let mut b = s1 * (over * sunny) + k1;
+                let mut was = if sunny < 1.0 { part(s0 * sunny + k0) } else { open };
                 if lamps_now {
-                    was = part(s0 + k0 + Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z)));
+                    was = part(s0 * sunny + k0 + Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z)));
                     if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); }
                 }
                 let m = ((1.0 - fade(c.w * fog.0 * 0.0011)) + fog.1 * fade(p.y.max(0.0) * 0.55)).clamp(0.0, 0.85);

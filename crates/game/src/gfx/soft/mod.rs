@@ -165,6 +165,9 @@ impl Soft {
         let lamps = &scene.lamps.light;
         let lamp = |x: f32, z: f32| -> Vec3A { if lamps.len() != g.map.w * g.map.h { Vec3A::ZERO } else { Vec3A::from_array(bake::lamp_at(lamps, g.map.w, g.map.h, x, z)) } };
         let curve = |v: f32| { let t = (v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP); self.art.curve[(t as usize).min(TONE)] };
+        // Light on a tree in the open, and the share of it that is left without the sun.
+        let open: [f32; 3] = std::array::from_fn(|i| curve(env.sun_col[i] * 0.62 + env.sky[i] * 0.85).max(0.004));
+        let dusk: [f32; 3] = std::array::from_fn(|i| curve(env.sky[i] * 0.85) / open[i]);
         let (land, grove, models, crowd, alive) = (&self.land, &self.grove, &self.models, &self.crowd, &self.alive);
         let bw = g.map.w / 4;
         let bh = g.map.h / 4;
@@ -204,10 +207,12 @@ impl Soft {
                         let was = grove.light_of(i);
                         let lm = lamp(at.x, at.z);
                         let here = env.sun_col * (0.62 * vis * cloud(at.x, at.z)) + env.sky * 0.85 + Vec3::from(lm);
+                        // The picture shows the tree in the sun; how much darker it is without was measured when it was painted.
+                        let lit = |i: usize| { let (r, r0) = (curve(here[i]) / open[i], dusk[i]); if r0 > 0.97 { r } else { im.shade[i] + (r - r0) / (1.0 - r0) * (1.0 - im.shade[i]) } };
                         let own = (0.90 + 0.22 * (k.extra[1] as f32 / 255.0)) * (1.0 - k.extra[0] as f32 / 255.0 * 0.8);
                         let warm = (k.anim[2] as f32 / 255.0 - 0.5) * 0.14;
                         let m = (1.0 - sun.mist_at(c.w, at.y) * 0.6) * sun.corner(sx, sy);
-                        let tint = std::array::from_fn(|i| (curve(here[i]) / curve(was[i]).max(0.004) * own * m * (1.0 + warm * [1.0, 0.0, -1.0][i]) * 256.0).clamp(0.0, 2040.0) as u16);
+                        let tint = std::array::from_fn(|i| (lit(i).max(0.0) * open[i] / curve(was[i]).max(0.004) * own * m * (1.0 + warm * [1.0, 0.0, -1.0][i]) * 256.0).clamp(0.0, 2040.0) as u16);
                         let wind = env.wind.length();
                         let ph = env.time * (1.1 + wind * 3.0) + at.x * 0.55 + at.z * 0.35;
                         let bend = (0.012 + wind * 0.22) * (ph.sin() * 0.7 + (ph * 2.3).sin() * 0.3) * tall * 1.6;
