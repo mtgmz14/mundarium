@@ -112,7 +112,7 @@ impl Beast {
     pub fn hunter(self) -> bool { matches!(self, Beast::Wolf | Beast::Bear) }
     pub fn tame(self) -> bool { matches!(self, Beast::Sheep | Beast::Cattle | Beast::Horse) }
     pub fn meat(self) -> f32 { match self { Beast::Bison | Beast::Cattle => 60.0, Beast::Horse => 48.0, Beast::Bear => 42.0, Beast::Wolf => 12.0, Beast::Sheep | Beast::Goat => 28.0, _ => 38.0 } }
-    pub fn speed(self) -> f32 { match self { Beast::Deer | Beast::Horse => 0.24, Beast::Wolf => 0.25, Beast::Goat => 0.18, Beast::Boar => 0.17, Beast::Bear => 0.19, Beast::Bison => 0.16, _ => 0.12 } }
+    pub fn speed(self) -> f32 { match self { Beast::Deer | Beast::Horse => 0.24, Beast::Wolf => 0.29, Beast::Goat => 0.18, Beast::Boar => 0.17, Beast::Bear => 0.22, Beast::Bison => 0.16, _ => 0.12 } }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

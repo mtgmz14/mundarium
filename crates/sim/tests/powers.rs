@@ -1,0 +1,191 @@
+//! What every power leaves behind, and how powers and the world act on each other.
+use glam::{Vec2, vec2};
+use mundarium_sim::{chronicle::*, map::*, model::*, power::*, util::Id, world::*};
+
+fn cfg(seed: u64, size: u16) -> WorldCfg { WorldCfg { map: MapCfg { seed, size, ..Default::default() }, disasters: 0, ..Default::default() } }
+fn empty(seed: u64, size: u16) -> World { World::new(WorldCfg { tribes: [0; 4], newcomers: false, ..cfg(seed, size) }) }
+fn run(w: &mut World, ticks: u64) { for _ in 0..ticks { w.tick(); w.fx.clear(); } }
+/// The first cell for which everything within `r` satisfies the condition, away from the edges.
+fn place(w: &World, r: f32, ok: impl Fn(&World, usize) -> bool) -> Vec2 {
+    let far = r + 12.0;
+    (0..w.map.len()).map(|c| w.map.center(c)).filter(|p| p.x > far && p.y > far && p.x < w.map.w as f32 - far && p.y < w.map.h as f32 - far)
+        .find(|&p| w.map.disc(p, r).iter().all(|x| ok(w, x.0))).expect("no such place on this map")
+}
+fn trees(w: &World, p: Vec2, r: f32) -> usize { w.map.disc(p, r).iter().filter(|x| w.map.tree[x.0] != 0 && w.map.tree[x.0] != Tree::Dead as u8).count() }
+/// A town with houses to lose.
+fn settled(seed: u64, years: u64) -> (World, Id, Vec2) {
+    let mut w = World::new(cfg(seed, 192));
+    run(&mut w, YEAR * years);
+    let (id, p) = w.towns.iter().max_by_key(|(_, t)| t.buildings.len()).map(|(i, t)| (i, t.pos)).unwrap();
+    assert!(w.towns[id].buildings.len() >= 5, "the town is too small for the test");
+    (w, id, p)
+}
+
+#[test]
+fn a_volcano_rises_from_the_sea_and_its_lava_becomes_rock() {
+    let mut w = empty(3, 192);
+    let p = place(&w, 5.0, |w, c| w.map.water[c] == 0.0 && w.map.height[c] < -0.4);
+    let sea: Vec<usize> = w.map.disc(p, 14.0).into_iter().map(|x| x.0).filter(|&c| w.map.is_water(c)).collect();
+    w.cast(Power::Volcano, p, p, 2).unwrap();
+    let mut molten = 0;
+    for _ in 0..60 { run(&mut w, 40); molten = molten.max(w.molten.len()); }
+    assert!(molten > 20, "only {molten} cells of lava");
+    let land = sea.iter().filter(|&&c| !w.map.is_water(c)).count();
+    assert!(land > 60, "only {land} cells of new land");
+    assert!(w.map.ground(p) > 3.0, "a cone stands above the sea");
+    assert!(w.gloom > 0.0, "ash dims the sun");
+}
+#[test]
+fn a_meteor_in_the_sea_sends_a_wave_over_the_shore() {
+    let mut w = empty(4, 192);
+    // Deep water with a coast not far away.
+    let p = (0..w.map.len()).map(|c| w.map.center(c)).find(|&p| p.x > 30.0 && p.y > 30.0 && p.x < 160.0 && p.y < 160.0 && w.map.disc(p, 6.0).iter().all(|x| w.map.depth(x.0) > 1.2)
+        && w.map.disc(p, 22.0).iter().filter(|x| !w.map.is_water(x.0)).count() > 60).expect("a bay");
+    let dry: Vec<usize> = w.map.disc(p, 50.0).into_iter().map(|x| x.0).filter(|&c| !w.map.is_water(c)).collect();
+    w.cast(Power::Meteor, p, p, 2).unwrap();
+    let (mut wave, mut wet) = (false, 0);
+    for _ in 0..30 { run(&mut w, 10); wave |= w.hazards.iter().any(|h| matches!(h, Hazard::Wave { .. })); wet = wet.max(dry.iter().filter(|&&c| w.map.flood[c] > 0.1).count()); }
+    assert!(wave, "no wave started");
+    assert!(wet > 15, "the wave reached only {wet} cells of land");
+    run(&mut w, YEAR);
+    assert!(dry.iter().filter(|&&c| w.map.flood[c] > 0.1).count() * 4 < wet, "the water runs off");
+}
+#[test]
+fn a_meteor_on_land_leaves_a_crater() {
+    let mut w = empty(6, 192);
+    let p = place(&w, 9.0, |w, c| !w.map.is_water(c) && w.map.height[c] > 1.5);
+    let h = w.map.ground(p);
+    w.cast(Power::Meteor, p, p, 1).unwrap();
+    run(&mut w, 120);
+    assert!(w.map.ground(p) < h - 0.8, "{h} -> {}", w.map.ground(p));
+    assert!(w.map.disc(p, 5.0).iter().filter(|x| w.map.scorch[x.0] > 80).count() > 20, "burnt ground around it");
+}
+#[test]
+fn a_tornado_tears_down_what_stands_in_its_way() {
+    let (mut w, id, p) = settled(5, 14);
+    let all: Vec<Id> = w.towns[id].buildings.clone();
+    let hp: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).map(|b| b.hp).sum();
+    w.cast(Power::Tornado, p - vec2(6.0, 0.0), p + vec2(20.0, 0.0), 2).unwrap();
+    assert!(w.hazards.iter().any(|h| matches!(h, Hazard::Tornado { .. })));
+    run(&mut w, 260);
+    let now: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).map(|b| b.hp).sum();
+    assert!(now < hp * 0.92, "{hp} -> {now}");
+}
+#[test]
+fn an_earthquake_brings_houses_down_and_moves_the_land() {
+    let (mut w, id, p) = settled(7, 14);
+    let n = w.towns[id].buildings.len();
+    let before = w.map.height.clone();
+    w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
+    run(&mut w, 200);
+    let left = w.towns.get(id).map_or(0, |t| t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count());
+    assert!(left < n, "all {n} buildings stand");
+    let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
+    assert!(moved > 20, "only {moved} cells moved");
+    assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Disaster { peril: Peril::Quake, .. })), "and is written down");
+}
+#[test]
+fn the_lance_burns_a_line_and_nothing_else() {
+    let mut w = empty(8, 192);
+    let p = place(&w, 16.0, |w, c| !w.map.is_water(c));
+    let to = p + vec2(14.0, 0.0);
+    for c in w.map.disc(p, 40.0) { w.map.tree[c.0] = 0; w.map.grass[c.0] = 0; }
+    w.cast(Power::Lance, p, to, 0).unwrap();
+    run(&mut w, 200);
+    let burnt = |d: Vec2| w.map.scorch[w.map.cell(p + d)] > 90;
+    assert!((1..12).filter(|&i| burnt(vec2(i as f32, 0.0))).count() > 8, "the line is burnt");
+    assert!((1..12).all(|i| !burnt(vec2(i as f32, 8.0))), "what lies aside is not");
+}
+#[test]
+fn the_black_mist_kills_and_then_drifts_away() {
+    let (mut w, id, p) = settled(9, 12);
+    let folk = w.towns[id].people.len();
+    for _ in 0..25 { w.cast(Power::Mist, p, p, 2).unwrap(); run(&mut w, 2); }
+    assert!(w.gassed.len() > 40);
+    run(&mut w, 300);
+    let left = w.towns.get(id).map_or(0, |t| t.people.len());
+    assert!(left * 10 < folk * 8, "{folk} -> {left}");
+    run(&mut w, YEAR * 5);
+    assert!(w.gassed.is_empty(), "the air clears in time");
+}
+#[test]
+fn a_spring_feeds_a_river_that_reaches_the_sea() {
+    let mut w = empty(10, 192);
+    let p = place(&w, 13.0, |w, c| !w.map.is_water(c));
+    let (n, wet) = (w.map.rivers.len(), (0..w.map.len()).filter(|&c| w.map.is_water(c)).count());
+    w.cast(Power::Spring, p, p, 1).unwrap();
+    assert_eq!(w.map.rivers.len(), n + 1);
+    let r = w.map.rivers.last().unwrap();
+    for q in r.path.windows(2) { let (a, b) = (w.map.center(q[0] as usize), w.map.center(q[1] as usize)); assert!(a.distance(b) < 1.5, "the river is not broken"); }
+    let end = *r.path.last().unwrap() as usize;
+    assert!(w.map.neighbors8(end).chain([end]).any(|c| w.map.is_water(c)), "it flows into some water");
+    assert!((0..w.map.len()).filter(|&c| w.map.is_water(c)).count() > wet + 10);
+}
+#[test]
+fn a_planted_wood_grows_and_spreads() {
+    let mut w = empty(11, 192);
+    // Open grassland where trees can live.
+    let p = place(&w, 7.0, |w, c| !w.map.is_water(c) && w.map.tree[c] == 0 && w.map.moist[c] > 70 && w.map.celsius(c) > 4.0);
+    for _ in 0..40 { w.cast(Power::Forest, p, p, 1).unwrap(); }
+    let n = trees(&w, p, 5.5);
+    assert!(n > 25, "only {n} trees took root");
+    let size: u32 = w.map.disc(p, 5.5).iter().map(|x| w.map.tree_size[x.0] as u32).sum();
+    run(&mut w, YEAR * 25);
+    let later: u32 = w.map.disc(p, 5.5).iter().map(|x| w.map.tree_size[x.0] as u32).sum();
+    assert!(later > size * 5 / 4, "trees grow: {size} -> {later}");
+}
+#[test]
+fn floods_put_fires_out_and_lava_lights_them() {
+    let mut w = empty(9, 160);
+    w.clouds.clear();
+    let p = (0..w.map.len()).step_by(7).max_by_key(|&c| trees(&w, w.map.center(c), 8.0)).map(|c| w.map.center(c)).unwrap();
+    for (c, _) in w.map.disc(p, 2.0) { w.add_lava(c, 0.6); }
+    run(&mut w, 60);
+    assert!(!w.burning.is_empty(), "lava sets a wood on fire");
+    let burning: Vec<usize> = w.burning.iter().map(|&c| c as usize).collect();
+    for &c in &burning { w.add_flood(c, 1.0); }
+    run(&mut w, 12);
+    assert!(burning.iter().all(|&c| w.map.fire[c] == 0 || w.map.flood[c] < 0.05), "under water nothing burns");
+}
+#[test]
+fn herds_and_hunters_keep_each_other_in_check() {
+    let mut alive = 0;
+    for seed in [1, 2, 3] {
+        let mut w = empty(seed, 224);
+        let start = w.beasts.len();
+        let (mut least, mut most) = (usize::MAX, 0);
+        for year in 0..100 { run(&mut w, YEAR); if year > 20 { least = least.min(w.beasts.len()); most = most.max(w.beasts.len()); } }
+        let wild = w.beasts.iter().filter(|(_, a)| !a.kind.hunter()).count();
+        assert!(wild > 20, "seed {seed}: {start} animals became {wild}");
+        assert!(most < w.map.len() / 60, "seed {seed}: {most} animals are a plague");
+        assert!(least > 10 && least * 20 > most, "seed {seed}: from {least} to {most}");
+        alive += w.beasts.iter().any(|(_, a)| a.kind.hunter()) as usize;
+    }
+    assert!(alive >= 2, "hunters live on in only {alive} worlds of 3");
+}
+#[test]
+fn summers_are_warm_winters_are_cold_and_ash_chills_the_world() {
+    let mut w = empty(5, 160);
+    let c = w.map.cell(vec2(80.0, 80.0));
+    let mut t = vec![];
+    for _ in 0..12 { run(&mut w, YEAR / 12); t.push(w.celsius_now(c)); }
+    let (cold, warm) = (t.iter().cloned().fold(99.0, f32::min), t.iter().cloned().fold(-99.0, f32::max));
+    assert!(warm - cold > 12.0, "{cold} to {warm} degrees");
+    let heat = w.season_heat();
+    w.gloom = 1.0;
+    assert!(w.season_heat() < heat - 5.0);
+    run(&mut w, YEAR * 10);
+    assert!(w.gloom < 0.55, "the sky clears slowly, for a whole generation: {}", w.gloom);
+}
+#[test]
+fn radiation_can_be_cleansed() {
+    let mut w = empty(12, 160);
+    let p = place(&w, 8.0, |w, c| !w.map.is_water(c));
+    w.cast(Power::Atom, p, p, 0).unwrap();
+    run(&mut w, 200);
+    let dirt = |w: &World| w.map.disc(p, 8.0).iter().map(|x| w.map.rad[x.0] as u32).sum::<u32>();
+    let n = dirt(&w);
+    assert!(n > 5000);
+    for _ in 0..30 { w.cast(Power::Cleanse, p, p, 2).unwrap(); }
+    assert!(dirt(&w) * 5 < n);
+}

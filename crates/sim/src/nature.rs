@@ -505,12 +505,28 @@ impl World {
             } else if a.act != Act::Graze { a.act = if a.food < 0.95 && !a.kind.hunter() { Act::Graze } else { Act::Stand }; }
             if now >= a.until { think.push(slot); }
         }
-        for s in think { self.beast_think(s); }
+        for s in think {
+            self.beast_think(s);
+            // Hunger and healing follow the time until the next decision, so a chase costs no more than it lasts.
+            if let Some(a) = self.beasts.at_mut(s) {
+                let t = a.until.saturating_sub(now).min(90) as f32;
+                a.food -= t * if a.kind.hunter() { 0.0011 } else { 0.0030 } * if a.run { 1.5 } else { 1.0 };
+                a.hp = (a.hp + t * 0.15).min(100.0);
+                if a.food <= 0.0 { a.food = 0.0; a.hp -= t * if a.kind.hunter() { 0.30 } else { 0.62 }; }
+            }
+        }
         if now % YEAR == 300 {
             let wild = self.beasts.iter().filter(|(_, a)| a.town.none()).count();
             if wild < self.map.len() / 1400 {
                 // Wildlife wanders back in from beyond the map.
                 for _ in 0..3 { let c = self.rng.below(self.map.len()); let k = self.rng.f() * 0.8; if self.map.owner[c] == 0 && let Some(kind) = Self::fauna(self.map.biome(c), k) { self.spawn_herd(kind, self.map.center(c), 4, Id::NONE); } }
+            }
+            // Hunters come out of the deep woods where game is plentiful and nobody hunts it.
+            let hunters = self.beasts.iter().filter(|(_, a)| a.kind.hunter()).count();
+            if hunters < self.map.len() / 12000 && wild > 20 + hunters * 12 && self.rng.chance(0.3) {
+                let far = |w: &World, p: Vec2| w.towns.iter().all(|(_, t)| t.pos.distance(p) > 18.0);
+                let spot = (0..40).find_map(|_| { let c = self.rng.below(self.map.len()); let p = self.map.center(c); (self.map.tree[c] != 0 && !self.map.is_water(c) && far(self, p) && self.herd.near(p, 24.0).len() > 4).then_some(p) });
+                if let Some(p) = spot { let kind = if self.rng.chance(0.25) { Beast::Bear } else { Beast::Wolf }; self.spawn_herd(kind, p, if kind == Beast::Bear { 1 } else { 2 }, Id::NONE); }
             }
         }
     }
@@ -526,10 +542,7 @@ impl World {
         let a = &mut self.beasts[id];
         a.until = self.tick + wait;
         a.run = false;
-        a.food -= wait as f32 * if kind.hunter() { 0.0011 } else { 0.0030 };
-        a.hp = (a.hp + 8.0).min(100.0);
-        if a.food <= 0.0 { a.food = 0.0; a.hp -= 34.0; }
-        if old || a.hp <= 0.0 { self.beasts.remove(id); return; }
+        if old { self.beasts.remove(id); return; }
         if kind.hunter() { self.hunter_think(id, pos, herd, age); return; }
 
         if let Some(&(w, _)) = self.herd.near(pos, 6.5).iter().find(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter() && b.food < 0.6)) {
@@ -560,6 +573,8 @@ impl World {
         } else {
             let mates: Vec<Vec2> = self.herd.near(pos, 16.0).iter().filter_map(|&(s, _)| self.beasts.at(s as usize)).filter(|b| b.herd == herd).map(|b| b.pos).collect();
             let mid = mates.iter().sum::<Vec2>() / mates.len().max(1) as f32;
+            // A herd that has grown too large parts, and the young ones look for a pasture of their own.
+            if mates.len() > 8 && age > 1.0 && self.rng.chance(0.10) && self.part_herd(pos, herd) { return; }
             if pos.distance(mid) > 4.5 { goal = mid + self.in_disc(2.0); } else if self.rng.chance(0.75) { goal = pos + self.in_disc(5.0); }
             // Keep a distance from villages.
             if self.map.owner[c] != 0 && let Some(t) = self.towns.at(self.map.owner[c] as usize) { goal = pos + (pos - t.pos).normalize_or(Vec2::X) * 6.0; }
@@ -568,12 +583,45 @@ impl World {
         self.beasts[id].goal = goal;
         if self.beasts[id].food > 0.7 && age > 1.4 {
             let crowd = self.herd.near(pos, 11.0).len() as f32;
-            let (rate, cap) = if town.some() { (0.34, 60.0) } else { (0.30, 11.0) };
+            let (rate, cap) = if town.some() { (0.34, 60.0) } else { (0.62, 15.0) };
             let full = if let Some(t) = self.towns.get(town) { let want = self.herd_goal(town); t.herd as f32 >= want || t.people.is_empty() } else { self.beasts.len() > self.map.len() / 120 };
             if !full && self.rng.chance(rate * wait as f32 / YEAR as f32 * (1.0 - crowd / cap).max(0.0)) { let p = pos + self.in_disc(0.8); self.spawn_beast(kind, p, herd, town, true); if let Some(t) = self.towns.get_mut(town) { t.herd += 1; } }
         }
     }
+    /// Whether an animal can walk there in a straight line.
+    fn open_way(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 0.8).ceil().max(1.0) as i32;
+        (1..=n).all(|i| { let p = a.lerp(b, i as f32 / n as f32); self.map.inside(p) && { let c = self.map.cell(p); self.map.depth(c) < 0.5 && self.map.occ[c] == 0 } })
+    }
+    fn part_herd(&mut self, pos: Vec2, herd: u32) -> bool {
+        let mut best = (90.0, Vec2::ZERO);
+        for _ in 0..12 {
+            let p = pos + self.in_disc(34.0);
+            if !self.map.inside(p) || p.distance(pos) < 14.0 { continue; }
+            let c = self.map.cell(p);
+            let v = self.map.grass[c] as f32 - self.herd.near(p, 11.0).len() as f32 * 30.0;
+            if v > best.0 && self.map.owner[c] == 0 && self.open_way(pos, p) { best = (v, p); }
+        }
+        if best.0 <= 90.0 { return false; }
+        self.herds += 1;
+        let mut near = self.herd.near(pos, 9.0);
+        near.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut gone = 0;
+        for (s, _) in near {
+            let to = best.1 + self.in_disc(1.8);
+            let Some(b) = self.beasts.at_mut(s as usize) else { continue };
+            if b.herd != herd || b.kind.hunter() || b.town.some() { continue; }
+            (b.herd, b.goal, b.run) = (self.herds, to, false);
+            b.until = self.tick + (to.distance(b.pos) / (b.kind.speed() * 0.34)) as u64;
+            gone += 1;
+            if gone == 4 { break; }
+        }
+        true
+    }
     fn hunter_think(&mut self, id: Id, pos: Vec2, herd: u32, age: f32) {
+        // Bears find roots, berries and fish as well.
+        let c = self.map.cell(pos);
+        if self.beasts[id].kind == Beast::Bear && self.season_heat() > -5.0 && self.map.neighbors8(c).any(|n| self.map.tree[n] != 0 || self.map.is_water(n)) { let a = &mut self.beasts[id]; a.food = (a.food + 0.05).min(0.8); }
         let food = self.beasts[id].food;
         if food < 0.62 {
             let prey = self.herd.near(pos, 17.0).into_iter().filter(|&(s, _)| self.beasts.at(s as usize).is_some_and(|b| !b.kind.hunter() && b.hp > 0.0)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -586,7 +634,12 @@ impl World {
                     a.until = self.tick + 60;
                     a.act = Act::Fight;
                     let meat = { let b = self.beasts.at_mut(s as usize).unwrap(); b.hp -= 38.0 + (seed % 30) as f32; b.hp <= 0.0 };
-                    if meat { self.beasts[id].food = 1.0; self.fx.push(Fx::Death(q)); }
+                    if meat {
+                        // The pack eats together.
+                        self.beasts[id].food = 1.0;
+                        for (s, _) in self.herd.near(pos, 8.0) { if let Some(b) = self.beasts.at_mut(s as usize) && b.kind.hunter() && b.herd == herd { b.food = (b.food + 0.45).min(1.0); } }
+                        self.fx.push(Fx::Death(q));
+                    }
                 }
                 return;
             }
@@ -598,10 +651,17 @@ impl World {
                 return;
             }
         }
-        let goal = pos + self.in_disc(9.0);
+        // Nothing in sight: follow the nearest tracks, or roam.
+        let mut goal = pos + self.in_disc(9.0);
+        if food < 0.5 {
+            let trail = self.beasts.iter().filter(|(_, b)| !b.kind.hunter() && b.pos.distance_squared(pos) < 70.0 * 70.0).map(|(i, b)| (b.pos.distance_squared(pos), i, b.pos)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            if let Some((_, _, q)) = trail { let step = pos + (q - pos).clamp_length_max(8.0); goal = if self.open_way(pos, step) { step } else { pos + self.in_disc(12.0) }; self.beasts[id].run = food < 0.3; }
+        }
         self.beasts[id].goal = goal;
-        let pack = self.herd.near(pos, 24.0).iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter())).count();
-        if food > 0.6 && age > 1.8 && pack < 4 && self.rng.chance(0.028) { let k = self.beasts[id].kind; self.spawn_beast(k, pos, herd, Id::NONE, true); }
+        let around = self.herd.near(pos, 26.0);
+        let hunters = around.iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter())).count();
+        let prey = around.len() - hunters;
+        if food > 0.6 && age > 1.6 && hunters < 7 && prey > hunters * 5 && self.rng.chance(0.055) { let k = self.beasts[id].kind; self.spawn_beast(k, pos, herd, Id::NONE, true); }
     }
     /// Livestock belonging to a town.
     pub fn owned(&self, town: Id) -> usize { self.beasts.iter().filter(|(_, a)| a.town == town).count() }

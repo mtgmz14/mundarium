@@ -1,0 +1,68 @@
+//! Whole worlds left to themselves: do people really live, trade, quarrel and differ from each other?
+use mundarium_sim::{culture::*, map::*, model::*, world::*};
+
+fn world(seed: u64, size: u16, tribes: [u8; 4]) -> World { World::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, tribes, disasters: 0, ..Default::default() }) }
+fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.clear(); } }
+
+#[test]
+fn generations_of_ordinary_life() {
+    let mut w = world(2, 256, [2; 4]);
+    let start = w.people.len();
+    let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; 17], std::collections::HashSet::new());
+    let mut traders = 0;
+    for _ in 0..140 {
+        run(&mut w, 1);
+        for (_, p) in w.people.iter() { jobs[p.job as usize] += 1; acts.insert(p.act as u8); }
+        for (_, b) in w.buildings.iter() { kinds[b.kind as usize] += 1; }
+        traders += w.people.iter().filter(|(_, p)| p.plan == Plan::Trade).count();
+    }
+    let t = &w.tally;
+    assert!(w.people.len() > start * 2, "{start} people became {}", w.people.len());
+    assert!(t.births > 300 && t.by_age > 80, "{} births, {} deaths of age", t.births, t.by_age);
+    assert!(t.by_hunger * 4 < t.deaths, "{} of {} died of hunger", t.by_hunger, t.deaths);
+    assert!(jobs.iter().filter(|&&n| n > 0).count() >= 13, "jobs {jobs:?}");
+    assert!(kinds.iter().filter(|&&n| n > 0).count() >= 10, "buildings {kinds:?}");
+    assert!(acts.len() >= 8, "people do only {} different things", acts.len());
+    assert!(t.founded >= 4, "{} colonies", t.founded);
+    assert!(traders > 0 && t.trades > 0, "{traders} on the road, {} deals", t.trades);
+    assert!(w.map.road.iter().filter(|&&r| r > 0).count() > 60, "no roads");
+    assert!(w.map.wear.iter().filter(|&&r| r > 120).count() > 60, "no paths");
+    assert!(w.best_epoch >= 1, "still the first epoch");
+    assert!(w.years.len() >= 140 && w.chronicle.entries.len() > 25, "{} entries", w.chronicle.entries.len());
+    // Families: children carry the line of a parent, married couples know of each other, the dead leave no traces.
+    let (mut kids, mut pairs) = (0, 0);
+    for (id, p) in w.people.iter() {
+        if let Some(m) = w.people.get(p.mother) { kids += 1; assert!(m.kids.contains(&id)); }
+        if let Some(s) = w.people.get(p.spouse) { pairs += 1; assert!(s.spouse == id, "a marriage of one"); }
+        assert!(w.towns.get(p.town).is_none_or(|t| t.people.contains(&id)));
+    }
+    assert!(kids > 100 && pairs > 60, "{kids} children, {pairs} married");
+}
+#[test]
+fn the_four_peoples_live_differently() {
+    struct Ways { farmed: f32, beasts: f32, woods: f32, height: f32, miners: f32, moves: u32, people: usize }
+    let ways: Vec<Ways> = (0..4).map(|k| {
+        let mut tribes = [0; 4];
+        tribes[k] = 3;
+        let mut w = world(21, 256, tribes);
+        run(&mut w, 45);
+        let n = w.people.len().max(1);
+        let near = |f: &dyn Fn(usize) -> f32| w.towns.iter().map(|(_, t)| { let d = w.map.disc(t.pos, 9.0); d.iter().map(|x| f(x.0)).sum::<f32>() / d.len() as f32 }).sum::<f32>() / w.towns.len().max(1) as f32;
+        Ways {
+            farmed: w.fields.iter().map(|(_, f)| f.cells.len()).sum::<usize>() as f32 / n as f32,
+            beasts: w.beasts.iter().filter(|(_, b)| !b.town.none()).count() as f32 / n as f32,
+            woods: near(&|c| (w.map.tree[c] != 0) as u8 as f32),
+            height: near(&|c| w.map.height[c]),
+            miners: w.people.iter().filter(|(_, p)| p.job == Job::Miner).count() as f32 / n as f32,
+            moves: w.tally.moves,
+            people: w.people.len(),
+        }
+    }).collect();
+    let [h, t, y, s] = [Culture::Halmar, Culture::Tazgar, Culture::Yrven, Culture::Skarn].map(|c| &ways[c as usize]);
+    for w in &ways { assert!(w.people > 40, "a people of {} alone on the map", w.people); }
+    assert!(h.farmed > t.farmed * 2.0 && h.farmed > y.farmed * 1.3 && h.farmed > s.farmed, "Halmar are the farmers: {} {} {} {}", h.farmed, t.farmed, y.farmed, s.farmed);
+    assert!(t.beasts > h.beasts * 2.0 && t.beasts > y.beasts * 2.0, "Tazgar live off their herds: {} {} {} {}", h.beasts, t.beasts, y.beasts, s.beasts);
+    assert!(t.moves > h.moves && t.moves > s.moves, "and wander: {} {} {} {}", h.moves, t.moves, y.moves, s.moves);
+    assert!(y.woods > h.woods * 1.5 && y.woods > t.woods, "Yrven live among trees: {} {} {} {}", h.woods, t.woods, y.woods, s.woods);
+    assert!(s.height > h.height && s.height > t.height && s.miners > h.miners, "Skarn dig in the hills: {} {} {} {}, miners {} {} {} {}", h.height, t.height, y.height, s.height, h.miners, t.miners, y.miners, s.miners);
+}
