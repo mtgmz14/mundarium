@@ -23,6 +23,8 @@ pub struct Settings {
     pub quality: u8,
     /// Share of the window's resolution at which the world is drawn.
     pub sharpness: f32,
+    /// Lowers the resolution by itself when frames take too long.
+    pub adapt: bool,
     pub vsync: bool,
     /// Pictures per second, 0 without limit.
     pub fps: u32,
@@ -35,7 +37,7 @@ pub struct Settings {
     pub on_top: bool,
     pub size: [u32; 2], pub place: Option<[i32; 2]>,
     pub mini_size: [u32; 2], pub mini_place: Option<[i32; 2]>,
-    /// Pictures per second while another window is in use.
+    /// Pictures per second while another window is in use, 0 as many as always.
     pub idle_fps: u32,
     pub idle_mute: bool,
     pub volume: f32, pub music: f32, pub ambience: f32, pub effects: f32,
@@ -45,6 +47,8 @@ pub struct Settings {
     pub autosave: u32,
     /// Seconds without a touch after which the camera starts to wander by itself, 0 never.
     pub observer: u32,
+    /// The observer lets time run faster when little happens.
+    pub tempo: bool,
     /// Go straight into the last world.
     pub resume: bool,
     pub hints: bool,
@@ -54,8 +58,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            lang: None, renderer: Renderer::Auto, quality: 2, sharpness: 1.0, vsync: true, fps: 60, ui: 0.0, names: true, shake: true, mode: Mode::Window, monitor: String::new(), on_top: false, size: [1440, 810], place: None, mini_size: [480, 270], mini_place: None,
-            idle_fps: 15, idle_mute: false, volume: 0.8, music: 0.55, ambience: 0.7, effects: 0.8, pan: 1.0, zoom: 1.0, edge: false, keys: Keys::default(), autosave: 5, observer: 90, resume: false, hints: true, learnt: 0,
+            lang: None, renderer: Renderer::Auto, quality: 2, sharpness: 1.0, adapt: true, vsync: true, fps: 60, ui: 0.0, names: true, shake: true, mode: Mode::Window, monitor: String::new(), on_top: false, size: [1440, 810], place: None, mini_size: [480, 270], mini_place: None,
+            idle_fps: 30, idle_mute: false, volume: 0.8, music: 0.55, ambience: 0.7, effects: 0.8, pan: 1.0, zoom: 1.0, edge: false, keys: Keys::default(), autosave: 5, observer: 90, tempo: true, resume: false, hints: true, learnt: 0,
         }
     }
 }
@@ -66,7 +70,7 @@ impl Settings {
         self.quality = self.quality.min(3);
         self.sharpness = self.sharpness.clamp(0.4, 1.0);
         if self.fps != 0 { self.fps = self.fps.clamp(10, 1000); }
-        self.idle_fps = self.idle_fps.clamp(1, 240);
+        if self.idle_fps != 0 { self.idle_fps = self.idle_fps.clamp(1, 240); }
         if self.ui != 0.0 { self.ui = self.ui.clamp(0.6, 3.0); }
         for v in [&mut self.volume, &mut self.music, &mut self.ambience, &mut self.effects] { *v = v.clamp(0.0, 1.0); }
         for v in [&mut self.pan, &mut self.zoom] { *v = v.clamp(0.2, 3.0); }

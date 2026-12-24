@@ -85,7 +85,7 @@ pub fn run() {
         } else {
             let gpu = gpu.as_mut().unwrap();
             gpu.sync(&mut ground, &mut scene, None);
-            gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, None, None).unwrap();
+            gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, true, None, None).unwrap();
             gpu.pixels()
         };
         println!("{i} {v}: scene {:.1} ms, all {:.0} ms, {:?}", t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
@@ -159,7 +159,7 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
         for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, 0); }
     }
     gpu.sync(&mut g, &mut s, None);
-    gpu.draw(size, &g, &s, lib, &env, &view, 0.1, 0.0, None, None).unwrap();
+    gpu.draw(size, &g, &s, lib, &env, &view, 0.1, 0.0, true, None, None).unwrap();
     save_png(path, size.0, size.1, &gpu.pixels());
 }
 

@@ -3,7 +3,6 @@ use crate::gfx::{gpu::{Gpu, Quality}, soft::Soft};
 use crate::stage::Stage;
 use crate::store::Renderer;
 use crate::ui::paint::Paint;
-use glam::vec2;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::window::Window;
@@ -39,7 +38,7 @@ impl Canvas {
             }
         }
         let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
-        let soft = Soft::new(threads, &stage.lib);
+        let soft = Soft::new(&stage.lib, threads);
         Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, low: vec![], keep: vec![] }, craft, size, why, shot: None })
     }
     pub fn card(&self) -> bool { matches!(self.back, Back::Card(_)) }
@@ -57,8 +56,9 @@ impl Canvas {
 
     /// Brings changes of the land and of the map laid over it.
     pub fn sync(&mut self, s: &mut Stage, over: bool) {
-        let veil = if over { Some(s.veil()) } else { None };
-        match &mut self.back { Back::Card(g) => g.sync(&mut s.ground, &mut s.scene, veil.as_deref()), Back::Mill { soft, .. } => soft.sync(&mut s.ground, veil.as_deref()) }
+        let Stage { ground, scene, veil, .. } = s;
+        let veil = over.then_some(veil.as_slice());
+        match &mut self.back { Back::Card(g) => g.sync(ground, scene, veil), Back::Mill { soft, .. } => soft.sync(ground, veil) }
     }
     /// Draws the world and the interface over it. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
     /// copy of the picture for [`Canvas::shot`], with or without the interface. `world` is false while there is nothing to show.
@@ -68,7 +68,7 @@ impl Canvas {
         let inner = self.inner();
         match &mut self.back {
             Back::Card(g) => {
-                g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, s.veil_on, Some(ui), snap)?;
+                g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap)?;
                 if snap.is_some() { self.shot = Some((w, h, g.pixels())); }
             }
             Back::Mill { soft, easel, low, keep } => {
@@ -82,10 +82,10 @@ impl Canvas {
                 };
                 let out: &mut [u32] = match &mut buffer { Some(b) => b, None => keep };
                 if !world { out.fill(0x0a0706); }
-                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, aim, s.veil_on); }
+                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on); }
                 else {
                     low.resize((inner.0 * inner.1) as usize, 0);
-                    soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, aim, s.veil_on);
+                    soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on);
                     crate::gfx::soft::finish::enlarge(low, inner, out, (w, h), soft.pool());
                 }
                 if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }

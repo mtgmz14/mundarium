@@ -46,7 +46,8 @@ pub fn culture_line(c: Culture) -> &'static str {
         Culture::Skarn => t("Kowale z gór. Bogaci w metal, skąpi w chleb, obwarowani i pamiętliwi.", "Smiths of the mountains. Rich in metal, short of bread, walled in and slow to forgive."),
     }
 }
-pub fn culture_col(c: Culture) -> Col { match c { Culture::Halmar => rgb(0xd9a441), Culture::Tazgar => rgb(0xc8553d), Culture::Yrven => rgb(0x6fae6a), Culture::Skarn => rgb(0x7d94b8) } }
+/// Checked for readers with colour blindness on dark ground; charts add the sign of the people as well.
+pub fn culture_col(c: Culture) -> Col { match c { Culture::Halmar => rgb(0xc98f1f), Culture::Tazgar => rgb(0xc8492f), Culture::Yrven => rgb(0x3f9e6e), Culture::Skarn => rgb(0x5b86d0) } }
 pub fn culture_icon(c: Culture) -> Icon { match c { Culture::Halmar => Icon::Halmar, Culture::Tazgar => Icon::Tazgar, Culture::Yrven => Icon::Yrven, Culture::Skarn => Icon::Skarn } }
 /// How a state of this people styles itself.
 pub fn realm(c: Culture, name: &str) -> String { match c { Culture::Halmar => say!("Królestwo {name}", "Kingdom of {name}"), Culture::Tazgar => say!("Orda {name}", "{name} Horde"), Culture::Yrven => say!("Krąg {name}", "Circle of {name}"), Culture::Skarn => say!("Gildia {name}", "Guild of {name}") } }
@@ -125,7 +126,15 @@ pub fn peril(p: Peril) -> (&'static str, Icon) {
     }
 }
 pub fn cause(c: Cause) -> &'static str { match c { Cause::Border => t("spór o ziemię", "disputed land"), Cause::Raid => t("najazdy", "raids"), Cause::Forest => t("wycięty święty las", "a felled sacred grove"), Cause::Hunger => t("głód", "hunger"), Cause::Conquest => t("dawny podbój", "an old conquest"), Cause::Betrayal => t("zdrada", "betrayal"), Cause::Liberation => t("rodacy pod obcą władzą", "kin under foreign rule"), Cause::Revenge => t("zemsta", "revenge"), Cause::Ore => t("złoża rudy", "ore deposits"), Cause::Discord => t("zasiana niezgoda", "sown discord"), Cause::Slain => t("zabici rodacy", "slain kin"), Cause::Alliance => t("obrona sojusznika", "defence of an ally") } }
-fn fate(f: Fate) -> String { match f { Fate::Age => t("starość", "old age").into(), Fate::Hunger => t("głód", "hunger").into(), Fate::Illness => t("choroba", "illness").into(), Fate::Battle => t("śmierć w bitwie", "fell in battle").into(), Fate::Wound => t("rany", "wounds").into(), Fate::Beast => t("dzikie zwierzę", "a wild beast").into(), Fate::Birth => t("poród", "childbirth").into(), Fate::Peril(p) => peril(p).0.into() } }
+/// How a ruler died, inside a sentence.
+fn died(f: Fate, female: bool) -> String {
+    let g = |m: &'static str, w: &'static str| if female { w } else { m };
+    match f {
+        Fate::Age => t("umiera ze starości", "dies of old age").into(), Fate::Hunger => t("umiera z głodu", "dies of hunger").into(), Fate::Illness => t("umiera z choroby", "dies of an illness").into(), Fate::Battle => t("ginie w bitwie", "falls in battle").into(),
+        Fate::Wound => t("umiera od ran", "dies of wounds").into(), Fate::Beast => t("ginie rozszarpany przez zwierzę", "is killed by a wild beast").replace("rozszarpany", g("rozszarpany", "rozszarpana")), Fate::Birth => t("umiera przy porodzie", "dies in childbirth").into(),
+        Fate::Peril(p) => { let p = peril(p).0; say!("ginie (przyczyna: {p})", "is killed ({p})") }
+    }
+}
 fn upper(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 
 /// One entry of the chronicle: picture, headline and the whole sentence.
@@ -133,40 +142,40 @@ pub fn tell(e: &Entry) -> (Icon, String) {
     let near = |n: &String| if n.is_empty() { t("Pustkowie", "Wilderness").to_string() } else { n.clone() };
     let toll = |d: u32| if d == 0 { t(" Bez ofiar.", " No one died.").to_string() } else { say!(" Ofiary: {d}.", " Dead: {d}.") };
     match &e.fact {
-        Fact::Arrival { culture: c, town } => (culture_icon(*c), { let n = culture(*c); say!("{n} zakładają pierwszą osadę: {town}.", "The {n} found their first settlement: {town}.") }),
+        Fact::Arrival { culture: c, town } => (culture_icon(*c), { let n = culture(*c); say!("{n} zakładają swoją pierwszą osadę: {town}.", "The {n} found their first settlement: {town}.") }),
         Fact::TownFounded { town, state, colony, .. } => (Icon::Town, if *colony { say!("{state} zakłada nową osadę: {town}.", "{state} founds a new settlement: {town}.") } else { say!("Powstaje osada {town}.", "The settlement of {town} is founded.") }),
         Fact::TownMoved { town } => (Icon::Tazgar, say!("Obóz {town} rusza na nowe pastwiska.", "The camp of {town} leaves for new pastures.")),
         Fact::TownLost { town, peril: Some(p) } => (Icon::Ruin, { let p = peril(*p).0; say!("Osada {town} przestaje istnieć. Przyczyna: {p}.", "The settlement of {town} is no more. Cause: {p}.") }),
         Fact::TownLost { town, peril: None } => (Icon::Ruin, say!("Osada {town} pustoszeje.", "The settlement of {town} stands empty.")),
-        Fact::TownTaken { town, by, from } => (Icon::Swords, say!("{by} zdobywa osadę {town}. Traci ją {from}.", "{by} captures {town} from {from}.")),
+        Fact::TownTaken { town, by, from } => (Icon::Swords, say!("{by} zdobywa osadę {town}. Dotąd rządziło tu państwo {from}.", "{by} captures {town} from {from}.")),
         Fact::TownSacked { town, by } => (Icon::Fire, say!("{by} pali osadę {town} do gołej ziemi.", "{by} burns {town} to the ground.")),
-        Fact::TownFreed { town, state, from } => (Icon::Banner, say!("{town} wraca do swoich: {state}. Obca władza ({from}) dobiega końca.", "{town} returns to its kin in {state}. The rule of {from} is over.")),
-        Fact::StateFell { state, years: y } => (Icon::Ruin, { let y = years(*y as u64); say!("Upada {state}. Przetrwało: {y}.", "{state} falls after {y}.") }),
-        Fact::Epoch { state, epoch: k, first: true } => (Icon::Star, { let k = epoch_into(*k); say!("{state} jako pierwsze na świecie wkracza w {k}.", "{state} is the first in the world to enter the {k}.") }),
-        Fact::Epoch { state, epoch: k, .. } => (Icon::Skill, { let k = epoch_into(*k); say!("{state} wkracza w {k}.", "{state} enters the {k}.") }),
-        Fact::DarkAge { state, epoch: k } => (Icon::Moon, { let k = epoch_to(*k); say!("Wieki ciemne: {state} traci wiedzę i cofa się do {k}.", "Dark ages: {state} loses its knowledge and falls back to the {k}.") }),
-        Fact::Crowned { name, state, rule, .. } => (Icon::Crown, match rule { Rule::Dynasty => say!("Koronacja: {name} obejmuje tron. Państwo: {state}.", "Coronation: {name} takes the throne of {state}."), Rule::Horde => say!("{name} staje na czele ordy. Państwo: {state}.", "{name} leads the horde of {state}."), Rule::Council => say!("Krąg wybiera: {name} przewodzi radzie. Państwo: {state}.", "The circle of {state} chooses {name} to lead."), Rule::Guild => say!("Gildie wybierają: rządzi {name}. Państwo: {state}.", "The guilds of {state} elect {name}.") }),
-        Fact::LeaderDied { name, state, age, fate: f, female } => (Icon::Grave, { let (f, a) = (fate(*f), years(*age as u64)); if polish() { format!("{} {name}, {state}. Wiek: {a}. Przyczyna: {f}.", if *female { "Umiera władczyni" } else { "Umiera władca" }) } else { format!("The ruler of {state}, {name}, dies at {age}. Cause: {f}.") } }),
-        Fact::Split { state, parts } => (Icon::Discord, { let p = count(*parts as u64, ["część", "części", "części"], ["part", "parts"]); say!("{state} rozpada się na {p}.", "{state} breaks into {p}.") }),
-        Fact::United { state, joined } => (Icon::Handshake, say!("{joined} przyłącza się do państwa {state}.", "{joined} joins {state}.")),
-        Fact::War { a, b, cause: c, over } => (Icon::Swords, { let c = cause(*c); let mut s = say!("{a} wypowiada wojnę. Przeciwnik: {b}. Powód: {c}.", "{a} declares war on {b}. Reason: {c}."); if !over.is_empty() { s += &say!(" Cel: {over}.", " Goal: {over}."); } s }),
+        Fact::TownFreed { town, state, from } => (Icon::Banner, say!("Osada {town} wraca do swoich i przyłącza się do państwa {state}. Kończy się władza państwa {from}.", "{town} returns to its kin in {state}. The rule of {from} is over.")),
+        Fact::StateFell { state, years: y } => (Icon::Ruin, { let y = years((*y).max(1) as u64); say!("Upada państwo {state}. Przetrwało {y}.", "{state} falls after {y}.") }),
+        Fact::Epoch { state, epoch: k, first: true } => (Icon::Star, { let k = epoch_into(*k); say!("{state} jako pierwsze państwo świata wkracza w {k}.", "{state} is the first in the world to enter the {k}.") }),
+        Fact::Epoch { state, epoch: k, .. } => (Icon::Skill, { let k = epoch_into(*k); say!("Państwo {state} wkracza w {k}.", "{state} enters the {k}.") }),
+        Fact::DarkAge { state, epoch: k } => (Icon::Moon, { let k = epoch_to(*k); say!("Wieki ciemne. Państwo {state} traci wiedzę i cofa się do {k}.", "Dark ages. {state} loses its knowledge and falls back to the {k}.") }),
+        Fact::Crowned { name, state, rule, .. } => (Icon::Crown, match rule { Rule::Dynasty => say!("{name} obejmuje tron państwa {state}.", "{name} takes the throne of {state}."), Rule::Horde => say!("{name} staje na czele ordy {state}.", "{name} takes the lead of the {state} horde."), Rule::Council => say!("Krąg {state} wybiera na przewodnictwo: {name}.", "The circle of {state} chooses {name} to lead."), Rule::Guild => say!("Gildie państwa {state} oddają władzę w ręce: {name}.", "The guilds of {state} elect {name}.") }),
+        Fact::LeaderDied { name, state, age, fate: f, female } => (Icon::Grave, { let (f, a) = (died(*f, *female), years(*age as u64)); if polish() { format!("{name}, {} państwa {state}, {f}. Wiek: {a}.", if *female { "władczyni" } else { "władca" }) } else { format!("{name}, ruler of {state}, {f} at the age of {age}.") } }),
+        Fact::Split { state, parts } => (Icon::Discord, { let p = count(*parts as u64, ["część", "części", "części"], ["part", "parts"]); say!("Państwo {state} rozpada się na {p}.", "{state} breaks into {p}.") }),
+        Fact::United { state, joined } => (Icon::Handshake, say!("Państwo {joined} przyłącza się do państwa {state}.", "{joined} joins {state}.")),
+        Fact::War { a, b, cause: c, over } => (Icon::Swords, { let c = cause(*c); let mut s = say!("{a} wypowiada wojnę państwu {b}. Powód: {c}.", "{a} declares war on {b}. Reason: {c}."); if !over.is_empty() { s += &say!(" Cel: osada {over}.", " Goal: {over}."); } s }),
         Fact::Peace { a, b, winner, years: y, dead } => (Icon::Peace, { let y = years((*y).max(1) as u64); let mut s = say!("{a} i {b} zawierają pokój. Wojna trwała {y}.", "{a} and {b} make peace. The war lasted {y}."); if let Some(w) = winner { s += &say!(" Zwycięża {w}.", " {w} prevails."); } s + &toll(*dead) }),
         Fact::Alliance { a, b } => (Icon::Handshake, say!("{a} i {b} zawierają sojusz.", "{a} and {b} form an alliance.")),
-        Fact::AllianceBroken { a, b } => (Icon::Discord, say!("Koniec sojuszu: {a} i {b}.", "The alliance of {a} and {b} is broken.")),
-        Fact::Battle { near: n, winner, loser, dead } => (Icon::Swords, { let n = near(n); say!("Bitwa, {n}: {winner} pokonuje wojska państwa {loser}.", "Battle of {n}: {winner} defeats {loser}.") + &toll(*dead) }),
-        Fact::Raid { by, town, .. } => (Icon::Beast, say!("Najazd na osadę {town}. Zapasy zabiera {by}.", "{by} raids {town} and carries off its stores.")),
-        Fact::Revolt { town, state } => (Icon::Fire, say!("Bunt: {town} odrzuca władzę państwa {state}.", "Revolt: {town} casts off the rule of {state}.")),
-        Fact::Coup { state, name, .. } => (Icon::Crown, say!("Przewrót, {state}: władzę przejmuje {name}.", "Coup in {state}: {name} seizes power.")),
-        Fact::PlagueBegan { town } => (Icon::Plague, say!("Wybucha zaraza. Pierwsze ognisko: {town}.", "A plague breaks out in {town}.")),
+        Fact::AllianceBroken { a, b } => (Icon::Discord, say!("{a} i {b} zrywają sojusz.", "The alliance of {a} and {b} is broken.")),
+        Fact::Battle { near: n, winner, loser, dead } => (Icon::Swords, { let n = near(n); say!("Bitwa ({n}): {winner} pokonuje wojska państwa {loser}.", "Battle of {n}: {winner} defeats {loser}.") + &toll(*dead) }),
+        Fact::Raid { by, town, .. } => (Icon::Beast, say!("{by} najeżdża osadę {town} i zabiera zapasy.", "{by} raids {town} and carries off its stores.")),
+        Fact::Revolt { town, state } => (Icon::Fire, say!("Osada {town} buntuje się i odrzuca władzę państwa {state}.", "{town} revolts and casts off the rule of {state}.")),
+        Fact::Coup { state, name, .. } => (Icon::Crown, say!("Przewrót w państwie {state}. Władzę przejmuje {name}.", "Coup in {state}: {name} seizes power.")),
+        Fact::PlagueBegan { town } => (Icon::Plague, say!("W osadzie {town} wybucha zaraza.", "A plague breaks out in {town}.")),
         Fact::PlagueEnded { dead } => (Icon::Heart, t("Zaraza wygasa.", "The plague dies down.").to_string() + &toll(*dead)),
-        Fact::Famine { town } => (Icon::Food, say!("Głód w osadzie {town}.", "Famine in {town}.")),
-        Fact::Exodus { town, count: n, peril: p } => (Icon::People, { let (p, n) = (peril(*p).0, folk(*n as u64)); say!("Ucieczka z osady {town}: {n}. Powód: {p}.", "{n} flee {town}. Reason: {p}.") }),
-        Fact::Disaster { peril: p, near: n, dead } => { let (name, i) = peril(*p); let (name, n) = (upper(name), near(n)); (i, say!("{name}, {n}.", "{name} near {n}.") + &toll(*dead)) }
-        Fact::Memorial { town, peril: p } => (Icon::Grave, { let p = peril(*p).0; say!("{town} stawia pomnik ofiar. Pamięć o tym, co przyniosło śmierć: {p}.", "{town} raises a memorial to those lost: {p}.") }),
-        Fact::Genius { name, town, .. } => (Icon::Inspire, say!("{town} ma swój talent: {name}.", "A rare talent in {town}: {name}.")),
-        Fact::PeopleGone { culture: c } => (Icon::Skull, { let c = culture_of(*c); say!("Umiera ostatni z ludu {c}.", "The last of the {c} is gone.") }),
-        Fact::Eruption { near: n } => (Icon::Volcano, { let n = near(n); say!("Budzi się wulkan. W pobliżu: {n}.", "A volcano awakens near {n}.") }),
-        Fact::Miracle { town } => (Icon::Favour, say!("{town} mówi o cudzie.", "{town} speaks of a miracle.")),
+        Fact::Famine { town } => (Icon::Food, say!("W osadzie {town} panuje głód.", "Famine in {town}.")),
+        Fact::Exodus { town, count: n, peril: p } => (Icon::People, { let (p, n) = (peril(*p).0, folk(*n as u64)); say!("Z osady {town} ucieka {n}. Powód: {p}.", "{n} flee {town}. Reason: {p}.") }),
+        Fact::Disaster { peril: p, near: n, dead } => { let (name, i) = peril(*p); let (name, n) = (upper(name), near(n)); (i, say!("{name}. Najbliższa osada: {n}.", "{name} near {n}.") + &toll(*dead)) }
+        Fact::Memorial { town, peril: p } => (Icon::Grave, { let p = peril(*p).0; say!("Osada {town} stawia pomnik ofiar. Co się wydarzyło: {p}.", "{town} raises a memorial to those lost: {p}.") }),
+        Fact::Genius { name, town, .. } => (Icon::Inspire, say!("W osadzie {town} objawia się rzadki talent: {name}.", "A rare talent in {town}: {name}.")),
+        Fact::PeopleGone { culture: c } => (Icon::Skull, { let c = culture_of(*c); say!("Umiera ostatnia osoba z ludu {c}.", "The last of the {c} is gone.") }),
+        Fact::Eruption { near: n } => (Icon::Volcano, { let n = near(n); say!("Budzi się wulkan. Najbliższa osada: {n}.", "A volcano awakens near {n}.") }),
+        Fact::Miracle { town } => (Icon::Favour, say!("W osadzie {town} mówią o cudzie.", "{town} speaks of a miracle.")),
     }
 }
 /// Colour of the entry in lists.

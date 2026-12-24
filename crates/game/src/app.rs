@@ -1,0 +1,682 @@
+//! The window, the main loop and everything that ties the parts of the game together.
+use crate::canvas::{Canvas, Craft, thumbnail, write_png};
+use crate::director::Director;
+use crate::gfx::cam::Camera;
+use crate::hud::{Hud, Now, Page, SPEEDS, Wish};
+use crate::keys::Action;
+use crate::link::{Cmd, Link, Note, SaveJob};
+use crate::menu::{Facts, Menu, Order, Screen, world_name};
+use crate::script::Script;
+use crate::stage::{Layer, Stage};
+use crate::store::{Mode, Renderer, Settings, Store, now};
+use crate::story::{self, say, t};
+use crate::ui::*;
+use glam::{Vec2, vec2};
+use mundarium_sim::model::YEAR;
+use mundarium_sim::power::Power;
+use mundarium_sim::view::Focus;
+use mundarium_sim::world::WorldCfg;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::window::{Fullscreen, ResizeDirection, Window, WindowId, WindowLevel};
+
+/// The world on the title screen of someone who has not made one yet.
+static DEMO: &[u8] = include_bytes!("../assets/demo.mun");
+
+#[derive(Clone, Debug, Default)]
+pub struct Args { pub data: Option<PathBuf>, pub load: Option<PathBuf>, pub script: Option<String>, pub size: Option<(u32, u32)>, /** No window; pictures stay in memory. */ pub blind: bool, pub renderer: Option<Renderer>, pub threads: usize, pub log: Option<PathBuf>, pub play: bool, pub observe: bool }
+
+#[derive(Clone, Copy)]
+struct Drag { button: usize, from: Vec2, last: Vec2, moved: bool }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Keep { Manual, Auto, Leave }
+
+pub struct App {
+    args: Args,
+    store: Store,
+    set: Settings, kept: Settings,
+    link: Link,
+    stage: Stage,
+    canvas: Option<Canvas>,
+    window: Option<Arc<Window>>,
+    ui: Ui, hud: Hud, menu: Menu, director: Director,
+    playing: bool, observer: bool,
+    paused: bool, speed: usize, sent: f32,
+    following: bool,
+    focus_sent: Focus,
+    /// Seconds without a move of the mouse and without any touch at all.
+    quiet: f32, idle: f32,
+    held: HashSet<KeyCode>, shift: bool,
+    drag: Option<Drag>, brush: f32,
+    focused: bool, hidden: bool,
+    last: Instant, next: Instant,
+    /// What the last picture showed; the same picture need not be drawn again.
+    drawn: u64, stale: bool,
+    file: Option<PathBuf>, name: String,
+    keep: Option<Keep>, picture: Option<(PathBuf, bool)>, leaving: Option<Instant>, exit: bool,
+    since_auto: f32,
+    waiting: bool, curtain: f32,
+    newest: Option<(String, u32)>,
+    mode: Mode, monitors: Vec<String>, monitor: String,
+    scale: f32, slow: f32, fast: f32, work: f32, fps: f32,
+    script: Option<Script>, puppet: Vec<Puppet>,
+    log: Log,
+}
+/// Movements of the mouse played by a script.
+enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
+
+#[derive(Default)]
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32 }
+
+pub fn run(args: Args) -> Result<(), String> {
+    let store = Store::open(args.data.clone());
+    let root = store.root.clone();
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| { let _ = std::fs::write(root.join("crash.txt"), format!("Mundarium {}\n{i}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture())); usual(i); }));
+    let mut app = App::new(args, store)?;
+    if app.args.blind { return app.run_blind(); }
+    let el = EventLoop::new().map_err(|e| e.to_string())?;
+    el.run_app(&mut app).map_err(|e| e.to_string())
+}
+
+impl App {
+    fn new(args: Args, store: Store) -> Result<App, String> {
+        let mut set = store.load();
+        if let Some(r) = args.renderer { set.renderer = r; }
+        story::set_lang(set.language());
+        let script = args.script.as_deref().map(Script::open).transpose()?;
+        let link = Link::start();
+        let newest = store.saves().into_iter().find_map(|e| e.head.ok().map(|h| (e.path, h.name, h.year)));
+        let mut menu = Menu::new();
+        let go = args.load.clone().or(newest.as_ref().map(|n| n.0.clone()));
+        let playing = args.load.is_some() || args.play || (set.resume && newest.is_some());
+        if !playing { menu.open(Screen::Title, &store); }
+        match &go { Some(p) => link.send(Cmd::Load(p.clone())), None => link.send(Cmd::Open(DEMO)) }
+        let log = Log { file: args.log.as_ref().map(std::fs::File::create).transpose().map_err(|e| e.to_string())?, ..Default::default() };
+        let now = Instant::now();
+        Ok(App {
+            observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
+            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, fps: 0.0, script, puppet: vec![], log, args,
+        })
+    }
+
+    // ---- window ------------------------------------------------------------------------------------------------
+
+    fn open_window(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let icon = { let n = 64; winit::window::Icon::from_rgba(crate::emblem::pixels(n), n as u32, n as u32).ok() };
+        let mut a = Window::default_attributes().with_title("Mundarium").with_window_icon(icon).with_min_inner_size(LogicalSize::new(240.0, 135.0)).with_visible(false);
+        let size = self.args.size.unwrap_or((self.set.size[0], self.set.size[1]));
+        a = a.with_inner_size(PhysicalSize::new(size.0, size.1));
+        if let Some(p) = self.set.place && self.args.size.is_none() { a = a.with_position(PhysicalPosition::new(p[0], p[1])); }
+        let w = Arc::new(el.create_window(a).map_err(|e| e.to_string())?);
+        self.monitors = w.available_monitors().enumerate().map(|(i, m)| m.name().unwrap_or_else(|| { let i = i + 1; say!("Ekran {i}", "Screen {i}") })).collect();
+        if self.set.monitor.is_empty() && let Some(m) = w.current_monitor().and_then(|m| m.name()) { self.set.monitor = m; self.monitor = self.set.monitor.clone(); }
+        // Never open where no screen is any more.
+        if let Ok(p) = w.outer_position() && !w.available_monitors().any(|m| { let (o, s) = (m.position(), m.size()); p.x + 80 > o.x && p.y + 40 > o.y && p.x < o.x + s.width as i32 - 80 && p.y < o.y + s.height as i32 - 40 }) && w.available_monitors().next().is_some() { w.set_outer_position(PhysicalPosition::new(60, 60)); }
+        self.window = Some(w.clone());
+        self.apply_mode(true);
+        w.set_visible(true);
+        self.open_canvas()
+    }
+    fn open_canvas(&mut self) -> Result<(), String> {
+        let size = self.window.as_ref().map_or(self.args.size.unwrap_or((1280, 720)), |w| { let s = w.inner_size(); (s.width.max(1), s.height.max(1)) });
+        self.canvas = None;
+        let threads = if self.args.threads > 0 { self.args.threads } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) };
+        let craft = self.craft();
+        let mut c = Canvas::open(self.window.clone(), size, self.set.renderer, craft, &self.stage, threads)?;
+        // A processor cannot fill a very large window in time; start lower and climb if there is room.
+        if !c.card() { self.scale = (2_300_000.0 / (size.0 as f32 * size.1 as f32)).sqrt().clamp(0.4, 1.0); c.set(self.craft()); }
+        self.stage.ground.stale = (0..self.stage.ground.stamp.len() as u32).collect();
+        self.canvas = Some(c);
+        // Letters and pictures have to be sent to the new card.
+        self.ui.p.masks.dirty = Some((0, self.ui.p.masks.side)); self.ui.p.images.dirty = Some((0, self.ui.p.images.side));
+        self.stale = true;
+        Ok(())
+    }
+    fn craft(&self) -> Craft { Craft { quality: self.set.quality, sharpness: (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), vsync: self.set.vsync } }
+
+    /// Turns the window into a normal one, a full screen or a small one on top.
+    fn apply_mode(&mut self, first: bool) {
+        let Some(w) = self.window.clone() else { return };
+        let was = self.mode;
+        self.mode = self.set.mode;
+        self.monitor = self.set.monitor.clone();
+        let screen = w.available_monitors().enumerate().find(|(i, m)| m.name().unwrap_or_else(|| self.monitors.get(*i).cloned().unwrap_or_default()) == self.set.monitor).map(|m| m.1).or_else(|| w.current_monitor()).or_else(|| w.available_monitors().next());
+        if !first && was != Mode::Full { self.remember_place(was); }
+        match self.mode {
+            Mode::Full => { w.set_window_level(WindowLevel::Normal); w.set_fullscreen(Some(Fullscreen::Borderless(screen))); }
+            Mode::Window => {
+                w.set_fullscreen(None);
+                w.set_decorations(true);
+                w.set_resizable(true);
+                w.set_window_level(if self.set.on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+                if !first { let _ = w.request_inner_size(PhysicalSize::new(self.set.size[0], self.set.size[1])); if let Some(p) = self.set.place { w.set_outer_position(PhysicalPosition::new(p[0], p[1])); } }
+            }
+            Mode::Mini => {
+                w.set_fullscreen(None);
+                w.set_decorations(false);
+                w.set_window_level(WindowLevel::AlwaysOnTop);
+                let s = self.set.mini_size;
+                let _ = w.request_inner_size(PhysicalSize::new(s[0], s[1]));
+                let p = self.set.mini_place.unwrap_or_else(|| screen.map_or([40, 40], |m| { let (o, z) = (m.position(), m.size()); [o.x + z.width as i32 - s[0] as i32 - 24, o.y + z.height as i32 - s[1] as i32 - 64] }));
+                w.set_outer_position(PhysicalPosition::new(p[0], p[1]));
+                if !self.observer { self.watch(true); }
+            }
+        }
+        self.stale = true;
+    }
+    fn remember_place(&mut self, mode: Mode) {
+        let Some(w) = &self.window else { return };
+        if self.hidden { return; }
+        let (s, p) = (w.inner_size(), w.outer_position().ok().map(|p| [p.x, p.y]));
+        match mode { Mode::Window if !w.is_maximized() => { self.set.size = [s.width.max(640), s.height.max(360)]; if p.is_some() { self.set.place = p; } } Mode::Mini => { self.set.mini_size = [s.width, s.height]; if p.is_some() { self.set.mini_place = p; } } _ => {} }
+    }
+    fn change_monitor(&mut self) {
+        let Some(w) = self.window.clone() else { return };
+        self.monitor = self.set.monitor.clone();
+        let Some(m) = w.available_monitors().enumerate().find(|(i, m)| m.name().unwrap_or_else(|| self.monitors.get(*i).cloned().unwrap_or_default()) == self.set.monitor).map(|m| m.1) else { return };
+        if self.mode == Mode::Full { w.set_fullscreen(Some(Fullscreen::Borderless(Some(m)))); return; }
+        let (o, z, s) = (m.position(), m.size(), w.outer_size());
+        w.set_outer_position(PhysicalPosition::new(o.x + (z.width as i32 - s.width as i32).max(0) / 2, o.y + (z.height as i32 - s.height as i32).max(0) / 2));
+    }
+
+    // ---- orders ------------------------------------------------------------------------------------------------
+
+    fn watch(&mut self, on: bool) {
+        if on && !self.observer { self.director.begin(&self.stage); self.hud.power = None; self.hud.select(Focus::None); self.following = false; }
+        if !on && self.observer { self.stage.want = self.stage.cam; self.stage.flight = None; }
+        self.observer = on;
+        self.idle = 0.0;
+    }
+    fn order(&mut self, o: Order) {
+        match o {
+            Order::Resume | Order::Tour => { self.menu.stack.clear(); if !self.playing { self.playing = true; self.watch(matches!(o, Order::Tour)); self.since_auto = 0.0; } self.idle = 0.0; }
+            Order::Start(c) => { self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c)); }
+            Order::Load(p) => { self.menu.stack.clear(); self.playing = true; self.file = Some(p.clone()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("auto-"))); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
+            Order::Save => { self.keep = Some(Keep::Manual); self.menu.stack.clear(); }
+            Order::ToTitle => { self.keep = Some(Keep::Auto); self.playing = false; self.menu.stack = vec![Screen::Title]; self.newest = Some((self.name.clone(), self.stage.year())); self.hud.reset(&self.stage); self.observer = false; self.paused = false; }
+            Order::Quit => self.leave(),
+        }
+    }
+    fn wait_for(&mut self, c: Cmd) { self.waiting = true; self.curtain = 1.0; self.stage.parcel = None; self.link.send(c); }
+    fn leave(&mut self) { if self.playing && self.stage.parcel.is_some() && self.leaving.is_none() { self.keep = Some(Keep::Leave); self.leaving = Some(Instant::now()); } else { self.exit = true; } }
+    fn wish(&mut self, w: Wish) {
+        match w {
+            Wish::Speed(i) => { self.speed = i.min(SPEEDS.len() - 1); self.paused = false; self.learn(3); }
+            Wish::Pause => { self.paused = !self.paused; self.learn(3); }
+            Wish::Observer(on) => { self.watch(on); self.learn(4); }
+            Wish::Skip => self.director.skip(),
+            Wish::Menu => { self.menu.open(Screen::Pause, &self.store); }
+            Wish::Mini => { self.set.mode = Mode::Mini; self.learn(4); }
+            Wish::Window => { self.set.mode = Mode::Window; }
+            Wish::Close => self.leave(),
+            Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); }
+            Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 1.5); }
+            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.place(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 1.6); } }
+            Wish::Favourite(i, on) => self.link.send(Cmd::Favourite(i, on)),
+            Wish::Records => self.link.send(Cmd::Records),
+        }
+    }
+    fn learn(&mut self, i: u32) { self.set.learnt |= 1 << i; }
+    fn act(&mut self, a: Action) {
+        match a {
+            Action::Pause => self.wish(Wish::Pause),
+            Action::Speed1 | Action::Speed2 | Action::Speed3 | Action::Speed4 => self.wish(Wish::Speed(a as usize - Action::Speed1 as usize)),
+            Action::Observer => self.wish(Wish::Observer(!self.observer)),
+            Action::Chronicle | Action::Realms | Action::Charts => { let p = match a { Action::Chronicle => Page::Chronicle, Action::Realms => Page::Realms, _ => Page::Charts }; self.hud.page = if self.hud.page == p { Page::None } else { p }; if self.observer { self.watch(false); } if p == Page::Charts { self.link.send(Cmd::Records); } }
+            Action::Layers => { let i = Layer::ALL.iter().position(|l| *l == self.stage.layer).unwrap_or(0); self.stage.layer = Layer::ALL[(i + 1) % Layer::ALL.len()]; }
+            Action::Smaller => self.hud.size = self.hud.size.saturating_sub(1),
+            Action::Larger => self.hud.size = (self.hud.size + 1).min(2),
+            Action::Hide => self.hud.hidden = !self.hud.hidden,
+            Action::Full => self.set.mode = if self.set.mode == Mode::Full { Mode::Window } else { Mode::Full },
+            Action::Mini => self.set.mode = if self.set.mode == Mode::Mini { Mode::Window } else { Mode::Mini },
+            Action::Save => self.keep = Some(Keep::Manual),
+            Action::Picture => self.picture = Some((self.store.picture_path(now()), true)),
+            Action::North | Action::South | Action::West | Action::East | Action::TurnLeft | Action::TurnRight | Action::Nearer | Action::Farther => { if self.observer { self.watch(false); } self.following = false; self.learn(0); }
+        }
+    }
+
+    // ---- input -------------------------------------------------------------------------------------------------
+
+    fn key(&mut self, code: KeyCode, down: bool, repeat: bool) {
+        if !down { self.held.remove(&code); return; }
+        self.idle = 0.0;
+        if repeat { return; }
+        if self.menu.key(code, &mut self.set) { return; }
+        if self.ui.focus != 0 { return; }
+        if code == KeyCode::Escape {
+            // One step back at a time: power, card, page, observer, menu.
+            if self.menu.top().is_some() { self.ui.input.edit.push(Edit::Escape); }
+            else if self.hud.hidden { self.hud.hidden = false; }
+            else if self.hud.power.is_some() { self.hud.power = None; self.hud.aim = None; }
+            else if self.observer && self.mode != Mode::Mini { self.watch(false); }
+            else if self.hud.focus != Focus::None || self.hud.ground.is_some() { self.hud.select(Focus::None); self.wish(Wish::Select(Focus::None)); }
+            else if self.hud.page != Page::None { self.hud.page = Page::None; }
+            else if self.mode == Mode::Mini { self.set.mode = Mode::Window; }
+            else { self.menu.open(Screen::Pause, &self.store); }
+            return;
+        }
+        let Some(a) = self.set.keys.find(code) else { return };
+        // The window obeys everywhere, the world only while it is in front.
+        if !matches!(a, Action::Full | Action::Mini | Action::Picture) && (self.menu.top().is_some() || !self.playing) { return; }
+        self.held.insert(code);
+        self.act(a);
+    }
+    fn button(&mut self, b: usize, down: bool) {
+        self.idle = 0.0; self.quiet = 0.0;
+        let i = &mut self.ui.input;
+        i.down[b] = down;
+        if down { i.pressed[b] = true; } else { i.released[b] = true; }
+    }
+    /// The hand over the world: everything the mouse does outside the interface.
+    fn hand(&mut self, dt: f32) {
+        let i = self.ui.input.clone();
+        let m = i.mouse;
+        let over = self.ui.over();
+        let free = self.playing && self.menu.top().is_none() && self.stage.parcel.is_some();
+        if !free { self.drag = None; self.hud.aim = None; return; }
+        if i.wheel != 0.0 && !over && i.inside {
+            if self.observer { self.watch(false); }
+            let under = self.stage.under(m).filter(|_| !self.following);
+            self.stage.zoom(i.wheel * self.set.zoom, under);
+            self.learn(0);
+        }
+        for b in 0..3 {
+            if i.pressed[b] && !over && i.inside {
+                if self.mode == Mode::Mini && b == 0 {
+                    let corner = self.ui.size - m;
+                    if let Some(w) = &self.window { let _ = if corner.x + corner.y < self.ui.u(28.0) { w.drag_resize_window(ResizeDirection::SouthEast) } else { w.drag_window() }; }
+                    self.ui.input.down[0] = false;
+                    return;
+                }
+                self.drag = Some(Drag { button: b, from: m, last: m, moved: false });
+                self.brush = 0.0;
+                if b == 0 && let Some(p) = self.hud.power { if p.aimed() { self.hud.aim = self.stage.under(m); } else { self.cast(p, None); } }
+            }
+        }
+        let Some(mut d) = self.drag else { return };
+        if !i.down[d.button] {
+            self.drag = None;
+            let Some(p) = self.hud.power.filter(|_| d.button == 0) else {
+                if !d.moved { self.tap(d.button, m); }
+                return;
+            };
+            if let Some(a) = self.hud.aim.take() { let to = self.stage.under(m).unwrap_or(a); self.link.send(Cmd::Cast { power: p, pos: a, to, size: self.hud.size }); self.learn(2); }
+            return;
+        }
+        if d.from.distance(m) > 5.0 * self.ui.k.max(1.0) { d.moved = true; }
+        let by = m - d.last;
+        match (d.button, self.hud.power) {
+            (0, Some(p)) => if p.brush() { self.brush += dt; if self.brush > 0.08 { self.brush = 0.0; self.cast(p, None); } },
+            (2, _) => if by != Vec2::ZERO { if self.observer { self.watch(false); } self.stage.turn(by.x * 0.005, by.y * 0.004); },
+            _ => if d.moved && by != Vec2::ZERO {
+                if self.observer { self.watch(false); }
+                self.following = false;
+                // The ground stays under the finger.
+                match (self.stage.under(d.last), self.stage.under(m)) { (Some(a), Some(b)) if a.distance(b) < self.stage.cam.dist => { self.stage.flight = None; self.stage.want.at += (a - b) * self.set.pan.clamp(0.5, 2.0); } _ => self.stage.pan(-by) }
+                self.learn(0);
+            },
+        }
+        d.last = m;
+        self.drag = Some(d);
+    }
+    /// A click without a drag.
+    fn tap(&mut self, b: usize, m: Vec2) {
+        if self.mode == Mode::Mini { return; }
+        if self.observer { self.watch(false); return; }
+        match b {
+            0 => {
+                let f = self.stage.pick(m, self.ui.k);
+                self.hud.select(f);
+                if f == Focus::None { self.hud.ground = self.stage.under(m).filter(|p| self.stage.ground.map.inside(*p)); }
+                self.wish(Wish::Select(f));
+                if f != Focus::None { self.learn(1); }
+                self.ui.ticks.push(Tick::Press);
+            }
+            1 => { if self.hud.power.is_some() { self.hud.power = None; self.hud.aim = None; } else { self.hud.select(Focus::None); self.wish(Wish::Select(Focus::None)); } }
+            _ => {}
+        }
+    }
+    fn cast(&mut self, p: Power, at: Option<Vec2>) {
+        let Some(pos) = at.or_else(|| self.stage.under(self.ui.input.mouse)) else { return };
+        self.link.send(Cmd::Cast { power: p, pos, to: pos, size: self.hud.size });
+        self.learn(2);
+    }
+    /// Keys that move the camera while they are held.
+    fn steer(&mut self, dt: f32) {
+        if !self.playing || self.menu.top().is_some() || self.observer { return; }
+        let k = |a: Action| self.held.contains(&self.set.keys.of(a)) as u8 as f32;
+        let mut v = vec2(k(Action::East) - k(Action::West), k(Action::South) - k(Action::North));
+        if self.set.edge && self.mode == Mode::Full && self.ui.input.inside && self.drag.is_none() { let (m, s) = (self.ui.input.mouse, self.ui.size); if m.x < 2.0 { v.x -= 1.0; } if m.x > s.x - 3.0 { v.x += 1.0; } if m.y < 2.0 { v.y -= 1.0; } if m.y > s.y - 3.0 { v.y += 1.0; } }
+        let (turn, zoom) = (k(Action::TurnRight) - k(Action::TurnLeft), k(Action::Nearer) - k(Action::Farther));
+        if v != Vec2::ZERO { self.stage.pan(v.normalize() * self.ui.size.y * 0.95 * dt * self.set.pan * if self.shift { 2.5 } else { 1.0 }); }
+        if turn != 0.0 { self.stage.turn(turn * dt * 1.4, 0.0); }
+        if zoom != 0.0 { self.stage.zoom(zoom * dt * 9.0 * self.set.zoom, None); }
+        if v != Vec2::ZERO || turn != 0.0 || zoom != 0.0 { self.idle = 0.0; self.stale = true; }
+    }
+
+    // ---- one step ----------------------------------------------------------------------------------------------
+
+    fn notes(&mut self) {
+        while let Ok(n) = self.link.notes.try_recv() {
+            match n {
+                Note::Ready { era, w, h, cfg, year } => {
+                    self.name = if cfg.name.is_empty() { world_name(cfg.map.seed) } else { cfg.name.clone() };
+                    let mut cfg = *cfg;
+                    cfg.name = self.name.clone();
+                    self.stage.open(era, w, h, cfg);
+                    if let Some(c) = &mut self.canvas { c.reset(); }
+                    self.hud.reset(&self.stage);
+                    self.director = Director::new(now());
+                    self.waiting = false; self.since_auto = 0.0; self.focus_sent = Focus::None; self.following = false;
+                    self.sent = -1.0;
+                    if self.observer || !self.playing { self.director.begin(&self.stage); }
+                    let _ = year;
+                }
+                Note::Refused(p, r) => { self.hud.say(story::refusal(p, r), Icon::Warn); self.ui.ticks.push(Tick::Refuse); }
+                Note::Saved { auto, path } => { if self.leaving.is_some() { self.exit = true; } else if auto { self.hud.say(t("Świat zapisany automatycznie", "World saved automatically").into(), Icon::Save); } else { self.file = Some(path); self.hud.say(t("Świat zapisany", "World saved").into(), Icon::Save); } }
+                Note::SaveFailed(e) => { self.leaving = None; self.hud.say(say!("Nie udało się zapisać: {e}", "Saving failed: {e}"), Icon::Warn); }
+                Note::LoadFailed(e) => {
+                    self.hud.say(say!("Nie udało się wczytać: {e}", "Loading failed: {e}"), Icon::Warn);
+                    // Back to something that surely works.
+                    self.playing = false; self.menu.stack = vec![Screen::Title];
+                    self.link.send(Cmd::Open(DEMO));
+                }
+                Note::Records(r) => self.hud.records = Some(r),
+            }
+        }
+        if !self.link.alive() {
+            // A fault in the simulation must not take the evening's work with it.
+            self.link = Link::start();
+            self.hud.say(t("Symulacja się przewróciła. Wracam do ostatniego zapisu.", "The simulation stumbled. Going back to the last save.").into(), Icon::Warn);
+            let c = self.store.newest().map_or(Cmd::Open(DEMO), Cmd::Load);
+            self.wait_for(c);
+        }
+    }
+    /// Everything between two pictures. Returns false when there is nothing new to draw.
+    fn step(&mut self, dt: f32) {
+        self.notes();
+        self.play_script(dt);
+        self.quiet += dt; self.idle += dt;
+        let in_menu = self.menu.top().is_some();
+        let stop = self.paused || (in_menu && self.playing) || self.leaving.is_some();
+        // Left alone for a while, the game starts to look around by itself.
+        if self.playing && !in_menu && !self.observer && self.set.observer > 0 && self.idle > self.set.observer as f32 && self.focused_or_seen() && !self.paused { self.watch(true); self.quiet = 60.0; }
+        let leads = self.observer || !self.playing;
+        let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
+        if (speed - self.sent).abs() > 0.02 || (speed == 0.0) != (self.sent == 0.0) { self.sent = speed; self.link.send(Cmd::Speed(speed)); }
+        if self.stage.follow(&self.link, dt, speed) { self.hud.feed(&self.stage); if self.stage.fresh == 1 { self.first_look(); } }
+        if self.stage.parcel.is_some() && !self.waiting { self.curtain = (self.curtain - dt * 1.6).max(0.0); }
+        if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0); }
+        if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
+        let focus = if leads { self.director.focus() } else { self.hud.focus };
+        if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); }
+        self.steer(dt);
+        self.stage.move_camera(dt);
+        if self.playing && !in_menu && !stop { self.since_auto += dt; if self.set.autosave > 0 && self.since_auto > self.set.autosave as f32 * 60.0 && self.keep.is_none() { self.keep = Some(Keep::Auto); self.since_auto = 0.0; } }
+    }
+    fn focused_or_seen(&self) -> bool { !self.hidden }
+    /// The view on opening a world: above the largest town, or above everything when it is still empty.
+    fn first_look(&mut self) {
+        let Some((p, tick)) = self.stage.frame().and_then(|f| f.towns.iter().max_by_key(|t| t.people).map(|t| (t.pos, f.tick))) else { return };
+        let c = &mut self.stage.cam;
+        c.at = c.size * 0.5; c.dist = c.farthest() * 0.72;
+        self.stage.want = self.stage.cam;
+        if !self.observer && self.playing { self.stage.fly(p, if tick < 100 { 58.0 } else { 74.0 }, 0.0, 0.55); }
+    }
+
+    /// Builds the interface and draws the picture. Returns false if the last picture is still right.
+    fn draw(&mut self, dt: f32) -> Result<bool, String> {
+        let Some(size) = self.canvas.as_ref().map(|c| c.size()) else { return Ok(false) };
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let k = if self.set.ui > 0.0 { self.set.ui } else if self.mode == Mode::Mini { (h / 270.0).clamp(0.8, 2.2) } else { (h / 1000.0).min(w / 1500.0).clamp(0.72, 3.0) };
+        let craft = self.craft();
+        if let Some(c) = &mut self.canvas { c.set(craft); }
+        let inner = self.canvas.as_ref().unwrap().inner();
+        self.stage.look(vec2(w, h), vec2(inner.0 as f32, inner.1 as f32), self.set.shake);
+        self.ui.start(vec2(w, h), k, dt);
+        let world = self.stage.parcel.is_some();
+        if self.playing && world && (!self.hud.hidden || self.observer) {
+            let caption = if self.observer { self.director.caption().cloned() } else { None };
+            self.hud.layer_now = self.stage.layer;
+            let mut n = Now { set: &mut self.set, speed: self.speed, paused: self.paused, observer: caption.as_ref(), watching: self.observer, left: self.director.left(), mini: self.mode == Mode::Mini, quiet: self.quiet, following: self.following };
+            let wishes = self.hud.draw(&mut self.ui, &self.stage, &mut n);
+            if let Some(l) = self.hud.want_layer.take() { self.stage.layer = l; }
+            for w in wishes { self.wish(w); }
+        }
+        if self.curtain > 0.0 { let a = self.curtain; let s = self.ui.screen(); self.ui.p.fill(s, 0.0, alpha(rgb(0x0a0706), a)); if self.menu.top() != Some(Screen::Title) { self.ui.p.fade = a; let c = s.mid(); let r = self.ui.u(46.0); crate::emblem::draw(&mut self.ui, c - vec2(0.0, r), r); self.ui.write(rect(0.0, c.y + r * 0.5, w, r), Face::Slant, 17.0, rgb(0xd8c79c), Align::Mid, t("Układam świat na stole…", "Setting the world on the table…")); self.ui.p.fade = 1.0; } }
+        if self.menu.top().is_some() && self.mode != Mode::Mini {
+            let facts = Facts { renderer: self.canvas.as_ref().map(|c| c.name.clone()).unwrap_or_default(), why: self.canvas.as_ref().and_then(|c| c.why.clone()), monitors: self.monitors.clone(), fps: self.fps, newest: self.newest.clone() };
+            if let Some(o) = self.menu.draw(&mut self.ui, &mut self.set, &self.store, &facts) { self.order(o); }
+        }
+        if self.hud.message.is_some() { self.hud.message(&mut self.ui); }
+        if self.leaving.is_some() { let s = self.ui.screen(); self.ui.p.fill(s, 0.0, [8, 6, 5, 150]); self.ui.write(s, Face::Bold, 20.0, IVORY, Align::Mid, t("Zapisuję świat…", "Saving the world…")); }
+        self.ui.finish();
+        self.hand(dt);
+        self.settle();
+
+        let new_veil = self.stage.lay(dt);
+        let snap = match (&self.picture, self.keep) { (Some((_, ui)), _) => Some(*ui), (None, Some(_)) if world => Some(false), _ => None };
+        // The same picture again would only warm the room.
+        let print = self.fingerprint();
+        if print == self.drawn && snap.is_none() && !new_veil && !self.stale { return Ok(false); }
+        self.drawn = print; self.stale = false;
+        let aim = 1000.0 / self.wanted_fps().clamp(20.0, 60.0);
+        let c = self.canvas.as_mut().unwrap();
+        let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
+        if world { self.stage.compose(focus, craft.detail(), c.halo()); c.sync(&mut self.stage, new_veil); }
+        if let Err(e) = c.draw(&self.stage, world, &mut self.ui.p, aim, snap) {
+            // The card is gone or refuses: the processor takes over.
+            if self.canvas.as_ref().is_some_and(|c| c.card()) { self.set.renderer = Renderer::Processor; self.open_canvas()?; self.hud.say(say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}"), Icon::Warn); } else { return Err(e); }
+            return Ok(true);
+        }
+        if let Some(shot) = c.shot() { self.take(shot); }
+        Ok(true)
+    }
+    /// What becomes of a picture that was kept: a screenshot or the small image of a save.
+    fn take(&mut self, shot: (u32, u32, Vec<u8>)) {
+        if let Some((path, _)) = self.picture.take() {
+            let r = write_png(&path, shot.0, shot.1, &shot.2);
+            if self.script.is_some() { println!("picture {} {}", path.display(), if r.is_ok() { "ok" } else { "failed" }); }
+            else { match r { Ok(()) => { let n = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(); self.hud.say(say!("Zrzut ekranu: {n}", "Screenshot: {n}"), Icon::Camera); } Err(e) => self.hud.say(say!("Nie udało się zapisać obrazu: {e}", "The picture could not be saved: {e}"), Icon::Warn) } }
+            return;
+        }
+        let Some(k) = self.keep.take() else { return };
+        let stamp = now();
+        let path = match k { Keep::Manual => self.file.clone().unwrap_or_else(|| self.store.save_path(&self.name, stamp)), _ => self.store.auto_path(&self.name) };
+        self.link.send(Cmd::Save(Box::new(SaveJob { path, name: self.name.clone(), auto: k != Keep::Manual, stamp, thumb: thumbnail(&shot, 270, 152) })));
+    }
+    /// A number that changes whenever the picture would.
+    fn fingerprint(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |v: u64| h = (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+        for w in bytemuck::cast_slice::<_, u32>(&self.ui.p.list) { add(*w as u64); }
+        let s = &self.stage;
+        for v in s.view.vp.to_cols_array() { add(v.to_bits() as u64); }
+        for v in [s.env.time, s.env.day, s.alpha, s.veil_on, s.env.flash, s.view.size.x, s.view.size.y] { add(v.to_bits() as u64); }
+        add(s.tick()); add(s.fresh as u64); add(s.layer as u64); add(self.set.quality as u64);
+        h
+    }
+    /// Notices changed settings.
+    fn settle(&mut self) {
+        if self.set == self.kept { return; }
+        if self.set.renderer != self.kept.renderer && let Err(e) = self.open_canvas() { self.hud.say(e, Icon::Warn); }
+        if self.set.mode != self.mode || (self.set.on_top != self.kept.on_top && self.mode == Mode::Window) { self.apply_mode(false); }
+        if self.set.monitor != self.monitor { self.change_monitor(); }
+        // Files are written once things have calmed down, not on every step of a slider.
+        if !self.ui.input.down[0] { self.kept = self.set.clone(); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
+    }
+    fn wanted_fps(&self) -> f32 {
+        let mut f = if self.set.fps == 0 { 1000.0 } else { self.set.fps as f32 };
+        if !self.focused && self.set.idle_fps > 0 { f = f.min(self.set.idle_fps as f32); }
+        f
+    }
+    /// Finds the sharpness at which the pictures come in time.
+    fn adapt(&mut self, work: f32, dt: f32) {
+        self.work += (work - self.work) * 0.08;
+        if !self.set.adapt || self.stage.parcel.is_none() || self.curtain > 0.0 { return; }
+        let budget = 1000.0 / if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) };
+        if self.work > budget * 0.98 { self.slow += dt; self.fast = 0.0; } else if self.work < budget * 0.62 { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
+        if self.slow > 1.6 && self.scale > 0.45 { self.scale = (self.scale * 0.90).max(0.45); self.slow = 0.0; self.work *= 0.85; }
+        if self.fast > 5.0 && self.scale < 1.0 { self.scale = (self.scale * 1.10).min(1.0); if self.scale > 0.96 { self.scale = 1.0; } self.fast = 0.0; }
+    }
+
+    /// One round: everything that happened, then a picture. Returns the time until the next one.
+    fn round(&mut self) -> Result<Duration, String> {
+        let begin = Instant::now();
+        let real = (begin - self.last).as_secs_f32();
+        self.last = begin;
+        let dt = real.min(0.1);
+        self.step(dt);
+        let new = if self.hidden && self.keep.is_none() { false } else { self.draw(dt)? };
+        self.ui.input.next_frame();
+        self.ui.ticks.clear();
+        let work = begin.elapsed().as_secs_f32() * 1000.0;
+        if new { self.adapt(work, dt); }
+        self.fps += (1.0 / real.max(1e-4) - self.fps) * 0.05;
+        self.note(real, work, new);
+        if self.leaving.is_some_and(|t| t.elapsed().as_secs() > 20) { self.exit = true; }
+        // A still picture is checked less often; a hidden window hardly ever.
+        let every = if self.hidden { 0.1 } else { 1.0 / self.wanted_fps().min(if new || self.quiet < 1.0 { 1e4 } else { 24.0 }) };
+        let every = Duration::from_secs_f32(every);
+        self.next = (self.next + every).max(Instant::now().checked_sub(every).unwrap_or(begin));
+        Ok(self.next.saturating_duration_since(Instant::now()))
+    }
+
+    // ---- without a window ----------------------------------------------------------------------------------------
+
+    fn run_blind(&mut self) -> Result<(), String> {
+        self.open_canvas()?;
+        self.ui.input.inside = true;
+        while !self.exit { let d = self.round()?; std::thread::sleep(d); }
+        self.finish();
+        Ok(())
+    }
+    fn finish(&mut self) { self.remember_place(self.mode); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
+
+    // ---- script --------------------------------------------------------------------------------------------------
+
+    fn play_script(&mut self, dt: f32) {
+        // First the movements of the last command, one for every picture, as a hand would make them.
+        if !self.puppet.is_empty() {
+            match &mut self.puppet[0] {
+                Puppet::Move(p) => { self.ui.input.mouse = *p; self.ui.input.inside = true; self.quiet = 0.0; self.puppet.remove(0); }
+                Puppet::Press(b) => { let b = *b; self.puppet.remove(0); self.button(b, true); }
+                Puppet::Release(b) => { let b = *b; self.puppet.remove(0); self.button(b, false); }
+                Puppet::Glide(a, b, t, len) => { *t += dt; let k = (*t / *len).min(1.0); self.ui.input.mouse = a.lerp(*b, k); self.ui.input.inside = true; self.quiet = 0.0; if k >= 1.0 { self.puppet.remove(0); } }
+                Puppet::Pause => { self.puppet.remove(0); }
+            }
+            return;
+        }
+        if self.waiting || self.picture.is_some() || self.keep.is_some() || self.stage.parcel.is_none() { return; }
+        let year = self.stage.year();
+        let Some(c) = self.script.as_mut().and_then(|s| s.next(dt, year)) else { return };
+        println!("> {}", c.join(" "));
+        let num = |i: usize| c.get(i).and_then(|v| v.parse::<f32>().ok());
+        let xy = |i: usize| Some(vec2(num(i)?, num(i + 1)?));
+        let word = |i: usize| c.get(i).map(String::as_str).unwrap_or("");
+        let button = |s: &str| match s { "right" => 1, "middle" => 2, _ => 0 };
+        let power = |s: &str| Power::ALL.iter().copied().find(|p| format!("{p:?}").eq_ignore_ascii_case(s));
+        let mut towns: Vec<(u32, Vec2, mundarium_sim::util::Id)> = self.stage.frame().map(|f| f.towns.iter().map(|t| (t.people, t.pos, t.id)).collect()).unwrap_or_default();
+        towns.sort_by_key(|t| std::cmp::Reverse(t.0));
+        match word(0) {
+            "wait" => if let Some(s) = &mut self.script { s.wait = num(1).unwrap_or(1.0); },
+            "until" => if let Some(s) = &mut self.script { s.until = Some(num(1).unwrap_or(0.0) as u32); },
+            "move" => if let Some(p) = xy(1) { self.puppet.push(Puppet::Move(p)); },
+            "click" => if let Some(p) = xy(1) { let b = button(word(3)); self.puppet = vec![Puppet::Move(p), Puppet::Pause, Puppet::Press(b), Puppet::Pause, Puppet::Release(b)]; },
+            "drag" => if let (Some(a), Some(z)) = (xy(1), xy(3)) { let b = button(word(5)); self.puppet = vec![Puppet::Move(a), Puppet::Pause, Puppet::Press(b), Puppet::Glide(a, z, 0.0, num(6).unwrap_or(0.5)), Puppet::Pause, Puppet::Release(b)]; },
+            "wheel" => if let Some(p) = xy(1) { self.ui.input.mouse = p; self.ui.input.inside = true; self.ui.input.wheel += num(3).unwrap_or(1.0); self.quiet = 0.0; self.idle = 0.0; },
+            "key" => if word(1) == "Escape" { self.key(KeyCode::Escape, true, false); } else if let Some(k) = crate::keys::code(word(1)) { self.key(k, true, false); self.held.remove(&k); },
+            "text" => self.ui.input.text += &c[1..].join(" "),
+            "shot" => self.picture = Some((PathBuf::from(word(1)), word(2) != "clean")),
+            "size" => if let (Some(w), Some(h)) = (num(1), num(2)) { if let Some(x) = &self.window { let _ = x.request_inner_size(PhysicalSize::new(w as u32, h as u32)); } else if let Some(x) = &mut self.canvas { x.resize(w as u32, h as u32); self.stale = true; } },
+            "speed" => { let i = num(1).unwrap_or(1.0) as usize; self.paused = i == 0; self.speed = i.max(1) - 1; }
+            "look" => if let (Some(p), Some(d)) = (xy(1), num(3)) { self.watch(false); let cam = Camera { at: p, dist: d, yaw: num(4).unwrap_or(0.0), tilt: 0.0, ..self.stage.cam }; self.stage.flight = None; self.stage.cam = cam; self.stage.want = cam; },
+            "town" => if let Some(x) = towns.get(num(1).unwrap_or(0.0) as usize) { self.watch(false); let cam = Camera { at: x.1, dist: num(2).unwrap_or(45.0), yaw: num(3).unwrap_or(0.0), tilt: 0.0, ..self.stage.cam }; self.stage.flight = None; self.stage.cam = cam; self.stage.want = cam; self.hud.select(Focus::Town(x.2)); },
+            "state" => { let f = self.stage.frame().and_then(|f| { let mut v: Vec<_> = f.states.iter().collect(); v.sort_by_key(|s| std::cmp::Reverse(s.people)); v.get(num(1).unwrap_or(0.0) as usize).map(|s| s.id) }); if let Some(i) = f { self.hud.select(Focus::State(i)); } }
+            "person" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.people.iter().min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| p.id)); if let Some(i) = f { self.hud.select(Focus::Person(i)); } }
+            "building" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.buildings.iter().filter(|b| word(1).is_empty() || format!("{:?}", b.kind).eq_ignore_ascii_case(word(1))).min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| p.id)); if let Some(i) = f { self.hud.select(Focus::Building(i)); } }
+            "cast" => if let (Some(p), Some(at)) = (power(word(1)), xy(2)) { let to = xy(5).unwrap_or(at); self.link.send(Cmd::Cast { power: p, pos: at, to, size: num(4).unwrap_or(1.0) as u8 }); },
+            "casttown" => if let (Some(p), Some(x)) = (power(word(1)), towns.get(num(2).unwrap_or(0.0) as usize)) { self.link.send(Cmd::Cast { power: p, pos: x.1, to: x.1 + Vec2::X * 9.0, size: num(3).unwrap_or(1.0) as u8 }); },
+            "observe" => self.watch(word(1) != "off"),
+            "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg))); }
+            "load" => self.order(Order::Load(PathBuf::from(word(1)))),
+            "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
+            "name" => { self.name = c[1..].join(" "); self.stage.cfg.name = self.name.clone(); }
+            "set" => { let text = format!("{} = {}", word(1), c[2..].join(" ")); if let (Ok(toml::Value::Table(mut a)), Ok(b)) = (toml::Value::try_from(&self.set), text.parse::<toml::Table>()) { a.extend(b); match toml::Value::Table(a).try_into::<Settings>() { Ok(s) => { self.set = s; story::set_lang(self.set.language()); } Err(e) => println!("bad setting: {e}") } } }
+            "say" => { let f = self.stage.frame(); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} work {:.1} ms sharpness {:.2} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
+            "quit" => self.leave(),
+            other => println!("unknown command: {other}"),
+        }
+    }
+
+    /// Numbers for long tests: one line every ten seconds.
+    fn note(&mut self, real: f32, work: f32, new: bool) {
+        use std::io::Write;
+        let l = &mut self.log;
+        let Some(f) = &mut l.file else { return };
+        l.frames.push(real * 1000.0);
+        if new { l.work.push(work); }
+        l.age += real; l.total += real;
+        if l.age < 10.0 { return; }
+        let part = |v: &mut Vec<f32>, q: f32| -> f32 { if v.is_empty() { return 0.0; } v.sort_unstable_by(f32::total_cmp); v[((v.len() - 1) as f32 * q) as usize] };
+        let n = l.frames.len();
+        let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
+        let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
+        let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory());
+        l.frames.clear(); l.work.clear(); l.age = 0.0;
+    }
+}
+/// Megabytes in use by this process.
+fn memory() -> f32 { std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<f32>().ok())).map_or(0.0, |p| p * 4096.0 / 1048576.0) }
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() { return; }
+        if let Err(e) = self.open_window(el) { eprintln!("Mundarium: {e}"); self.exit = true; el.exit(); }
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        match e {
+            WindowEvent::CloseRequested => { if !self.playing { self.exit = true; el.exit(); } else { self.leave(); } }
+            WindowEvent::Resized(s) => { if s.width > 0 && s.height > 0 { if let Some(c) = &mut self.canvas { c.resize(s.width, s.height); } self.stale = true; } self.hidden = s.width == 0 || s.height == 0; }
+            WindowEvent::Occluded(o) => { self.hidden = o; self.stale = true; }
+            WindowEvent::Focused(f) => { self.focused = f; if !f { self.held.clear(); self.ui.input.down = [false; 3]; self.shift = false; } self.next = Instant::now(); }
+            WindowEvent::RedrawRequested => { self.stale = true; }
+            WindowEvent::CursorMoved { position, .. } => { let p = vec2(position.x as f32, position.y as f32); if p.distance(self.ui.input.mouse) > 1.5 { self.quiet = 0.0; self.idle = self.idle.min(self.set.observer as f32 * 0.5); } self.ui.input.mouse = p; self.ui.input.inside = true; }
+            WindowEvent::CursorEntered { .. } => self.ui.input.inside = true,
+            WindowEvent::CursorLeft { .. } => self.ui.input.inside = false,
+            WindowEvent::MouseWheel { delta, .. } => { self.ui.input.wheel += match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0 }; self.idle = 0.0; self.quiet = 0.0; }
+            WindowEvent::MouseInput { state, button, .. } => { let b = match button { MouseButton::Left => 0, MouseButton::Right => 1, MouseButton::Middle => 2, _ => return }; self.button(b, state == ElementState::Pressed); }
+            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                let down = event.state == ElementState::Pressed;
+                if down && self.ui.focus != 0 {
+                    let edit = match &event.logical_key { Key::Named(NamedKey::Backspace) => Some(Edit::Back), Key::Named(NamedKey::Delete) => Some(Edit::Delete), Key::Named(NamedKey::ArrowLeft) => Some(Edit::Left), Key::Named(NamedKey::ArrowRight) => Some(Edit::Right), Key::Named(NamedKey::Home) => Some(Edit::Home), Key::Named(NamedKey::End) => Some(Edit::End), Key::Named(NamedKey::Enter) => Some(Edit::Enter), Key::Named(NamedKey::Escape) => Some(Edit::Escape), _ => None };
+                    if let Some(e) = edit { self.ui.input.edit.push(e); } else if let Some(t) = &event.text { self.ui.input.text += t; }
+                    self.idle = 0.0;
+                    return;
+                }
+                if let PhysicalKey::Code(c) = event.physical_key { self.key(c, down, event.repeat); }
+            }
+            _ => {}
+        }
+    }
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.canvas.is_none() { if self.exit { el.exit(); } return; }
+        if Instant::now() < self.next && !self.exit { el.set_control_flow(ControlFlow::WaitUntil(self.next)); return; }
+        match self.round() {
+            Ok(d) => el.set_control_flow(if d.is_zero() { ControlFlow::Poll } else { ControlFlow::WaitUntil(self.next) }),
+            Err(e) => { eprintln!("Mundarium: {e}"); self.exit = true; }
+        }
+        if self.exit { self.finish(); el.exit(); }
+    }
+}

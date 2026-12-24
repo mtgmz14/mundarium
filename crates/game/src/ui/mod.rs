@@ -32,7 +32,7 @@ pub enum Tick { Hover, Press, Toggle, Refuse }
 
 /// Keys that text fields and menus understand; everything else goes to the game.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Edit { Back, Delete, Left, Right, Home, End, Enter, Escape, Paste }
+pub enum Edit { Back, Delete, Left, Right, Home, End, Enter, Escape }
 
 #[derive(Clone, Debug, Default)]
 pub struct Input {
@@ -69,8 +69,6 @@ pub struct Ui {
     grab: f32,
     tip: Option<Tip>, tip_for: u64, tip_age: f32,
     pub ticks: Vec<Tick>,
-    /// Text put on the clipboard elsewhere, for the paste command.
-    pub clipboard: String,
 }
 impl Default for Ui { fn default() -> Self { Self::new() } }
 
@@ -81,7 +79,7 @@ pub const fn id(s: &str, n: u64) -> u64 {
 }
 
 impl Ui {
-    pub fn new() -> Ui { Ui { p: Paint::new(), size: vec2(1280.0, 720.0), k: 1.0, input: Input::default(), dt: 0.016, time: 0.0, hot: 0, next_hot: 0, active: 0, focus: 0, caret: 0, anim: HashMap::new(), scrolls: HashMap::new(), grab: 0.0, tip: None, tip_for: 0, tip_age: 0.0, ticks: vec![], clipboard: String::new() } }
+    pub fn new() -> Ui { Ui { p: Paint::new(), size: vec2(1280.0, 720.0), k: 1.0, input: Input::default(), dt: 0.016, time: 0.0, hot: 0, next_hot: 0, active: 0, focus: 0, caret: 0, anim: HashMap::new(), scrolls: HashMap::new(), grab: 0.0, tip: None, tip_for: 0, tip_age: 0.0, ticks: vec![] } }
     #[inline] pub fn u(&self, v: f32) -> f32 { v * self.k }
     pub fn start(&mut self, size: Vec2, k: f32, dt: f32) {
         self.size = size; self.k = k; self.dt = dt; self.time += dt;
@@ -281,7 +279,6 @@ impl Ui {
                     Edit::Home => self.caret = 0, Edit::End => self.caret = chars.len(),
                     Edit::Enter => { done = true; self.focus = 0; }
                     Edit::Escape => self.focus = 0,
-                    Edit::Paste => for c in self.clipboard.clone().chars() { if !c.is_control() && chars.len() < limit { chars.insert(self.caret, c); self.caret += 1; } },
                 }
             }
             *s = chars.iter().collect();

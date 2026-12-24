@@ -35,10 +35,12 @@ pub struct Stage {
     /// Pictures seen since the world was opened.
     pub fresh: u32,
     pub layer: Layer,
-    veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_new: bool, pub veil_on: f32,
+    pub veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_on: f32,
     late: f32,
     pub env: Env,
+    /// The view in points of the window, and the same view in points of the drawn picture.
     pub view: View,
+    pub drawn: View,
 }
 
 /// Smooth flight that rises on long ways and dives at the end (after van Wijk and Nuij).
@@ -55,6 +57,8 @@ impl Flight {
         let turn = (b.yaw - a.yaw).abs() * 0.8;
         Flight { a, b, t: 0.0, time: ((s * 1.05 + turn).max(0.5) / pace).clamp(0.5, 7.0), r0, s }
     }
+    /// Bends the flight towards a goal that moves.
+    pub fn follow(&mut self, p: Vec2) { let k = 1.0 - (self.t / self.time).clamp(0.0, 1.0); self.b.at = self.b.at.lerp(p, 0.08 * k.max(0.15)); }
     fn at(&self) -> Camera {
         // Slow at both ends.
         let k = (self.t / self.time).clamp(0.0, 1.0);
@@ -82,7 +86,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_new: false, veil_on: 0.0, late: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)) }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, late: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -109,7 +113,8 @@ impl Stage {
         let left = (self.alpha - 1.0).clamp(0.0, 0.9);
         let p = match link.take(self.parcel.take()) { Ok(p) => p, Err(old) => { self.parcel = old; return false; } };
         if p.era != self.era { self.parcel = None; return false; }
-        self.alpha = if speed == 0.0 || self.fresh == 0 { 1.0 } else { left };
+        // A picture of the same moment (someone was chosen, say) has no way to go.
+        self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { left };
         let f = &p.frame;
         self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
         if self.fresh == 0 { self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
@@ -174,10 +179,11 @@ impl Stage {
     pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
 
     /// Light, air and the final position of the camera for this picture.
-    pub fn look(&mut self, size: Vec2, shake: bool) {
+    pub fn look(&mut self, size: Vec2, inner: Vec2, shake: bool) {
         let mut cam = self.cam;
         if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
         self.view = cam.view(size);
+        self.drawn = cam.view(inner);
         let Some(p) = &self.parcel else { return };
         let f = &p.frame;
         let day = (self.day - self.day_step * (1.0 - self.alpha.min(1.0))).rem_euclid(1.0);
@@ -187,21 +193,21 @@ impl Stage {
     pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32) {
         self.scene.clear(&self.lib);
         let Some(p) = &self.parcel else { return };
-        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, view: &self.view, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
         self.scene.build(&shot, &self.fx);
     }
 
     // Maps over the land
-    /// Repaints the chosen map now and then. Returns its colours when they are new.
-    pub fn lay(&mut self, dt: f32) -> Option<&[[u8; 4]]> {
+    /// Repaints the chosen map now and then. Returns true when `veil` holds new colours.
+    pub fn lay(&mut self, dt: f32) -> bool {
         let to = if self.layer == Layer::None { 0.0 } else { 0.72 };
         self.veil_on += (to - self.veil_on) * (1.0 - (-dt * 7.0).exp());
         if (self.veil_on - to).abs() < 0.004 { self.veil_on = to; }
-        if self.layer == Layer::None { self.veil_for = Layer::None; return None; }
+        if self.layer == Layer::None { self.veil_for = Layer::None; return false; }
         self.veil_age += dt;
-        if self.veil_for == self.layer && self.veil_age < 1.6 { return None; }
+        if self.veil_for == self.layer && self.veil_age < 1.6 { return false; }
         self.veil_for = self.layer; self.veil_age = 0.0;
-        let Some(p) = &self.parcel else { return None };
+        let Some(p) = &self.parcel else { return false };
         let m = &self.ground.map;
         let f = &p.frame;
         let mut hues = vec![255u8; 4096];
@@ -220,7 +226,7 @@ impl Stage {
                 Layer::Radiation => { let v = m.rad[c]; if v < 3 { return [20, 20, 22, if wet { 50 } else { 130 }]; } let k = ramp(v as f32 / 200.0, &[[120.0, 160.0, 40.0], [220.0, 230.0, 40.0], [255.0, 90.0, 30.0]]); [k[0], k[1], k[2], 235] }
             }
         }).collect();
-        Some(&self.veil)
+        true
     }
 
     // Finding things

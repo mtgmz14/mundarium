@@ -98,9 +98,111 @@ fn ease(px: &[u32], o: usize) -> u32 {
     half(half(s, m), s) & 0xffffff
 }
 
+/// Enlarges a picture smoothly, with a slight gain at edges (Catmull and Rom), for screens with more points than the
+/// processor can draw in time.
+pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32, u32), pool: &crate::pool::Pool) {
+    let (sw, sh, w, h) = (sw as usize, sh as usize, w as usize, h as usize);
+    // Four neighbours and their weights in 1/64 for every column and row.
+    let plan = |n: usize, m: usize| -> Vec<(i32, [i8; 4])> {
+        (0..n).map(|i| {
+            let x = (i as f32 + 0.5) * m as f32 / n as f32 - 0.5;
+            let (f, t) = (x.floor(), x - x.floor());
+            let c = [((-0.5 * t + 1.0) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1.0, ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t];
+            let mut k = c.map(|v| (v * 64.0).round() as i32);
+            let big = if k[1] >= k[2] { 1 } else { 2 };
+            k[big] += 64 - k.iter().sum::<i32>();
+            (f as i32 - 1, k.map(|v| v as i8))
+        }).collect()
+    };
+    let (cols, rows) = (plan(w, sw), plan(h, sh));
+    const BAND: usize = 24;
+    let out = Split::new(out);
+    pool.run(h.div_ceil(BAND), |_, b| {
+        let (y0, y1) = (b * BAND, ((b + 1) * BAND).min(h));
+        // Rows already stretched sideways; neighbouring rows of the result use the same ones.
+        let mut ready: [(i32, Vec<u32>); 4] = std::array::from_fn(|_| (i32::MIN, vec![0u32; w]));
+        let mut line = vec![0u32; sw + 8];
+        for y in y0..y1 {
+            let (first, ky) = rows[y];
+            for r in first..first + 4 {
+                let slot = r.rem_euclid(4) as usize;
+                if ready[slot].0 == r { continue; }
+                let s = r.clamp(0, sh as i32 - 1) as usize * sw;
+                line[4..4 + sw].copy_from_slice(&src[s..s + sw]);
+                for i in 0..4 { line[i] = src[s]; line[4 + sw + i] = src[s + sw - 1]; }
+                ready[slot].0 = r;
+                across(&line, &cols, &mut ready[slot].1);
+            }
+            let at = |i: i32| ready[(first + i).rem_euclid(4) as usize].1.as_slice();
+            down([at(0), at(1), at(2), at(3)], ky, unsafe { out.range(y * w, w) });
+        }
+    });
+}
+fn mix4(p: [u32; 4], k: [i8; 4]) -> u32 { let mut o = 0; for s in [0, 8, 16] { let v: i32 = (0..4).map(|i| (p[i] >> s & 255) as i32 * k[i] as i32).sum(); o |= ((v + 32 >> 6).clamp(0, 255) as u32) << s; } o }
+#[cfg(target_arch = "x86_64")]
+fn across(line: &[u32], cols: &[(i32, [i8; 4])], out: &mut [u32]) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let order = _mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+        let (one, half) = (_mm_set1_epi16(1), _mm_set1_epi32(32));
+        for ((x, k), o) in cols.iter().zip(out) {
+            let at = (x + 4).max(0) as usize;
+            if at + 4 > line.len() { *o = line[line.len() - 1]; continue; }
+            let p = _mm_shuffle_epi8(_mm_loadu_si128(line.as_ptr().add(at) as *const _), order);
+            let v = _mm_madd_epi16(_mm_maddubs_epi16(p, _mm_set1_epi32(i32::from_le_bytes(k.map(|v| v as u8)))), one);
+            let v = _mm_srai_epi32::<6>(_mm_add_epi32(v, half));
+            let v = _mm_packs_epi32(v, v);
+            *o = _mm_cvtsi128_si32(_mm_packus_epi16(v, v)) as u32;
+        }
+    }
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn across(line: &[u32], cols: &[(i32, [i8; 4])], out: &mut [u32]) { for ((x, k), o) in cols.iter().zip(out) { let at = (x + 4).max(0) as usize; let p = std::array::from_fn(|i| line[(at + i).min(line.len() - 1)]); *o = mix4(p, *k); } }
+#[cfg(target_arch = "x86_64")]
+fn down(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) {
+    use std::arch::x86_64::*;
+    let n = out.len();
+    assert!(r.iter().all(|r| r.len() >= n));
+    unsafe {
+        let pair = |a: i8, b: i8| _mm_set1_epi16(i16::from_le_bytes([a as u8, b as u8]));
+        let (ka, kb, half) = (pair(k[0], k[1]), pair(k[2], k[3]), _mm_set1_epi16(32));
+        for i in 0..n / 4 {
+            let at = |j: usize| _mm_loadu_si128(r[j].as_ptr().add(i * 4) as *const _);
+            let (a, b, c, d) = (at(0), at(1), at(2), at(3));
+            let lo = _mm_adds_epi16(_mm_maddubs_epi16(_mm_unpacklo_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpacklo_epi8(c, d), kb));
+            let hi = _mm_adds_epi16(_mm_maddubs_epi16(_mm_unpackhi_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpackhi_epi8(c, d), kb));
+            let v = _mm_packus_epi16(_mm_srai_epi16::<6>(_mm_adds_epi16(lo, half)), _mm_srai_epi16::<6>(_mm_adds_epi16(hi, half)));
+            _mm_storeu_si128(out.as_mut_ptr().add(i * 4) as *mut _, _mm_and_si128(v, _mm_set1_epi32(0xffffff)));
+        }
+    }
+    for i in n & !3..n { out[i] = mix4(std::array::from_fn(|j| r[j][i]), k); }
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn down(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) { for (i, o) in out.iter_mut().enumerate() { *o = mix4(std::array::from_fn(|j| r[j][i]), k); } }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Flat colours stay exact, a ramp stays a ramp, and nothing is read outside the picture.
+    #[test]
+    fn enlarging() {
+        let pool = crate::pool::Pool::new(3);
+        let (sw, sh) = (131u32, 73u32);
+        let src: Vec<u32> = (0..sw * sh).map(|i| { let (x, y) = (i % sw, i / sw); if y < 20 { 0x204060 } else { x | (y << 8) | 0x800000 } }).collect();
+        for (w, h) in [(262u32, 146u32), (200, 111), (132, 74), (393, 219)] {
+            let mut out = vec![0u32; (w * h) as usize];
+            enlarge(&src, (sw, sh), &mut out, (w, h), &pool);
+            for y in 0..h { for x in 0..w {
+                let c = out[(y * w + x) as usize];
+                let sy = (y as f32 + 0.5) * sh as f32 / h as f32 - 0.5;
+                if sy < 17.0 { assert_eq!(c, 0x204060, "{x} {y}"); }
+                if sy > 22.0 && sy < 71.0 {
+                    let sx = ((x as f32 + 0.5) * sw as f32 / w as f32 - 0.5).clamp(0.0, 130.0);
+                    assert!(((c & 255) as f32 - sx).abs() < 1.6 && ((c >> 8 & 255) as f32 - sy).abs() < 1.6 && c >> 16 == 0x80, "{x} {y}: {c:06x} instead of {sx} {sy}");
+                }
+            } }
+        }
+    }
     /// A stair between dark and bright gets steps of grey, flat areas stay untouched.
     #[test]
     fn stairs() {

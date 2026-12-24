@@ -8,7 +8,7 @@ pub mod raster;
 pub mod shade;
 pub mod simd;
 pub mod things;
-mod finish;
+pub mod finish;
 mod stand;
 
 use super::cam::View;

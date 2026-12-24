@@ -127,6 +127,7 @@ pub enum Tech {
     Powder, Printing, Banking, Bastions, Navigation,
     Steam, Factories, Fertiliser, Vaccines, Railways,
 }
+impl Tech { pub const ALL: [Tech; 25] = [Tech::Farming, Tech::Herding, Tech::Pottery, Tech::Carpentry, Tech::Healing, Tech::Bronze, Tech::Wheel, Tech::Writing, Tech::Sailing, Tech::Masonry, Tech::Iron, Tech::Rotation, Tech::Mills, Tech::Law, Tech::Medicine, Tech::Powder, Tech::Printing, Tech::Banking, Tech::Bastions, Tech::Navigation, Tech::Steam, Tech::Factories, Tech::Fertiliser, Tech::Vaccines, Tech::Railways]; }
 pub struct TechInfo { pub tech: Tech, pub epoch: u8, pub cost: f32, /** Appeal to Halmar, Tazgar, Yrven, Skarn. */ pub taste: [f32; 4] }
 const fn t(tech: Tech, epoch: u8, cost: f32, taste: [f32; 4]) -> TechInfo { TechInfo { tech, epoch, cost, taste } }
 pub const TECHS: [TechInfo; 25] = [

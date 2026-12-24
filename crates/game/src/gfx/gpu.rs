@@ -288,10 +288,11 @@ impl Gpu {
         Targets { size, inner, msaa: q.msaa, colour, depth, hdr, bloom, binds, looks, out }
     }
 
-    /// Draws one picture; `veil` is the strength of the map laid over the land. Without a window, or when `snap` asks for
+    /// Draws one picture; `veil` is the strength of the map laid over the land; without a `world` only the
+    /// interface is drawn. Without a window, or when `snap` asks for
     /// it (with or without the interface), the picture also stays in memory for [`Gpu::pixels`].
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, veil: f32, mut ui: Option<&mut Paint>, snap: Option<bool>) -> Result<(), String> {
+    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, veil: f32, world: bool, mut ui: Option<&mut Paint>, snap: Option<bool>) -> Result<(), String> {
         if let Some(p) = &mut ui { self.ui.load(&self.dev, &self.queue, p, size); }
         if self.targets.as_ref().is_none_or(|t| t.size != size || t.msaa != self.quality.msaa) { self.targets = Some(self.make_targets(size)); }
         let frame = match &self.surf {
@@ -304,7 +305,20 @@ impl Gpu {
             },
         };
         let t = self.targets.as_ref().unwrap();
-        let Some(land) = &self.land else { return Ok(()) };
+        let mut outs = vec![];
+        if let Some(f) = &frame { outs.push((f.texture.create_view(&Default::default()), true)); }
+        if frame.is_none() || snap.is_some() { outs.push((t.out.create_view(&Default::default()), snap.unwrap_or(true))); }
+        let Some(land) = self.land.as_ref().filter(|_| world) else {
+            // Nothing on the table yet: only the interface.
+            let mut enc = self.dev.create_command_encoder(&Default::default());
+            for (out, with_ui) in &outs {
+                drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("empty"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: out, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.039, g: 0.027, b: 0.024, a: 1.0 }), store: wgpu::StoreOp::Store } })], ..Default::default() }));
+                if *with_ui && ui.is_some() { self.ui.draw(&mut enc, out); }
+            }
+            self.queue.submit([enc.finish()]);
+            if let Some(f) = frame { self.queue.present(f); }
+            return Ok(());
+        };
 
         // Area that receives detailed shadows: what the camera sees of the ground.
         let (mw, mh) = (g.map.w as f32, g.map.h as f32);
@@ -397,9 +411,6 @@ impl Gpu {
             for i in 1..n { full(&t.bloom[i], &self.down, &t.binds[1 + i], false); }
             for i in (0..n - 1).rev() { full(&t.bloom[i], &self.up, &t.binds[n + (n - 1 - i)], true); }
         }
-        let mut outs = vec![];
-        if let Some(f) = &frame { outs.push((f.texture.create_view(&Default::default()), true)); }
-        if frame.is_none() || snap.is_some() { outs.push((t.out.create_view(&Default::default()), snap.unwrap_or(true))); }
         for (out, _) in &outs { full(out, &self.grade, &t.binds[0], false); }
         if ui.is_some() { for (out, _) in outs.iter().filter(|o| o.1) { self.ui.draw(&mut enc, out); } }
         self.queue.submit([enc.finish()]);

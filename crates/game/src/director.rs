@@ -1,0 +1,239 @@
+//! The observer: finds interesting places by itself, flies there and tells in a line what is to be seen.
+use crate::gfx::cam::Camera;
+use crate::stage::Stage;
+use crate::story::{self, count, epoch, folk, realm, say, t, tell, years};
+use crate::ui::Icon;
+use glam::{Vec2, vec2};
+use mundarium_sim::chronicle::{Entry, Fact};
+use mundarium_sim::model::*;
+use mundarium_sim::util::{Id, Rng, smooth};
+use mundarium_sim::view::*;
+use std::collections::VecDeque;
+
+/// What the camera keeps in the middle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), Tornado }
+
+/// Label under the picture.
+#[derive(Clone, Debug)]
+pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Colours and sign of the state. */ pub arms: Option<(u8, u16)>, pub place: Vec2 }
+
+#[derive(Clone, Debug)]
+struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8 }
+
+struct Fresh { entry: Entry, born: f32, shown: bool }
+
+pub struct Director {
+    shot: Option<Shot>,
+    fresh: Vec<Fresh>,
+    recent: VecDeque<(u64, f32)>,
+    clock: f32,
+    think: f32,
+    last_world: f32, last_wide: u8,
+    rng: Rng,
+    news: usize,
+    /// Speed of time wanted by the observer.
+    pub tempo: f32,
+}
+
+fn key(a: u64, b: u64) -> u64 { a << 40 ^ b.wrapping_mul(0x9e37_79b9) }
+fn place_key(p: Vec2) -> u64 { key(1, (p.x / 14.0) as u64 * 1000 + (p.y / 14.0) as u64) }
+
+impl Director {
+    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0 } }
+    /// Starts from the present view when the player hands the camera over.
+    pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; }
+    pub fn caption(&self) -> Option<&Caption> { self.shot.as_ref().map(|s| &s.caption) }
+    pub fn age(&self) -> f32 { self.shot.as_ref().map_or(0.0, |s| s.age) }
+    pub fn left(&self) -> f32 { self.shot.as_ref().map_or(0.0, |s| s.time - s.age) }
+    /// Whose details the simulation should send along.
+    pub fn focus(&self) -> Focus { match self.shot.as_ref().map(|s| s.subject) { Some(Subject::Person(i)) => Focus::Person(i), Some(Subject::Beast(i)) => Focus::Beast(i), _ => Focus::None } }
+    /// Moves on to something else at once.
+    pub fn skip(&mut self) { if let Some(s) = &mut self.shot { s.time = 0.0; s.weight = 0.0; } self.think = 0.0; }
+
+    /// Leads the camera. `moving` is false while time stands still.
+    pub fn step(&mut self, s: &mut Stage, dt: f32, moving: bool) {
+        self.clock += dt;
+        // News may have been cut from the front of the list.
+        if self.news > s.news.len() { self.news = s.news.len(); }
+        for e in &s.news[self.news..] { if e.weight >= 2 && moving { self.fresh.push(Fresh { entry: e.clone(), born: self.clock, shown: false }); } }
+        self.news = s.news.len();
+        let now = self.clock;
+        self.fresh.retain(|f| now - f.born < 40.0 && !f.shown);
+        self.recent.retain(|r| now - r.1 < 420.0);
+
+        self.lead(s, dt);
+        self.think -= dt;
+        let over = self.shot.as_ref().is_none_or(|k| k.age >= k.time);
+        if self.think > 0.0 && !over { return; }
+        self.think = 0.7;
+        let (weight, age) = self.shot.as_ref().map_or((0.0, 1e3), |k| (k.weight * smooth(1.6, 0.6, k.age / k.time.max(1.0)), k.age));
+        let Some(best) = self.choose(s) else { return };
+        // A strong event may interrupt a calm picture, but nobody likes a restless camera.
+        if over || (best.weight > weight + 26.0 && age > 5.0) { self.cut_to(s, best); }
+        let want = if self.shot.as_ref().is_some_and(|k| k.slow) { 1.0 } else { 2.4 };
+        self.tempo += (want - self.tempo) * 0.35;
+        if (self.tempo - want).abs() < 0.06 { self.tempo = want; }
+    }
+
+    fn cut_to(&mut self, s: &mut Stage, k: Shot) {
+        self.recent.push_back((k.key, self.clock));
+        if k.subject == Subject::World { self.last_world = self.clock; }
+        self.last_wide = k.wide;
+        // Whatever happened here has now been seen.
+        for f in &mut self.fresh { if f.entry.pos.distance(k.at) < 12.0 { f.shown = true; } }
+        let yaw = s.cam.yaw * 0.6 + (self.rng.f() - 0.5) * 0.9 * (1.0 - smooth(120.0, 400.0, k.dist));
+        s.fly(k.at, k.dist, yaw, k.pace);
+        self.shot = Some(k);
+    }
+
+    /// Slow movement that keeps a still picture alive.
+    fn lead(&mut self, s: &mut Stage, dt: f32) {
+        let Some(k) = &mut self.shot else { return };
+        k.age += dt;
+        let at = match k.subject {
+            Subject::World | Subject::Spot(_) => Some(k.at),
+            Subject::Town(i) => s.town(i).map(|t| t.pos.lerp(k.at, 0.5)),
+            Subject::Person(i) => s.place(Focus::Person(i)),
+            Subject::Beast(i) => s.place(Focus::Beast(i)),
+            Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.pos),
+            Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
+        };
+        match at { Some(p) => k.at = p, None => k.time = k.time.min(k.age + 2.5) }
+        if let Some(f) = &mut s.flight { f.follow(k.at); return; }
+        let ease = smooth(0.0, 2.5, k.age);
+        let w = &mut s.want;
+        w.at = w.at.lerp(k.at, 1.0 - (-dt * 1.2).exp());
+        w.yaw += k.turn * dt * ease;
+        w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
+        w.tilt *= 1.0 - (dt * 0.5).min(1.0);
+        // The line about a person follows what the person does.
+        if let (Subject::Person(_), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if s.place(Focus::Person(d.id)).is_some_and(|p| p.distance(k.at) < 0.5) { k.caption = portrait(d, k.at); } }
+    }
+
+    /// Weighs everything that could be shown now.
+    fn choose(&mut self, s: &Stage) -> Option<Shot> {
+        let f = s.frame()?;
+        let mut all: Vec<Shot> = vec![];
+        let r = &mut self.rng;
+        let big = s.cam.size.max_element();
+        let swing = |r: &mut Rng, v: f32| if r.chance(0.5) { v } else { -v };
+        let arms = |id: Id| f.states.iter().find(|x| x.id == id).map(|x| (x.hue, x.emblem));
+        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1 };
+
+        // What has just happened
+        for e in &self.fresh {
+            let e = (&e.entry, self.clock - e.born);
+            let (icon, title) = tell(e.0);
+            let (dist, extra, slow) = match &e.0.fact {
+                Fact::Battle { .. } | Fact::TownSacked { .. } => (30.0, 10.0, true),
+                Fact::TownTaken { .. } | Fact::Raid { .. } => (34.0, 4.0, true),
+                Fact::Disaster { .. } | Fact::Eruption { .. } => (46.0, 16.0, true),
+                Fact::War { .. } | Fact::Peace { .. } | Fact::Alliance { .. } | Fact::AllianceBroken { .. } | Fact::United { .. } | Fact::Split { .. } => (120.0, 2.0, false),
+                Fact::Epoch { .. } | Fact::DarkAge { .. } | Fact::StateFell { .. } => (62.0, 4.0, false),
+                Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } => (24.0, 6.0, false),
+                Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Coup { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
+                Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } | Fact::Revolt { .. } => (32.0, 4.0, false),
+                _ => (44.0, 0.0, false),
+            };
+            let w = [0.0, 8.0, 24.0, 46.0, 72.0, 100.0][e.0.weight.min(5) as usize] + extra - e.1 * if slow { 2.2 } else { 1.0 };
+            all.push(Shot { subject: Subject::Spot(e.0.pos), key: place_key(e.0.pos), at: e.0.pos, dist, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
+        }
+        // What is going on
+        let near = |p: Vec2| s.town_at(p, 60.0).map(|t| { let n = &t.name; say!("Najbliżej: {n}", "Near {n}") }).unwrap_or_default();
+        for h in &f.hazards {
+            let (p, icon, name, dist, w) = match h {
+                Hazard::Tornado { pos, .. } => (*pos, Icon::Tornado, t("Tornado", "Tornado"), 34.0, 92.0),
+                Hazard::Volcano { pos, erupt, r, .. } if *erupt > 0 => (*pos, Icon::Volcano, t("Wulkan wybucha", "The volcano erupts"), 46.0 + r * 2.0, 84.0),
+                Hazard::Blast { pos, atom: true, r, .. } => (*pos, Icon::Atom, t("Wybuch atomowy", "Atomic blast"), 60.0 + r * 2.2, 130.0),
+                Hazard::Meteor { pos, r, .. } => (*pos, Icon::Meteor, t("Nadlatuje meteoryt", "A meteorite is coming"), 46.0 + r * 2.0, 125.0),
+                Hazard::Wave { pos, .. } => (*pos, Icon::Flood, t("Fala nadciąga na brzeg", "A wave heads for the shore"), 90.0, 90.0),
+                Hazard::Quake { pos, .. } => (*pos, Icon::Quake, t("Ziemia drży", "The earth shakes"), 60.0, 88.0),
+                _ => continue,
+            };
+            let subject = if matches!(h, Hazard::Tornado { .. }) { Subject::Tornado } else { Subject::Spot(p) };
+            all.push(Shot { subject, key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: true, wide: 1, ..still.clone() });
+        }
+        for p in &f.parties {
+            let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();
+            let n = folk(p.n as u64);
+            let (icon, title, w) = match p.errand {
+                _ if p.fighting => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 58.0 + p.n as f32 * 0.5),
+                Errand::Conquer if p.ready => (Icon::Swords, t("Armia w marszu", "An army on the march"), 34.0 + p.n as f32 * 0.4),
+                Errand::Raid if p.ready => (Icon::Beast, t("Najeźdźcy w drodze", "Raiders on their way"), 30.0),
+                Errand::Settle if p.ready => (Icon::Town, t("Osadnicy szukają nowego domu", "Settlers look for a new home"), 32.0),
+                Errand::Refuge => (Icon::People, t("Uchodźcy szukają schronienia", "Refugees seek shelter"), 34.0),
+                Errand::Move if p.ready => (Icon::Tazgar, t("Obóz wędruje na nowe pastwiska", "The camp moves to new pastures"), 30.0),
+                _ => continue,
+            };
+            all.push(Shot { subject: Subject::Party(p.id), key: key(3, p.id.0 as u64), at: p.pos, dist: if p.fighting { 22.0 } else { 26.0 }, turn: swing(r, 0.035), time: 14.0, weight: w, pace: 1.0, caption: Caption { icon, title: title.into(), text: if name.is_empty() { n } else { format!("{name} · {n}") }, arms: arms(p.state), place: p.pos }, slow: p.fighting, wide: 0, ..still.clone() });
+        }
+        // Fires that reach houses.
+        if f.fires.len() > 5 { let w = s.ground.map.w; let c = f.fires[r.below(f.fires.len())].0 as usize; let p = vec2((c % w) as f32, (c / w) as f32); let close = f.towns.iter().any(|t| t.pos.distance(p) < t.radius + 6.0); all.push(Shot { subject: Subject::Spot(p), key: key(4, place_key(p)), at: p, dist: 38.0, turn: swing(r, 0.02), time: 12.0, weight: 34.0 + (f.fires.len() as f32).sqrt() * 2.0 + if close { 16.0 } else { 0.0 }, caption: Caption { icon: Icon::Fire, title: t("Pożar", "Fire").into(), text: near(p), arms: None, place: p }, slow: close, ..still.clone() }); }
+
+        // Everyday life
+        let biggest = f.towns.iter().map(|t| t.people).max().unwrap_or(0);
+        for tw in &f.towns {
+            let state = f.states.iter().find(|x| x.id == tw.state);
+            let mut line = vec![folk(tw.people as u64)];
+            if tw.capital { line.push(state.map(|x| { let n = realm(x.culture, &x.name); say!("stolica: {n}", "capital of {n}") }).unwrap_or_default()); } else if let Some(x) = state { line.push(realm(x.culture, &x.name)); }
+            if tw.people == biggest && f.towns.len() > 3 { line.push(t("największe miasto świata", "the largest town in the world").into()); }
+            if tw.famine { line.push(t("głoduje", "starving").into()); } else if tw.sick { line.push(t("trwa zaraza", "struck by plague").into()); } else if tw.held { line.push(t("pod obcą władzą", "under foreign rule").into()); }
+            let caption = Caption { icon: Icon::Town, title: tw.name.clone(), text: line.join(" · "), arms: arms(tw.state), place: tw.pos };
+            let size = (tw.people as f32).max(1.0).ln() * 2.2;
+            let glow = if f.night > 0.5 { 2.0 + tw.epoch as f32 * 1.5 } else { 0.0 };
+            let trouble = if tw.famine || tw.sick { 8.0 } else { 0.0 };
+            // From above the roofs, or down in the street.
+            all.push(Shot { subject: Subject::Town(tw.id), key: key(5, tw.id.0 as u64), at: tw.pos, dist: (tw.radius * 3.6 + 16.0).clamp(24.0, 72.0), turn: swing(r, 0.020), grow: swing(r, 0.006), time: 15.0, weight: 9.0 + size + glow + trouble + if tw.capital { 3.0 } else { 0.0 } + r.f() * 9.0, caption: caption.clone(), wide: 1, ..still.clone() });
+            if tw.people > 14 { let a = r.f() * std::f32::consts::TAU; let at = tw.pos + vec2(a.cos(), a.sin()) * tw.radius * 0.35 * r.f(); all.push(Shot { subject: Subject::Spot(at), key: key(6, tw.id.0 as u64), at, dist: 13.0 + r.f() * 5.0, turn: swing(r, 0.028), grow: 0.01, time: 14.0, weight: 8.0 + size + trouble + r.f() * 9.0 - f.night * 3.0, caption, wide: 0, ..still.clone() }); }
+        }
+        // A few people taken at random, those with something to do first.
+        if !f.people.is_empty() {
+            for _ in 0..14 {
+                let p = &f.people[r.below(f.people.len())];
+                let tell_ = match p.job { Job::Leader => 8.0, Job::Trader => 6.0, Job::Soldier => 4.0, Job::Smith | Job::Hunter | Job::Fisher | Job::Miner => 4.0, _ => 1.0 } + if p.load > 0 { 1.5 } else { 0.0 } + if p.flags & pf::FAVOURITE != 0 { 9.0 } else { 0.0 } + match p.plan { Plan::Work | Plan::Haul | Plan::Trade | Plan::Meet => 4.0, Plan::Sleep | Plan::None => -6.0, _ => 0.0 };
+                all.push(Shot { subject: Subject::Person(p.id), key: key(7, p.id.0 as u64), at: p.pos, dist: 11.0 + r.f() * 3.0, turn: swing(r, 0.035), time: 16.0, weight: 10.0 + tell_ + r.f() * 9.0 - f.night * 6.0, caption: Caption { icon: Icon::Person, title: story::culture(p.culture).into(), text: { let (j, a) = (story::job(p.job, p.flags & pf::FEMALE != 0), years(p.age as u64)); format!("{j}, {a}") }, arms: None, place: p.pos }, slow: true, wide: 0, ..still.clone() });
+            }
+        }
+        if !f.beasts.is_empty() {
+            for _ in 0..5 {
+                let b = &f.beasts[r.below(f.beasts.len())];
+                if b.owned { continue; }
+                let hunter = matches!(b.kind, Beast::Wolf | Beast::Bear);
+                let n = f.beasts.iter().filter(|o| o.kind == b.kind && o.pos.distance(b.pos) < 12.0).count();
+                let place = story::biome(s.ground.map.biome(s.ground.map.cell(b.pos)));
+                all.push(Shot { subject: Subject::Beast(b.id), key: key(8, place_key(b.pos)), at: b.pos, dist: 15.0 + n as f32 * 0.5, turn: swing(r, 0.03), time: 12.0, weight: 9.0 + (n as f32).min(12.0) * 0.6 + if hunter { 4.0 } else { 0.0 } + if b.act == Act::Run { 5.0 } else { 0.0 } + r.f() * 9.0 - f.night * 5.0, caption: Caption { icon: Icon::Herd, title: if n > 2 { herd(b.kind, n) } else { story::beast(b.kind).into() }, text: place.into(), arms: None, place: b.pos }, wide: 0, ..still.clone() });
+            }
+        }
+        // From time to time a step back to see the whole.
+        let since = self.clock - self.last_world;
+        all.push(Shot { subject: Subject::World, key: key(9, 0), at: s.cam.size * 0.5, dist: big * (1.5 + r.f() * 0.5), turn: swing(r, 0.012), time: 13.0, weight: 2.0 + (since / 9.0).min(26.0), pace: 0.8, caption: world_line(s, f), wide: 2, ..still.clone() });
+        for k in &mut all {
+            k.weight -= self.recent.iter().filter(|x| x.0 == k.key).map(|x| 46.0 * (-(self.clock - x.1) / 150.0).exp()).sum::<f32>();
+            // Near and far pictures should take turns.
+            if k.wide == self.last_wide && k.weight < 30.0 { k.weight -= 5.0; }
+        }
+        all.into_iter().max_by(|a, b| a.weight.total_cmp(&b.weight))
+    }
+}
+fn herd(b: Beast, n: usize) -> String {
+    let what = match b { Beast::Deer => t("Stado jeleni", "Herd of deer"), Beast::Bison => t("Stado bizonów", "Herd of bison"), Beast::Goat => t("Stado kozic", "Herd of mountain goats"), Beast::Boar => t("Wataha dzików", "Sounder of boars"), Beast::Wolf => t("Wataha wilków", "Wolf pack"), Beast::Bear => t("Niedźwiedzie", "Bears"), Beast::Sheep => t("Stado owiec", "Flock of sheep"), Beast::Cattle => t("Stado bydła", "Herd of cattle"), Beast::Horse => t("Tabun koni", "Herd of horses") };
+    format!("{what} ({n})")
+}
+/// One line about the whole world.
+pub fn world_line(s: &Stage, f: &Frame) -> Caption {
+    let lead = f.states.iter().max_by_key(|x| x.people);
+    let mut l = vec![folk(f.total as u64), count(f.towns.len() as u64, ["osada", "osady", "osad"], ["town", "towns"]), count(f.states.len() as u64, ["państwo", "państwa", "państw"], ["state", "states"])];
+    if let Some(x) = lead { let n = realm(x.culture, &x.name); l.push(say!("najsilniejsze: {n}", "strongest: {n}")); }
+    if !f.wars.is_empty() { let n = f.wars.len(); l.push(say!("wojny: {n}", "wars: {n}")); }
+    Caption { icon: Icon::Globe, title: s.cfg.name.clone(), text: format!("{}, {} · {}", story::year(1 + s.year()), epoch(f.epoch), l.join(" · ")), arms: None, place: s.cam.size * 0.5 }
+}
+/// Who this is and the most telling thing about the life so far.
+pub fn portrait(d: &PersonDetail, at: Vec2) -> Caption {
+    let who = if d.leader { story::ruler(d.culture, d.female) } else { story::job(d.job, d.female) };
+    let mut l = vec![format!("{who}, {}", years(d.age as u64)), story::doing(d).to_string()];
+    let past = d.story.iter().rev().find(|x| matches!(x.1, Life::Survived(_) | Life::Founded | Life::Genius | Life::Widowed | Life::Slew | Life::Fought | Life::Crowned));
+    if let Some((y, e)) = past { l.push(format!("{} ({})", story::life(*e, d.female), story::year(1 + y).to_lowercase())); }
+    else if d.born_kids > 1 { l.push(count(d.born_kids as u64, ["dziecko", "dzieci", "dzieci"], ["child", "children"])); }
+    Caption { icon: if d.leader { Icon::Crown } else { Icon::Person }, title: d.name.clone(), text: l.join(" · "), arms: d.state.as_ref().map(|x| (x.2, x.3)), place: at }
+}
