@@ -1,0 +1,7 @@
+/target
+/dist
+/out
+*.log
+*.pid
+.DS_Store
+Thumbs.db
