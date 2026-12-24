@@ -101,9 +101,11 @@ impl Soft {
         self.land.prepare(g, scene, env, view, &self.art, &self.pool, focus, k, fog);
         // Work in the background belongs between frames, see `rest`. Beside drawing only what cannot wait any longer is done:
         // places seen for the first time are blurred until they are painted, which is worth a few slower frames.
-        let blurred = self.land.stats.missing > 5;
+        // After a jump almost everything is missing, and then a second of slower frames is better than three of blur.
+        let missing = self.land.stats.missing;
+        let (fresh, blurred) = (missing > 60, missing > 5);
         self.owed = (self.owed + if blurred { 9.0 } else { 5.0 }).min(30.0);
-        let spare = if aim <= 0.0 { 1e6 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
+        let spare = if aim <= 0.0 { 1e6 } else if fresh { 26.0 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
         let mut seedlings = if spare > 0.0 { self.grove.plan(&calm, view, spare * 0.35) } else { vec![] };
         let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
         let mut next = shop.moment();
@@ -261,12 +263,13 @@ impl Soft {
         let calm = env.calm();
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
-        let threads = self.pool.size() as f32;
+        let threads = self.pool.hands() as f32;
+        let share = if self.pool.hands() < self.pool.size() { 0.9 } else { 0.6 };
         for _ in 0..12 {
             let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
-            if left < 1.2 || self.owed < -15.0 { return; }
+            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing <= 5 { return; }
             // Two threads often share one core, so four of them do the work of a little more than two.
-            let spare = (left * threads * 0.6).min(24.0);
+            let spare = (left * threads * share).min(24.0);
             let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
             let caster = casters(&self.casts, &self.sorts, scene);
             let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
@@ -284,7 +287,7 @@ impl Soft {
             self.grove.collect(seedlings);
             let ms = t.elapsed().as_secs_f32() * 1000.0;
             self.times.rest += ms;
-            self.owed -= ms * threads * 0.6;
+            self.owed -= ms * threads * share;
             if n == 0 { return; }
         }
     }

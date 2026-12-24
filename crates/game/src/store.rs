@@ -59,7 +59,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             lang: None, renderer: Renderer::Auto, quality: 2, sharpness: 1.0, adapt: true, vsync: true, fps: 60, ui: 0.0, names: true, shake: true, mode: Mode::Window, monitor: String::new(), on_top: false, size: [1440, 810], place: None, mini_size: [480, 270], mini_place: None,
-            idle_fps: 30, idle_mute: false, volume: 0.8, music: 0.55, ambience: 0.7, effects: 0.8, pan: 1.0, zoom: 1.0, edge: false, keys: Keys::default(), autosave: 5, observer: 90, tempo: true, resume: false, hints: true, learnt: 0,
+            idle_fps: 24, idle_mute: false, volume: 0.8, music: 0.55, ambience: 0.7, effects: 0.8, pan: 1.0, zoom: 1.0, edge: false, keys: Keys::default(), autosave: 5, observer: 90, tempo: true, resume: false, hints: true, learnt: 0,
         }
     }
 }

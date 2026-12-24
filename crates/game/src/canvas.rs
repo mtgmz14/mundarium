@@ -109,6 +109,8 @@ impl Canvas {
         }
         Ok(())
     }
+    /// Half of the threads rest while nobody works with the window.
+    pub fn save(&self, on: bool) { if let Back::Mill { soft, .. } = &self.back { let n = soft.pool().size(); soft.pool().only(if on { n.div_ceil(2) } else { n }); } }
     /// Uses the time until the next picture for work that can be done at any time.
     pub fn rest(&mut self, s: &Stage, until: std::time::Instant) {
         if s.parcel.is_none() { return; }

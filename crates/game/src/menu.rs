@@ -325,8 +325,8 @@ impl Menu {
                 l.slide(u, t("Ostrość", "Sharpness"), &mut set.sharpness, 0.4, 1.0, 0.05, &|v| format!("{}%", (v * 100.0).round()));
                 let mut v = [30, 60, 120, 0].iter().position(|f| *f == set.fps).unwrap_or(1);
                 if l.choice(u, t("Obrazy na sekundę", "Frames per second"), "", &["30", "60", "120", t("bez limitu", "no limit")], &mut v) { set.fps = [30, 60, 120, 0][v]; }
-                let mut v = [10, 20, 30, 0].iter().position(|f| *f == set.idle_fps).unwrap_or(2);
-                if l.choice(u, t("Gdy używasz innego okna", "While you use another window"), t("Mniej obrazów na sekundę to mniejsze zużycie procesora i karty.", "Fewer frames per second mean less work for the processor and the card."), &["10", "20", "30", t("bez zmian", "unchanged")], &mut v) { set.idle_fps = [10, 20, 30, 0][v]; }
+                let mut v = [10, 24, 30, 0].iter().position(|f| *f == set.idle_fps).unwrap_or(1);
+                if l.choice(u, t("Gdy używasz innego okna", "While you use another window"), t("Mniej obrazów na sekundę to mniejsze zużycie procesora i karty.", "Fewer frames per second mean less work for the processor and the card."), &["10", "24", "30", t("bez zmian", "unchanged")], &mut v) { set.idle_fps = [10, 24, 30, 0][v]; }
                 l.toggle(u, t("Synchronizacja z ekranem", "Synchronise with the screen"), t("Działa z kartą graficzną.", "Works with a graphics card."), &mut set.vsync);
                 l.toggle(u, t("Drżenie obrazu przy wybuchach", "Shaking at explosions"), "", &mut set.shake);
                 let f = facts.fps.round();

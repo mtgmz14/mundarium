@@ -5,24 +5,37 @@ use std::sync::{Arc, Condvar, Mutex};
 type Job = *const (dyn Fn(usize, usize) + Sync);
 struct Task { job: Job, count: usize }
 unsafe impl Send for Task {}
-struct State { round: u64, task: Option<Task>, active: usize, quit: bool }
-struct Shared { state: Mutex<State>, wake: Condvar, done: Condvar, next: AtomicUsize }
+/// `few`: only workers with a number up to this one take part, the others sleep on `doze`.
+struct State { round: u64, task: Option<Task>, active: usize, few: usize, quit: bool }
+struct Shared { state: Mutex<State>, wake: Condvar, doze: Condvar, done: Condvar, next: AtomicUsize }
 
 pub struct Pool { shared: Arc<Shared>, threads: Vec<std::thread::JoinHandle<()>>, busy: Mutex<()> }
 
 impl Pool {
     /// `n` counts the calling thread too.
     pub fn new(n: usize) -> Pool {
-        let shared = Arc::new(Shared { state: Mutex::new(State { round: 0, task: None, active: 0, quit: false }), wake: Condvar::new(), done: Condvar::new(), next: AtomicUsize::new(0) });
+        let shared = Arc::new(Shared { state: Mutex::new(State { round: 0, task: None, active: 0, few: usize::MAX, quit: false }), wake: Condvar::new(), doze: Condvar::new(), done: Condvar::new(), next: AtomicUsize::new(0) });
         let threads = (1..n.max(1)).map(|id| { let s = shared.clone(); std::thread::Builder::new().name(format!("draw {id}")).spawn(move || Self::work(&s, id)).expect("cannot start a thread") }).collect();
         Pool { shared, threads, busy: Mutex::new(()) }
     }
     pub fn size(&self) -> usize { self.threads.len() + 1 }
+    /// How many threads take part at the moment, the calling one included.
+    pub fn hands(&self) -> usize { self.size().min(self.shared.state.lock().unwrap().few.saturating_add(1)) }
+    /// Lets only `n` threads take part from now on, the calling one included. Fewer threads need less processor time for the
+    /// same work where two of them share a core.
+    pub fn only(&self, n: usize) {
+        let few = n.max(1) - 1;
+        let mut g = self.shared.state.lock().unwrap();
+        if g.few == few { return; }
+        g.few = few;
+        drop(g);
+        self.shared.wake.notify_all(); self.shared.doze.notify_all();
+    }
     fn work(s: &Shared, id: usize) {
         let mut seen = 0;
         let mut g = s.state.lock().unwrap();
         loop {
-            while !g.quit && (g.round == seen || g.task.is_none()) { if g.task.is_none() { seen = g.round; } g = s.wake.wait(g).unwrap(); }
+            while !g.quit && (g.round == seen || g.task.is_none() || id > g.few) { if g.task.is_none() || id > g.few { seen = g.round; } g = if id > g.few { s.doze.wait(g).unwrap() } else { s.wake.wait(g).unwrap() }; }
             if g.quit { return; }
             seen = g.round;
             let t = g.task.as_ref().unwrap();
@@ -53,7 +66,7 @@ impl Pool {
         // Work already taken by others must finish before `next` is touched again; `Close` waits for it.
     }
 }
-impl Drop for Pool { fn drop(&mut self) { self.shared.state.lock().unwrap().quit = true; self.shared.wake.notify_all(); for t in self.threads.drain(..) { let _ = t.join(); } } }
+impl Drop for Pool { fn drop(&mut self) { self.shared.state.lock().unwrap().quit = true; self.shared.wake.notify_all(); self.shared.doze.notify_all(); for t in self.threads.drain(..) { let _ = t.join(); } } }
 
 /// Makes room for others: the calling thread gives way to those that draw whenever all cores are busy.
 pub fn give_way() {
@@ -100,6 +113,19 @@ mod tests {
             let mut hits = vec![0u8; n];
             let s = Split::new(&mut hits);
             p.run(n, |_, i| unsafe { *s.at(i) += 1 });
+            assert!(hits.iter().all(|&h| h == 1));
+        }
+    }
+    #[test]
+    fn some_may_rest() {
+        let p = Pool::new(4);
+        for round in 0..600 {
+            let n = [1, 2, 4, 3][round / 7 % 4];
+            p.only(n);
+            assert_eq!(p.hands(), n);
+            let mut hits = vec![0u8; 50];
+            let s = Split::new(&mut hits);
+            p.run(50, |who, i| { assert!(who < n); unsafe { *s.at(i) += 1 } });
             assert!(hits.iter().all(|&h| h == 1));
         }
     }

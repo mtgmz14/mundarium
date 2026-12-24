@@ -43,6 +43,17 @@ Co przeszkadzało najbardziej: po każdym kroku symulacji gra liczyła od nowa 2
 
 Pozostałe spóźnione klatki przychodzą seriami. W tym samym czasie `/proc/stat` pokazuje, że gospodarz maszyny wirtualnej zabiera ok. 7% czasu procesora, więc na tę część nie mam wpływu.
 
+## Tryb oszczędny
+Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
+
+| | okno aktywne | okno w tle | spadek |
+|---|---|---|---|
+| 1920×1080, gęste miasto, prędkość 1× | 276% | **98%** | −64% |
+| 1920×1080, pauza | 4,8% | **0,9%** | −81% |
+| małe okno 480×270, obserwator | 91% | **52%** | −43% |
+
+Sam limit obrazów (30 na sekundę) dawał 151%. Połowa wątków obniżyła to do 120%, bo dwa wątki na jednym rdzeniu przeszkadzają sobie nawzajem, a 24 obrazy zamiast 30 do 98%.
+
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).
 

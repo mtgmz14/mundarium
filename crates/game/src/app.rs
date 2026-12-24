@@ -67,7 +67,7 @@ pub struct App {
     waiting: bool, curtain: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
-    scale: f32, slow: f32, fast: f32, work: f32, /** How far frames depart from the mean, and the part of a frame that grows with the number of points. */ stray: f32, points: f32, fps: f32, count: u32, since: f32,
+    scale: f32, slow: f32, fast: f32, work: f32, /** How far frames depart from the mean, and the part of a frame that grows with the number of points. */ stray: f32, points: f32, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
@@ -108,7 +108,7 @@ impl App {
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -142,7 +142,8 @@ impl App {
         let craft = self.craft();
         let mut c = Canvas::open(self.window.clone(), size, self.set.renderer, craft, &self.stage, threads)?;
         // A processor cannot fill a very large window in time; start lower and climb if there is room.
-        if !c.card() { self.scale = (2_300_000.0 / (size.0 as f32 * size.1 as f32)).sqrt().clamp(0.4, 1.0); c.set(self.craft()); }
+        self.area = size.0 as f32 * size.1 as f32;
+        if !c.card() { self.scale = (1_100_000.0 / self.area).sqrt().clamp(0.45, 1.0); c.set(self.craft()); }
         self.stage.ground.renew();
         self.canvas = Some(c);
         // Letters and pictures have to be sent to the new card.
@@ -194,6 +195,7 @@ impl App {
         let Some(m) = w.available_monitors().enumerate().find(|(i, m)| m.name().unwrap_or_else(|| self.monitors.get(*i).cloned().unwrap_or_default()) == self.set.monitor).map(|m| m.1) else { return };
         if self.mode == Mode::Full { w.set_fullscreen(Some(Fullscreen::Borderless(Some(m)))); return; }
         let (o, z, s) = (m.position(), m.size(), w.outer_size());
+        if self.mode == Mode::Mini { w.set_outer_position(PhysicalPosition::new(o.x + z.width as i32 - s.width as i32 - 24, o.y + z.height as i32 - s.height as i32 - 64)); return; }
         w.set_outer_position(PhysicalPosition::new(o.x + (z.width as i32 - s.width as i32).max(0) / 2, o.y + (z.height as i32 - s.height as i32).max(0) / 2));
     }
 
@@ -532,16 +534,20 @@ impl App {
         // Files are written once things have calmed down, not on every step of a slider.
         if !self.ui.input.down[0] { self.kept = self.set.clone(); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
     }
+    /// Whether the window lies in the background and should need little.
+    fn saving(&self) -> bool { !self.focused && self.set.idle_fps > 0 }
     fn wanted_fps(&self) -> f32 {
         let mut f = if self.set.fps == 0 { 1000.0 } else { self.set.fps as f32 };
-        if !self.focused && self.set.idle_fps > 0 { f = f.min(self.set.idle_fps as f32); }
+        if self.saving() { f = f.min(self.set.idle_fps as f32); }
         f
     }
     /// Finds the sharpness at which the pictures come in time.
     fn adapt(&mut self, work: f32, dt: f32) {
         self.work += (work - self.work) * 0.08;
         if !self.set.adapt || self.stage.parcel.is_none() || self.curtain > 0.0 { return; }
-        let budget = 1000.0 / if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) };
+        // In the background there is more time for a frame, but no reason to use it.
+        let saving = self.saving();
+        let budget = 1000.0 / if saving { self.wanted_fps() } else if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) };
         self.stray += ((work - self.work).abs() - self.stray) * 0.05;
         // Nine frames out of ten should come in time, and part of a frame costs the same at any sharpness.
         let load = self.work + self.stray * 1.6;
@@ -549,11 +555,17 @@ impl App {
         self.points += (points - self.points) * 0.05;
         let room = budget * 0.97 - load;
         let to = (self.scale * (1.0 + room / self.points.max(1.0)).clamp(0.5, 1.6).sqrt()).clamp(0.45, 1.0);
-        if to < self.scale * 0.97 { self.slow += dt; self.fast = 0.0; } else if to > self.scale * 1.05 { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
+        if to < self.scale * 0.97 { self.slow += dt; self.fast = 0.0; } else if to > self.scale * 1.05 && !saving { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
         if self.slow > 1.2 { self.sharpen(to.max(self.scale * 0.82)); }
-        if self.fast > 4.0 { self.sharpen(to.min(self.scale * 1.10)); }
+        if self.fast > 3.0 { self.sharpen(to.min(self.scale * 1.18)); }
     }
 
+    /// A window of another size gets as many points as the one before.
+    fn resharpen(&mut self, size: (u32, u32)) {
+        let area = size.0 as f32 * size.1 as f32;
+        if self.area > 0.0 { self.scale = (self.scale * (self.area / area).sqrt()).clamp(0.45, 1.0); }
+        (self.area, self.slow, self.fast) = (area, 0.0, 0.0);
+    }
     fn sharpen(&mut self, to: f32) {
         let to = if to > 0.97 { 1.0 } else { to };
         self.work += self.points * ((to / self.scale).powi(2) - 1.0);
@@ -565,6 +577,7 @@ impl App {
     fn round(&mut self) -> Result<Duration, String> {
         let begin = Instant::now();
         let real = (begin - self.last).as_secs_f32();
+        if let Some(c) = &self.canvas { c.save(self.saving()); }
         self.last = begin;
         let dt = real.min(0.1);
         self.step(dt);
@@ -650,7 +663,13 @@ impl App {
             "load" => self.order(Order::Load(PathBuf::from(word(1)))),
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
             "name" => { self.name = c[1..].join(" "); self.stage.cfg.name = self.name.clone(); }
-            "set" => { let text = format!("{} = {}", word(1), c[2..].join(" ")); if let (Ok(toml::Value::Table(mut a)), Ok(b)) = (toml::Value::try_from(&self.set), text.parse::<toml::Table>()) { a.extend(b); match toml::Value::Table(a).try_into::<Settings>() { Ok(s) => { self.set = s; story::set_lang(self.set.language()); } Err(e) => println!("bad setting: {e}") } } }
+            "set" => {
+                // Values are written as in the settings file; a word on its own needs no quotes.
+                let value = c[2..].join(" ");
+                let table = format!("{} = {value}", word(1)).parse::<toml::Table>().or_else(|_| format!("{} = {value:?}", word(1)).parse::<toml::Table>());
+                let set = toml::Value::try_from(&self.set).ok().and_then(|v| match v { toml::Value::Table(t) => Some(t), _ => None }).zip(table.ok()).filter(|(all, new)| new.keys().all(|k| all.contains_key(k) || k == "monitor" || k == "place" || k == "mini_place"));
+                match set.map(|(mut all, new)| { all.extend(new); toml::Value::Table(all).try_into::<Settings>() }) { Some(Ok(v)) => { self.set = v; story::set_lang(self.set.language()); } _ => println!("cannot set {} to {value}", word(1)) }
+            }
             "say" => { let f = self.stage.frame(); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
             "quit" => self.leave(),
             other => println!("unknown command: {other}"),
@@ -689,7 +708,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         match e {
             WindowEvent::CloseRequested => { if !self.playing { self.exit = true; el.exit(); } else { self.leave(); } }
-            WindowEvent::Resized(s) => { if s.width > 0 && s.height > 0 { if let Some(c) = &mut self.canvas { c.resize(s.width, s.height); } self.stale = true; } self.hidden = s.width == 0 || s.height == 0; }
+            WindowEvent::Resized(s) => { if s.width > 0 && s.height > 0 { if let Some(c) = &mut self.canvas { c.resize(s.width, s.height); } self.stale = true; self.resharpen((s.width, s.height)); } self.hidden = s.width == 0 || s.height == 0; }
             WindowEvent::Occluded(o) => { self.hidden = o; self.stale = true; }
             WindowEvent::Focused(f) => { if !self.pinned { self.focused = f; } if !f { self.held.clear(); self.ui.input.down = [false; 3]; self.shift = false; } self.next = Instant::now(); }
             WindowEvent::RedrawRequested => { self.stale = true; }
