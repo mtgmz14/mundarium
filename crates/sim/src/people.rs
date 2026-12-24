@@ -71,7 +71,7 @@ impl World {
         if sick > 0 { if self.illness(id, known, tblessed) { return; } }
         let span = culture.traits().lifespan * if known.has(Tech::Vaccines) { 1.12 } else if known.has(Tech::Medicine) { 1.06 } else { 1.0 } + if self.people[id].is(tr::HARDY) { 4.0 } else if self.people[id].is(tr::FRAIL) { -5.0 } else { 0.0 };
         let frail = 0.003 + 0.12 * m::exp((age - span) / (span * 0.10)) + if age < 3.0 { if known.has(Tech::Medicine) { 0.010 } else { 0.028 } } else { 0.0 };
-        if self.rng.chance(frail * dt) { self.kill(id, Fate::Age); return; }
+        if self.rng.chance(frail * dt) { self.kill(id, if age < span * 0.80 { Fate::Sudden } else { Fate::Age }); return; }
 
         // Swept into deep water: swim for the nearest shore.
         if self.map.depth(c) > 0.75 && self.map.road[c] == 0 && !matches!(plan, Plan::Trade | Plan::Party | Plan::Fight) && !self.people[id].inside {
@@ -96,7 +96,10 @@ impl World {
         let left = p.sick.saturating_sub(CARE as u16 * if blessed { 4 } else { 1 });
         p.sick = left;
         let pos = p.pos;
-        let mut harm = pl.deadly * if healer { 0.65 } else { 1.0 };
+        // The same illness is a bad week for one and the end for another; the very young and the old bear it worst.
+        let luck = hash01(p.seed as i32, (pl.since / 7) as i32, 61);
+        let years = p.age(self.tick);
+        let mut harm = pl.deadly * (0.5 + 2.6 * luck * luck * luck) * if !(6.0..=55.0).contains(&years) { 1.3 } else { 1.0 } * if healer { 0.75 } else { 1.0 };
         if known.has(Tech::Medicine) { harm *= 0.7; }
         if known.has(Tech::Vaccines) { harm *= 0.35; }
         if blessed { harm = 0.0; }
@@ -373,11 +376,12 @@ impl World {
             }
             Job::Forager => {
                 let mut best = (0.0, 0usize);
+                let yrven = self.towns[town].culture == Culture::Yrven;
                 for _ in 0..16 {
                     let q = tpos + self.in_disc(radius + 7.0);
                     if !self.map.inside(q) { continue; }
                     let c = self.map.cell(q);
-                    let v = self.forage(c) / (q.distance(pos) * 0.35 + 6.0);
+                    let v = self.forage(c) * if yrven && self.map.tree[c] != 0 { 1.8 } else { 1.0 } / (q.distance(pos) * 0.35 + 6.0);
                     if v > best.0 { best = (v, c); }
                 }
                 if best.0 <= 0.0 { return false; }
@@ -409,11 +413,12 @@ impl World {
             }
             Job::Woodcutter => {
                 let mut best = (0.0, 0usize);
+                let gather = self.people[id].culture == Culture::Yrven;
                 for k in 0..20 {
                     let q = tpos + self.in_disc(radius + 3.0 + k as f32 * 0.6);
                     if !self.map.inside(q) { continue; }
                     let c = self.map.cell(q);
-                    if self.map.tree[c] == 0 || self.map.tree_size[c] < 100 && self.map.tree[c] != Tree::Dead as u8 { continue; }
+                    if self.map.tree[c] == 0 || self.map.tree[c] != Tree::Dead as u8 && (self.map.tree_size[c] < 100 || !gather && !self.map.thick(c)) { continue; }
                     let v = self.map.tree_size[c] as f32 / (q.distance(pos) + 8.0) * if self.map.tree[c] == Tree::Dead as u8 { 1.6 } else { 1.0 };
                     if v > best.0 { best = (v, c); }
                 }
@@ -496,7 +501,7 @@ impl World {
         match kind {
             0 => {
                 let season = self.season();
-                let better = 1.0 + tools * 0.30 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 } + match culture { Culture::Halmar => 0.20, Culture::Skarn => 0.20, _ => 0.0 };
+                let better = known.farm() + tools * 0.30 + match culture { Culture::Halmar => 0.20, Culture::Skarn => 0.20, _ => 0.0 };
                 let rest = if known.has(Tech::Rotation) { 1 } else { 2 };
                 if let Some(f) = self.fields.get_mut(goal) {
                     f.worked = self.tick + 30;
@@ -514,7 +519,11 @@ impl World {
             }
             1 => {
                 // Nobody knows the forest like those who never cut it.
-                let v = self.forage(cell) * if culture == Culture::Yrven && self.map.tree[cell] != 0 { 1.35 * known.garden() } else { 1.0 }; self.map.grass[cell] = self.map.grass[cell].saturating_sub(55); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
+                let garden = culture == Culture::Yrven && self.map.tree[cell] != 0;
+                let v = self.forage(cell) * if garden { 1.35 * known.garden() } else { 1.0 };
+                // They sow what they eat, and so the woods around their towns grow thicker with the years.
+                if culture == Culture::Yrven && self.rng.chance(0.4) { let q = pos + self.in_disc(5.0); if self.map.inside(q) { let c = self.map.cell(q); self.sprout(c, 6.0); } }
+                self.map.grass[cell] = self.map.grass[cell].saturating_sub(if garden { 30 } else { 55 }); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
             2 => {
                 if let Some(a) = self.beasts.get(goal) {
                     let (q, meat, hide) = (a.pos, a.kind.meat(), a.kind);
@@ -596,7 +605,7 @@ impl World {
             Job::Healer => {
                 let g = self.people[id].goal;
                 let folk: Vec<Id> = self.towns[town].people.iter().copied().filter(|&v| self.people.get(v).is_some_and(|q| q.home == g && (q.sick > 0 || q.hp < 80.0))).collect();
-                for v in folk { let q = &mut self.people[v]; q.hp = (q.hp + 22.0).min(100.0); q.sick = q.sick.saturating_sub(90).max((q.sick > 0) as u16); }
+                for v in folk { let q = &mut self.people[v]; let ill = q.sick > 0; q.hp = (q.hp + if ill { 9.0 } else { 22.0 }).min(100.0); q.sick = q.sick.saturating_sub(40).max(ill as u16); }
             }
             _ => {}
         }

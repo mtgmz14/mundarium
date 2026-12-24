@@ -113,7 +113,7 @@ impl Hud {
         let far = smooth(42.0, 70.0, d);
         if far > 0.0 {
             for p in &f.parties {
-                let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Home => continue };
+                let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => continue };
                 if !p.ready { continue; }
                 let Some((q, _)) = s.view.project(vec3(p.pos.x, s.ground.surface(p.pos) + 1.2, p.pos.y)) else { continue };
                 let r = 9.5 * k;

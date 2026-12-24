@@ -45,6 +45,37 @@ fn row(w: &World, ms: f32) -> String {
     format!("{:>4} | {:>5} {:>5} {:>5} {:>5} = {:>5} | towns {:>3} states {:>3} wars {:>2} party {:>2} | epochs {} | hunger {:.2} store {:.2} | wild {:>4} trees {:>3}% | {:.2} ms/tick", y.year, y.people[0], y.people[1], y.people[2], y.people[3], pop, y.towns, y.states, y.wars, w.parties.len(), ages.join(""), hunger, store, y.beasts, y.trees * 100 / w.map.len() as u32, ms)
 }
 
+/// What decides over the growth of every people: food, rooms, families.
+fn folk(w: &World) {
+    for c in Culture::ALL {
+        let towns: Vec<_> = w.towns.iter().filter(|(_, t)| t.culture == c).collect();
+        let all: Vec<_> = w.people.iter().filter(|(_, p)| p.culture == c).collect();
+        if towns.is_empty() || all.is_empty() { continue; }
+        let n = all.len() as f32;
+        let share = |f: &dyn Fn(&Person) -> bool| all.iter().filter(|(_, p)| f(p)).count() as f32 / n;
+        let mean = |f: &dyn Fn(Id, &Town) -> f32| towns.iter().map(|(i, t)| f(*i, t) * t.people.len() as f32).sum::<f32>() / towns.iter().map(|(_, t)| t.people.len() as f32).sum::<f32>().max(1.0);
+        let (now, wife) = (w.tick, |p: &Person| p.female && (17.0..43.0).contains(&p.age(w.tick)));
+        println!("     {c:?}: {n} in {} towns, store {:.2} years, hunger {:.2}, rooms {:+.2} each, mood {:.2}, unrest {:.2} | children {:.0}%, old {:.0}%, women 17-43 {:.0}%, of them married {:.0}% | trees in reach {:.0}%, meadow {:.0}% | food in {:.1} each",
+            towns.len(), mean(&|_, t| t.stock[0] / (t.people.len() as f32 * mundarium_sim::people::RATION).max(1.0)), mean(&|_, t| t.hunger), mean(&|i, t| w.free_rooms(i) as f32 / t.people.len().max(1) as f32), mean(&|_, t| t.mood), mean(&|_, t| t.unrest),
+            share(&|p| p.age(now) < 14.0) * 100.0, share(&|p| p.age(now) > 50.0) * 100.0, share(&wife) * 100.0, share(&|p| wife(p) && p.spouse.some()) / share(&wife).max(0.001) * 100.0,
+            mean(&|_, t| { let d = w.map.disc(t.pos, t.radius); d.iter().filter(|x| w.map.tree[x.0] != 0).count() as f32 / d.len() as f32 * 100.0 }), mean(&|_, t| { let d = w.map.disc(t.pos, t.radius); d.iter().map(|x| w.map.grass[x.0] as f32).sum::<f32>() / d.len() as f32 / 2.55 }),
+            mean(&|_, t| t.food_in[1] / t.people.len().max(1) as f32));
+    }
+}
+
+/// What has become of land where woods grow by nature.
+fn woods(w: &World) {
+    let m = &w.map;
+    let mut n = [0u32; 9];
+    for c in 0..m.len() {
+        if m.is_water(c) || m.natural_tree(c).1 < 0.5 { continue; }
+        let k = if m.tree[c] == Tree::Dead as u8 { 1 } else if m.tree[c] != 0 { 0 } else if m.crop[c] != 0 { 2 } else if m.occ[c] != 0 { 3 } else if m.road[c] != 0 { 4 } else if m.wear[c] > 60 { 5 } else if m.scorch[c] > 150 { 6 } else if w.towns.iter().any(|(_, t)| t.pos.distance(m.center(c)) < t.radius) { 7 } else { 8 };
+        n[k] += 1;
+    }
+    let all = n.iter().sum::<u32>().max(1) as f32;
+    println!("     woodland {:.0}% of the land: {}", all / (0..m.len()).filter(|c| !m.is_water(*c)).count().max(1) as f32 * 100.0, ["trees", "dead", "fields", "houses", "roads", "trodden", "burnt", "open near towns", "open elsewhere"].iter().zip(n).map(|(k, v)| format!("{k} {:.0}%", v as f32 / all * 100.0)).collect::<Vec<_>>().join(", "));
+}
+
 pub fn one() {
     let seed = num("--seed", 1u64);
     let (years, every) = (num("--years", 200u64), num("--every", 10u64));
@@ -56,6 +87,7 @@ pub fn one() {
         for _ in 0..YEAR { w.tick(); w.fx.clear(); }
         if y % every == 0 {
             println!("{}", row(&w, t.elapsed().as_secs_f32() * 1000.0 / (every * YEAR) as f32));
+            if num("--folk", 0) == 1 { folk(&w); woods(&w); }
             #[cfg(feature = "laps")]
             { let l = laps::take(); println!("       {}", (0..16).filter(|&i| l[i] > 0.0).map(|i| format!("{} {:.3}", laps::NAMES[i], l[i] / (every * YEAR) as f64)).collect::<Vec<_>>().join("  ")); }
             t = Instant::now();

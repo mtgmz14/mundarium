@@ -212,6 +212,16 @@ impl Map {
         else { Biome::Desert };
         self.biome[c] = b as u8;
     }
+    /// Whether a wood is still thick enough here to lose a tree: those who fell leave half of it, so that it seeds itself anew.
+    pub fn thick(&self, c: usize) -> bool {
+        let (x, y) = ((c % self.w) as i32, (c / self.w) as i32);
+        let mut n = 0;
+        for dy in -2..=2 { for dx in -2..=2 {
+            let (u, v) = (x + dx, y + dy);
+            if u >= 0 && v >= 0 && u < self.w as i32 && v < self.h as i32 { let t = self.tree[v as usize * self.w + u as usize]; n += (t != 0 && t != Tree::Dead as u8) as i32; }
+        } }
+        n as f32 > (self.natural_tree(c).1 * 12.5).max(1.5)
+    }
     /// Species that would naturally grow in the cell, with the share of cells it covers.
     pub fn natural_tree(&self, c: usize) -> (Tree, f32) {
         let (x, y) = self.xy(c);

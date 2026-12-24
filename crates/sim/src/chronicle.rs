@@ -1,5 +1,5 @@
 //! What happened, stored as facts rather than sentences, so that the game can tell it in any language.
-use crate::culture::{Culture, Rule};
+use crate::culture::{Culture, Rule, Tech};
 use crate::util::Id;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub enum Cause { Border, Raid, Forest, Hunger, Conquest, Betrayal, Liberation, R
 pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, Plague, Famine, Bomb, Atom, Beam, Gas, Radiation, Frost, War }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Fate { Age, Hunger, Illness, Battle, Wound, Peril(Peril), Beast, Birth }
+pub enum Fate { Age, Hunger, Illness, Battle, Wound, Peril(Peril), Beast, Birth, /** Of a short illness or an accident, long before old age. */ Sudden }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Fact {
@@ -49,6 +49,14 @@ pub enum Fact {
     PeopleGone { culture: Culture },
     Eruption { near: String },
     Miracle { town: String },
+    /// Two states look each other in the face for the first time.
+    Contact { a: String, b: String, friendly: bool },
+    /// A state masters something new: the first in the world to do so, or taught by a neighbour.
+    Idea { state: String, tech: Tech, from: Option<String> },
+    /// Wild animals kill somebody from a town.
+    Mauled { town: String, bear: bool },
+    /// A calamity that also brought houses down.
+    Havoc { peril: Peril, near: String, dead: u32, ruins: u32 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,6 +78,8 @@ pub struct Chronicle {
 }
 impl Chronicle {
     const MAX: usize = 1600;
+    /// Whether something of the kind has been written down since the given tick.
+    pub fn since(&self, tick: u64, what: impl Fn(&Fact) -> bool) -> bool { self.entries.iter().rev().take_while(|e| e.tick >= tick).any(|e| what(&e.fact)) }
     pub fn add(&mut self, e: Entry) {
         self.count += 1;
         self.entries.push(e);

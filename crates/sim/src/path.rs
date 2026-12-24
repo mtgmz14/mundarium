@@ -36,7 +36,8 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < 1.9 => 7.0, _ => BLOCKED }; }
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
-        if deep > 0.05 { k += 2.2; }
+        // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.
+        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 3.4 + deep * 7.0 }; }
         k += match map.biome(c) { Biome::Swamp => 0.9, Biome::Snow => 0.7, Biome::Rock => 0.6, Biome::Desert | Biome::Beach => 0.2, _ => 0.0 };
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;

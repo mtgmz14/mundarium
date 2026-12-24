@@ -406,10 +406,13 @@ impl World {
             if wear > 0 {
                 let k = self.rng.round(0.6 + wear as f32 * 0.045) as u8;
                 self.map.wear[c] = wear.saturating_sub(k);
-                if wear > 95 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
-                if self.map.road[c] == 1 && self.map.wear[c] < 6 && self.rng.chance(0.12) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
+                // Paths are lines, not fields of mud: a cell with paths all around it stays trodden grass.
+                if wear > 105 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).count() < 4 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
+                if self.map.road[c] == 1 && self.map.wear[c] < 18 && self.rng.chance(0.20) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
                 if (wear / 16) != (self.map.wear[c] / 16) { dirty |= DIRTY_GROUND; }
             }
+            // Paved roads that nobody uses any more fall apart as well, only slower. Bridges stand.
+            else if self.map.road[c] != 0 && self.rng.chance(if self.map.road[c] == 1 { 0.10 } else { 0.012 }) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
             if self.map.scorch[c] > 0 {
                 let k = if self.map.biome[c] == Biome::Ash as u8 { 1 } else { 5 };
                 self.map.scorch[c] = self.map.scorch[c].saturating_sub(k);
@@ -632,11 +635,34 @@ impl World {
         }
         true
     }
+    /// Predators keep away from crowds. They go for whoever is alone when they are hungry, and for whoever stumbles upon them.
+    fn stalk(&mut self, id: Id, pos: Vec2, food: f32) -> bool {
+        let bear = self.beasts[id].kind == Beast::Bear;
+        let hungry = food < if self.season_heat() < -2.0 { 0.30 } else { 0.20 };
+        let near = self.crowd.near(pos, if hungry { 8.0 } else { 1.6 });
+        if near.is_empty() || (!hungry && !self.rng.chance(if bear { 0.045 } else { 0.02 })) { return false; }
+        let Some(&(s, d)) = near.iter().min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) else { return false };
+        let Some(v) = self.people.id_at(s as usize) else { return false };
+        let q = self.people[v].pos;
+        if self.crowd.near(q, 3.0).len() > 4 { return false; }
+        let a = &mut self.beasts[id];
+        a.goal = q; a.run = true; a.until = self.tick + 9; a.act = Act::Run;
+        if d > 1.2 { return true; }
+        a.act = Act::Fight;
+        let (job, age) = { let p = &self.people[v]; (p.job, p.age(self.tick)) };
+        // Sated or not, after an encounter like that both sides want to be elsewhere.
+        let away = pos + (pos - q).normalize_or(Vec2::X) * 9.0 + self.in_disc(4.0);
+        if self.hurt(v, if bear { 58.0 } else { 34.0 }, Fate::Beast) { let a = &mut self.beasts[id]; a.food = 0.95; a.goal = away; a.until = self.tick + 90; return true; }
+        let fights = match job { Job::Soldier | Job::Hunter => 0.60, _ if age > 14.0 => 0.28, _ => 0.0 };
+        if self.rng.chance(fights) { let a = &mut self.beasts[id]; a.hp -= if bear { 34.0 } else { 52.0 }; a.goal = away; a.until = self.tick + 60; } else { self.flee(v, pos, 45); }
+        true
+    }
     fn hunter_think(&mut self, id: Id, pos: Vec2, herd: u32, age: f32) {
         // Bears find roots, berries and fish as well.
         let c = self.map.cell(pos);
         if self.beasts[id].kind == Beast::Bear && self.season_heat() > -5.0 && self.map.neighbors8(c).any(|n| self.map.tree[n] != 0 || self.map.is_water(n)) { let a = &mut self.beasts[id]; a.food = (a.food + 0.05).min(0.8); }
         let food = self.beasts[id].food;
+        if self.stalk(id, pos, food) { return; }
         if food < 0.62 {
             let prey = self.herd.near(pos, 17.0).into_iter().filter(|&(s, _)| self.beasts.at(s as usize).is_some_and(|b| !b.kind.hunter() && b.hp > 0.0)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             if let Some((s, d)) = prey {
@@ -655,13 +681,6 @@ impl World {
                         self.fx.push(Fx::Death(q));
                     }
                 }
-                return;
-            }
-            if food < 0.2 && let Some(&(s, d)) = self.crowd.near(pos, 7.0).iter().min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) && let Some(v) = self.people.id_at(s as usize) {
-                let q = self.people[v].pos;
-                let a = &mut self.beasts[id];
-                a.goal = q; a.run = true; a.until = self.tick + 9;
-                if d < 1.2 { a.food += 0.15; if self.hurt(v, 24.0, Fate::Beast) { self.beasts[id].food = 0.9; } else if self.rng.chance(0.4) { self.beasts[id].hp -= 45.0; } else { self.flee(v, pos, 40); } }
                 return;
             }
         }

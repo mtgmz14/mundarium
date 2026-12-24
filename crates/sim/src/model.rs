@@ -304,7 +304,7 @@ pub struct State {
 pub struct War { pub a: Id, pub b: Id, pub since: u64, pub cause: Cause, pub over: Id, pub score: f32, pub dead: [u32; 2], pub calm: u64 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Errand { Conquer, Raid, Defend, Settle, Move, Refuge, Home }
+pub enum Errand { Conquer, Raid, Defend, Settle, Move, Refuge, Home, Scout }
 
 /// A group travelling together: army, raiders, settlers or refugees.
 #[derive(Clone, Serialize, Deserialize)]
@@ -330,6 +330,15 @@ pub struct Party {
     pub quiet: u16,
 }
 
+/// Lives and houses a calamity has taken so far. Both share one number, so worlds saved before houses were counted still open.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Toll(u32);
+impl Toll {
+    pub fn add(&mut self, dead: u32, ruins: u32) { self.0 = (self.ruins() + ruins).min(0xffff) << 16 | (self.dead() + dead).min(0xffff); }
+    pub fn dead(self) -> u32 { self.0 & 0xffff }
+    pub fn ruins(self) -> u32 { self.0 >> 16 }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Sky { Rain, Storm, Snow, Ash }
 #[derive(Clone, Serialize, Deserialize)]
@@ -338,14 +347,14 @@ pub struct Cloud { pub kind: Sky, pub pos: Vec2, pub vel: Vec2, pub r: f32, pub 
 /// Calamities that act over many ticks.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Hazard {
-    Tornado { pos: Vec2, vel: Vec2, r: f32, age: u32, life: u32, fire: f32, dead: u32 },
-    Quake { pos: Vec2, axis: Vec2, power: f32, age: u32, dead: u32, sea: bool },
-    Volcano { pos: Vec2, age: u32, r: f32, peak: f32, erupt: u32, next: u64, dead: u32, base: f32 },
+    Tornado { pos: Vec2, vel: Vec2, r: f32, age: u32, life: u32, fire: f32, dead: Toll },
+    Quake { pos: Vec2, axis: Vec2, power: f32, age: u32, dead: Toll, sea: bool },
+    Volcano { pos: Vec2, age: u32, r: f32, peak: f32, erupt: u32, next: u64, dead: Toll, base: f32 },
     Meteor { pos: Vec2, r: f32, fuse: u32 },
     Bomb { pos: Vec2, fuse: u32, atom: bool, r: f32 },
-    Blast { pos: Vec2, r: f32, front: f32, atom: bool, dead: u32 },
-    Wave { pos: Vec2, front: f32, reach: f32, power: f32, dead: u32 },
-    Beam { pos: Vec2, to: Vec2, age: u32, dead: u32 },
+    Blast { pos: Vec2, r: f32, front: f32, atom: bool, dead: Toll },
+    Wave { pos: Vec2, front: f32, reach: f32, power: f32, dead: Toll },
+    Beam { pos: Vec2, to: Vec2, age: u32, dead: Toll },
     Fallout { pos: Vec2, vel: Vec2, r: f32, age: u32, power: f32 },
 }
 

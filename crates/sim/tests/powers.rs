@@ -82,7 +82,7 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
     assert!(left < n, "all {n} buildings stand");
     let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
     assert!(moved > 20, "only {moved} cells moved");
-    assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Disaster { peril: Peril::Quake, .. })), "and is written down");
+    assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Havoc { peril: Peril::Quake, ruins, .. } if ruins as usize >= n - left)), "and is written down with the houses it took");
 }
 #[test]
 fn the_lance_burns_a_line_and_nothing_else() {

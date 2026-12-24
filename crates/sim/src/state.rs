@@ -4,6 +4,7 @@ use crate::culture::*;
 use crate::model::*;
 use crate::util::*;
 use crate::world::World;
+use glam::Vec2;
 
 const PLAN: u64 = 60;
 const PER_YEAR: f32 = YEAR as f32 / PLAN as f32;
@@ -89,6 +90,7 @@ impl World {
         self.age_of(id);
         self.judge(id);
         self.act(id);
+        self.explore(id);
     }
 
     // ---- rulers ------------------------------------------------------------------------------------------
@@ -169,6 +171,7 @@ impl World {
             let n = self.new_state(culture, chief);
             let s = &mut self.states[n];
             s.known = known; s.epoch = epoch; s.capital = seat;
+            self.introduce(n, id);
             camps.push((n, self.towns[seat].pos));
         }
         if camps.len() < 2 { return; }
@@ -238,7 +241,13 @@ impl World {
         let info = &TECHS[t as usize];
         let price = self.price_of(id, info);
         let s = &mut self.states[id];
-        if s.study >= price { s.study -= price; s.known.add(t); s.learning = None; }
+        if s.study < price { return; }
+        s.study -= price; s.known.add(t); s.learning = None;
+        let (state, capital) = (s.name.clone(), s.capital);
+        let first = !self.states.iter().any(|(i, s)| i != id && s.known.has(t)) && !self.chronicle.since(0, |f| matches!(f, Fact::Idea { tech, .. } if *tech == t));
+        // In the first ages every craft picked up from a neighbour is news.
+        let from = if first || info.epoch > 1 { None } else { self.states[id].relations.iter().filter(|r| (r.pact == Pact::Ally || r.pact == Pact::Trade || r.trade > 1.0 || r.border > 0.0) && self.states.get(r.with).is_some_and(|s| s.known.has(t))).max_by(|a, b| (a.trade + a.border).total_cmp(&(b.trade + b.border)).then(b.with.cmp(&a.with))).map(|r| self.state_name(r.with)) };
+        if first || from.is_some() { let pos = self.towns.get(capital).map(|t| t.pos).unwrap_or_default(); self.note(pos, if first { 2 + (info.epoch > 2) as u8 } else { 1 }, id, Fact::Idea { state, tech: t, from }); }
     }
 
     /// Ages come and, when too few remain to carry the knowledge, go.
@@ -278,6 +287,56 @@ impl World {
         if !s.relations.iter().any(|r| r.with == b) { s.relations.push(Relation { with: b, opinion: 0.0, pact: Pact::None, until: 0, memory: vec![], goodwill: 0.0, trade: 0.0, border: 0.0, common: 0.0 }); }
         s.relations.iter_mut().find(|r| r.with == b)
     }
+    /// Whether the two know of each other at all.
+    pub fn met(&self, a: Id, b: Id) -> bool { a == b || self.states.get(a).is_some_and(|s| s.relations.iter().any(|r| r.with == b)) }
+    /// How strangers are received: decided by custom and by the tempers of both rulers.
+    pub(crate) fn greet(&mut self, a: Id, b: Id) -> bool {
+        let mut p = 0.86;
+        for s in [a, b] {
+            let Some(s) = self.states.get(s) else { continue };
+            p -= (s.culture.traits().aggression - 0.8) * 0.32;
+            let temper = self.people.get(s.leader).map_or(0, |p| p.traits);
+            for (t, v) in [(tr::KIND, 0.12), (tr::CHARMING, 0.10), (tr::CURIOUS, 0.08), (tr::WRATHFUL, -0.24), (tr::TIMID, -0.10)] { if temper & t != 0 { p += v; } }
+        }
+        if self.states.get(a).map(|s| s.culture) == self.states.get(b).map(|s| s.culture) { p += 0.12; }
+        self.rng.chance(p.clamp(0.08, 0.96))
+    }
+    /// Two states get to know each other. The first impression lasts for a generation.
+    pub(crate) fn meet(&mut self, a: Id, b: Id, at: Vec2, friendly: bool) {
+        if self.met(a, b) || !self.states.has(a) || !self.states.has(b) { return; }
+        for (x, y) in [(a, b), (b, a)] { if let Some(r) = self.relation(x, y) { r.goodwill += if friendly { 7.0 } else { -7.0 }; if friendly { r.trade += 1.2; } } }
+        let (na, nb) = (self.state_name(a), self.state_name(b));
+        let early = self.states[a].epoch.max(self.states[b].epoch) == 0;
+        self.note(at, if early { 2 } else { 1 }, a, Fact::Contact { a: na, b: nb, friendly });
+    }
+    /// A state that broke away knows everybody its old rulers knew.
+    fn introduce(&mut self, new: Id, old: Id) {
+        let known: Vec<Id> = self.states.get(old).map(|s| s.relations.iter().map(|r| r.with).collect()).unwrap_or_default();
+        for o in known.into_iter().chain([old]) { if o != new { self.relation(new, o); self.relation(o, new); } }
+    }
+    /// Sends a few curious people to find out whose smoke that is behind the hills.
+    fn explore(&mut self, id: Id) {
+        let s = &self.states[id];
+        if s.people < 14 || !self.rng.chance(0.045) || self.parties.iter().any(|(_, p)| p.state == id && p.errand == Errand::Scout) { return; }
+        let s = &self.states[id];
+        let seat = s.capital;
+        let Some(t) = self.towns.get(seat) else { return };
+        if t.moving || t.hunger > 0.3 { return; }
+        let (pos, here, now) = (t.pos, self.land[self.map.cell(t.pos)], self.tick);
+        let goal = self.towns.iter().filter(|(_, u)| u.state != id && !u.moving && !s.relations.iter().any(|r| r.with == u.state) && self.land[self.map.cell(u.pos)] == here).map(|(i, u)| (i, u.pos.distance(pos))).filter(|x| x.1 < 150.0).min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((goal, _)) = goal else { return };
+        let mut v: Vec<(i32, Id)> = t.people.iter().copied().filter_map(|p| {
+            let q = &self.people[p];
+            let a = q.age(now);
+            if q.party.some() || !(16.0..46.0).contains(&a) || q.job == Job::Leader || q.sick > 0 || q.hp < 70.0 { return None; }
+            Some((if q.is(tr::CURIOUS) { 24 } else { 0 } + if q.is(tr::BRAVE) { 12 } else { 0 } + if q.is(tr::CHARMING) { 10 } else { 0 } + if q.job == Job::Hunter { 6 } else { 0 } - if q.is(tr::TIMID) { 24 } else { 0 } - (a - 26.0).abs() as i32 / 3, p))
+        }).collect();
+        if v.len() < 5 { return; }
+        v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let men = v.into_iter().take(3).map(|x| x.1).collect();
+        let cell = self.map.cell(self.towns[goal].pos);
+        self.start_party(Errand::Scout, id, seat, goal, cell, men);
+    }
     pub fn opinion(&self, a: Id, b: Id) -> f32 { self.states.get(a).and_then(|s| s.relations.iter().find(|r| r.with == b)).map_or(0.0, |r| r.opinion) }
     pub fn pact(&self, a: Id, b: Id) -> Pact { self.states.get(a).and_then(|s| s.relations.iter().find(|r| r.with == b)).map_or(Pact::None, |r| r.pact) }
     fn set_pact(&mut self, a: Id, b: Id, pact: Pact, until: u64) { for (x, y) in [(a, b), (b, a)] { if let Some(r) = self.relation(x, y) { r.pact = pact; r.until = until; } } }
@@ -287,6 +346,7 @@ impl World {
         match r.memory.iter_mut().find(|m| m.0 == cause) { Some(m) => m.1 = (m.1 + v).clamp(-58.0, 40.0), None => r.memory.push((cause, v.clamp(-58.0, 40.0))) }
     }
     pub(crate) fn traded(&mut self, a: Id, b: Id, pay: f32) {
+        if !self.met(a, b) { let at = self.states.get(b).and_then(|s| self.towns.get(s.capital)).map(|t| t.pos).unwrap_or_default(); self.meet(a, b, at, true); }
         for (x, y) in [(a, b), (b, a)] { if let Some(r) = self.relation(x, y) { r.trade = (r.trade + 0.35 + pay * 0.010).min(22.0); } }
     }
     /// Felling a living tree in or beside a grove of the forest people is remembered for a very long time.
@@ -316,7 +376,14 @@ impl World {
             if yearly || !self.states[id].relations.iter().any(|r| r.with == o) {
                 let mut d = f32::MAX;
                 for &a in &my_towns { let p = self.towns[a].pos; for &b in &self.states[o].towns { if let Some(t) = self.towns.get(b) { d = d.min(t.pos.distance(p)); } } }
-                // Too far away to have ever met.
+                // Neighbours cannot miss each other; everybody else has to be found first, by land or by sea.
+                let sight = if sail { 150.0 } else { 40.0 };
+                if !self.met(id, o) {
+                    if d > sight { continue; }
+                    let warm = self.greet(id, o);
+                    let at = self.towns.get(self.states[o].capital).map(|t| t.pos).unwrap_or_default();
+                    self.meet(id, o, at, warm);
+                }
                 if d > if sail { 190.0 } else { 105.0 } { if let Some(r) = self.states[id].relations.iter_mut().find(|r| r.with == o) { r.border = 0.0; } continue; }
                 // Nothing brings two states together like a third one they both dislike.
                 let hated: Vec<Id> = self.states[id].relations.iter().filter(|r| r.with != o && r.opinion < -14.0).map(|r| r.with).collect();
@@ -504,13 +571,13 @@ impl World {
         if s.weariness > 0.6 || !self.rng.chance(p) { return; }
         let from = s.towns[self.rng.below(s.towns.len())];
         let v = &self.towns[from];
-        if v.people.len() < 26 || v.moving || self.parties.iter().any(|(_, p)| p.from == from) { return; }
+        if v.people.len() < 20 || v.moving || self.parties.iter().any(|(_, p)| p.from == from) { return; }
         let (pos, here) = (v.pos, self.land[self.map.cell(v.pos)]);
         let target = self.towns.iter().filter(|(_, t)| t.state != id && t.stock[0] > 50.0 && !t.moving && self.land[self.map.cell(t.pos)] == here && !matches!(self.pact(id, t.state), Pact::Ally | Pact::Trade | Pact::Truce) && self.opinion(id, t.state) < 12.0)
             .map(|(i, t)| (i, t.pos.distance(pos) + if t.walled { 30.0 } else { 0.0 } - (t.stock[0] * 0.02).min(20.0) + if t.culture == Culture::Tazgar { 20.0 } else { 0.0 })).filter(|x| x.1 < 95.0).min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((target, _)) = target else { return };
         let men = self.levy(from, 0.24, 18);
-        if men.len() < 6 { return; }
+        if men.len() < 5 { return; }
         let cell = self.map.cell(self.towns[target].pos);
         self.start_party(Errand::Raid, id, from, target, cell, men);
     }
@@ -607,6 +674,7 @@ impl World {
                 let n = self.new_state(culture, chief);
                 let s = &mut self.states[n];
                 s.known = known; s.epoch = epoch;
+                self.introduce(n, old);
                 n
             }
         };

@@ -15,7 +15,7 @@ impl World {
         if self.hazards.is_empty() { return; }
         let list = std::mem::take(&mut self.hazards);
         for mut h in list {
-            let before = self.tally.deaths;
+            let before = (self.tally.deaths, self.razed);
             let keep = match &mut h {
                 Hazard::Tornado { pos, vel, r, age, life, fire, .. } => { self.peril = Some(Peril::Tornado); self.tornado(pos, vel, r, age, *life, fire) }
                 Hazard::Quake { pos, axis, power, age, sea, .. } => { self.peril = Some(Peril::Quake); self.quake(*pos, *axis, *power, age, *sea) }
@@ -27,8 +27,8 @@ impl World {
                 Hazard::Beam { pos, to, age, .. } => { self.peril = Some(Peril::Beam); self.beam(*pos, *to, age) }
                 Hazard::Fallout { pos, vel, r, age, power } => { self.fallout(pos, vel, r, age, *power) }
             };
-            let lost = self.tally.deaths - before;
-            if let Hazard::Tornado { dead, .. } | Hazard::Quake { dead, .. } | Hazard::Volcano { dead, .. } | Hazard::Blast { dead, .. } | Hazard::Wave { dead, .. } | Hazard::Beam { dead, .. } = &mut h { *dead += lost; }
+            let lost = (self.tally.deaths - before.0, self.razed - before.1);
+            if let Hazard::Tornado { dead, .. } | Hazard::Quake { dead, .. } | Hazard::Volcano { dead, .. } | Hazard::Blast { dead, .. } | Hazard::Wave { dead, .. } | Hazard::Beam { dead, .. } = &mut h { dead.add(lost.0, lost.1); }
             if keep { self.hazards.push(h); } else { self.epilogue(&h); }
         }
         self.peril = None;
@@ -46,13 +46,17 @@ impl World {
         };
         // A meteorite and a bomb share the shock wave; the crater tells them apart.
         let peril = if peril == Peril::Bomb && self.scars.last().is_some_and(|s| s.0 == pos && s.1 < 0.0) { Peril::Meteor } else { peril };
-        if dead == 0 && !matches!(peril, Peril::Atom | Peril::Meteor | Peril::Tsunami) && self.nearest_town(pos, 40.0).is_none() { return; }
+        let (dead, ruins) = (dead.dead(), dead.ruins());
+        if dead + ruins == 0 && !matches!(peril, Peril::Atom | Peril::Meteor | Peril::Tsunami) && self.nearest_town(pos, 40.0).is_none() { return; }
         let near = self.near_name(pos);
-        let w = match dead { 0..=2 => 1, 3..=14 => 2, 15..=69 => 3, 70..=249 => 4, _ => 5 }.max(match peril { Peril::Atom => 5, Peril::Meteor => 3, _ => 1 });
+        let w = Self::gravity(dead, ruins).max(match peril { Peril::Atom => 5, Peril::Meteor => 3, _ => 1 });
         let st = self.nearest_town(pos, r.max(30.0)).and_then(|t| self.towns.get(t)).map_or(Id::NONE, |t| t.state);
-        self.note(pos, w, st, Fact::Disaster { peril, near, dead });
-        self.frighten(pos, r, peril, 0.20 + (dead as f32 / 60.0).min(0.6));
+        self.note(pos, w, st, Self::outcome(peril, near, dead, ruins));
+        self.frighten(pos, r, peril, 0.20 + ((dead as f32 + ruins as f32 * 0.7) / 60.0).min(0.6));
     }
+    /// How much a calamity with this toll means to the world.
+    fn gravity(dead: u32, ruins: u32) -> u8 { (match dead { 0..=2 => 1u8, 3..=14 => 2, 15..=69 => 3, 70..=249 => 4, _ => 5 }).max(match ruins { 0..=2 => 1, 3..=11 => 2, 12..=44 => 3, _ => 4 }) }
+    fn outcome(peril: Peril, near: String, dead: u32, ruins: u32) -> Fact { if ruins > 0 { Fact::Havoc { peril, near, dead, ruins } } else { Fact::Disaster { peril, near, dead } } }
     /// Towns within reach will remember this for years: they build shrines, raise memorials or leave.
     pub fn frighten(&mut self, pos: Vec2, r: f32, peril: Peril, amount: f32) {
         for t in 1..self.towns.slots() { if let Some(t) = self.towns.at_mut(t) { let d = t.pos.distance(pos); if d < r + 14.0 { t.dread = (t.dread + amount * smooth(r + 14.0, r * 0.4, d)).min(1.0); t.scar = Some(peril); } } }
@@ -85,7 +89,7 @@ impl World {
 
     pub fn start_tornado(&mut self, pos: Vec2, dir: Vec2, k: f32) {
         let life = (self.rng.range(380.0, 700.0) * (0.6 + k * 0.6)) as u32;
-        self.hazards.push(Hazard::Tornado { pos, vel: dir.normalize_or(Vec2::X) * 0.12, r: 1.7 + 1.9 * k, age: 0, life, fire: 0.0, dead: 0 });
+        self.hazards.push(Hazard::Tornado { pos, vel: dir.normalize_or(Vec2::X) * 0.12, r: 1.7 + 1.9 * k, age: 0, life, fire: 0.0, dead: Toll::default() });
     }
     fn tornado(&mut self, pos: &mut Vec2, vel: &mut Vec2, r: &mut f32, age: &mut u32, life: u32, fire: &mut f32) -> bool {
         *age += 1;
@@ -107,7 +111,7 @@ impl World {
             if self.map.tree[c] != 0 && self.rng.chance(0.13 * near) { let t = self.map.tree[c]; self.map.tree[c] = 0; self.map.mark(c, DIRTY_TREES); self.fx.push(Fx::Fell(self.map.center(c), t)); }
             if self.map.crop[c] != 0 && self.rng.chance(0.25 * near) { self.unplough(c); }
             if !self.map.is_water(c) && self.map.scorch[c] < 60 && self.rng.chance(0.3 * near) { self.map.scorch[c] = 60; self.map.grass[c] /= 2; self.map.mark(c, DIRTY_GROUND); }
-            if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[b].epoch as usize; let soft = [2.0, 1.3, 0.8, 0.6, 0.45][e & 7]; self.damage(b, 0.012 * near * soft); }
+            if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[b].epoch as usize; let soft = [2.0, 1.45, 1.1, 0.95, 0.8][e & 7]; self.damage(b, 0.019 * near * soft); }
         }
         for (s, d) in self.crowd.near(*pos, q) {
             let Some(id) = self.people.id_at(s as usize) else { continue };
@@ -126,7 +130,7 @@ impl World {
 
     pub fn start_quake(&mut self, pos: Vec2, axis: Vec2, power: f32) {
         let sea = self.map.depth(self.map.cell(pos)) > 0.9;
-        self.hazards.push(Hazard::Quake { pos, axis: axis.normalize_or(Vec2::X), power, age: 0, dead: 0, sea });
+        self.hazards.push(Hazard::Quake { pos, axis: axis.normalize_or(Vec2::X), power, age: 0, dead: Toll::default(), sea });
     }
     fn quake(&mut self, pos: Vec2, axis: Vec2, power: f32, age: &mut u32, sea: bool) -> bool {
         const LAST: u32 = 110;
@@ -191,16 +195,16 @@ impl World {
             }
             self.resettle_water(&moved);
         }
-        if t == 40 && sea { self.hazards.push(Hazard::Wave { pos, front: 2.0, reach: 34.0 + 46.0 * power, power: 1.3 + 2.4 * power, dead: 0 }); }
+        if t == 40 && sea { self.hazards.push(Hazard::Wave { pos, front: 2.0, reach: 34.0 + 46.0 * power, power: 1.3 + 2.4 * power, dead: Toll::default() }); }
         t < LAST
     }
 
     pub fn start_volcano(&mut self, pos: Vec2, k: f32) {
         let base = self.map.ground(pos);
-        self.hazards.push(Hazard::Volcano { pos, age: 0, r: 6.0 + 6.5 * k, peak: 6.0 + 7.5 * k, erupt: 0, next: self.tick + 60, dead: 0, base });
+        self.hazards.push(Hazard::Volcano { pos, age: 0, r: 6.0 + 6.5 * k, peak: 6.0 + 7.5 * k, erupt: 0, next: self.tick + 60, dead: Toll::default(), base });
     }
     #[allow(clippy::too_many_arguments)]
-    fn volcano(&mut self, pos: Vec2, age: &mut u32, r: f32, peak: f32, erupt: &mut u32, next: &mut u64, base: f32, dead: &mut u32) -> bool {
+    fn volcano(&mut self, pos: Vec2, age: &mut u32, r: f32, peak: f32, erupt: &mut u32, next: &mut u64, base: f32, dead: &mut Toll) -> bool {
         *age += 1;
         if *age <= 75 {
             // The mountain rises out of the ground.
@@ -225,7 +229,7 @@ impl World {
         if *erupt == 0 {
             if self.tick < *next { return true; }
             *erupt = self.rng.int(480, 980) as u32;
-            *dead = 0;
+            *dead = Toll::default();
             let near = self.near_name(pos);
             self.note(pos, 4, Id::NONE, Fact::Eruption { near });
             self.scars.push((pos, r * 1.5, self.tick + YEAR * 18));
@@ -254,8 +258,8 @@ impl World {
         if e == 0 {
             *next = self.tick + self.rng.int(26, 95) as u64 * YEAR;
             let near = self.near_name(pos);
-            let d = *dead;
-            if d > 0 { self.note(pos, if d > 40 { 4 } else { 3 }, Id::NONE, Fact::Disaster { peril: Peril::Volcano, near, dead: d }); }
+            let (d, ruins) = (dead.dead(), dead.ruins());
+            if d + ruins > 0 { self.note(pos, Self::gravity(d, ruins).max(3), Id::NONE, Self::outcome(Peril::Volcano, near, d, ruins)); }
         }
         true
     }
@@ -285,12 +289,12 @@ impl World {
         let c = self.map.cell(pos);
         let deep = self.map.depth(c);
         self.crater(pos, r, r * 0.50);
-        if deep > 0.8 { self.hazards.push(Hazard::Wave { pos, front: 1.0, reach: 16.0 + r * 9.0, power: 1.0 + r * 0.42, dead: 0 }); for _ in 0..8 { let p = pos + self.in_disc(r); self.fx.push(Fx::Steam(p)); } }
+        if deep > 0.8 { self.hazards.push(Hazard::Wave { pos, front: 1.0, reach: 16.0 + r * 9.0, power: 1.0 + r * 0.42, dead: Toll::default() }); for _ in 0..8 { let p = pos + self.in_disc(r); self.fx.push(Fx::Steam(p)); } }
         else {
             // Metal from the stars is worth a journey, and a war.
             for (c, _) in self.map.disc(pos, r * 0.42) { if !self.map.is_water(c) { self.map.ore[c] = Ore::Star as u8; self.map.ore_left[c] = 110; } }
         }
-        self.hazards.push(Hazard::Blast { pos, r: r * 3.4, front: 0.0, atom: false, dead: 0 });
+        self.hazards.push(Hazard::Blast { pos, r: r * 3.4, front: 0.0, atom: false, dead: Toll::default() });
         self.gloom = (self.gloom + r * 0.010).min(0.6);
         // A negative radius marks a natural impact; see `epilogue`.
         self.scars.push((pos, -1.0, self.tick + YEAR));
@@ -299,7 +303,7 @@ impl World {
     fn explode(&mut self, pos: Vec2, r: f32, atom: bool) {
         self.fx.push(if atom { Fx::Atom(pos, r) } else { Fx::Flash(pos, r) });
         self.crater(pos, r * if atom { 0.24 } else { 0.30 }, if atom { r * 0.13 } else { r * 0.16 });
-        self.hazards.push(Hazard::Blast { pos, r, front: 0.0, atom, dead: 0 });
+        self.hazards.push(Hazard::Blast { pos, r, front: 0.0, atom, dead: Toll::default() });
         self.scars.push((pos, r * if atom { 1.5 } else { 0.8 }, self.tick + YEAR * if atom { 60 } else { 6 }));
         if !atom { return; }
         // First the light, faster than anything can move.

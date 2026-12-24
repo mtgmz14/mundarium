@@ -101,7 +101,7 @@ pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
         Plan::None => t("Odpoczywa", "Resting"),
     }
 }
-pub fn errand(e: Errand) -> &'static str { match e { Errand::Conquer => t("Maszeruje na wojnę", "Marching to war"), Errand::Raid => t("Jedzie na najazd", "Riding on a raid"), Errand::Defend => t("Broni osady", "Defending the town"), Errand::Settle => t("Szuka miejsca na nową osadę", "Looking for a place to settle"), Errand::Move => t("Wędruje z obozem", "Moving with the camp"), Errand::Refuge => t("Szuka schronienia", "Seeking refuge"), Errand::Home => t("Wraca do domu", "Going home") } }
+pub fn errand(e: Errand) -> &'static str { match e { Errand::Conquer => t("Maszeruje na wojnę", "Marching to war"), Errand::Raid => t("Jedzie na najazd", "Riding on a raid"), Errand::Defend => t("Broni osady", "Defending the town"), Errand::Settle => t("Szuka miejsca na nową osadę", "Looking for a place to settle"), Errand::Move => t("Wędruje z obozem", "Moving with the camp"), Errand::Refuge => t("Szuka schronienia", "Seeking refuge"), Errand::Home => t("Wraca do domu", "Going home"), Errand::Scout => t("Szuka obcych ludów", "Looking for strangers") } }
 pub fn traits(f: u16, female: bool) -> Vec<&'static str> {
     let all: [(u16, &str, &str, &str); 16] = [(tr::BRAVE, "odważny", "odważna", "brave"), (tr::TIMID, "płochliwy", "płochliwa", "timid"), (tr::DILIGENT, "pracowity", "pracowita", "diligent"), (tr::LAZY, "leniwy", "leniwa", "lazy"), (tr::CLEVER, "bystry", "bystra", "clever"), (tr::KIND, "życzliwy", "życzliwa", "kind"), (tr::CRUEL, "okrutny", "okrutna", "cruel"), (tr::AMBITIOUS, "ambitny", "ambitna", "ambitious"), (tr::GREEDY, "chciwy", "chciwa", "greedy"), (tr::DEVOUT, "pobożny", "pobożna", "devout"), (tr::HARDY, "krzepki", "krzepka", "hardy"), (tr::FRAIL, "wątły", "wątła", "frail"), (tr::CHARMING, "ujmujący", "ujmująca", "charming"), (tr::CURIOUS, "ciekawski", "ciekawska", "curious"), (tr::WRATHFUL, "porywczy", "porywcza", "wrathful"), (tr::CALM, "opanowany", "opanowana", "calm")];
     all.into_iter().filter(|a| f & a.0 != 0).map(|a| if polish() { if female { a.2 } else { a.1 } } else { a.3 }).collect()
@@ -143,10 +143,11 @@ fn died(f: Fate, female: bool) -> String {
     let g = |m: &'static str, w: &'static str| if female { w } else { m };
     match f {
         Fate::Age => t("umiera ze starości", "dies of old age").into(), Fate::Hunger => t("umiera z głodu", "dies of hunger").into(), Fate::Illness => t("umiera z choroby", "dies of an illness").into(), Fate::Battle => t("ginie w bitwie", "falls in battle").into(),
-        Fate::Wound => t("umiera od ran", "dies of wounds").into(), Fate::Beast => t("ginie rozszarpany przez zwierzę", "is killed by a wild beast").replace("rozszarpany", g("rozszarpany", "rozszarpana")), Fate::Birth => t("umiera przy porodzie", "dies in childbirth").into(),
+        Fate::Wound => t("umiera od ran", "dies of wounds").into(), Fate::Beast => t("ginie rozszarpany przez zwierzę", "is killed by a wild beast").replace("rozszarpany", g("rozszarpany", "rozszarpana")), Fate::Birth => t("umiera przy porodzie", "dies in childbirth").into(), Fate::Sudden => t("umiera po krótkiej chorobie", "dies after a short illness").into(),
         Fate::Peril(p) => { let p = peril(p).0; say!("ginie (przyczyna: {p})", "is killed ({p})") }
     }
 }
+fn lower(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 fn upper(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 
 /// One entry of the chronicle: picture, headline and the whole sentence.
@@ -188,17 +189,21 @@ pub fn tell(e: &Entry) -> (Icon, String) {
         Fact::PeopleGone { culture: c } => (Icon::Skull, { let c = culture_of(*c); say!("Umiera ostatnia osoba z ludu {c}.", "The last of the {c} is gone.") }),
         Fact::Eruption { near: n } => (Icon::Volcano, { let n = near(n); say!("Budzi się wulkan. Najbliższa osada: {n}.", "A volcano awakens near {n}.") }),
         Fact::Miracle { town } => (Icon::Favour, say!("W osadzie {town} mówią o cudzie.", "{town} speaks of a miracle.")),
+        Fact::Contact { a, b, friendly } => (if *friendly { Icon::Handshake } else { Icon::Discord }, if *friendly { say!("{a} i {b} spotykają się po raz pierwszy i wymieniają dary.", "{a} and {b} meet for the first time and exchange gifts.") } else { say!("{a} i {b} spotykają się po raz pierwszy. Rozstają się w gniewie.", "{a} and {b} meet for the first time and part in anger.") }),
+        Fact::Idea { state, tech: k, from } => { let k = lower(tech(*k)); match from { None => (Icon::Skill, say!("{state} jako pierwsze państwo świata poznaje nową rzecz: {k}.", "{state} is the first in the world to discover {k}.")), Some(from) => (Icon::Skill, say!("{state} uczy się od sąsiadów. Co: {k}. Od kogo: {from}.", "{state} learns {k} from {from}.")) } }
+        Fact::Mauled { town, bear } => if *bear { (Icon::Pack, say!("Niedźwiedź zabija kogoś z osady {town}.", "A bear kills someone from {town}.")) } else { (Icon::Pack, say!("Wilki zabijają kogoś z osady {town}.", "Wolves kill someone from {town}.")) },
+        Fact::Havoc { peril: p, near: n, dead, ruins } => { let (name, i) = peril(*p); let (name, n, r) = (upper(name), near(n), count(*ruins as u64, ["budynek", "budynki", "budynków"], ["building", "buildings"])); (i, say!("{name}. Najbliższa osada: {n}. W gruzach: {r}.", "{name} near {n}. In ruins: {r}.") + &toll(*dead)) }
     }
 }
 /// Colour of the entry in lists.
 pub fn mood(f: &Fact) -> Col {
     use crate::ui::{BRASS, MOSS, RUST, SEA, VIOLET};
     match f {
-        Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } => RUST,
-        Fact::Disaster { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. } => rgb(0xe08a4a),
-        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } => SEA,
+        Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } | Fact::Contact { friendly: false, .. } => RUST,
+        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. } => rgb(0xe08a4a),
+        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } => SEA,
         Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } => MOSS,
-        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } => BRASS,
+        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
     }
 }
@@ -206,7 +211,7 @@ pub fn mood(f: &Fact) -> Col {
 pub fn shelf(f: &Fact) -> u8 {
     match f {
         Fact::War { .. } | Fact::Peace { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::TownFreed { .. } => 0,
-        Fact::Disaster { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } => 1,
+        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } => 1,
         _ => 2,
     }
 }

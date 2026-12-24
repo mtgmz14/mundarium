@@ -126,6 +126,9 @@ pub struct World {
     /// What is currently destroying things, so that those buried under a roof are counted to the right cause.
     #[serde(skip)]
     pub peril: Option<Peril>,
+    /// Houses that have come down, counted while a calamity is at work.
+    #[serde(skip)]
+    pub razed: u32,
     /// When a power that is held down last showed its sign.
     #[serde(skip)]
     pub signed: Option<u64>,
@@ -156,12 +159,12 @@ impl World {
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
             burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],
-            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, signed: None, map, cfg,
+            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, map, cfg,
         };
         w.land = label_land(&w.map);
         w.stock_beasts();
         for (k, n) in w.cfg.tribes.into_iter().enumerate() {
-            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 16, true); } }
+            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 22, true); } }
         }
         w.index();
         w.record_year();
@@ -288,7 +291,7 @@ impl World {
         if let Some(b) = self.buildings.get_mut(home) { b.tenants = b.tenants.saturating_sub(1); }
         if let Some(q) = self.parties.get_mut(party) { q.men.retain(|&m| m != id); if fate == Fate::Battle { q.lost += 1; } }
         self.tally.deaths += 1;
-        match fate { Fate::Age | Fate::Birth => self.tally.by_age += 1, Fate::Hunger => self.tally.by_hunger += 1, Fate::Illness => self.tally.by_illness += 1, Fate::Battle | Fate::Wound => self.tally.by_battle += 1, Fate::Peril(_) => self.tally.by_peril += 1, Fate::Beast => self.tally.by_beast += 1 }
+        match fate { Fate::Age | Fate::Birth => self.tally.by_age += 1, Fate::Hunger => self.tally.by_hunger += 1, Fate::Illness | Fate::Sudden => self.tally.by_illness += 1, Fate::Battle | Fate::Wound => self.tally.by_battle += 1, Fate::Peril(_) => self.tally.by_peril += 1, Fate::Beast => self.tally.by_beast += 1 }
         if fate == Fate::Illness && let Some(p) = &mut self.plague { p.dead += 1; }
         if let Some(t) = self.towns.get_mut(town) {
             if let Some(i) = t.people.iter().position(|&x| x == id) { t.people.swap_remove(i); }
@@ -296,11 +299,22 @@ impl World {
             let state = t.state;
             if self.states.get(state).is_some_and(|s| s.leader == id) {
                 let st = self.state_name(state);
-                self.note(pos, 3, state, Fact::LeaderDied { name, female, state: st, age: age as u16, fate });
+                let weight = match self.states[state].towns.len() { 0..=1 => 1, 2..=4 => 2, _ => 3 };
+                self.note(pos, weight, state, Fact::LeaderDied { name, female, state: st, age: age as u16, fate });
             }
         }
-        if !matches!(fate, Fate::Age) { self.fx.push(Fx::Death(pos)); }
+        if !matches!(fate, Fate::Age | Fate::Sudden) { self.fx.push(Fx::Death(pos)); }
+        if fate == Fate::Beast { self.mauled(pos, town); }
         self.people.remove(id);
+    }
+
+    /// Word of the first victim spreads; after that nobody is surprised for a while.
+    fn mauled(&mut self, pos: Vec2, town: Id) {
+        let Some(t) = self.towns.get(town) else { return };
+        let (name, state) = (t.name.clone(), t.state);
+        if self.chronicle.since(self.tick.saturating_sub(YEAR * 3), |f| matches!(f, Fact::Mauled { .. })) || self.chronicle.since(self.tick.saturating_sub(YEAR * 15), |f| matches!(f, Fact::Mauled { town, .. } if *town == name)) { return; }
+        let bear = self.herd.near(pos, 4.0).iter().filter_map(|&(s, _)| self.beasts.at(s as usize)).any(|b| b.kind == Beast::Bear);
+        self.note(pos, 1, state, Fact::Mauled { town: name, bear });
     }
 
     /// Hurts someone; returns true if they died of it.
@@ -474,6 +488,19 @@ impl World {
         self.buildings.remove(id);
         for s in 1..self.people.slots() { if let Some(p) = self.people.at_mut(s) && p.home == id { p.home = Id::NONE; if p.inside { p.inside = false; p.until = 0; } } }
     }
+    /// How much the ground under a building of this kind rises and falls.
+    pub fn relief(&self, kind: Kind, p: Vec2) -> f32 {
+        let (lo, hi) = self.map.disc(p, kind.half() + 0.2).iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(c, _)| (lo.min(self.map.height[c]), hi.max(self.map.height[c])));
+        hi - lo
+    }
+    /// A house whose ground has slipped or been pushed up from below gives way.
+    pub(crate) fn undermine(&mut self, id: Id, amount: f32) {
+        let Some(b) = self.buildings.get(id) else { return };
+        if matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) || self.relief(b.kind, b.pos) < 1.9 { return; }
+        let was = self.peril.replace(Peril::Quake);
+        self.damage(id, amount);
+        self.peril = was;
+    }
     /// Damages a building; at zero it collapses with dust and debris.
     pub fn damage(&mut self, id: Id, amount: f32) {
         let Some(b) = self.buildings.get_mut(id) else { return };
@@ -481,12 +508,13 @@ impl World {
         if b.hp <= 0.0 {
             let (pos, size) = (b.pos, b.kind.half());
             self.fx.push(Fx::Crash(pos, size));
+            self.razed += 1;
             for c in self.map.disc(pos, size + 0.6) { let s = &mut self.map.scorch[c.0]; *s = (*s).max(70); self.map.mark(c.0, DIRTY_GROUND); }
             // The roof comes down on whoever is inside.
             let inside: Vec<Id> = self.people.iter().filter(|(_, p)| p.inside && (p.home == id || p.goal == id)).map(|(i, _)| i).collect();
             self.remove_building(id);
             let fate = Fate::Peril(self.peril.unwrap_or(Peril::Fire));
-            for p in inside { let d = self.rng.range(10.0, 95.0); self.hurt(p, d, fate); }
+            for p in inside { let d = self.rng.range(10.0, 135.0); self.hurt(p, d, fate); }
         }
     }
     pub fn break_building_at(&mut self, c: usize) {

@@ -130,10 +130,11 @@ impl Director {
             let (dist, extra, slow) = match &e.0.fact {
                 Fact::Battle { .. } | Fact::TownSacked { .. } => (30.0, 10.0, true),
                 Fact::TownTaken { .. } | Fact::Raid { .. } => (34.0, 4.0, true),
-                Fact::Disaster { .. } | Fact::Eruption { .. } => (46.0, 16.0, true),
+                Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. } => (46.0, 16.0, true),
                 Fact::War { .. } | Fact::Peace { .. } | Fact::Alliance { .. } | Fact::AllianceBroken { .. } | Fact::United { .. } | Fact::Split { .. } => (120.0, 2.0, false),
                 Fact::Epoch { .. } | Fact::DarkAge { .. } | Fact::StateFell { .. } => (62.0, 4.0, false),
                 Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } => (24.0, 6.0, false),
+                Fact::Contact { .. } | Fact::Idea { .. } => (24.0, 2.0, false),
                 Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Coup { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
                 Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } | Fact::Revolt { .. } => (32.0, 4.0, false),
                 _ => (44.0, 0.0, false),
@@ -165,6 +166,7 @@ impl Director {
                 Errand::Raid if p.ready => (Icon::Beast, t("Najeźdźcy w drodze", "Raiders on their way"), 30.0),
                 Errand::Settle if p.ready => (Icon::Town, t("Osadnicy szukają nowego domu", "Settlers look for a new home"), 32.0),
                 Errand::Refuge => (Icon::People, t("Uchodźcy szukają schronienia", "Refugees seek shelter"), 34.0),
+                Errand::Scout if p.ready => (Icon::Person, t("Zwiadowcy szukają obcych ludów", "Scouts look for other peoples"), 27.0),
                 Errand::Move if p.ready => (Icon::Tazgar, t("Obóz wędruje na nowe pastwiska", "The camp moves to new pastures"), 30.0),
                 _ => continue,
             };

@@ -403,6 +403,27 @@ impl World {
                 if let Some(to) = to { for m in p.men { if self.people.has(m) { self.move_in(m, to); } } }
             },
             Errand::Settle => if there { self.settle(id, &p); },
+            Errand::Scout => {
+                let Some(t) = self.towns.get(p.town) else { self.go_home(id); return };
+                let (host, at) = (t.state, t.pos);
+                if at.distance(p.pos) < t.radius * 0.7 + 1.5 {
+                    let q = p.quiet + 1;
+                    self.parties[id].quiet = q;
+                    if q == 25 {
+                        let warm = self.greet(p.state, host);
+                        self.meet(p.state, host, at, warm);
+                        if warm {
+                            // Guests are fed, and nobody comes home empty-handed.
+                            let gift = (self.towns[p.town].stock[0] * 0.04).min(10.0);
+                            self.towns[p.town].stock[0] -= gift;
+                            self.parties[id].loot += gift;
+                            self.fx.push(Fx::Cheer(p.pos));
+                        }
+                        if !warm { self.go_home(id); return; }
+                    }
+                    if q > 120 { self.go_home(id); }
+                } else if there { self.follow(id, p.town); }
+            }
         }
     }
     /// The target moved or the path ended early: go on from here.

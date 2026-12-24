@@ -188,7 +188,8 @@ impl World {
         if t.stock[0] > store { t.stock[0] = lerp(t.stock[0], store, 0.12); }
         t.stock[0] *= if has(Kind::Granary) { 0.9965 } else { 0.990 };
         t.stock[Good::Tools as usize] *= 0.9935;
-        t.stock[Good::Wood as usize] = (t.stock[Good::Wood as usize] - pop * 0.035 * cold).max(0.0);
+        // Coal takes the place of firewood in the age of steam.
+        t.stock[Good::Wood as usize] = (t.stock[Good::Wood as usize] - pop * if t.epoch >= 3 { 0.012 } else { 0.035 } * cold).max(0.0);
         let wares = t.stock[Good::Wares as usize] / (pop * 0.4 + 1.0);
         t.stock[Good::Wares as usize] = (t.stock[Good::Wares as usize] - pop * 0.014).max(0.0);
         t.dread *= 0.9955; t.awe *= 0.9955;
@@ -212,9 +213,12 @@ impl World {
         self.house_people(id, &folk);
         if now - self.towns[id].claimed > YEAR * 2 { self.claim(id); }
         self.plan_fields(id, known);
+        // Houses do not stand on a slope that was not there when they were built.
+        if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36); }
         self.plan_building(id, known, &ready, rooms);
         self.lay_roads(id, known);
         self.modernise(id);
+        self.let_go(id, rooms, pop as i32);
         if self.wander(id, years) { return; }
         self.expand(id, years, known);
         self.outbreak(id, sick);
@@ -249,10 +253,9 @@ impl World {
         let tools = sat(t.stock[Good::Tools as usize] / (pop * 0.35 + 1.0));
         let good = 1.0 + tools * 0.35;
         give(Job::Herder, t.herd as f32 * 18.0 / 40.0, 40.0 * good, &mut want);
-        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.55, 32.0 * good * known.garden(), &mut want); }
+        if t.culture == Culture::Yrven { give(Job::Forager, (n * 0.55).min(self.groves(id) * 0.5), 36.0 * good * known.garden(), &mut want); }
         if known.has(Tech::Farming) && t.culture != Culture::Tazgar || known.epoch() >= 2 {
-            let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
-            give(Job::Farmer, (t.fields.len() as f32 / 1.30).max(1.0), 48.0 * good * better, &mut want);
+            give(Job::Farmer, (t.fields.len() as f32 / 1.30).max(1.0), 48.0 * good * known.farm(), &mut want);
         }
         give(Job::Fisher, (t.shore.len() as f32 / 4.0).min(n * 0.25), 30.0 * good, &mut want);
         let game = self.herd.near(t.pos, t.radius + 22.0).iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.town.none())).count() as f32;
@@ -281,7 +284,14 @@ impl World {
         let rest: f32 = want[6..15].iter().sum();
         let room = (n - food).max(0.0);
         if rest > room { for w in &mut want[6..15] { *w *= room / rest; } }
-        else { let spare = room - rest; want[Job::Woodcutter as usize] += spare * 0.15; want[Job::Forager as usize] += spare * 0.55; want[Job::Artisan as usize] += if count(Kind::Craft) > 0.0 { spare * 0.15 } else { 0.0 }; want[Job::Builder as usize] += spare * 0.15; }
+        else {
+            // Hands to spare gather what grows wild; the later the age, the more of them find work in the town.
+            let spare = room - rest;
+            let wild = [0.55, 0.50, 0.36, 0.20, 0.10][known.epoch() as usize];
+            let shops = count(Kind::Craft) + count(Kind::Factory) * 2.0;
+            let craft = if shops > 0.0 { ((0.70 - wild) * spare).min(shops * 5.0) } else { 0.0 };
+            want[Job::Woodcutter as usize] += spare * 0.12; want[Job::Builder as usize] += spare * 0.13; want[Job::Artisan as usize] += craft; want[Job::Forager as usize] += spare * 0.70 - craft;
+        }
 
         let mut have = [0i32; JOBS];
         for &p in &adults { have[self.people[p].job as usize] += 1; }
@@ -358,9 +368,9 @@ impl World {
         let t = &self.towns[id];
         if !known.has(Tech::Farming) || (t.culture == Culture::Tazgar && known.epoch() < 2) { return; }
         let pop = t.people.len() as f32;
-        let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
-        let share = match t.culture { Culture::Halmar => 1.15, Culture::Yrven => 0.45, Culture::Skarn => 0.75, Culture::Tazgar => 0.35 };
-        let want = pop * RATION * share / (38.0 * better);
+        // Forest folk plough only when there are not enough trees left to live from.
+        let share = match t.culture { Culture::Halmar => 1.15, Culture::Yrven => lerp(1.05, 0.40, sat(self.groves(id) / (pop * 0.6 + 1.0))), Culture::Skarn => 0.75, Culture::Tazgar => 0.35 };
+        let want = pop * RATION * share / (38.0 * known.farm());
         let have = t.fields.len() as f32;
         // Worn-out soil is left to the grass for a generation, and a better patch is broken instead.
         if have > 2.0 && self.rng.chance(0.12) {
@@ -370,7 +380,15 @@ impl World {
         }
         let t = &self.towns[id];
         if have < want && have < t.jobs[Job::Farmer as usize] as f32 * 1.7 + 2.0 { self.new_field(id); }
-        else if have > want * 1.6 + 2.0 && self.rng.chance(0.3) { let f = self.towns[id].fields[0]; if let Some(f) = self.fields.get_mut(f) { f.cells.clear(); } }
+        else if have > want * 1.25 + 2.0 && self.rng.chance(0.3) { let f = self.towns[id].fields[0]; if let Some(f) = self.fields.get_mut(f) { f.cells.clear(); } }
+    }
+    /// Living trees that the people of a town can reach, judged by a look round.
+    fn groves(&self, id: Id) -> f32 {
+        const LOOKS: usize = 72;
+        let t = &self.towns[id];
+        let r = t.radius + 6.0;
+        let n = (0..LOOKS).filter(|&i| { let (a, d) = (i as f32 * 2.399_963, r * ((i as f32 + 0.5) / LOOKS as f32).sqrt()); let q = t.pos + vec2(m::cos(a), m::sin(a)) * d; self.map.inside(q) && { let c = self.map.cell(q); self.map.tree[c] != 0 && self.map.tree[c] != Tree::Dead as u8 } }).count();
+        n as f32 / LOOKS as f32 * std::f32::consts::PI * r * r
     }
     fn arable(&self, c: usize, slot: u16, steep: f32) -> bool {
         self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.depth(c) <= 0.02 && self.map.slope(c) < steep && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
@@ -388,7 +406,7 @@ impl World {
             if !self.map.inside(q) { continue; }
             let c = self.map.cell(q);
             if !self.arable(c, slot, steep) { continue; }
-            let v = self.map.fert[c] as f32 / 255.0 - (d - 6.0).max(0.0) * 0.008 - if d < 5.5 { 0.2 } else { 0.0 } - if self.map.tree[c] != 0 { if yrven { 0.6 } else { 0.05 } } else { 0.0 };
+            let v = self.map.fert[c] as f32 / 255.0 - (d - 6.0).max(0.0) * 0.008 - if d < 5.5 { 0.2 } else { 0.0 } - if self.map.tree[c] != 0 { if yrven { 0.6 } else { 0.20 } } else { 0.0 };
             if v > best.0 { best = (v, c); }
         }
         if best.1 == 0 { return; }
@@ -491,7 +509,7 @@ impl World {
         let slot = town.slot() as u16;
         let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, 0);
         for (c, d) in self.map.disc(p, h + 0.45) {
-            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 { return false; }
+            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] > 70 { return false; }
             if self.map.road[c] != 0 && d < h { return false; }
             if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
             lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
@@ -665,6 +683,19 @@ impl World {
         Some(path)
     }
 
+    /// A town that has shrunk leaves its empty houses to the weather, the oldest first.
+    fn let_go(&mut self, id: Id, rooms: i32, pop: i32) {
+        if rooms < 8 + pop / 4 || !self.rng.chance(0.30) { return; }
+        let t = &self.towns[id];
+        let tents = t.culture == Culture::Tazgar && t.epoch < 2;
+        let empty = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::House && b.ready() && b.tenants == 0)).min_by_key(|&b| (self.buildings[b].epoch, b));
+        let Some(b) = empty else { return };
+        if tents { self.remove_building(b); return; }
+        self.towns[id].buildings.retain(|&x| x != b);
+        let b = &mut self.buildings[b];
+        b.ruin = 1; b.town = Id::NONE; b.fire = 0.0;
+    }
+
     /// Rebuilds old houses in the style of the current age, one at a time.
     fn modernise(&mut self, id: Id) {
         let t = &self.towns[id];
@@ -746,7 +777,8 @@ impl World {
     fn expand(&mut self, id: Id, years: f32, known: Known) {
         let t = &self.towns[id];
         let pop = t.people.len();
-        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 86, Culture::Yrven => 58, Culture::Skarn => 64 };
+        // Later ages feed and house more people in one place, so fewer new towns are needed.
+        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 86, Culture::Yrven => 60, Culture::Skarn => 66 } * (8 + known.epoch() as usize * 2) / 8;
         let crowded = pop > limit * 3 / 2;
         if pop < limit || years < 0.38 && !crowded || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
         if self.people.len() > self.map.len() / 34 { return; }
@@ -786,7 +818,7 @@ impl World {
         let rad = near.iter().map(|x| self.map.rad[x.0] as f32).sum::<f32>() / near.len() as f32;
         let wet = near.iter().filter(|x| self.map.depth(x.0) > 0.4).count() as f32 / near.len() as f32;
         let ash = self.map.biome[c] == Biome::Ash as u8;
-        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (Peril::Volcano, 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::War), 0.30) } else if starving && self.rng.chance(0.10) { (Peril::Famine, 0.30) } else { return };
+        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (t.scar.filter(|s| matches!(s, Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam)).unwrap_or(Peril::Volcano), 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::War), 0.30) } else if starving && self.rng.chance(0.10) { (Peril::Famine, 0.30) } else { return };
         if !self.rng.chance(0.4) { return; }
         self.exodus(id, peril, share);
     }
@@ -804,7 +836,9 @@ impl World {
             .map(|(i, u)| (i, u.pos.distance(pos) + if u.state == state { 0.0 } else if u.culture == culture { 25.0 } else { 60.0 })).filter(|x| x.1 < 170.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
         let ok = if let Some(o) = best { let to = self.map.cell(self.towns[o].pos); self.start_party(Errand::Refuge, state, id, o, to, go).is_some() }
         else if let Some(to) = self.find_home(culture, pos, 22.0, 120.0, false, None) { self.start_party(Errand::Settle, state, id, Id::NONE, to, go).is_some() } else { false };
-        if ok { self.note(pos, if count > 20 { 3 } else { 2 }, state, Fact::Exodus { town: name, count, peril }); }
+        // One wave after another leaves for the same reason; the first one tells the story.
+        let told = self.chronicle.since(self.tick.saturating_sub(YEAR * 4), |f| matches!(f, Fact::Exodus { town, peril: p, .. } if *town == name && *p == peril));
+        if ok && !told { self.note(pos, if count > 20 { 3 } else { 2 }, state, Fact::Exodus { town: name, count, peril }); }
     }
 
     // ---- trade -------------------------------------------------------------------------------------------

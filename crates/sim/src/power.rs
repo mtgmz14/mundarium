@@ -104,6 +104,8 @@ impl World {
                 };
                 let n = if kind.hunter() { 2 + size as usize * 2 } else { 6 + size as usize * 5 };
                 self.spawn_herd(kind, pos, n, Id::NONE);
+                // A pack called up by a god comes hungry.
+                if kind.hunter() { let herd = self.herds; for (_, b) in self.beasts.iter_mut() { if b.herd == herd { b.food = 0.40; } } }
                 self.fx.push(Fx::Bless(pos, r, 1));
             }
             Power::Heal => {
@@ -198,7 +200,7 @@ impl World {
             Power::Meteor => self.hazards.push(Hazard::Meteor { pos, r, fuse: 26 }),
             Power::Bomb => self.hazards.push(Hazard::Bomb { pos, fuse: 16, atom: false, r }),
             Power::Atom => self.hazards.push(Hazard::Bomb { pos, fuse: 34, atom: true, r }),
-            Power::Lance => { let to = if to.distance(pos) > 1.0 { pos + (to - pos).clamp_length_max(46.0) } else { pos + Vec2::new(0.0, 8.0) }; self.hazards.push(Hazard::Beam { pos, to, age: 0, dead: 0 }); }
+            Power::Lance => { let to = if to.distance(pos) > 1.0 { pos + (to - pos).clamp_length_max(46.0) } else { pos + Vec2::new(0.0, 8.0) }; self.hazards.push(Hazard::Beam { pos, to, age: 0, dead: Toll::default() }); }
             Power::Mist => for (c, d) in self.map.disc(pos, r) { self.add_gas(c, 0.16 * smooth(r, r * 0.3, d)); },
         }
         Ok(())
@@ -236,8 +238,10 @@ impl World {
             moved.push(c);
         }
         self.resettle_water(&moved);
+        let mut built: Vec<u32> = moved.iter().map(|&c| self.map.occ[c]).filter(|&o| o != 0).collect();
+        built.sort_unstable(); built.dedup();
+        for b in built { if let Some(b) = self.buildings.id_at(b as usize) { self.undermine(b, 0.10); } }
         for &c in &moved {
-            if self.map.slope(c) > 1.7 && self.map.occ[c] != 0 && let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.12); }
             if !self.map.is_water(c) && self.map.biome[c] != Biome::Ash as u8 { let old = self.map.biome[c]; self.map.classify(c); if old != self.map.biome[c] { self.map.soil[c] = self.map.soil[c].max(70); self.map.fert[c] = self.map.fert[c].max(60); } }
         }
     }
