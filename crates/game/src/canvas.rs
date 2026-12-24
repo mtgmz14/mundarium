@@ -16,7 +16,7 @@ impl Craft {
         Quality { scale: self.sharpness, ..q }
     }
     /// The processor draws one point out of so many in every row and column of the window; the pictures before supply the rest.
-    pub fn grain(self) -> usize { match self.sharpness { s if s > 0.75 => 1, s if s > 0.40 => 2, s if s > 0.28 => 3, _ => 4 } }
+    pub fn grain(self) -> usize { match self.sharpness { s if s > 0.70 => 1, s if s > 0.41 => 2, s if s > 0.29 => 3, _ => 4 } }
     pub fn detail(self) -> f32 { [0.0, 0.6, 1.0, 1.5][self.quality.min(3) as usize] }
 }
 

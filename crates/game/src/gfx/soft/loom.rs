@@ -5,7 +5,8 @@
 use super::super::cam::View;
 use crate::pool::{Pool, Split};
 use crate::ui::soft::BAND;
-use glam::{Mat4, vec4};
+use super::finish::corner;
+use glam::Mat4;
 
 /// Side of a square of the window that moves as one piece when the camera does.
 const PIECE: usize = 8;
@@ -21,6 +22,11 @@ const BLANK: u32 = 1 << 31;
 const GROUP: usize = 8;
 /// Spare points on each side of a row.
 const EDGE: usize = 16;
+/// Rows of cells in a band. Slow changes of light are averaged over such cells, each as wide as a group.
+const CELLS: usize = 3;
+/// A change by the whole brightness as a number: a sudden one around a point, and a slow one of a whole cell.
+const UNIT: f32 = 8192.0;
+const SLOW: f32 = 131072.0;
 
 /// The order in which the points of a square take turns. Points drawn one after the other lie far apart.
 fn turn(n: usize, i: usize) -> (usize, usize) {
@@ -129,6 +135,8 @@ pub struct Loom {
     pub low: Vec<u32>, pub deep: Vec<f32>,
     /// What every band wants to see of its neighbours before these are changed: up to four rows.
     seam: Vec<u32>,
+    /// How the light changes in every cell of every band.
+    tones: Vec<Tone>,
     /// How the last picture was looked at; nothing if there is none that fits.
     view: Option<View>,
     /// Processor time of the last picture in milliseconds: moving the old one, looking for changes, joining, handing over, living things and interface.
@@ -154,7 +162,7 @@ impl Loom {
     /// Forgets everything: another world, another window.
     pub fn forget(&mut self) { self.view = None; }
     /// Pictures that it takes until everything standing still is as sharp as it gets.
-    pub fn whole(n: usize) -> usize { if n < 2 { 0 } else { n * n * 3 } }
+    pub fn whole(n: usize) -> usize { if n < 2 { 0 } else { n * n * 5 } }
     /// Makes room for a coarse picture.
     pub fn set(&mut self, size: (u32, u32), n: usize) {
         let size = (size.0 as usize, size.1 as usize);
@@ -195,6 +203,10 @@ impl Loom {
         let (out, next, last) = (Split::new(out), Split::new(&mut self.next), Split::new(&mut self.last));
         let mut clocks = vec![[0.0f32; 5]; pool.size()];
         let clock = Split::new(&mut clocks);
+        // Cells in which slow changes of light are followed.
+        let cols = lw.div_ceil(GROUP);
+        if self.tones.len() != bands * CELLS * cols || matches!(drift, Drift::New) { self.tones.clear(); self.tones.resize(bands * CELLS * cols, Tone::default()); }
+        let tones = Split::new(&mut self.tones);
         pool.run(bands, |id, b| ROOM.with_borrow_mut(|r| {
             let spent = unsafe { clock.at(id) };
             let mut before = std::time::Instant::now();
@@ -207,7 +219,7 @@ impl Loom {
                 r.old.resize((h1 - h0) * w, 0);
                 match &drift {
                     // Nobody writes to the old picture now.
-                    Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (h0, h1), m, &under, &mut r.old, &mut r.part, &mut r.way),
+                    Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (h0, h1), m, &under, self.count, &mut r.old, &mut r.part, &mut r.way),
                     _ => r.old.fill(BLANK),
                 }
                 (&mut r.old, h0)
@@ -216,22 +228,41 @@ impl Loom {
             // How much every coarse point has changed.
             let lp = lw + 2 * EDGE;
             r.stir.clear(); r.stir.resize((z - a) * lp, 0);
+            r.gain.clear(); r.gain.resize((z - a) * lp, 0);
+            r.was.clear(); r.was.resize((z - a) * lp, 0);
+            r.loud.clear(); r.loud.resize((z - a) * (cols + 2), false);
+            // The last row of cells takes what belongs to other bands.
+            r.sums.clear(); r.sums.resize((CELLS + 1) * cols, [0; 16]);
             for y in a..z {
                 let row = |y: usize| &low[y * lw..(y + 1) * lw];
                 let t = y * n + at.1;
-                if t >= h { continue; }
                 let o = (y - a) * lp + EDGE;
-                let to = &mut r.stir[o..o + lw];
+                if t >= h {
+                    // Below the window it goes on as in its last row.
+                    if y > a {
+                        for r in [&mut r.gain, &mut r.was] { r.copy_within(o - EDGE - lp..o - EDGE, o - EDGE); }
+                        r.loud.copy_within((y - a - 1) * (cols + 2)..(y - a) * (cols + 2), (y - a) * (cols + 2));
+                    }
+                    continue;
+                }
+                let mut to = Change { stir: &mut r.stir[o..o + lw], gain: &mut r.gain[o..o + lw], was: &mut r.was[o..o + lw], sums: &mut r.sums[if t < y0 || t >= y1 { CELLS } else { (t - y0) * CELLS / (y1 - y0) } * cols..][..cols] };
                 let rows = [row(y), row(y.max(1) - 1), row((y + 1).min(lh - 1))];
                 match q.seam(y, n, at.1) {
-                    Some(k) if still => stir(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, to),
-                    _ => stir(rows, &old[(t - base) * w..][..w], n, at.0, to),
+                    Some(k) if still => stir::<true>(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, &mut to),
+                    _ if still => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
+                    _ => { stir::<false>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to); continue; }
                 }
+                // And beside it as at its edges.
+                let last = o + (w - at.0).div_ceil(n) - 1;
+                for r in [&mut r.gain, &mut r.was] { r[o - 1] = r[o]; let v = r[last]; r[last + 1..=o + lw].fill(v); }
+                loud(&r.gain[o..o + lw + EDGE], &mut r.loud[(y - a) * (cols + 2) + 1..][..cols]);
             }
             // Distrust spreads to the neighbours. A group of coarse points is busy if any of them or the next one has any.
             r.doubt.resize((end - first) * lp, 0);
             let groups = ((w - at.0).div_ceil(n) + 1).div_ceil(GROUP);
             r.busy.resize((end - first) * groups, false);
+            r.lift.resize((end - first) * lp, 0);
+            r.lit.resize((end - first) * (groups + 1), false);
             for y in first..end {
                 let s = |y: usize| { let o = (y.clamp(a, z - 1) - a) * lp; &r.stir[o..o + lp] };
                 let doubt = &mut r.doubt[(y - first) * lp..][..lp];
@@ -240,6 +271,25 @@ impl Loom {
                     let d = &doubt[EDGE - 1 + g * GROUP..][..GROUP + 1];
                     *b = u64::from_ne_bytes(d[..8].try_into().unwrap()) != 0 || d[8] != 0;
                 }
+                if !still { continue; }
+                let near = [y.max(1) - 1, y, y + 1].map(|v| v.clamp(a, z - 1) - a);
+                let loud = near.map(|v| &r.loud[v * (cols + 2)..][..cols + 2]);
+                let lit = &mut r.lit[(y - first) * (groups + 1)..][..groups + 1];
+                lift(near.map(|v| &r.gain[v * lp..][..lp]), near.map(|v| &r.was[v * lp..][..lp]), loud, lw, &mut r.lift[(y - first) * lp..][..lp], lit);
+            }
+            // Morning and evening change the light slowly and everywhere. All points get this at once, or else those drawn just
+            // now would stand out from the others in a regular pattern.
+            let tone = unsafe { tones.range(b * CELLS * cols, CELLS * cols) };
+            for c in 0..CELLS {
+                let tone = &mut tone[c * cols..][..cols];
+                let mut any = false;
+                for (t, s) in tone.iter_mut().zip(&r.sums[c * cols..]) { any |= t.follow(s, (n * n) as f32); }
+                if !any { continue; }
+                r.line.clear();
+                r.line.extend(tone.iter().map(|t| { let [b, g, r] = t.give.map(|v| (v * SLOW).clamp(-32000.0, 32000.0) as i16); [b, g, r, 0] }));
+                let span = r.line.iter().fold((0, 0), |(a, b), k| (a.min(k[0]).min(k[1]).min(k[2]), b.max(k[0]).max(k[1]).max(k[2])));
+                let from = |c: usize| y0 + (c * (y1 - y0)).div_ceil(CELLS);
+                for y in from(c)..from(c + 1) { tint(&mut old[(y - base) * w..][..w], &r.line, span, GROUP * n, at.0 + GROUP * n / 2, y, self.count); }
             }
             mark(1);
             for y in y0..y1 {
@@ -251,6 +301,24 @@ impl Loom {
                 let (busy, more) = (&r.busy[(ta - first) * groups..][..groups], &r.busy[(tb - first) * groups..][..groups]);
                 let upper = (&low[ta * lw..][..lw], &r.doubt[(ta - first) * lp..][..lp]);
                 let lower = (&low[tb * lw..][..lw], &r.doubt[(tb - first) * lp..][..lp]);
+                // First everything seen before gets the shadows of now. While the camera moves, nobody would notice.
+                let (lit, also) = (&r.lit[(ta - first) * (groups + 1)..][..groups], &r.lit[(tb - first) * (groups + 1)..][..groups]);
+                let (qa, qb) = (&r.lift[(ta - first) * lp..][..lp], &r.lift[(tb - first) * lp..][..lp]);
+                for g in 0..if still { groups } else { 0 } {
+                    if !(lit[g] || f > 0 && also[g]) { continue; }
+                    let from = (g * GROUP) as i32 * n as i32 + at.0 as i32 - n as i32;
+                    let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min((GROUP * n) as i32) as usize);
+                    let o = EDGE - 1 + g * GROUP;
+                    let bits = spread((from + 4) as usize, y, self.count);
+                    let rows = [qa[o..][..GROUP + 1].try_into().unwrap(), qb[o..][..GROUP + 1].try_into().unwrap()];
+                    let p = (from + i0 as i32) as usize;
+                    if i1 - i0 == GROUP * n { relight(rows, (f, n), bits, &mut row[p..p + GROUP * n]); } else {
+                        let mut edge = [0u32; GROUP * 4];
+                        edge[i0..i1].copy_from_slice(&row[p..p + i1 - i0]);
+                        relight(rows, (f, n), bits, &mut edge[..GROUP * n]);
+                        row[p..p + i1 - i0].copy_from_slice(&edge[i0..i1]);
+                    }
+                }
                 let mut g = 0;
                 while g < groups {
                     let from = g;
@@ -307,7 +375,7 @@ impl Loom {
 }
 
 #[derive(Default)]
-struct Room { old: Vec<u32>, part: Vec<u32>, way: Vec<Way>, stir: Vec<u8>, doubt: Vec<u8>, busy: Vec<bool>, band: Vec<u32> }
+struct Room { old: Vec<u32>, part: Vec<u32>, way: Vec<Way>, stir: Vec<u8>, doubt: Vec<u8>, busy: Vec<bool>, band: Vec<u32>, gain: Vec<i16>, was: Vec<i16>, lift: Vec<i16>, loud: Vec<bool>, lit: Vec<bool>, sums: Vec<Sum>, line: Vec<[i16; 4]> }
 thread_local! { static ROOM: std::cell::RefCell<Room> = std::cell::RefCell::new(Room::default()); }
 
 /// Where the points of the window were in the last picture.
@@ -325,14 +393,40 @@ impl Drift {
 /// Movement of a piece in 1/16 of a point, or nothing if it was not in the last picture.
 type Way = Option<(i32, i32)>;
 /// Movement of the piece around a point of the window.
+#[cfg(any(test, not(target_arch = "x86_64")))]
 fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32) -> Way {
     let (hw, hh) = (w as f32 * 0.5, h as f32 * 0.5);
-    let q = *m * vec4(x / hw - 1.0, 1.0 - y / hh, 1.0, z);
+    let q = *m * glam::vec4(x / hw - 1.0, 1.0 - y / hh, 1.0, z);
     if q.w <= 1e-4 { return None; }
     let (px, py) = ((q.x / q.w + 1.0) * hw, (1.0 - q.y / q.w) * hh);
     let out = PIECE as f32 * 0.5;
     if !(px > -out && py > -out && px < w as f32 + out && py < h as f32 + out) { return None; }
     Some((((px - x) * FINE as f32).round() as i32, ((py - y) * FINE as f32).round() as i32))
+}
+/// The same for four places beside each other.
+fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4]) -> [Way; 4] {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let (hw, hh) = (w as f32 * 0.5, h as f32 * 0.5);
+        let (all, one) = (_mm_set1_ps, _mm_set1_ps(1.0));
+        let (px, pz) = (_mm_loadu_ps(x.as_ptr()), _mm_loadu_ps(z.as_ptr()));
+        let sx = _mm_sub_ps(_mm_div_ps(px, all(hw)), one);
+        let sy = 1.0 - y / hh;
+        // One row of the matrix: only the place across changes, and the distance.
+        let row = |a: f32, b: f32, c: f32, d: f32| _mm_add_ps(_mm_add_ps(_mm_mul_ps(sx, all(a)), all(b * sy + c)), _mm_mul_ps(pz, all(d)));
+        let (qx, qy, qw) = (row(m.x_axis.x, m.y_axis.x, m.z_axis.x, m.w_axis.x), row(m.x_axis.y, m.y_axis.y, m.z_axis.y, m.w_axis.y), row(m.x_axis.w, m.y_axis.w, m.z_axis.w, m.w_axis.w));
+        let (tx, ty) = (_mm_mul_ps(_mm_add_ps(_mm_div_ps(qx, qw), one), all(hw)), _mm_mul_ps(_mm_sub_ps(one, _mm_div_ps(qy, qw)), all(hh)));
+        let out = PIECE as f32 * 0.5;
+        let within = |v: __m128, most: f32| _mm_and_ps(_mm_cmpgt_ps(v, all(-out)), _mm_cmplt_ps(v, all(most + out)));
+        let seen = _mm_movemask_ps(_mm_and_ps(_mm_cmpgt_ps(qw, all(1e-4)), _mm_and_ps(within(tx, w as f32), within(ty, h as f32))));
+        let (mut kx, mut ky) = ([0i32; 4], [0i32; 4]);
+        _mm_storeu_si128(kx.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_mul_ps(_mm_sub_ps(tx, px), all(FINE as f32))));
+        _mm_storeu_si128(ky.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_mul_ps(_mm_sub_ps(ty, all(y)), all(FINE as f32))));
+        std::array::from_fn(|i| (seen >> i & 1 == 1).then_some((kx[i], ky[i])))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i]))
 }
 /// Weights of four neighbours in 1/64 for every step within a point (Catmull and Rom).
 const TAPS: [[i8; 4]; FINE as usize] = {
@@ -351,18 +445,25 @@ const TAPS: [[i8; 4]; FINE as usize] = {
     o
 };
 
-/// Moves rows `h0..h1` of the last picture to where they are now.
+/// Moves rows `h0..h1` of the last picture to where they are now. `count` numbers the pictures.
 #[allow(clippy::too_many_arguments)]
-fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, out: &mut [u32], part: &mut Vec<u32>, ways: &mut Vec<Way>) {
+fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, count: usize, out: &mut [u32], part: &mut Vec<u32>, ways: &mut Vec<Way>) {
     let cols = w.div_ceil(PIECE);
     let n = u.grain.n;
     let (b0, b1) = (h0 / PIECE, h1.div_ceil(PIECE));
     ways.clear();
-    for b in b0..b1 { for a in 0..cols {
-        let (x, y) = (a * PIECE + PIECE / 2, b * PIECE + PIECE / 2);
-        let z = u.deep[(y / n).min(u.size.1 - 1) * u.size.0 + (x / n).min(u.size.0 - 1)];
-        ways.push(way(m, (w, h), x as f32, y as f32, z));
-    } }
+    for b in b0..b1 {
+        let y = b * PIECE + PIECE / 2;
+        let deep = &u.deep[(y / n).min(u.size.1 - 1) * u.size.0..][..u.size.0];
+        let mut a = 0;
+        while a < cols {
+            // Four at a time; at the end some are reckoned that nobody needs.
+            let x: [usize; 4] = std::array::from_fn(|i| (a + i) * PIECE + PIECE / 2);
+            let k = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]));
+            ways.extend_from_slice(&k[..(cols - a).min(4)]);
+            a += 4;
+        }
+    }
     let mut b = b0;
     while b < b1 {
         // Rows of pieces that all move alike are moved together, and so are neighbours in a row.
@@ -374,26 +475,41 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
         while a < cols {
             let k = row[a];
             let mut long = 1;
-            while a + long < cols && row[a + long] == k { long += 1; }
+            while a + long < cols && long < 8 && row[a + long] == k { long += 1; }
             let x = a * PIECE;
-            shift(last, (w, h), k, (x, ya), ((long * PIECE).min(w - x), yb - ya), &mut out[(ya - h0) * w + x..], w, part);
+            let wide = (long * PIECE).min(w - x);
+            // The corners of the window are darker. What moves away from there becomes brighter, and the other way round.
+            // What is lost by rounding is spread over places and pictures.
+            let share = k.map_or(1.0, |(mx, my)| {
+                let (px, py) = (x as f32 + wide as f32 * 0.5, (ya + yb) as f32 * 0.5);
+                corner(px / w as f32, py / h as f32) / corner((px + mx as f32 / FINE as f32) / w as f32, (py + my as f32 / FINE as f32) / h as f32)
+            });
+            let share = (share.clamp(0.8, 1.25) * EVEN as f32 + ((a * 5 + b * 11 + count * 10) & 15) as f32 / 16.0) as i16;
+            shift(last, (w, h), (k, share), (x, ya), (wide, yb - ya), &mut out[(ya - h0) * w + x..], w, part);
             a += long;
         }
         b += tall;
     }
 }
-/// Fetches a rectangle of the last picture that has moved by `k`.
+/// Brightness is left as it is.
+const EVEN: i16 = 512;
+/// Fetches a rectangle of the last picture that has moved by `k` and becomes brighter by `share` / `EVEN`.
 #[allow(clippy::too_many_arguments)]
-fn shift(last: &[u32], (w, h): (usize, usize), k: Way, (x, y): (usize, usize), (cols, rows): (usize, usize), to: &mut [u32], step: usize, part: &mut Vec<u32>) {
+fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (usize, usize), (cols, rows): (usize, usize), to: &mut [u32], step: usize, part: &mut Vec<u32>) {
     let Some((mx, my)) = k else { for y in 0..rows { to[y * step..y * step + cols].fill(BLANK); } return };
     let (sx, sy) = (x as i32 + mx.div_euclid(FINE), y as i32 + my.div_euclid(FINE));
     let (kx, ky) = (mx.rem_euclid(FINE) as usize, my.rem_euclid(FINE) as usize);
-    if kx == 0 && ky == 0 && sx >= 0 && sy >= 0 && sx as usize + cols <= w && sy as usize + rows <= h {
+    if kx == 0 && ky == 0 && share == EVEN && sx >= 0 && sy >= 0 && sx as usize + cols <= w && sy as usize + rows <= h {
         for y in 0..rows { to[y * step..y * step + cols].copy_from_slice(&last[(sy as usize + y) * w + sx as usize..][..cols]); }
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    if cols.is_multiple_of(4) && sx >= 1 && sy >= 1 && sx as usize + cols + 2 <= w && sy as usize + rows + 2 <= h {
+        glide(&last[(sy as usize - 1) * w + sx as usize - 1..], w, (TAPS[kx], TAPS[ky], share), (cols, rows), to, step);
+        return;
+    }
     // First sideways, then down. Rows are needed from one above to two below.
-    let (r0, r1) = if ky == 0 { (0, rows as i32) } else { (-1, rows as i32 + 2) };
+    let (r0, r1) = (-1, rows as i32 + 2);
     if part.len() < (rows + 3) * cols { part.resize((rows + 3) * cols, 0); }
     let mut rim = vec![];
     for j in r0..r1 {
@@ -405,16 +521,51 @@ fn shift(last: &[u32], (w, h): (usize, usize), k: Way, (x, y): (usize, usize), (
             rim.extend((sx - 1..sx + cols as i32 + 2).map(|x| from[x.clamp(0, w as i32 - 1) as usize]));
             &rim[..]
         };
-        if kx == 0 { o.copy_from_slice(&line[1..1 + cols]); } else { cubic([line, &line[1..], &line[2..], &line[3..]], TAPS[kx], o); }
+        if kx == 0 { o.copy_from_slice(&line[1..1 + cols]); } else { cubic([line, &line[1..], &line[2..], &line[3..]], TAPS[kx], EVEN, o); }
     }
     for y in 0..rows {
         let o = &mut to[y * step..y * step + cols];
         let r = |i: usize| &part[(y + i) * cols..(y + i + 1) * cols];
-        if ky == 0 { o.copy_from_slice(r(0)); } else { cubic([r(0), r(1), r(2), r(3)], TAPS[ky], o); }
+        cubic([r(0), r(1), r(2), r(3)], TAPS[ky], share, o);
     }
 }
-/// Weighs four rows of points together.
-fn cubic(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) {
+/// The same for a rectangle that lies well inside, four points wide at a time and from the top down: sideways and
+/// downwards in one go, so that pairs of neighbours put together once serve twice. `from` starts one point above and to the left.
+#[cfg(target_arch = "x86_64")]
+fn glide(from: &[u32], w: usize, (across, down, share): ([i8; 4], [i8; 4], i16), (cols, rows): (usize, usize), to: &mut [u32], step: usize) {
+    use std::arch::x86_64::*;
+    if cols == 0 || rows == 0 { return; }
+    assert!(cols.is_multiple_of(4) && from.len() >= (rows + 2) * w + cols + 3 && to.len() >= (rows - 1) * step + cols);
+    unsafe {
+        let pair = |a: i8, b: i8| _mm_set1_epi16(i16::from_le_bytes([a as u8, b as u8]));
+        let (xa, xb, ya, yb) = (pair(across[0], across[1]), pair(across[2], across[3]), pair(down[0], down[1]), pair(down[2], down[3]));
+        // Dividing by 64 and rounding to the nearest.
+        let (part, share) = (_mm_set1_epi16(EVEN), _mm_set1_epi16(share));
+        // Points 0 and 1, then 1 and 2, channel beside channel.
+        let mates = _mm_set_epi8(11, 7, 10, 6, 9, 5, 8, 4, 7, 3, 6, 2, 5, 1, 4, 0);
+        for x in (0..cols).step_by(4) {
+            let row = |y: usize| {
+                let p = from.as_ptr().add(y * w + x);
+                let two = |i: usize| _mm_shuffle_epi8(_mm_loadu_si128(p.add(i) as *const _), mates);
+                let (a, b, c) = (two(0), two(2), _mm_shuffle_epi8(_mm_loadu_si128(p.add(3) as *const _), _mm_set_epi8(15, 11, 14, 10, 13, 9, 12, 8, 11, 7, 10, 6, 9, 5, 8, 4)));
+                let sum = |a: __m128i, b: __m128i| _mm_mulhrs_epi16(_mm_add_epi16(_mm_maddubs_epi16(a, xa), _mm_maddubs_epi16(b, xb)), part);
+                _mm_packus_epi16(sum(a, b), sum(b, c))
+            };
+            let (r0, r1, r2) = (row(0), row(1), row(2));
+            let mut last = r2;
+            let (mut a, mut b) = ((_mm_unpacklo_epi8(r0, r1), _mm_unpackhi_epi8(r0, r1)), (_mm_unpacklo_epi8(r1, r2), _mm_unpackhi_epi8(r1, r2)));
+            for y in 0..rows {
+                let new = row(y + 3);
+                let c = (_mm_unpacklo_epi8(last, new), _mm_unpackhi_epi8(last, new));
+                let sum = |a: __m128i, c: __m128i| _mm_mulhrs_epi16(_mm_add_epi16(_mm_maddubs_epi16(a, ya), _mm_maddubs_epi16(c, yb)), share);
+                _mm_storeu_si128(to.as_mut_ptr().add(y * step + x) as *mut _, _mm_packus_epi16(sum(a.0, c.0), sum(a.1, c.1)));
+                (a, b, last) = (b, c, new);
+            }
+        }
+    }
+}
+/// Weighs four rows of points together and makes the sum brighter by `share` / `EVEN`.
+fn cubic(r: [&[u32]; 4], k: [i8; 4], share: i16, out: &mut [u32]) {
     let n = out.len();
     let mut i = 0;
     #[cfg(target_arch = "x86_64")]
@@ -423,37 +574,41 @@ fn cubic(r: [&[u32]; 4], k: [i8; 4], out: &mut [u32]) {
         assert!(r.iter().all(|r| r.len() >= n));
         unsafe {
             let pair = |a: i8, b: i8| _mm_set1_epi16(i16::from_le_bytes([a as u8, b as u8]));
-            let (ka, kb, half) = (pair(k[0], k[1]), pair(k[2], k[3]), _mm_set1_epi16(32));
+            let (ka, kb, part) = (pair(k[0], k[1]), pair(k[2], k[3]), _mm_set1_epi16(share));
             while i + 4 <= n {
                 let at = |j: usize| _mm_loadu_si128(r[j].as_ptr().add(i) as *const _);
                 let (a, b, c, d) = (at(0), at(1), at(2), at(3));
                 let lo = _mm_add_epi16(_mm_maddubs_epi16(_mm_unpacklo_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpacklo_epi8(c, d), kb));
                 let hi = _mm_add_epi16(_mm_maddubs_epi16(_mm_unpackhi_epi8(a, b), ka), _mm_maddubs_epi16(_mm_unpackhi_epi8(c, d), kb));
-                _mm_storeu_si128(out.as_mut_ptr().add(i) as *mut _, _mm_packus_epi16(_mm_srai_epi16::<6>(_mm_add_epi16(lo, half)), _mm_srai_epi16::<6>(_mm_add_epi16(hi, half))));
+                _mm_storeu_si128(out.as_mut_ptr().add(i) as *mut _, _mm_packus_epi16(_mm_mulhrs_epi16(lo, part), _mm_mulhrs_epi16(hi, part)));
                 i += 4;
             }
         }
     }
-    for i in i..n { out[i] = cubic_plain(std::array::from_fn(|j| r[j][i]), k); }
+    for i in i..n { out[i] = cubic_plain(std::array::from_fn(|j| r[j][i]), k, share); }
 }
-fn cubic_plain(p: [u32; 4], k: [i8; 4]) -> u32 { let mut o = 0; for s in [0, 8, 16, 24] { let v: i32 = (0..4).map(|i| (p[i] >> s & 255) as i32 * k[i] as i32).sum(); o |= ((v + 32 >> 6).clamp(0, 255) as u32) << s; } o }
+fn cubic_plain(p: [u32; 4], k: [i8; 4], share: i16) -> u32 { let mut o = 0; for s in [0, 8, 16, 24] { let v: i32 = (0..4).map(|i| (p[i] >> s & 255) as i32 * k[i] as i32).sum(); o |= ((v * share as i32 + 0x4000 >> 15).clamp(0, 255) as u32) << s; } o }
 
 /// Every `n`th point of a row, as many as there are.
 fn pick(row: &[u32], n: usize, at: usize, out: &mut [u32]) { for (o, c) in out.iter_mut().zip(row[at..].iter().step_by(n)) { *o = *c; } }
 
+/// What is found out about the coarse points of a row.
+struct Change<'a> { /** How different they look, up to 255. */ stir: &'a mut [u8], /** How much brighter they are, in quarters of a step. */ gain: &'a mut [i16], /** How bright their places were before. */ was: &'a mut [i16], /** Those that look the same, added up in cells. */ sums: &'a mut [Sum] }
 /// Tells for every coarse point how much it has changed: nothing at all, or up to 255. The rows of the coarse picture are
 /// the one in question, the one above and the one below. `seen` is what is known in their places: every `n`th point from `at` on.
-fn stir(rows: [&[u32]; 3], seen: &[u32], n: usize, at: usize, out: &mut [u8]) {
+fn stir<const LIGHT: bool>(rows: [&[u32]; 3], seen: &[u32], n: usize, at: usize, out: &mut Change) {
     let w = rows[0].len().min((seen.len() - at).div_ceil(n));
     let mut from = 0;
     #[cfg(target_arch = "x86_64")]
     if w > 8 {
         stir_plain(rows, seen, n, at, out, 0, 1);
-        from = match n { 1 => stir_fast::<1>(rows, seen, at, out, w), 2 => stir_fast::<2>(rows, seen, at, out, w), 3 => stir_fast::<3>(rows, seen, at, out, w), _ => stir_fast::<4>(rows, seen, at, out, w) };
+        from = match n { 1 => stir_fast::<1, LIGHT>(rows, seen, at, out, w), 2 => stir_fast::<2, LIGHT>(rows, seen, at, out, w), 3 => stir_fast::<3, LIGHT>(rows, seen, at, out, w), _ => stir_fast::<4, LIGHT>(rows, seen, at, out, w) };
     }
     stir_plain(rows, seen, n, at, out, from, w);
 }
-fn stir_plain([now, up, down]: [&[u32]; 3], seen: &[u32], n: usize, at: usize, out: &mut [u8], a: usize, b: usize) {
+/// Brightness of a point, four times over.
+fn bright(c: u32) -> i16 { ((c & 255) + (c >> 8 & 255) * 2 + (c >> 16 & 255)) as i16 }
+fn stir_plain([now, up, down]: [&[u32]; 3], seen: &[u32], n: usize, at: usize, out: &mut Change, a: usize, b: usize) {
     let w = now.len();
     for x in a..b {
         let (c, s) = (now[x], seen[x * n + at]);
@@ -464,14 +619,18 @@ fn stir_plain([now, up, down]: [&[u32]; 3], seen: &[u32], n: usize, at: usize, o
             let (hi, lo) = (v.into_iter().max().unwrap(), v.into_iter().min().unwrap());
             most = most.max(v[0].abs_diff((s >> k) as u8).saturating_sub(EASE).saturating_sub(hi - lo));
         }
-        out[x] = if s & BLANK != 0 { 255 } else { (most as u32 * 8).min(255) as u8 };
+        out.stir[x] = if s & BLANK != 0 { 255 } else { (most as u32 * 8).min(255) as u8 };
+        let off = [0, 8, 16].map(|k| (c >> k & 255) as i16 - (s >> k & 255) as i16);
+        if s & BLANK == 0 && off.iter().all(|d| d.unsigned_abs() <= EASE as u16) { let t = &mut out.sums[x / GROUP]; for i in 0..3 { t[i] += off[i]; t[i + 8] += (s >> (i * 8) & 255) as i16; } t[3] += 1; }
+        out.gain[x] = if s & BLANK != 0 { 0 } else { bright(c) - bright(s) };
+        out.was[x] = bright(s);
     }
 }
 /// The same for four points at once, from the second one to somewhere before the end; tells how far it got.
 #[cfg(target_arch = "x86_64")]
-fn stir_fast<const N: usize>([now, up, down]: [&[u32]; 3], seen: &[u32], at: usize, out: &mut [u8], w: usize) -> usize {
+fn stir_fast<const N: usize, const LIGHT: bool>([now, up, down]: [&[u32]; 3], seen: &[u32], at: usize, out: &mut Change, w: usize) -> usize {
     use std::arch::x86_64::*;
-    assert!(now.len() >= w && up.len() >= w && down.len() >= w && seen.len() > (w - 1) * N + at && out.len() >= w);
+    assert!(now.len() >= w && up.len() >= w && down.len() >= w && seen.len() > (w - 1) * N + at && out.stir.len() >= w && out.gain.len() >= w && out.was.len() >= w && out.sums.len() * GROUP >= w);
     let mut x = 1;
     unsafe {
         let get = |s: &[u32], i: usize| _mm_loadu_si128(s.as_ptr().add(i) as *const _);
@@ -488,6 +647,22 @@ fn stir_fast<const N: usize>([now, up, down]: [&[u32]; 3], seen: &[u32], at: usi
             let blank = _mm_srai_epi32::<31>(s);
             // Mostly nothing has changed, and then no neighbours have to be asked.
             let any = _mm_or_si128(off, blank);
+            // Points that look the same tell how the light changes.
+            let calm = _mm_cmpeq_epi32(any, _mm_setzero_si128());
+            let (p, q) = (_mm_and_si128(_mm_or_si128(_mm_and_si128(c, _mm_set1_epi32(0xffffff)), _mm_set1_epi32(1 << 24)), calm), _mm_and_si128(s, calm));
+            let less = _mm_set1_epi16(i16::from_le_bytes([1, 255]));
+            let sum = out.sums.as_mut_ptr().add(x / GROUP) as *mut __m128i;
+            _mm_storeu_si128(sum, _mm_add_epi16(_mm_loadu_si128(sum), _mm_add_epi16(_mm_maddubs_epi16(_mm_unpacklo_epi8(p, q), less), _mm_maddubs_epi16(_mm_unpackhi_epi8(p, q), less))));
+            let was = _mm_add_epi16(_mm_unpacklo_epi8(q, _mm_setzero_si128()), _mm_unpackhi_epi8(q, _mm_setzero_si128()));
+            _mm_storeu_si128(sum.add(1), _mm_add_epi16(_mm_loadu_si128(sum.add(1)), was));
+            // How bright it is matters only for shadows.
+            if LIGHT {
+            let light = |v: __m128i| _mm_madd_epi16(_mm_maddubs_epi16(v, _mm_set1_epi32(0x00010201)), _mm_set1_epi16(1));
+            let was = light(s);
+            let both = _mm_packs_epi32(_mm_andnot_si128(blank, _mm_sub_epi32(light(c), was)), was);
+            _mm_storel_epi64(out.gain.as_mut_ptr().add(x) as *mut _, both);
+            _mm_storel_epi64(out.was.as_mut_ptr().add(x) as *mut _, _mm_srli_si128::<8>(both));
+            }
             if _mm_testz_si128(any, any) == 0 {
                 let (l, r, u, d) = (get(now, x - 1), get(now, x + 1), get(up, x), get(down, x));
                 let hi = _mm_max_epu8(_mm_max_epu8(c, _mm_max_epu8(l, r)), _mm_max_epu8(u, d));
@@ -498,12 +673,212 @@ fn stir_fast<const N: usize>([now, up, down]: [&[u32]; 3], seen: &[u32], at: usi
                 let v = _mm_min_epi32(_mm_slli_epi32::<3>(_mm_and_si128(v, m)), m);
                 let v = _mm_or_si128(v, _mm_and_si128(blank, m));
                 let v = _mm_packus_epi16(_mm_packs_epi32(v, v), v);
-                (out.as_mut_ptr().add(x) as *mut i32).write_unaligned(_mm_cvtsi128_si32(v));
-            } else { (out.as_mut_ptr().add(x) as *mut i32).write_unaligned(0); }
+                (out.stir.as_mut_ptr().add(x) as *mut i32).write_unaligned(_mm_cvtsi128_si32(v));
+            } else { (out.stir.as_mut_ptr().add(x) as *mut i32).write_unaligned(0); }
             x += 4;
         }
     }
     x
+}
+
+/// How much brighter the points of a cell have become that look the same as before, twice blue, green, red and how many
+/// there are; and in the same order how bright they were.
+type Sum = [i16; 16];
+/// How the light changes in a cell, as a share of what there was (blue, green, red).
+#[derive(Clone, Copy, Default)]
+struct Tone { /** Change with every picture. */ rate: [f32; 3], /** The same on average since those points were drawn that are measured now. */ mean: [f32; 3], /** What the points of the cell have not got yet. */ owed: [f32; 3], /** What they get now. */ give: [f32; 3] }
+impl Tone {
+    /// Learns from the points drawn just now what was missing since they were drawn before, `age` pictures ago. Tells
+    /// whether there is anything to give: that takes time, so it is put off until it amounts to something.
+    fn follow(&mut self, s: &Sum, age: f32) -> bool {
+        let (count, share) = ((s[3] + s[7]) as f32, 2.0 / (age + 1.0));
+        let mut most = 0.0f32;
+        for i in 0..3 {
+            let was = (s[i + 8] as f32 + s[i + 12] as f32).max(count * 6.0);
+            // Less than half a step may as well be chance, on water for example.
+            let more = (s[i] + s[i + 4]) as f32;
+            let more = more.signum() * (more.abs() - count * 0.4).max(0.0);
+            self.rate[i] = if count < 6.0 { self.mean[i] * 0.9 } else { self.mean[i] + (more / was - self.owed[i]) / age };
+            self.mean[i] += (self.rate[i] - self.mean[i]) * share;
+            self.owed[i] += self.rate[i];
+            most = most.max(self.owed[i].abs() * was);
+        }
+        let any = count >= 6.0 && most > 0.6 * count;
+        self.give = if any { std::mem::take(&mut self.owed) } else { [0.0; 3] };
+        any
+    }
+}
+/// Makes row `y` brighter or darker. `by` holds the change, in shares of 1/`SLOW`, at places `wide` points apart, the first
+/// of which is `from`; between them it changes evenly. All of them lie within `span`. Parts of a step are spread over the
+/// points and, with `count`, over the pictures.
+fn tint(row: &mut [u32], by: &[[i16; 4]], span: (i16, i16), wide: usize, from: usize, y: usize, count: usize) {
+    const SPREAD: [[u8; 4]; 2] = [[16, 144, 48, 176], [208, 80, 240, 112]];
+    let spread = SPREAD[y & 1].map(|s| s.wrapping_add((count * 159) as u8) as i16);
+    // The change is often so small that no point of this row gets any of it this time.
+    let most = |v: i16| (v as i32 >> 1) as i16;
+    if spread.iter().all(|s| s + most(span.0) > 0 && s + most(span.1) < 255) { return; }
+    let w = row.len();
+    // The last stretch and the one before the first place are even.
+    let mut go = |x0: usize, x1: usize, a: [i16; 4], b: [i16; 4]| {
+        if a == [0; 4] && b == [0; 4] || x0 >= x1 { return; }
+        let (x1, step): (usize, [i16; 4]) = (x1.min(w), std::array::from_fn(|i| ((b[i] as i32 - a[i] as i32) / wide as i32) as i16));
+        let mut x = x0;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::*;
+            let two = |a: [i16; 4], b: [i16; 4]| _mm_set_epi16(b[3], b[2], b[1], b[0], a[3], a[2], a[1], a[0]);
+            let at = |k: usize| -> [i16; 4] { std::array::from_fn(|i| a[i] + step[i] * k as i16) };
+            let (mut lo, mut hi) = (two(at(0), at(1)), two(at(2), at(3)));
+            let bit = |k: usize| { let s = spread[x0 + k & 3]; [s, s, s, 0] };
+            let (bits_lo, bits_hi) = (two(bit(0), bit(1)), two(bit(2), bit(3)));
+            let on = { let s = step.map(|s| s * 4); two(s, s) };
+            let zero = _mm_setzero_si128();
+            while x + 4 <= x1 {
+                let p = row.as_mut_ptr().add(x) as *mut __m128i;
+                let v = _mm_loadu_si128(p);
+                let part = |v: __m128i, by: __m128i, bits: __m128i| _mm_add_epi16(v, _mm_srai_epi16::<8>(_mm_add_epi16(_mm_mulhi_epi16(_mm_slli_epi16::<7>(v), by), bits)));
+                _mm_storeu_si128(p, _mm_packus_epi16(part(_mm_unpacklo_epi8(v, zero), lo, bits_lo), part(_mm_unpackhi_epi8(v, zero), hi, bits_hi)));
+                (lo, hi) = (_mm_add_epi16(lo, on), _mm_add_epi16(hi, on));
+                x += 4;
+            }
+        }
+        for x in x..x1 {
+            let mut o = row[x] & 0xff000000;
+            for i in 0..3 {
+                let v = (row[x] >> (i * 8) & 255) as i32;
+                let by = a[i] as i32 + step[i] as i32 * (x - x0) as i32;
+                o |= ((v + ((v * 128 * by >> 16) + spread[x & 3] as i32 >> 8)).clamp(0, 255) as u32) << (i * 8);
+            }
+            row[x] = o;
+        }
+    };
+    let Some((first, last)) = by.first().zip(by.last()) else { return };
+    go(0, from.min(w), *first, *first);
+    for (g, k) in by.windows(2).enumerate() { go(from + g * wide, from + (g + 1) * wide, k[0], k[1]); }
+    go(from + (by.len() - 1) * wide, w, *last, *last);
+}
+
+/// One step of 255 for nine points, each of them counted four times.
+const STEP: i16 = 36;
+/// A change around a point that is left out.
+const REST: i16 = STEP * 4;
+/// Tells for every group whether any of its points has changed enough for its surroundings to have.
+fn loud(gain: &[i16], out: &mut [bool]) {
+    for (g, o) in out.iter_mut().enumerate() { *o = gain[g * GROUP..][..GROUP].iter().fold(0, |m, v| m.max(v.unsigned_abs())) > REST as u16 / 9; }
+}
+/// How much brighter or darker the surroundings of every coarse point have become, as shares of 1/`UNIT` of what they
+/// were. A shadow or a cloud changes everything around by about the same share; what is only noise goes up here
+/// and down there, and counts for nothing. The last bit of a change is left out: so there is no border between places
+/// with more and with less of it. All rows have `EDGE` spare points on each side. `loud` tells in which groups anything
+/// is worth looking at, from the one before the first on; `lit` gets the groups to which there is something to give.
+fn lift(gain: [&[i16]; 3], was: [&[i16]; 3], loud: [&[bool]; 3], w: usize, out: &mut [i16], lit: &mut [bool]) {
+    let groups = w.div_ceil(GROUP);
+    assert!(gain.iter().chain(&was).all(|r| r.len() >= w + 2 * EDGE) && out.len() >= w + 2 * EDGE && loud.iter().all(|l| l.len() == groups + 2));
+    lit.fill(false);
+    for g in 0..groups {
+        let x = EDGE + g * GROUP;
+        if !loud.iter().any(|l| l[g] | l[g + 1] | l[g + 2]) { out[x..x + GROUP].fill(0); continue; }
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::*;
+            let get = |r: &[i16], x: usize| _mm_loadu_si128(r.as_ptr().add(x) as *const _);
+            let nine = |r: [&[i16]; 3], f: &dyn Fn(__m128i) -> __m128i| {
+                let mut sum = _mm_setzero_si128();
+                for r in r { for x in [x - 1, x, x + 1] { sum = _mm_add_epi16(sum, f(get(r, x))); } }
+                sum
+            };
+            let to = out.as_mut_ptr().add(x) as *mut __m128i;
+            let more = nine(gain, &|v| v);
+            let size = _mm_abs_epi16(more);
+            if _mm_movemask_epi8(_mm_cmpgt_epi16(size, _mm_set1_epi16(REST))) == 0 { _mm_storeu_si128(to, _mm_setzero_si128()); continue; }
+            let all = nine(gain, &|v| _mm_abs_epi16(v));
+            // Half of what goes this way and that is taken off, so all of it if there is as much of both.
+            let firm = _mm_subs_epu16(size, _mm_add_epi16(_mm_srli_epi16::<1>(all), _mm_set1_epi16(REST / 2)));
+            let more = _mm_sign_epi16(_mm_add_epi16(firm, firm), more);
+            let base = _mm_max_epi16(nine(was, &|v| v), _mm_set1_epi16(STEP * 4));
+            let share = |a: __m128i, b: __m128i| {
+                let q = _mm_mul_ps(_mm_div_ps(_mm_cvtepi32_ps(_mm_cvtepi16_epi32(a)), _mm_cvtepi32_ps(_mm_cvtepi16_epi32(b))), _mm_set1_ps(UNIT));
+                _mm_cvttps_epi32(_mm_max_ps(_mm_min_ps(q, _mm_set1_ps(1.9 * UNIT)), _mm_set1_ps(-0.9 * UNIT)))
+            };
+            let q = _mm_packs_epi32(share(more, base), share(_mm_srli_si128::<8>(more), _mm_srli_si128::<8>(base)));
+            _mm_storeu_si128(to, q);
+            if _mm_testz_si128(q, q) != 0 { continue; }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        lift_plain(gain, was, x, out);
+        // The last point of a group has a say in the next one.
+        for l in lit[g..].iter_mut().take(2) { *l = true; }
+    }
+    out[EDGE + w..].fill(0);
+    // The edges of the picture go on outwards.
+    out[EDGE - 1] = out[EDGE];
+    out[EDGE + w] = out[EDGE + w - 1];
+}
+#[cfg(any(test, not(target_arch = "x86_64")))]
+fn lift_plain(gain: [&[i16]; 3], was: [&[i16]; 3], x: usize, out: &mut [i16]) {
+    let nine = |r: [&[i16]; 3], x: usize, f: &dyn Fn(i16) -> i16| -> i16 { r.iter().map(|r| f(r[x - 1]) + f(r[x]) + f(r[x + 1])).sum() };
+    let more: [i16; GROUP] = std::array::from_fn(|i| nine(gain, x + i, &|v| v));
+    let any = more.iter().any(|m| m.abs() > REST);
+    for i in 0..GROUP {
+        let all = nine(gain, x + i, &i16::abs);
+        let firm = (more[i].abs() - (all >> 1) - REST / 2).max(0) * 2 * more[i].signum();
+        out[x + i] = if any { (firm as f32 / nine(was, x + i, &|v| v).max(144) as f32 * UNIT).clamp(-0.9 * UNIT, 1.9 * UNIT) as i16 } else { 0 };
+    }
+}
+/// Parts of a step, in sixteenths, that are added before the rest is cut off: another one for every point and picture.
+fn spread(x: usize, y: usize, count: usize) -> [i16; 4] {
+    const BASE: [[usize; 4]; 2] = [[1, 9, 3, 11], [13, 5, 15, 7]];
+    std::array::from_fn(|i| ((BASE[y & 1][x + i & 3] + count * 10) & 15) as i16)
+}
+/// Brings a group of points into the light of now: `q` holds the change around the coarse points of the rows above and
+/// below, `f` of `n` the way from the first down.
+fn relight(q: [&[i16; GROUP + 1]; 2], (f, n): (usize, usize), bits: [i16; 4], out: &mut [u32]) {
+    assert!(out.len() == GROUP * n && n <= 4);
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let get = |r: &[i16; GROUP + 1], i: usize| _mm_loadu_si128(r.as_ptr().add(i) as *const _);
+        let part = |a: __m128i, b: __m128i, k: usize| if k == 0 { a } else { _mm_add_epi16(a, _mm_mulhrs_epi16(_mm_sub_epi16(b, a), _mm_set1_epi16((k * 32768 / n) as i16))) };
+        let (a, b) = (part(get(q[0], 0), get(q[1], 0), f), part(get(q[0], 1), get(q[1], 1), f));
+        // What each point of the group gets.
+        let mut by = [0i16; GROUP * 4];
+        let mut put = |i: usize, v: __m128i| _mm_storeu_si128(by.as_mut_ptr().add(i * 8) as *mut _, v);
+        match n {
+            2 => { let m = part(a, b, 1); put(0, _mm_unpacklo_epi16(a, m)); put(1, _mm_unpackhi_epi16(a, m)); }
+            4 => {
+                let (p, m, r) = (part(a, b, 1), part(a, b, 2), part(a, b, 3));
+                let (l0, h0, l1, h1) = (_mm_unpacklo_epi16(a, p), _mm_unpackhi_epi16(a, p), _mm_unpacklo_epi16(m, r), _mm_unpackhi_epi16(m, r));
+                put(0, _mm_unpacklo_epi32(l0, l1)); put(1, _mm_unpackhi_epi32(l0, l1)); put(2, _mm_unpacklo_epi32(h0, h1)); put(3, _mm_unpackhi_epi32(h0, h1));
+            }
+            _ => {
+                let mut of = [[0i16; 8]; 4];
+                for (k, o) in of.iter_mut().enumerate().take(n) { _mm_storeu_si128(o.as_mut_ptr() as *mut _, part(a, b, k)); }
+                for i in 0..GROUP { for k in 0..n { by[i * n + k] = of[k][i]; } }
+            }
+        }
+        let bits = { let b = |i: usize| bits[i] as i64 * 0x0000_0001_0001_0001; [_mm_set_epi64x(b(1), b(0)), _mm_set_epi64x(b(3), b(2))] };
+        let (zero, first, second) = (_mm_setzero_si128(), _mm_set_epi8(-1, -1, 3, 2, 3, 2, 3, 2, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 7, 6, 7, 6, 7, 6, -1, -1, 5, 4, 5, 4, 5, 4));
+        for x in (0..GROUP * n).step_by(4) {
+            let p = out.as_mut_ptr().add(x) as *mut __m128i;
+            let (v, by) = (_mm_loadu_si128(p), _mm_loadl_epi64(by.as_ptr().add(x) as *const _));
+            let go = |v: __m128i, by: __m128i, bits: __m128i| _mm_add_epi16(v, _mm_srai_epi16::<4>(_mm_add_epi16(_mm_mulhi_epi16(_mm_slli_epi16::<7>(v), by), bits)));
+            let (l, h) = (go(_mm_unpacklo_epi8(v, zero), _mm_shuffle_epi8(by, first), bits[0]), go(_mm_unpackhi_epi8(v, zero), _mm_shuffle_epi8(by, second), bits[1]));
+            _mm_storeu_si128(p, _mm_packus_epi16(l, h));
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    relight_plain(q, (f, n), bits, out);
+}
+#[cfg(any(test, not(target_arch = "x86_64")))]
+fn relight_plain(q: [&[i16; GROUP + 1]; 2], (f, n): (usize, usize), bits: [i16; 4], out: &mut [u32]) {
+    let part = |a: i32, b: i32, k: usize| a + (((b - a) * (k * 32768 / n) as i32 + 0x4000) >> 15);
+    for (x, o) in out.iter_mut().enumerate() {
+        let at = |i: usize| part(q[0][i] as i32, q[1][i] as i32, f);
+        let by = part(at(x / n), at(x / n + 1), x % n);
+        let mut c = *o & 0xff000000;
+        for s in [0, 8, 16] { let v = (*o >> s & 255) as i32; c |= ((v + ((v * 128 * by >> 16) + bits[x & 3] as i32 >> 4)).clamp(0, 255) as u32) << s; }
+        *o = c;
+    }
 }
 
 /// The greatest change of a coarse point and its eight neighbours. All rows have `EDGE` spare points on each side.
@@ -656,5 +1031,290 @@ fn blend(new: &[u32], fresh: Option<usize>, out: &mut [u32]) {
         let mut o = 0;
         for s in [0, 8, 16] { let (u, h) = ((new[x] >> s & 255) as i32, (out[x] >> s & 255) as i32); o |= ((u + ((h - u) * t + 64 >> 7)) as u32 & 255) << s; }
         out[x] = o;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::super::cam::Camera;
+    use super::super::super::ground::Ground;
+    use glam::{Vec2, Vec3, vec2};
+    use mundarium_sim::util::Rng;
+
+    /// Draws the points of a coarse picture whose colour and inverse distance `f` tells for a point of the window.
+    fn draw(l: &mut Loom, (w, h): (usize, usize), n: usize, f: impl Fn(f32, f32) -> ([f32; 3], f32)) -> Grain {
+        l.set((w as u32, h as u32), n);
+        let g = l.grain(n);
+        let lw = w.div_ceil(n);
+        for (i, (c, z)) in l.low.iter_mut().zip(&mut l.deep).enumerate() {
+            let (v, far) = f((i % lw * n + g.at.0) as f32 + 0.5, (i / lw * n + g.at.1) as f32 + 0.5);
+            *c = pack(v); *z = far;
+        }
+        g
+    }
+    fn pack(v: [f32; 3]) -> u32 { let q = v.map(|v| (v + 0.5).clamp(0.0, 255.0) as u32); q[0] | q[1] << 8 | q[2] << 16 }
+    fn off(a: u32, b: u32) -> i32 { [0, 8, 16].into_iter().map(|s| ((a >> s & 255) as i32 - (b >> s & 255) as i32).abs()).max().unwrap() }
+    fn view((w, h): (usize, usize), at: Vec2, dist: f32) -> View {
+        let g = Ground::new(256, 256);
+        let mut c = Camera::new(vec2(256.0, 256.0));
+        (c.at, c.dist) = (at, dist);
+        c.settle(&g, 10.0);
+        c.view(vec2(w as f32, h as f32))
+    }
+    /// A picture full of small detail, none of which a coarse one can show.
+    fn stones(x: f32, y: f32) -> [f32; 3] { let k = ((x * 0.9).sin() * (y * 1.1).cos() + (x * 0.31 + y * 0.17).sin()) * 45.0; [90.0 + k, 120.0 + k * 1.2, 100.0 - k * 0.8] }
+
+    #[test]
+    fn a_still_picture_becomes_as_sharp_as_the_window() {
+        let size = (203, 131);
+        let pool = Pool::new(3);
+        for n in 2..=4 {
+            let v = view(size, vec2(128.0, 128.0), 60.0);
+            let (mut l, mut out) = (Loom::default(), vec![0u32; size.0 * size.1]);
+            for _ in 0..Loom::whole(n) { draw(&mut l, size, n, |x, y| (stones(x, y), 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
+            let bad = out.iter().enumerate().filter(|(i, c)| off(**c, pack(stones((i % size.0) as f32 + 0.5, (i / size.0) as f32 + 0.5))) > 3).count();
+            assert!(bad == 0, "{bad} points are wrong with one of {n}");
+        }
+    }
+    /// Evening falls slowly: nowhere may the points drawn just now stand out from those drawn before.
+    #[test]
+    fn slow_changes_of_light_leave_no_pattern() {
+        let size = (256, 160);
+        let pool = Pool::new(2);
+        for n in 2..=4 {
+            let v = view(size, vec2(128.0, 128.0), 60.0);
+            let (mut l, mut out) = (Loom::default(), vec![0u32; size.0 * size.1]);
+            let mut g = Grain::ALL;
+            // The fastest dusk takes 140 steps within ten seconds, in the middle of it a third of a step a picture.
+            let at = |t: i32, x: f32| 180.0 - 0.4 * t as f32 + x * 0.05;
+            for t in 0..240 { g = draw(&mut l, size, n, |x, _| ([at(t, x), at(t, x) * 0.8, at(t, x) * 0.5], 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
+            let (mut fresh, mut other) = ((0.0, 0.0), (0.0, 0.0));
+            for y in 0..size.1 { for x in 0..size.0 {
+                let e = (out[y * size.0 + x] & 255) as f32 - at(239, x as f32 + 0.5);
+                assert!(e.abs() < 5.0, "one of {n}: {x} {y} is wrong by {e}");
+                let s = if x % n == g.at.0 && y % n == g.at.1 { &mut fresh } else { &mut other };
+                *s = (s.0 + e, s.1 + 1.0);
+            } }
+            let step: f32 = other.0 / other.1 - fresh.0 / fresh.1;
+            assert!(step.abs() < 1.6, "one of {n}: new points stand out by {step}");
+        }
+    }
+    /// When the camera glides over the land, what is on it moves along and stays sharper than one coarse picture.
+    #[test]
+    fn the_picture_follows_the_camera() {
+        let size = (320, 200);
+        let pool = Pool::new(3);
+        let land = |v: &View, x: f32, y: f32| -> ([f32; 3], f32) {
+            let d = v.ray(vec2(x, y));
+            let p: Vec3 = v.eye + d * (-v.eye.y / d.y);
+            let k = ((p.x * 5.1).sin() + (p.z * 4.3).cos()) * 30.0;
+            ([100.0 + k, 110.0 + k, 90.0 + k * 0.7], 1.0 / (p - v.eye).dot(v.fwd))
+        };
+        for n in 2..=4 {
+            let (mut l, mut out) = (Loom::default(), vec![0u32; size.0 * size.1]);
+            let mut err = (0.0f64, 0.0f64);
+            for t in 0..60 {
+                let v = view(size, vec2(100.0 + t as f32 * 0.11, 120.0 - t as f32 * 0.05), 40.0);
+                draw(&mut l, size, n, |x, y| land(&v, x, y));
+                l.weave(&v, &mut out, &pool, &|_, _, _, _| {});
+                if t < 40 { continue; }
+                let g = Grain { n, at: turn(n, t) };
+                let lw = size.0.div_ceil(n);
+                for y in (4..size.1 - 8).step_by(3) { for x in (4..size.0 - 8).step_by(3) {
+                    let c = pack(land(&v, x as f32 + 0.5, y as f32 + 0.5).0);
+                    let near = l.low[((y - g.at.1.min(y)) / n) * lw + (x - g.at.0.min(x)) / n];
+                    err.0 += off(out[y * size.0 + x], c) as f64; err.1 += off(near, c) as f64;
+                } }
+            }
+            assert!(err.0 < err.1 * 0.62, "one of {n}: {:.0} instead of {:.0}", err.0, err.1);
+        }
+    }
+    /// The corners of the window are darker. While the camera glides, an even land stays even all over the window.
+    #[test]
+    fn darker_corners_stay_where_they_are() {
+        let size = (640, 360);
+        let pool = Pool::new(3);
+        let land = |v: &View, x: f32, y: f32| -> ([f32; 3], f32) {
+            let d = v.ray(vec2(x, y));
+            let k = corner(x / size.0 as f32, y / size.1 as f32) * 200.0;
+            ([k, k * 0.8, k * 0.6], 1.0 / ((-v.eye.y / d.y) * d.dot(v.fwd)))
+        };
+        for n in 2..=4 {
+            let (mut l, mut out) = (Loom::default(), vec![0u32; size.0 * size.1]);
+            let (mut far, mut sum) = (0, 0i64);
+            for t in 0..50 {
+                let v = view(size, vec2(100.0 + t as f32 * 0.4, 120.0 - t as f32 * 0.2), 40.0);
+                draw(&mut l, size, n, |x, y| land(&v, x, y));
+                l.weave(&v, &mut out, &pool, &|_, _, _, _| {});
+                if t < 40 { continue; }
+                for y in 0..size.1 { for x in 0..size.0 { let e = off(out[y * size.0 + x], pack(land(&v, x as f32 + 0.5, y as f32 + 0.5).0)); far += (e > 5) as usize; sum += e as i64; } }
+            }
+            // Where land comes into view it is known only roughly at first.
+            let (mean, far) = (sum as f32 / (10 * size.0 * size.1) as f32, far as f32 / (10 * size.0 * size.1) as f32);
+            assert!(far < 0.03 && mean < 1.3, "one of {n}: {:.1} % far off, {mean:.2} on average", far * 100.0);
+        }
+    }
+    /// Four points at a time must give the same as one by one.
+    #[test]
+    fn quick_ways_match_the_plain_ones() {
+        let mut rng = Rng::new(9);
+        let mut some = |n: usize| -> Vec<u32> { (0..n).map(|_| rng.below(1 << 24) as u32).collect() };
+        for round in 0..60 {
+            let n = 1 + round % 4;
+            let w = 23 + round * 3;
+            let rows = [some(w), some(w), some(w)];
+            // Half of the rounds with small changes only, so that both sides of every limit are met.
+            let mut seen = some(w * n);
+            if round % 2 == 0 { for (x, s) in seen.iter_mut().enumerate() { let c = rows[0][(x / n).min(w - 1)]; *s = c ^ (*s & 0x070707); } }
+            if round % 5 == 0 { for s in seen.iter_mut().step_by(7) { *s |= BLANK; } }
+            let at = round % n;
+            let r = [&rows[0][..], &rows[1][..], &rows[2][..]];
+            let mut a = (vec![0u8; w], vec![0i16; w], vec![0i16; w]);
+            let (mut p, mut q) = (vec![[0i16; 16]; w.div_ceil(GROUP)], vec![[0i16; 16]; w.div_ceil(GROUP)]);
+            let mut b = a.clone();
+            stir::<true>(r, &seen, n, at, &mut Change { stir: &mut a.0, gain: &mut a.1, was: &mut a.2, sums: &mut p });
+            stir_plain(r, &seen, n, at, &mut Change { stir: &mut b.0, gain: &mut b.1, was: &mut b.2, sums: &mut q }, 0, w.min((seen.len() - at).div_ceil(n)));
+            assert_eq!(a, b, "change, one of {n}");
+            // Four points at a time belong to the cell of the first one, so only the whole row can be compared.
+            let all = |s: &[Sum]| -> [i32; 8] { std::array::from_fn(|i| { let k = i % 4 + i / 4 * 8; s.iter().map(|s| s[k] as i32 + s[k + 4] as i32).sum() }) };
+            assert_eq!(all(&p), all(&q), "light, one of {n}");
+            if round % 10 == 2 { assert!(all(&p)[3] > w as i32 / 2, "hardly any point counts: {:?} of {w}", all(&p)); }
+            // Light given to a row: from an odd place on, and once in a row so short that nothing goes four at a time.
+            let by: Vec<[i16; 4]> = some(6).iter().map(|c| [(c & 4095) as i16 - 2048, (c >> 12) as i16 - 2048, 300, 0]).collect();
+            let start = seen.iter().take(90).map(|c| c & 0xffffff).collect::<Vec<_>>();
+            let mut line = start.clone();
+            tint(&mut line, &by, (-2048, 2048), 16, 5 + n, round, round);
+            for x in 0..line.len() {
+                let u = ((x as i32 - 5 - n as i32).clamp(0, 80) as usize, 0);
+                let (g, f) = ((u.0 / 16).min(4), u.0 - (u.0 / 16).min(4) * 16);
+                for i in 0..3 {
+                    let k = by[g][i] as f32 + (by[g + 1][i] - by[g][i]) as f32 * f as f32 / 16.0;
+                    let v = (start[x] >> (i * 8) & 255) as f32;
+                    let to = (line[x] >> (i * 8) & 255) as f32;
+                    assert!((to - (v * (1.0 + k / SLOW)).min(255.0)).abs() <= 1.1, "light, round {round}, point {x}: {v} became {to}");
+                }
+            }
+            // Change of light around coarse points, and what comes of it for the points of the window.
+            let calm = [9, 60, 300][round % 3];
+            let mut pad = |most: u32, up: i16| -> Vec<i16> { let v = some(w); let mut o = vec![0i16; w + 2 * EDGE]; for (o, v) in o[EDGE..].iter_mut().zip(v) { *o = (v % most) as i16 + up; } o };
+            let gain = [pad(calm, -4), pad(calm, -4), pad(calm, -4)];
+            let was = [pad(900, 1), pad(900, 1), pad(900, 1)];
+            let (gain, was) = ([&gain[0][..], &gain[1][..], &gain[2][..]], [&was[0][..], &was[1][..], &was[2][..]]);
+            let (mut p, mut q) = (vec![0i16; w + 2 * EDGE], vec![0i16; w + 2 * EDGE]);
+            let cells = w.div_ceil(GROUP);
+            let heard = gain.map(|r| { let mut l = vec![false; cells + 2]; loud(&r[EDGE..], &mut l[1..=cells]); l });
+            let mut lit = vec![false; cells + 1];
+            lift(gain, was, [&heard[0], &heard[1], &heard[2]], w, &mut p, &mut lit);
+            for g in 0..cells { lift_plain(gain, was, EDGE + g * GROUP, &mut q); }
+            for x in 0..w { assert!(q[EDGE + x] == 0 || lit[x / GROUP] && lit[(x + 1) / GROUP]); }
+            for x in EDGE..EDGE + w { assert!((p[x] - q[x]).abs() <= 1, "light, round {round}, point {x}: {} or {}", p[x], q[x]); }
+            if round % 3 == 2 { assert!(p.iter().filter(|q| **q != 0).count() > w / 4); }
+            let by: Vec<i16> = some(2 * GROUP + 2).iter().map(|c| (c % 22000) as i16 - 7000).collect();
+            let by: [&[i16; GROUP + 1]; 2] = [by[..GROUP + 1].try_into().unwrap(), by[GROUP + 1..].try_into().unwrap()];
+            for f in 0..n {
+                let mut p = some(GROUP * n);
+                let mut q = p.clone();
+                let bits = spread(round, f, round);
+                relight(by, (f, n), bits, &mut p);
+                relight_plain(by, (f, n), bits, &mut q);
+                for x in 0..GROUP * n { assert!(off(p[x], q[x]) <= 1, "light given, one of {n}, row {f}, point {x}"); }
+            }
+            // A rectangle moved in one go, and the same reckoned point by point.
+            #[cfg(target_arch = "x86_64")]
+            {
+                let (wide, tall) = (31, 14);
+                let from = some(wide * tall);
+                let (kx, ky) = (TAPS[round % 16], TAPS[round * 7 % 16]);
+                let mut to = vec![0u32; 20 * 11];
+                let share = EVEN + round as i16 - 30;
+                glide(&from, wide, (kx, ky, share), (16, 11), &mut to, 20);
+                for y in 0..11 { for x in 0..20 {
+                    let line = |j: usize| cubic_plain(std::array::from_fn(|i| from[(y + j) * wide + x + i]), kx, EVEN);
+                    let v = if x < 16 { cubic_plain(std::array::from_fn(line), ky, share) } else { 0 };
+                    assert!(to[y * 20 + x] == v, "moved, round {round}, point {x} {y}: {:x} or {v:x}", to[y * 20 + x]);
+                } }
+            }
+            let mut o = vec![0u32; w];
+            let four = [&seen[..w], &rows[0][..], &rows[1][..], &rows[2][..]];
+            for k in TAPS { cubic(four, k, 498, &mut o); for i in 0..w { assert!(o[i] == cubic_plain(std::array::from_fn(|j| four[j][i]), k, 498)); } }
+            if n < 2 { continue; }
+            // Points put into a row, and rows laid over each other: once with room for four at a time, once point by point.
+            let mut line = seen.iter().map(|c| c & 0xffffff).collect::<Vec<_>>();
+            let mut plain = line.clone();
+            fresh(&rows[0], (0, w), n, at, &mut line);
+            for x in 0..(plain.len() - at).div_ceil(n).min(w) { fresh(&rows[0], (x, x + 1), n, at, &mut plain); }
+            assert_eq!(line, plain, "points put in, one of {n}");
+            let new: Vec<u32> = some(GROUP * n);
+            let new: Vec<u32> = new.iter().enumerate().map(|(i, c)| c | (i as u32 * 37 & 255) << 24).collect();
+            let old = some(GROUP * n);
+            for start in [None, Some(n)] {
+                let mut fast = old.clone();
+                blend(&new, start, &mut fast);
+                for i in 0..GROUP * n {
+                    let mut one = [old[i]];
+                    blend(&new[i..=i], start.filter(|n| i % n == 0), &mut one);
+                    assert!(off(fast[i], one[0]) <= 1, "laid over, one of {n}, point {i}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn four_ways_match_single_ones() {
+        let size = (1280, 720);
+        let mut rng = Rng::new(5);
+        let (mut seen, mut lost) = (0, 0);
+        for round in 0..200 {
+            let a = view(size, vec2(100.0, 120.0), 60.0);
+            let step = 0.1 * round as f32;
+            let b = view(size, vec2(100.0 + step, 120.0 - step * 0.4), 60.0 - step);
+            let Drift::Moved(m) = Drift::new(Some(&a), &b, size) else { continue };
+            let x: [f32; 4] = std::array::from_fn(|i| rng.range(0.0, 1270.0).floor() + i as f32);
+            let y = rng.range(0.0, 719.0).floor();
+            let z: [f32; 4] = std::array::from_fn(|_| rng.range(0.004, 0.03));
+            let four = ways4(&m, size, x, y, z);
+            for i in 0..4 {
+                match (four[i], way(&m, size, x[i], y, z[i])) {
+                    // Halves may be rounded either way.
+                    (Some(p), Some(q)) => { seen += 1; assert!((p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1, "{p:?} or {q:?}"); }
+                    (None, None) => lost += 1,
+                    // Exactly at the edge one may see it and the other not.
+                    (p, q) => { let k = p.or(q).unwrap(); let at = (x[i] + k.0 as f32 / 16.0, y + k.1 as f32 / 16.0); assert!(at.0 < -3.0 || at.1 < -3.0 || at.0 > 1283.0 || at.1 > 723.0, "{p:?} or {q:?}"); }
+                }
+            }
+        }
+        assert!(seen > 400 && lost > 10, "{seen} seen, {lost} not");
+    }
+    /// How long it takes to move a picture of full HD. Run with `cargo test --profile fast -p mundarium --lib speed_of_sliding -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn speed_of_sliding() {
+        let (w, h) = (1920, 1080);
+        for n in [2, 4] {
+            let (a, b) = (view((w, h), vec2(100.0, 120.0), 60.0), view((w, h), vec2(100.12, 119.95), 59.9));
+            let Drift::Moved(m) = Drift::new(Some(&a), &b, (w, h)) else { panic!() };
+            let (lw, lh) = (w.div_ceil(n), h.div_ceil(n));
+            let deep: Vec<f32> = (0..lw * lh).map(|i| { let d = b.ray(vec2((i % lw * n) as f32, (i / lw * n) as f32)); let p = b.eye + d * ((8.0 - b.eye.y) / d.y); 1.0 / (p - b.eye).dot(b.fwd) }).collect();
+            let mut rng = Rng::new(3);
+            let last: Vec<u32> = (0..w * h).map(|_| rng.below(1 << 24) as u32).collect();
+            let low = vec![0u32; lw * lh];
+            let u = Under { low: &low, deep: &deep, grain: Grain { n, at: (0, 0) }, size: (lw, lh) };
+            let (mut out, mut part, mut ways) = (vec![0u32; w * 60], vec![], vec![]);
+            let (mut all, mut find) = (f64::MAX, f64::MAX);
+            for _ in 0..12 {
+                let t = std::time::Instant::now();
+                for y in (0..h).step_by(BAND) { slide(&last, (w, h), (y, (y + BAND).min(h)), &m, &u, y, &mut out, &mut part, &mut ways); }
+                all = all.min(t.elapsed().as_secs_f64() * 1000.0);
+                let t = std::time::Instant::now();
+                let mut sum = 0;
+                for y in (4..h).step_by(PIECE) { for x in (4..w).step_by(PIECE) { if let Some(k) = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n]) { sum += k.0; } } }
+                std::hint::black_box(sum);
+                find = find.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            // How many neighbours move alike.
+            let mut runs = 0;
+            for y in (4..h).step_by(PIECE) { let mut was = None; for x in (4..w).step_by(PIECE) { let k = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n]); if k != was { runs += 1; was = k; } } }
+            println!("one of {n}: {all:.2} ms, {find:.2} of it for finding the way; {} pieces in {runs} runs", w.div_ceil(PIECE) * h.div_ceil(PIECE));
+        }
     }
 }

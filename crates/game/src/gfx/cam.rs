@@ -108,6 +108,9 @@ impl View {
     }
     /// Size in pixels of the window of one unit at a point.
     pub fn wide_px(&self, p: Vec3) -> f32 { self.px(p) * self.fine }
+    /// The same for choosing how much detail is worth drawing: what is woven from several pictures shows more than one of
+    /// them alone, though not as much as if every point were new.
+    pub fn keen_px(&self, p: Vec3) -> f32 { self.px(p) * self.fine.sqrt() }
     /// Pixel position and distance along the view direction.
     pub fn project(&self, p: Vec3) -> Option<(Vec2, f32)> {
         let q = self.vp * p.extend(1.0);

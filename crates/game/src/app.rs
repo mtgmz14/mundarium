@@ -6,7 +6,7 @@ use crate::hud::{Hud, Now, Page, SPEEDS, Wish};
 use crate::keys::Action;
 use crate::link::{Cmd, Link, Note, SaveJob};
 use crate::menu::{Facts, Menu, Order, Screen, world_name};
-use crate::pace::Pace;
+use crate::pace::{Pace, Share};
 use crate::script::Script;
 use crate::sound::{self, Sound, Touch};
 use crate::stage::{Layer, Stage};
@@ -69,7 +69,7 @@ pub struct App {
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
     pace: Pace, /** Time since the last new picture. */ lately: f32,
-    scale: f32, slow: f32, fast: f32, work: f32, /** How far frames depart from the mean, and the part of a frame that grows with the number of points. */ stray: f32, points: f32, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
+    scale: f32, share: Share, /** The processor draws one point out of so many in every row and column. */ side: usize, /** Pictures still to come until one at rest is as sharp as it gets. */ blunt: usize, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
@@ -111,7 +111,7 @@ impl App {
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::default(), side: 1, blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -151,7 +151,9 @@ impl App {
         let mut c = Canvas::open(self.window.clone(), size, self.set.renderer, craft, &self.stage, threads)?;
         // A processor cannot fill a very large window in time; start lower and climb if there is room.
         self.area = size.0 as f32 * size.1 as f32;
-        if !c.card() { self.scale = (1_100_000.0 / self.area).sqrt().clamp(0.45, 1.0); c.set(self.craft()); }
+        (self.scale, self.side) = (1.0, if c.card() { 1 } else { Share::first(self.area, threads) });
+        self.share.forget(); self.pace.forget();
+        c.set(self.craft());
         self.stage.ground.renew();
         self.canvas = Some(c);
         // Letters and pictures have to be sent to the new card.
@@ -159,7 +161,10 @@ impl App {
         self.stale = true;
         Ok(())
     }
-    fn craft(&self) -> Craft { Craft { quality: self.set.quality, sharpness: (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), vsync: self.set.vsync } }
+    fn craft(&self) -> Craft { Craft { quality: self.set.quality, sharpness: self.sharpness(), vsync: self.set.vsync } }
+    /// Share of the points of the window that are drawn anew in every picture, along a row or a column. A card has a number of
+    /// its own for it, the processor leaves out whole rows and columns.
+    fn sharpness(&self) -> f32 { (self.set.sharpness * if self.set.adapt { self.scale / self.side as f32 } else { 1.0 }).clamp(0.25, 1.0) }
 
     /// Turns the window into a normal one, a full screen or a small one on top.
     fn apply_mode(&mut self, first: bool) {
@@ -496,7 +501,10 @@ impl App {
         let snap = match (&self.picture, self.keep) { (Some((_, ui)), _) => Some(*ui), (None, Some(_)) if world => Some(false), _ => None };
         // The same picture again would only warm the room.
         let print = self.fingerprint();
-        if print == self.drawn && snap.is_none() && new_veil.is_none() && !self.stale { return Ok(false); }
+        let same = print == self.drawn && new_veil.is_none() && !self.stale;
+        // Or it would make it sharper, if the last ones have each drawn only some of its points.
+        self.blunt = if same { self.blunt.saturating_sub(1) } else { self.canvas.as_ref().unwrap().whole() + 1 };
+        if self.blunt == 0 && snap.is_none() { return Ok(false); }
         self.drawn = print; self.stale = false;
         // Behind the closed curtain a picture may take as long as it needs.
         let aim = if self.curtain >= 1.0 { 0.0 } else { 1000.0 / self.wanted_fps().clamp(20.0, 60.0) };
@@ -556,23 +564,16 @@ impl App {
         if self.saving() { f = f.min(self.set.idle_fps as f32); }
         f
     }
-    /// Finds the sharpness at which the pictures come in time.
+    /// Finds out how many points the processor can draw in time.
     fn adapt(&mut self, work: f32, dt: f32) {
-        self.work += (work - self.work) * 0.08;
         if !self.set.adapt || self.stage.parcel.is_none() || self.curtain > 0.0 { return; }
-        // In the background there is more time for a frame, but no reason to use it.
+        let Some(points) = self.canvas.as_ref().and_then(|c| c.times())else { return };
+        // Part of the drawing costs the same however few points there are (measured with every side).
+        let points = points.raster / (1.0 + 0.086 * (self.side * self.side) as f32) + points.land * 0.25;
+        // In the background there is more time for a picture, but no reason to use it.
         let saving = self.saving();
         let budget = 1000.0 / if saving { self.wanted_fps() } else if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) };
-        self.stray += ((work - self.work).abs() - self.stray) * 0.05;
-        // Nine frames out of ten should come in time, and part of a frame costs the same at any sharpness.
-        let load = self.work + self.stray * 1.6;
-        let Some(points) = self.canvas.as_ref().and_then(|c| c.times()).map(|t| t.raster + t.land * 0.5) else { return };
-        self.points += (points - self.points) * 0.05;
-        let room = budget * 0.97 - load;
-        let to = (self.scale * (1.0 + room / self.points.max(1.0)).clamp(0.5, 1.6).sqrt()).clamp(0.45, 1.0);
-        if to < self.scale * 0.97 { self.slow += dt; self.fast = 0.0; } else if to > self.scale * 1.05 && !saving { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
-        if self.slow > 1.2 { self.sharpen(to.max(self.scale * 0.82)); }
-        if self.fast > 3.0 { self.sharpen(to.min(self.scale * 1.18)); }
+        if let Some(n) = self.share.turn(work, points, dt, budget, self.side, !saving) { self.side = n; }
     }
 
     /// The same for a graphics card, see [`Pace`].
@@ -586,15 +587,10 @@ impl App {
     /// A window of another size gets as many points as the one before.
     fn resharpen(&mut self, size: (u32, u32)) {
         let area = size.0 as f32 * size.1 as f32;
-        if self.area > 0.0 { self.scale = (self.scale * (self.area / area).sqrt()).clamp(0.45, 1.0); }
-        (self.area, self.slow, self.fast) = (area, 0.0, 0.0);
+        if self.canvas.as_ref().is_none_or(|c| c.card()) { if self.area > 0.0 { self.scale = (self.scale * (self.area / area).sqrt()).clamp(Pace::LEAST, 1.0); } }
+        else if self.area != area { self.side = Share::first(area, self.canvas.as_ref().and_then(|c| c.pool()).map_or(4, |p| p.size())); self.share.forget(); }
+        self.area = area;
         self.pace.forget();
-    }
-    fn sharpen(&mut self, to: f32) {
-        let to = if to > 0.97 { 1.0 } else { to };
-        self.work += self.points * ((to / self.scale).powi(2) - 1.0);
-        self.points *= (to / self.scale).powi(2);
-        (self.scale, self.slow, self.fast) = (to, 0.0, 0.0);
     }
 
     /// One round: everything that happened, then a picture. Returns the time until the next one.
@@ -701,7 +697,7 @@ impl App {
                 let set = toml::Value::try_from(&self.set).ok().and_then(|v| match v { toml::Value::Table(t) => Some(t), _ => None }).zip(table.ok()).filter(|(all, new)| new.keys().all(|k| all.contains_key(k) || ["lang", "monitor", "place", "mini_place"].contains(&k.as_str())));
                 match set.map(|(mut all, new)| { all.extend(new); toml::Value::Table(all).try_into::<Settings>() }) { Some(Ok(v)) => { self.set = v; story::set_lang(self.set.language()); } _ => println!("cannot set {} to {value}", word(1)) }
             }
-            "say" => { let f = self.stage.frame(); let rate = self.stage.parcel.as_ref().map_or(0.0, |p| p.rate); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} steps {rate:.1}/s work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
+            "say" => { let f = self.stage.frame(); let rate = self.stage.parcel.as_ref().map_or(0.0, |p| p.rate); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} steps {rate:.1}/s work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.share.work(), self.sharpness(), self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
             "quit" => self.leave(),
             other => println!("unknown command: {other}"),
         }
@@ -710,6 +706,7 @@ impl App {
     /// Numbers for long tests: one line every ten seconds.
     fn note(&mut self, real: f32, work: f32, new: bool) {
         use std::io::Write;
+        let sharp = self.sharpness();
         let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 2]), |t| (t.done, t.rest, t.flaws));
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
@@ -722,7 +719,7 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={} weaving={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
         l.done = done; l.rest = rest; l.flaws = flaws; l.tris = 0;
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
     }

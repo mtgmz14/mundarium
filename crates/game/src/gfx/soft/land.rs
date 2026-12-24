@@ -287,7 +287,7 @@ impl Land {
         let mid = (a + b) * 0.5;
         let px = Self::near(v, a, b);
         let have = self.ready(g, lv, tx, tz).map(|k| (k, lv)).or(over);
-        if texels(lv) < px * 0.62 * self.ease && lv < LEVELS - 1 {
+        if texels(lv) < px * v.fine.sqrt() * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.visit(g, v, lv + 1, tx * 2 + dx, tz * 2 + dz, have); }
             return;
         }
@@ -328,7 +328,7 @@ impl Land {
         let (p, q) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
         if !Self::seen(v, p, q) { return; }
         let px = Self::near(v, p, q);
-        if texels(lv) < px * 0.62 * self.ease && lv < LEVELS - 1 {
+        if texels(lv) < px * v.fine.sqrt() * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.foresee(g, a, lv + 1, tx * 2 + dx, tz * 2 + dz, room); }
             return;
         }

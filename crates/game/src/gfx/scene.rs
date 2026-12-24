@@ -250,7 +250,7 @@ impl Part {
             let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
             let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
             if !v.sees(mid, 14.0) { continue; }
-            let px = v.px(mid);
+            let px = v.keen_px(mid);
             if !trees[i].1.is_empty() {
                 let warm = g.map.celsius(g.map.cell(vec2(cx, cy)));
                 let snow = (s.soil.snow(warm) * 255.0) as u8;
@@ -323,7 +323,7 @@ impl Part {
             let c = y * g.map.w + x;
             if g.map.is_water(c) || g.map.road[c] > 0 || g.map.crop[c] > 0 || g.map.wear[c] > 90 { continue; }
             let mid = vec3(x as f32 + 0.5, g.map.height[c], y as f32 + 0.5);
-            let px = s.view.px(mid);
+            let px = s.view.keen_px(mid);
             if px < 46.0 || !s.view.sees(mid, 1.0) { continue; }
             let fade = smooth(46.0, 66.0, px);
             let lush = g.map.grass[c] as f32 / 255.0;
@@ -345,8 +345,7 @@ impl Part {
             let y = s.ground.height(b.pos);
             let p = vec3(b.pos.x, y, b.pos.y);
             if !s.view.sees(p, 3.2) { continue; }
-            // What is drawn point by point over several pictures shows a little more than one of them alone.
-            let px = s.view.px(p) * s.view.fine.sqrt();
+            let px = s.view.keen_px(p);
             let far = px < 8.5 && b.done >= 1.0;
             let id = if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) };
             let h = s.lib.meshes[id].height;
