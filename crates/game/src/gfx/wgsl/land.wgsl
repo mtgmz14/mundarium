@@ -1,5 +1,5 @@
 struct Patch { @location(0) at: vec4<u32> };  // first fine sample x, y, step, squares per side
-struct LandV { @builtin(position) clip: vec4<f32>, @location(0) @interpolate(perspective, centroid) pos: vec3<f32> };
+struct LandV { @builtin(position) clip: vec4<f32>, @location(0) pos: vec3<f32> };
 
 fn grid(vi: u32, k: Patch, wet: bool) -> vec3<f32> {
   let row = k.at.w + 3u;
@@ -16,7 +16,7 @@ fn grid(vi: u32, k: Patch, wet: bool) -> vec3<f32> {
 @vertex fn land_shadow(@builtin(vertex_index) vi: u32, k: Patch) -> @builtin(position) vec4<f32> { return g.lvp * vec4(grid(vi, k, false), 1.0); }
 @vertex fn water_vs(@builtin(vertex_index) vi: u32, k: Patch) -> LandV { let p = grid(vi, k, true); return LandV(g.vp * vec4(p, 1.0), p); }
 
-struct Soil { col: vec3<f32>, n: vec3<f32>, glow: vec3<f32>, gloss: f32 };
+struct Soil { col: vec3<f32>, n: vec3<f32>, glow: vec3<f32>, gloss: f32, white: f32 };
 
 fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let big = textureSample(t_noise, s_rep, p / 83.0);
@@ -107,7 +107,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
 
   // Snow lies on what is flat and undisturbed.
   let cold = sm(1.2, -3.2, (b.b * 80.0 - 40.0) + g.up.w + clump * 4.5 + grain * 2.0);
-  let snow = cold * sm(0.52, 0.80, n0.y + grain * 0.12) * (1.0 - 0.55 * way) * (1.0 - 0.45 * worn) * (1.0 - 0.35 * wood * (1.0 - g.opts.w)) * sm(0.03, -0.12, depth);
+  let snow = cold * sm(0.40, 0.80, n0.y + grain * 0.20 + clump * 0.12) * (1.0 - 0.55 * way) * (1.0 - 0.45 * worn) * (1.0 - 0.35 * wood * (1.0 - g.opts.w)) * sm(0.03, -0.12, depth);
   col = mix(col, g.pal[8].rgb * (0.94 + 0.10 * fin.a), snow);
 
   var out: Soil;
@@ -125,6 +125,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0 + vec3(-fx, 0.0, -fz) * bump * rock * steep * 1.3);
   out.col = col * mix(1.0, 0.86 + 0.28 * fin.a, bump * 0.6);
   out.gloss = damp * 0.4 + snow * 0.15;
+  out.white = cold;
 
   // Molten rock under a cracking crust.
   let lava = textureLoad(t_cell, clamp(vec2<i32>(p + warp * 0.8), vec2(0), vec2<i32>(g.map.xy) - 1), 0).a;
@@ -143,7 +144,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let nx = t.r * 2.0 - 1.0; let nz = t.g * 2.0 - 1.0;
   let n0 = normalize(vec3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.02)), nz));
   let s = soil(p, in.pos.y, n0, t.b);
-  var c = lit(s.col, s.n, in.pos, t.b, 1.0) + s.glow;
+  var c = lit(s.col, s.n, in.pos, t.b, 1.0, s.white) + s.glow;
   let v = normalize(g.eye.xyz - in.pos);
   let h = normalize(v + g.sun.xyz);
   c += g.sun_col.rgb * pow(max(dot(s.n, h), 0.0), 26.0) * s.gloss * 0.10;

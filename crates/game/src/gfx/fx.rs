@@ -393,7 +393,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     if near < 0.02 { return; }
     // Drops, only where the eye is.
     let reach = (dist * 0.62).min(c.r);
-    let n = (match c.kind { Sky::Rain => 330.0, Sky::Storm => 480.0, Sky::Snow => 260.0, Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
+    let n = (match c.kind { Sky::Rain => 330.0, Sky::Storm => 480.0, Sky::Snow => 760.0, Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
     let tall = (dist * 0.42).clamp(5.0, y0.max(6.0));
     let drift = vec3(b.wind.x, 0.0, b.wind.y);
     for i in 0..n {
@@ -419,9 +419,11 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
                 let sway = vec2((b.t * 0.9 + i as f32).sin(), (b.t * 0.7 + i as f32 * 1.7).cos()) * 0.35 + b.wind * 1.2 * (f - 0.5);
                 let q = vec3(o.x + sway.x, g + tall * (1.0 - f), o.y + sway.y);
                 if !b.view.sees(q, 0.2) { continue; }
-                let size = (if ash { 0.05 } else { 0.045 } * (0.7 + 0.6 * h(i, 4, 568))).max(1.0 / b.view.px(q));
+                // Most flakes are small, some near the eye are large.
+                let k = h(i, 4, 568);
+                let size = if ash { (0.05 * (0.7 + 0.6 * k)).max(1.0 / b.view.px(q)) } else { (0.045 + 0.055 * k * k * k).max((1.25 + 1.5 * k * k) / b.view.px(q)) };
                 let col = if ash { vec3(0.10, 0.095, 0.09) } else { vec3(0.95, 0.97, 1.0) };
-                b.put(Sprite::new(q, size, col * b.amb, 0.85 * near * smooth(0.0, 0.08, f), if ash { Pic::Dust } else { Pic::Flake }).spin(b.t * 0.6 + i as f32));
+                b.put(Sprite::new(q, size, col * b.amb, 0.85 * near * smooth(0.0, 0.08, f), if ash { Pic::Dust } else if size * b.view.px(q) > 3.4 { Pic::Flake } else { Pic::Spark }).spin(b.t * 0.6 + i as f32));
             }
         }
     }

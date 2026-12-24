@@ -22,13 +22,16 @@ impl Env {
         let ma = if day < 0.5 { (day) * std::f32::consts::TAU } else { (day - 1.0) * std::f32::consts::TAU };
         let moon = arc(ma.clamp(-1.4, 1.4) * 0.8, 0.76);
         let dayk = smooth(-0.06, 0.26, up);
-        let warmth = smooth(0.62, 0.02, up) * dayk;
+        // The eye gets used to the fading light: a low sun is redder, not only weaker. After it the sky glows for a while.
+        let low_sun = smooth(0.62, 0.02, up);
+        let warmth = low_sun * dayk;
+        let twilight = smooth(0.32, 0.03, up) * smooth(-0.36, -0.02, up);
         let night = smooth(0.16, -0.14, up);
         let dim = 1.0 - gloom * 0.75;
-        let s = vec3(1.0, 0.955, 0.87).lerp(vec3(1.0, 0.56, 0.27), warmth) * 2.92 * dayk * dim;
+        let s = vec3(1.0, 0.955, 0.87).lerp(vec3(1.0, 0.55, 0.25), warmth) * 2.92 * (1.0 + 0.62 * low_sun) * dayk * dim;
         let m = vec3(0.44, 0.60, 0.98) * 1.05 * smooth(0.02, -0.16, up);
         let (dir, col) = if s.element_sum() > m.element_sum() { (sun, s) } else { (moon, m) };
-        let sky = vec3(0.47, 0.60, 0.80) * 0.90 * dayk * (0.55 + 0.45 * dim) + vec3(0.84, 0.55, 0.52) * 0.72 * warmth + vec3(0.105, 0.155, 0.27) * 1.35 * night;
+        let sky = vec3(0.47, 0.60, 0.80) * 0.90 * dayk * (0.55 + 0.45 * dim) + vec3(0.84, 0.55, 0.52) * 0.80 * warmth + vec3(0.36, 0.31, 0.52) * 0.52 * twilight + vec3(0.105, 0.155, 0.27) * 1.35 * night;
         let low = vec3(0.42, 0.36, 0.27) * 0.42 * dayk + vec3(0.055, 0.065, 0.105) * night + vec3(0.42, 0.25, 0.17) * 0.55 * warmth;
         let fog = vec3(0.62, 0.72, 0.84) * 0.62 * dayk * dim + vec3(0.95, 0.62, 0.46) * 0.95 * warmth + vec3(0.03, 0.045, 0.085) * night;
         let fl = Vec3::splat(flash);

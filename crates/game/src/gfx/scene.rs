@@ -9,6 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::{Culture, EPOCHS};
 use mundarium_sim::map::*;
+use mundarium_sim::path::SHALLOW;
 use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
 use mundarium_sim::util::{hash01, sat, smooth};
@@ -67,8 +68,8 @@ pub struct Library { pub meshes: Vec<Mesh>, house: usize, far: usize, people: us
 /// What a mesh of the library shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
-#[derive(Clone, Copy)]
-pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, Plinth }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth }
 impl Library {
     pub fn new() -> Library {
         let mut m = vec![];
@@ -91,7 +92,7 @@ impl Library {
         let ships = m.len();
         for e in 0..EPOCHS as u8 { m.push(models::ship(e)); }
         let misc = m.len();
-        m.extend([models::boat(), models::cart(), models::cannon(), models::standard(), models::cube(), models::rock(), models::bomb(), models::scaffold(), models::bridge(), Mesh::default()]);
+        m.extend([models::boat(), models::cart(), models::cannon(), models::standard(), models::cube(), models::rock(), models::bomb(), models::scaffold(), models::bridge(false), models::bridge(true), models::pier(), Mesh::default()]);
         Library { meshes: m, house, far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
     }
     pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { let v = if k == Kind::House { v as usize % models::VARIANTS } else { 0 }; self.house + ((k as usize * 4 + c as usize) * EPOCHS + e as usize) * models::VARIANTS + v }
@@ -128,7 +129,7 @@ pub struct Scene {
     pub sprites: Vec<Sprite>,
     /// Trees per chunk, rebuilt only when the chunk changes.
     trees: Vec<(u32, Vec<(u8, u8, Inst)>)>,
-    bridges: Vec<Vec<Inst>>,
+    bridges: Vec<Vec<(Misc, Inst)>>,
     /// What can be seen of every chunk: anything at all, and figures as small as people.
     open: Vec<u8>,
     /// Glow of lamps, fires and lava on the ground, one texel per cell.
@@ -213,7 +214,7 @@ impl Scene {
                 }
                 self.drawn.trees += self.trees[i].1.len();
             }
-            if !self.bridges[i].is_empty() { let b = s.lib.misc(Misc::Bridge); let l = &mut self.lists[b]; l.extend_from_slice(&self.bridges[i]); }
+            for (m, b) in &self.bridges[i] { self.lists[s.lib.misc(*m)].push(*b); }
             if px > 46.0 && s.detail > 0.0 { self.litter(s, i, cols); }
         }
     }
@@ -233,15 +234,28 @@ impl Scene {
                 let a = r(4) * std::f32::consts::TAU;
                 list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
             }
-            if g.map.road[c] > 0 && g.map.depth(c) > 0.35 {
-                let near = |dx: i32, dy: i32| g.map.idx(x as i32 + dx, y as i32 + dy).is_some_and(|n| g.map.road[n] > 0);
-                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
-                    let two = near(dx, dy) as u8 + near(-dx, -dy) as u8;
-                    if two == 2 || (two == 1 && !(near(dy, -dx) && near(-dy, dx))) {
-                        let l = ((dx * dx + dy * dy) as f32).sqrt();
-                        self.bridges[i].push(Inst { pos: [x as f32 + 0.5, g.level[c].max(g.map.water[c]) + 0.16, y as f32 + 0.5], scale: 1.0, rot: [dx as f32 / l, dy as f32 / l], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] });
-                        break;
+            if g.map.road[c] > 0 {
+                // A deck joins every two neighbouring cells of a road if one of them is too deep to wade through.
+                let wet = |c: usize| g.map.depth(c) > SHALLOW;
+                let near = |dx: i32, dy: i32| g.map.idx(x as i32 + dx, y as i32 + dy).filter(|&n| g.map.road[n] > 0);
+                let high = |c: usize| g.level[c].max(g.map.water[c]) + 0.16;
+                let mut put = |m: Misc, dx: f32, dy: f32, y0: f32| self.bridges[i].push((m, Inst { pos: [x as f32 + 0.5 + dx * 0.5, y0, y as f32 + 0.5 + dy * 0.5], scale: 1.0, rot: if m == Misc::Pier { [1.0, 0.0] } else { let l = dx.hypot(dy); [dx / l, dy / l] }, cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] }));
+                if wet(c) {
+                    put(Misc::Pier, 0.0, 0.0, high(c));
+                    // Where the road on the bank has long been overgrown, the bridge still reaches it.
+                    const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+                    let mut ways = (0..8).filter(|&k| near(RING[k].0, RING[k].1).is_some());
+                    if let (first, None) = (ways.next(), ways.next()) {
+                        let bank = [4, 3, 5, 2, 6].map(|k| RING[(first.unwrap_or(0) + k) % 8]).into_iter().find(|&(dx, dy)| g.map.idx(x as i32 + dx, y as i32 + dy).is_some_and(|n| !wet(n)));
+                        if let Some((dx, dy)) = bank { put(if dx != 0 && dy != 0 { Misc::BridgeLong } else { Misc::Bridge }, dx as f32, dy as f32, high(c)); }
                     }
+                }
+                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+                    let Some(n) = near(dx, dy) else { continue };
+                    let slant = dx != 0 && dy != 0;
+                    if !(wet(c) || wet(n)) || slant && (near(dx, 0).is_some() || near(0, dy).is_some()) { continue; }
+                    let top = match (wet(c), wet(n)) { (true, true) => (high(c) + high(n)) * 0.5, (true, _) => high(c), _ => high(n) };
+                    put(if slant { Misc::BridgeLong } else { Misc::Bridge }, dx as f32, dy as f32, top);
                 }
             }
         } }
@@ -326,7 +340,7 @@ impl Scene {
             let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
             let r = (seed >> 9 & 1023) as f32 * 0.0123;
             let mut swims = false;
-            if p.act != Act::Sail { (at.y, swims) = s.ground.footing(q, 0.27 * size); }
+            if p.act == Act::Sail { at.y = s.ground.afloat(q); } else { (at.y, swims) = s.ground.footing(q, 0.27 * size); }
             let moving = p.pos.distance_squared(p.prev) > 1e-6;
             let (act, rate) = match p.act {
                 Act::Walk | Act::Carry | Act::Run if !moving => (Act::Stand, 1.4),

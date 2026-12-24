@@ -137,7 +137,7 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
     let mut col = vec![[0u8; 3]; sw * sh];
     let sun = Vec3A::from(e.sun_col);
     let (sky, low) = (Vec3A::from(e.sky), Vec3A::from(e.low));
-    let bounce = sun * (e.sun.y.max(0.0) * 0.055);
+    let bounce = sun * (e.sun.y.max(0.0) * 0.055 * (1.0 + 3.0 * snow));
     let eye = -v.fwd;
     let mixv = |a: Vec3A, b: Vec3A, t: f32| a + (b - a) * t;
     let warm = { let w = mixv(vec3a(0.62, 0.36, 0.05), vec3a(0.50, 0.13, 0.03), smooth(0.35, 0.8, seed)); mixv(w, vec3a(0.60, 0.48, 0.09), smooth(0.75, 0.9, two)) };

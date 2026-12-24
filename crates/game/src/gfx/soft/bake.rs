@@ -297,7 +297,7 @@ impl Painter<'_> {
                     let rad = sm(0.04, 0.55, mc[2] + clump * 0.2 * F4::pick(mc[2].lt(F4::all(0.02)), F4::all(0.0), F4::all(1.0)));
                     fade(&mut col, mul3([F4::all(0.255), F4::all(0.235), F4::all(0.150)], f[3] * 0.5 + clump * 0.4 + 0.75), rad * (F4::all(0.62) + burn * (streak * 0.30 - 0.52)));
                 }
-                let rest = sm(0.52, 0.80, ny + grain * 0.12) * (F4::all(1.0) - way * 0.55) * (F4::all(1.0) - worn * 0.45) * (F4::all(1.0) - wood * (0.35 * (1.0 - far)));
+                let rest = sm(0.40, 0.80, ny + grain * 0.20 + clump * 0.12) * (F4::all(1.0) - way * 0.55) * (F4::all(1.0) - worn * 0.45) * (F4::all(1.0) - wood * (0.35 * (1.0 - far)));
                 let warmth = mb[2] * 80.0 - 40.0;
                 let mut temp = warmth + clump * 4.5 + grain * 2.0;
                 let mut lie = rest;
@@ -471,11 +471,13 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             let snow = cold * b[3];
             let lamp: C3 = if lampy { let q: [[f32; 3]; 4] = std::array::from_fn(|k| lamp_at(&l.lamps, w, h, ox + (i + k) as f32 * step, z)); std::array::from_fn(|s| F4::new(q[0][s], q[1][s], q[2][s], q[3][s])) } else { [F4::all(0.0); 3] };
             let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); t.four(xs, [z; 4]) });
+            // Shaded sides get light from sunlit ground, much more of it from snow.
+            let back = (F4::all(1.0) - ny * 0.6) * ao * (cold * 3.0 + 1.0);
             let mut idx = [[0i32; 4]; 3];
             for s in 0..3 {
                 let base = a[s] * a[s];
                 let soil = mix(base + b[0] * lush[s] + b[1] * faded[s] + b[2] * wood[s], white[s], snow);
-                let e = sun[s] * direct + (low[s] + (sky[s] - low[s]) * hemi) * ao + bounce[s] * (F4::all(1.0) - ny * 0.6) * ao + lamp[s] * (ao * 0.45 + 0.55);
+                let e = sun[s] * direct + (low[s] + (sky[s] - low[s]) * hemi) * ao + bounce[s] * back + lamp[s] * (ao * 0.45 + 0.55);
                 let mut v = soil * e;
                 if water.bits() != 0 { let ice = mix(base, white[s] * (0.78 + 0.07 * s as f32), snow); let e = wetsun[s] * vis + wetsky[s] + lamp[s] * 0.8; v = F4::pick(water, ice * e + mirror[s], v); }
                 if let Some(o) = &veiled { v = mix(v, o[s] * o[s] * veil[s], o[3] * l.over); }

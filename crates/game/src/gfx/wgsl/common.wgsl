@@ -59,12 +59,13 @@ fn overcast(p: vec3<f32>) -> f32 {
   return 1.0 - 0.62 * textureSampleLevel(t_cloud, s_lin, q * g.map.zw, 0.0).r;
 }
 fn lamps(p: vec2<f32>) -> vec3<f32> { return textureSampleLevel(t_light, s_lin, p * g.map.zw, 0.0).rgb; }
-// `lamp` is the share of the lamps' light that gets here: they hang low, so little of it reaches a roof.
-fn lit(albedo: vec3<f32>, n: vec3<f32>, pos: vec3<f32>, ao: f32, lamp: f32) -> vec3<f32> {
+// `lamp` is the share of the lamps' light that gets here: they hang low, so little of it reaches a roof. `white` tells how
+// much snow lies around.
+fn lit(albedo: vec3<f32>, n: vec3<f32>, pos: vec3<f32>, ao: f32, lamp: f32, white: f32) -> vec3<f32> {
   let sun = max(dot(n, g.sun.xyz), 0.0) * shadow(pos, n) * overcast(pos);
   let sky = mix(g.low.rgb, g.sky.rgb, n.y * 0.5 + 0.5) * ao;
-  // Light bounced from sunlit ground fills the shaded sides.
-  let bounce = g.sun_col.rgb * max(g.sun.y, 0.0) * 0.055 * (1.0 - n.y * 0.6) * ao;
+  // Light bounced from sunlit ground fills the shaded sides, much more of it from snow.
+  let bounce = g.sun_col.rgb * max(g.sun.y, 0.0) * 0.055 * (1.0 + 3.0 * white) * (1.0 - n.y * 0.6) * ao;
   return albedo * (g.sun_col.rgb * sun + sky + bounce + lamps(pos.xz) * ((0.55 + 0.45 * ao) * lamp));
 }
 fn haze(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {

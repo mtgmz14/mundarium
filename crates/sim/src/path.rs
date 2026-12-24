@@ -6,6 +6,8 @@ use std::collections::BinaryHeap;
 const BLOCKED: f32 = f32::INFINITY;
 /// Water shallower than this can be waded through.
 pub const FORD: f32 = 0.6;
+/// A road through deeper water than this needs a bridge.
+pub const SHALLOW: f32 = 0.35;
 
 /// What a search knows about a cell; small enough that a neighbour costs one look into memory.
 #[derive(Clone, Copy, Default)]
@@ -22,12 +24,16 @@ const UNREACHED: u32 = 15;
 #[derive(Default)]
 pub struct Pather { node: Vec<Node>, run: u32, heap: BinaryHeap<Reverse<u64>> }
 
+/// Who looks for a way: people on foot, a ship, or builders who plan a road and may put piles into water that is not too deep.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way { Foot, Sail, Build }
+
 /// Cost of entering `c`, before slope.
 #[inline]
-pub fn enter(map: &Map, c: usize, sail: bool) -> f32 {
+pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let road = map.road[c];
     let deep = map.depth(c);
-    if deep > FORD && road == 0 { return if sail { if map.flood[c] > 0.05 { 6.0 } else { 0.62 } } else { BLOCKED }; }
+    if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < 1.9 => 7.0, _ => BLOCKED }; }
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         if deep > 0.05 { k += 2.2; }
@@ -45,7 +51,7 @@ pub fn enter(map: &Map, c: usize, sail: bool) -> f32 {
 impl Pather {
     /// Cells from start (exclusive) to goal (inclusive), reversed so that the next step is popped from the end.
     /// Searches with a low `limit` are for daily errands: those also give up when the way round gets too long.
-    pub fn find(&mut self, map: &Map, from: usize, goal: usize, sail: bool, limit: usize) -> Option<Vec<u32>> {
+    pub fn find(&mut self, map: &Map, from: usize, goal: usize, way: Way, limit: usize) -> Option<Vec<u32>> {
         if from == goal { return Some(vec![]); }
         if self.node.len() != map.len() || self.run >> 27 != 0 { self.node = vec![Node::default(); map.len()]; self.run = 0; }
         self.run += 1;
@@ -87,7 +93,7 @@ impl Pather {
                 let mut to = self.node[i];
                 if to.mark >> 4 != self.run {
                     // Start and goal are always allowed, even inside a building or at the water's edge.
-                    let cost = enter(map, i, sail);
+                    let cost = enter(map, i, way);
                     to = Node { mark: tag | UNREACHED, g: f32::INFINITY, cost: if i == goal { cost.min(3.0) } else { cost }, level: map.height[i].max(map.water[i]) };
                     self.node[i] = to;
                 }
@@ -113,13 +119,13 @@ pub fn label_land(map: &Map) -> Vec<u16> {
     let mut next = 0u16;
     let mut stack = vec![];
     for s in 0..map.len() {
-        if tag[s] != 0 || enter(map, s, false) == BLOCKED { continue; }
+        if tag[s] != 0 || enter(map, s, Way::Foot) == BLOCKED { continue; }
         next = next.saturating_add(1);
         tag[s] = next;
         stack.push(s);
         while let Some(c) = stack.pop() {
             for i in map.neighbors4(c) {
-                if tag[i] == 0 && enter(map, i, false) != BLOCKED && (map.surface(i) - map.surface(c)).abs() <= 2.3 { tag[i] = next; stack.push(i); }
+                if tag[i] == 0 && enter(map, i, Way::Foot) != BLOCKED && (map.surface(i) - map.surface(c)).abs() <= 2.3 { tag[i] = next; stack.push(i); }
             }
         }
     }
@@ -134,7 +140,7 @@ mod tests {
     fn walks_around_water_and_through_the_gap() {
         let mut m = flat(32);
         for y in 0..32 { if y != 20 { let c = y * 32 + 16; m.height[c] = -2.0; m.water[c] = 0.0; } }
-        let p = Pather::default().find(&m, 5 * 32 + 5, 5 * 32 + 28, false, 10_000).expect("path");
+        let p = Pather::default().find(&m, 5 * 32 + 5, 5 * 32 + 28, Way::Foot, 10_000).expect("path");
         assert!(p.iter().any(|&c| c as usize == 20 * 32 + 16), "must use the only crossing");
         assert_eq!(p[0] as usize, 5 * 32 + 28);
     }
@@ -143,8 +149,8 @@ mod tests {
         let mut m = flat(24);
         for y in 0..24 { for x in 10..14 { let c = y * 24 + x; m.height[c] = -2.0; m.water[c] = 0.0; } }
         let mut p = Pather::default();
-        assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, false, 10_000).is_none());
-        assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, true, 10_000).is_some());
+        assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, Way::Foot, 10_000).is_none());
+        assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, Way::Sail, 10_000).is_some());
         let l = label_land(&m);
         assert_ne!(l[24 * 4 + 2], l[24 * 4 + 20]);
     }
@@ -158,7 +164,7 @@ mod tests {
             let mut m = flat(48);
             for _ in 0..75 { let (x, y) = (rng.below(48), rng.below(48)); for k in 0..rng.below(16) { let c = if rng.chance(0.5) { y * 48 + (x + k).min(47) } else { (y + k).min(47) * 48 + x }; m.height[c] = -2.0; m.water[c] = 0.0; } }
             let (a, b) = ((6 + rng.below(36)) * 48 + 6 + rng.below(36), (6 + rng.below(36)) * 48 + 6 + rng.below(36));
-            let Some(path) = p.find(&m, a, b, false, 2600) else { lost += 1; continue };
+            let Some(path) = p.find(&m, a, b, Way::Foot, 2600) else { lost += 1; continue };
             found += 1;
             let mut at = a;
             for &c in path.iter().rev() {
@@ -173,14 +179,24 @@ mod tests {
         // A long wall with one gap far away: soldiers go round it, berry pickers do not.
         let mut m = flat(96);
         for y in 0..90 { let c = y * 96 + 48; m.height[c] = -2.0; m.water[c] = 0.0; }
-        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, false, 2600).is_none());
-        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, false, 90_000).is_some());
+        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, Way::Foot, 2600).is_none());
+        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, Way::Foot, 90_000).is_some());
+    }
+    /// Builders bridge a narrow river, go round a deep one, and never lay planks along the water.
+    #[test]
+    fn roads_cross_rivers_where_piles_hold() {
+        let mut m = flat(48);
+        for y in 0..48 { for x in 20..23 { let c = y * 48 + x; m.height[c] = if y < 30 { -3.0 } else { -1.0 }; m.water[c] = 0.0; } }
+        let p = Pather::default().find(&m, 10 * 48 + 8, 10 * 48 + 38, Way::Build, 60_000).expect("a road");
+        let wet: Vec<_> = p.iter().filter(|&&c| m.depth(c as usize) > SHALLOW).map(|&c| m.xy(c as usize)).collect();
+        assert_eq!(wet.len(), 3, "{wet:?}");
+        assert!(wet.iter().all(|c| c.1 >= 30), "{wet:?}");
     }
     #[test]
     fn prefers_roads() {
         let mut m = flat(32);
         for x in 2..30 { m.road[14 * 32 + x] = 2; }
-        let p = Pather::default().find(&m, 12 * 32 + 2, 12 * 32 + 29, false, 10_000).unwrap();
+        let p = Pather::default().find(&m, 12 * 32 + 2, 12 * 32 + 29, Way::Foot, 10_000).unwrap();
         assert!(p.iter().filter(|&&c| m.road[c as usize] == 2).count() > 20);
     }
 }

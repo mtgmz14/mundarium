@@ -580,12 +580,24 @@ pub fn standard() -> Mesh {
 pub fn cube() -> Mesh { mesh(|b| { b.col(0xffffff).boxy(vec3(0., -0.5, 0.), Vec3::ONE); }) }
 pub fn rock() -> Mesh { mesh(|b| { b.seed(5).col(0x5a4a40).blob(Vec3::ZERO, Vec3::ONE, 6, 9, 0.35); }) }
 pub fn bomb() -> Mesh { mesh(|b| { b.col(0x4b5240).mat(mat::METAL).lathe(vec3(0., -0.9, 0.), 10, &[(0.0, 0.0), (0.26, 0.14), (0.34, 0.55), (0.26, 1.2), (0.12, 1.6)], true).col(0xc9a63c).lathe(vec3(0., -0.9, 0.), 10, &[(0.345, 0.55), (0.335, 0.70)], true).col(0x3a4033); for i in 0..4 { let a = i as f32 * FRAC_PI_2; b.at(Vec3::Y * 0.45, a, |b| { b.boxy(vec3(0.20, 0.0, 0.0), vec3(0.28, 0.42, 0.03)); }); } }) }
-/// One cell of a wooden bridge, running along x.
-pub fn bridge() -> Mesh {
+/// Deck of a wooden bridge from one pier to the next, running along x; the long one goes from corner to corner of a cell.
+pub fn bridge(long: bool) -> Mesh {
+    let (l, n) = if long { (std::f32::consts::SQRT_2, 7) } else { (1.0, 5) };
+    let (w, e) = (l / n as f32, l * 0.5 - 0.17);
     mesh(|b| {
-        b.col(0x8a6a45).boxy(vec3(0., 0.0, 0.32), vec3(1.5, 0.07, 0.08)).boxy(vec3(0., 0.0, -0.32), vec3(1.5, 0.07, 0.08));
-        for i in 0..7 { b.col(if i % 2 == 0 { 0xa3825a } else { 0x957550 }).boxy(vec3(-0.63 + i as f32 * 0.21, 0.07, 0.0), vec3(0.19, 0.035, 0.86)); }
-        for s in [1.0f32, -1.0] { b.col(0x7a5c3a).beam(vec3(-0.5, -0.9, s * 0.36), vec3(-0.5, 0.34, s * 0.36), 0.06).beam(vec3(0.5, -0.9, s * 0.36), vec3(0.5, 0.34, s * 0.36), 0.06).beam(vec3(-0.72, 0.32, s * 0.36), vec3(0.72, 0.32, s * 0.36), 0.035); }
+        for i in 0..n { b.col(if i % 2 == 0 { 0xa3825a } else { 0x957550 }).boxy(vec3((i as f32 + 0.5) * w - l * 0.5, 0.07, 0.0), vec3(w * 0.9, 0.035, 0.86)); }
+        for s in [1.0f32, -1.0] {
+            b.col(0x8a6a45).boxy(vec3(0., 0.0, s * 0.32), vec3(l, 0.07, 0.08));
+            b.col(0x7a5c3a).beam(vec3(-e, 0.0, s * 0.38), vec3(-e, 0.34, s * 0.38), 0.05).beam(vec3(e, 0.0, s * 0.38), vec3(e, 0.34, s * 0.38), 0.05).beam(vec3(-e - 0.06, 0.32, s * 0.38), vec3(e + 0.06, 0.32, s * 0.38), 0.035);
+        }
+    })
+}
+/// What carries the decks: piles in the water and a platform on which they may meet at any angle.
+pub fn pier() -> Mesh {
+    mesh(|b| {
+        b.col(0x7a5c3a);
+        for (x, z) in [(0.27f32, 0.27f32), (-0.27, 0.27), (0.27, -0.27), (-0.27, -0.27)] { b.beam(vec3(x * 1.25, -1.3, z * 1.25), vec3(x, 0.05, z), 0.09); }
+        b.col(0x8d6d48).lathe(vec3(0., 0.05, 0.), 8, &[(0.0, 0.0), (0.45, 0.0), (0.45, 0.062), (0.0, 0.062)], true);
     })
 }
 pub const VARIANTS: usize = 3;

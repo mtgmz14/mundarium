@@ -226,7 +226,7 @@ impl Sun<'_> {
         let sun_ = Vec3A::from(e.sun_col) * spot.shade;
         let rise = 1.0 / m.height.max(0.01);
         let (sky, low) = (Vec3A::from(e.sky), Vec3A::from(e.low));
-        let bounce = Vec3A::from(e.sun_col) * (e.sun.y.max(0.0) * 0.055 * spot.shade);
+        let bounce = Vec3A::from(e.sun_col) * (e.sun.y.max(0.0) * 0.055 * spot.shade * (1.0 + 3.0 * snow));
         let w0 = (at - self.view.eye).dot(self.view.fwd).max(self.view.near);
         let mist = self.mist_at(w0, at.y);
         let dim = { let c = self.view.vp * at.extend(1.0); let w = 1.0 / c.w.max(self.view.near); self.corner((c.x * w * 0.5 + 0.5) * self.view.size.x, (0.5 - c.y * w * 0.5) * self.view.size.y) };

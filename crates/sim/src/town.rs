@@ -3,7 +3,7 @@ use crate::chronicle::{Fact, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::FORD;
+use crate::path::{SHALLOW, Way};
 use crate::people::RATION;
 use crate::util::*;
 use crate::world::World;
@@ -619,13 +619,17 @@ impl World {
 
     fn lay_roads(&mut self, id: Id, known: Known) {
         let level = if known.has(Tech::Railways) { 3 } else if known.has(Tech::Masonry) { 2 } else { 1 };
-        for _ in 0..5 {
+        // A bridge is finished in one go, so that nobody finds it broken off above the water.
+        let (mut left, mut wet) = (5, false);
+        while left > 0 || wet {
+            left -= 1;
             let t = &mut self.towns[id];
             let Some((c, l)) = t.roadwork.pop() else { break };
-            if t.stock[Good::Stone as usize] < 1.0 && l > 1 { t.roadwork.push((c, l)); break; }
-            if l > 1 { t.stock[Good::Stone as usize] -= 0.12; }
+            if t.stock[Good::Stone as usize] < 1.0 && l > 1 && !wet { t.roadwork.push((c, l)); break; }
+            if l > 1 { let s = &mut t.stock[Good::Stone as usize]; *s = (*s - 0.12).max(0.0); }
             let c = c as usize;
-            if self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.depth(c) < 1.6 && self.map.road[c] < l {
+            wet = self.map.depth(c) > SHALLOW;
+            if self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] < l {
                 self.map.road[c] = l; self.map.wear[c] = self.map.wear[c].max(150);
                 if self.map.tree[c] != 0 { self.map.tree[c] = 0; }
                 self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
@@ -648,13 +652,16 @@ impl World {
             if let Some(&o) = friends.get(self.rng.below(friends.len().max(1))) && let Some(p) = self.road_plan(id, o) { self.towns[id].roadwork = p.into_iter().rev().map(|c| (c, level.min(2))).collect(); }
         }
     }
-    /// Cells for a road to another town. Rivers up to four cells wide are bridged.
+    /// Cells for a road to another town. Rivers up to four cells wide are bridged where they are not too deep for piles.
     fn road_plan(&mut self, a: Id, b: Id) -> Option<Vec<u32>> {
         let (pa, pb) = (self.towns[a].pos, self.towns[b].pos);
         if pa.distance(pb) > 75.0 { return None; }
-        let path = self.pather.find(&self.map, self.map.cell(pa), self.map.cell(pb), true, 60_000)?;
+        let path = self.pather.find(&self.map, self.map.cell(pa), self.map.cell(pb), Way::Build, 60_000)?;
         let mut run = 0;
-        for &c in &path { if self.map.depth(c as usize) > FORD { run += 1; if run > 4 { return None; } } else { run = 0; } }
+        for &c in &path {
+            let d = self.map.depth(c as usize);
+            if d > SHALLOW { run += 1; if run > 4 { return None; } } else { run = 0; }
+        }
         Some(path)
     }
 

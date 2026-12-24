@@ -3,7 +3,7 @@ use crate::chronicle::*;
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{Pather, label_land};
+use crate::path::{Pather, Way, label_land};
 use crate::util::*;
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -247,7 +247,7 @@ impl World {
     pub fn route(&mut self, from: Vec2, to: usize, sail: bool, far: bool) -> Option<Vec<u32>> {
         let a = self.map.cell(from);
         if !sail && self.land[a] != 0 && self.land[to] != 0 && self.land[a] != self.land[to] { return None; }
-        lap!(13, self.pather.find(&self.map, a, to, sail, if far { 90_000 } else { 2600 }))
+        lap!(13, self.pather.find(&self.map, a, to, if sail { Way::Sail } else { Way::Foot }, if far { 90_000 } else { 2600 }))
     }
     /// Path between two towns, remembered for a few years because caravans reuse it.
     pub fn town_route(&mut self, a: Id, b: Id, sail: bool) -> Option<Vec<u32>> {

@@ -2,6 +2,7 @@
 //! mixture of materials in every cell. Both renderers draw from these tables and objects stand on the same surface.
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::*;
+use mundarium_sim::path::SHALLOW;
 use mundarium_sim::util::{hash01, lerp, sat, smooth};
 use mundarium_sim::view::Chunk;
 
@@ -215,7 +216,7 @@ impl Ground {
         for j in cy * FINE..=((cy + CHUNK) * FINE).min(self.fh - 1) { for i in cx * FINE..=((cx + CHUNK) * FINE).min(self.fw - 1) {
             let (ix, iy) = ((i as i32 + 1) / 2 - 1, (j as i32 + 1) / 2 - 1);
             let (wx, wy) = (&AT[i & 1], &AT[j & 1]);
-            let (mut s, mut rocky) = (0.0, 0.0);
+            let (mut s, mut rocky, mut run) = (0.0, 0.0, 0.0);
             let (mut ls, mut ln, mut fx, mut fy, mut top, mut low) = (0.0, 0.0, 0.0, 0.0, -1e9f32, 1e9f32);
             for (b, wy) in wy.iter().enumerate() { for (a, wx) in wx.iter().enumerate() {
                 let k = wx * wy;
@@ -223,6 +224,7 @@ impl Ground {
                 let c = idx(ix + a as i32 - 1, iy + b as i32 - 1);
                 s += k * self.map.height[c];
                 rocky += k * self.mats[0][c][3] as f32;
+                if self.map.water[c] > NO_WATER && self.map.flow[c] != [0, 0] { run += k; }
                 if self.level[c] > NO_WATER { ls += k * self.level[c]; ln += k; top = top.max(self.level[c]); low = low.min(self.level[c]); fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
             } }
             // Bare rock is broken up into crags and ledges.
@@ -233,6 +235,8 @@ impl Ground {
                 s += (lattice(x * 0.62, y * 0.62, 5) + lattice(x * 1.3, y * 1.3, 9) * 0.5 - 0.75) * r * 0.62;
                 s += (ridge(0.17, 21) * 2.1 + ridge(0.36, 22) * 1.0 - 1.15) * smooth(0.25, 0.95, r);
             }
+            // A stream one cell wide would drown in the smoothed land: it keeps a bed of its own.
+            if run > 0.22 { s = lerp(s, s.min(ls / ln - 0.20), smooth(0.22, 0.46, run)); }
             let o = j * self.fw + i;
             self.fine[o] = s;
             self.wet[o] = if ln > 0.02 { let l = ls / ln; let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0; [l, (l - s).max(DRY), fx * speed, fy * speed] } else { [s - 4.0, DRY, 0.0, 0.0] };
@@ -342,8 +346,10 @@ impl Ground {
         let (l, d) = self.water(p);
         if d <= 0.0 { return g; }
         let c = self.map.cell(p);
-        if self.map.road[c] > 0 && self.map.depth(c) > 0.35 { l + 0.24 } else if d < 0.35 { g } else { l }
+        if self.map.road[c] > 0 && self.map.depth(c) > SHALLOW { l + 0.24 } else if d < 0.35 { g } else { l }
     }
+    /// Where a boat rests, also below a bridge.
+    pub fn afloat(&self, p: Vec2) -> f32 { let (l, d) = self.water(p); if d > 0.0 { l } else { self.height(p) } }
     /// The same for a body that can swim: in deep water it sinks in by `draught`. Also says whether it swims.
     pub fn footing(&self, p: Vec2, draught: f32) -> (f32, bool) {
         let g = self.height(p);

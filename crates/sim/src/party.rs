@@ -3,7 +3,7 @@ use crate::chronicle::{Cause, Fact, Fate};
 use crate::culture::*;
 
 use crate::model::*;
-use crate::path::{FORD, enter};
+use crate::path::{FORD, Way, enter};
 use crate::state::WEAPON;
 use crate::util::*;
 use crate::world::World;
@@ -137,7 +137,7 @@ impl World {
         let Some(&next) = me.path.last() else { return };
         let next = next as usize;
         let sail = self.knows(me.state, Tech::Sailing) || me.afloat;
-        if enter(&self.map, next, sail).is_infinite() || self.map.fire[next] != 0 || self.map.lava[next] > 0.05 {
+        if enter(&self.map, next, if sail { Way::Sail } else { Way::Foot }).is_infinite() || self.map.fire[next] != 0 || self.map.lava[next] > 0.05 {
             // The way has changed under our feet: look for another.
             let c = me.cell as usize;
             let path = if me.stuck < 6 { self.route(me.pos, c, sail, true) } else { None };
