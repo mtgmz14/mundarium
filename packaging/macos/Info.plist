@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Mundarium</string>
+	<key>CFBundleDisplayName</key><string>Mundarium</string>
+	<key>CFBundleIdentifier</key><string>io.github.mtgmz14.mundarium</string>
+	<key>CFBundleExecutable</key><string>mundarium</string>
+	<key>CFBundleIconFile</key><string>mundarium</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleLocalizations</key><array><string>en</string><string>pl</string></array>
+	<key>LSApplicationCategoryType</key><string>public.app-category.simulation-games</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>

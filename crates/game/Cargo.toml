@@ -27,3 +27,6 @@ directories = "6.0"
 sys-locale = "0.3"
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"] }
 
+[build-dependencies]
+winresource = "0.1.34"
+

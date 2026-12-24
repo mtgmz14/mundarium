@@ -44,6 +44,9 @@ pub struct Land {
     pub nodes: Vec<Knot>,
     /// Pictures asked for and not ready: urgency, level, column, row.
     wanted: Vec<(f32, usize, usize, usize)>,
+    /// How many pictures the view needs, and how much of the usual sharpness they get so that all fit in memory.
+    needed: usize,
+    ease: f32,
     frame: u64,
     now: Option<Moment>,
     next: Option<Moment>,
@@ -73,7 +76,7 @@ fn stream(x: f32) -> f32 { x - x.floor() }
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], frame: 0, now: None, next: None, next_id: 1, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) { for s in &mut self.slots { s.full = false; s.lit_id = 0; s.next_id = 0; } self.index.clear(); self.now = None; self.next = None; self.bounds.clear(); }
@@ -236,10 +239,11 @@ impl Land {
         let close = [vec3(a.x, mid.y, a.z), vec3(b.x, mid.y, a.z), vec3(a.x, mid.y, b.z), vec3(b.x, mid.y, b.z)].into_iter().map(deep).fold(1e9f32, f32::min).max(v.near);
         let px = v.scale / ((close + deep(mid)) * 0.5).max(v.near);
         let have = self.ready(g, lv, tx, tz).map(|k| (k, lv)).or(over);
-        if texels(lv) < px * 0.62 && lv < LEVELS - 1 {
+        if texels(lv) < px * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.visit(g, v, lv + 1, tx * 2 + dx, tz * 2 + dz, have); }
             return;
         }
+        self.needed += 1;
         if have.is_none_or(|h| h.1 != lv) || self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize].dirty.is_some() {
             let c = vec2(mid.x, mid.z).distance(self.seen.0) / (self.seen.1 + 1.0);
             self.wanted.push((c + if have.is_none_or(|h| h.1 != lv) { 0.0 } else { 0.6 }, lv, tx, tz));
@@ -271,7 +275,10 @@ impl Land {
         self.items.clear();
         self.wanted.clear();
         let (cols, rows) = (Self::cols(g, 0), g.map.h.div_ceil(span(0)));
+        self.needed = 0;
         for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
+        // A very large window would need more pictures than there is room for: then all of them get a little less sharp.
+        if self.needed > SLOTS * 86 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < SLOTS * 60 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
         self.stats = LandStats { items: self.items.len(), missing: self.wanted.len(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
         self.stats.ms[1] = lap();
         self.weave(g, scene, env, view, art, pool, fog);
@@ -335,7 +342,7 @@ impl Land {
             if time <= 0.0 && self.stats.painted > 0 { break; }
             let i = tz * Self::cols(g, lv) + tx;
             let mut k = self.index[lv][i];
-            if k == NONE { k = self.take(g, lv, tx, tz); self.index[lv][i] = k; }
+            if k == NONE { let Some(free) = self.take(g, lv, tx, tz) else { break }; k = free; self.index[lv][i] = k; }
             let s = &mut self.slots[k as usize];
             s.used = frame;
             if s.busy { continue; }
@@ -412,13 +419,13 @@ impl Land {
         }
         if let Some(n) = &mut self.next { if !n.ready && n.light.wide.done() && (n.light.near.w < 2 || n.light.near.done()) { n.ready = true; if self.now.is_none() { self.now = self.next.take(); } } }
     }
-    /// Finds room for a picture, throwing away the one not used for the longest time.
-    fn take(&mut self, g: &Ground, lv: usize, tx: usize, tz: usize) -> u16 {
-        let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used).unwrap() };
+    /// Finds room for a picture, throwing away the one not used for the longest time. Nothing if all are being painted.
+    fn take(&mut self, g: &Ground, lv: usize, tx: usize, tz: usize) -> Option<u16> {
+        let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used)? };
         let s = &mut self.slots[k];
         if s.full || s.used > 0 { let old = s.tz * Self::cols(g, s.lv) + s.tx; if let Some(e) = self.index[s.lv].get_mut(old) { if *e == k as u16 { *e = NONE; } } }
         (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.dirty) = (lv, tx, tz, false, 0, 0, None);
-        k as u16
+        Some(k as u16)
     }
 
     /// How much of the sun reaches a point.

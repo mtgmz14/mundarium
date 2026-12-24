@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Mundarium
+GenericName=God simulator
+GenericName[pl]=Symulator boga
+Comment=Watch a small world of its own, and reach in whenever you like
+Comment[pl]=Oglądaj mały żywy świat i sięgaj do niego, kiedy chcesz
+Exec=mundarium
+Icon=mundarium
+Terminal=false
+Categories=Game;Simulation;
+Keywords=god;simulation;civilisation;sandbox;
+StartupWMClass=mundarium

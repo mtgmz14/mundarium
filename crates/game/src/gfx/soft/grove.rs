@@ -94,7 +94,6 @@ impl Seedling {
 impl Default for Grove { fn default() -> Self { Self::new() } }
 
 fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
-fn hash(x: f32, y: f32) -> f32 { let q = ((x * 0.1031 + y * 0.0973).rem_euclid(1.0), (y * 0.1030 + x * 0.0973).rem_euclid(1.0)); let d = q.0 * (q.1 + 33.33) + q.1 * (q.0 + 33.33); ((q.0 + q.1 + d * 2.0) * d).rem_euclid(1.0) }
 
 /// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
 #[allow(clippy::too_many_arguments)]
@@ -133,6 +132,7 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
     }
     let (leaf, lk) = art.noise(1.35, 1.0 / k);
     let (grain, gk) = art.noise(2.1, 1.0 / k);
+    let (gaps, hk) = art.noise(0.9, 1.0 / k);
     let mut dep = vec![-1e9f32; sw * sh];
     let mut col = vec![[0u8; 3]; sw * sh];
     let sun = Vec3A::from(e.sun_col);
@@ -153,6 +153,9 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         let raw = vs.map(|q| (q.color[0] as f32 + q.color[1] as f32 + q.color[2] as f32) / 255.0 * 0.42);
         let mt = vs[0].color[3];
         let leafy = mt == mat::LEAF;
+        // The pattern lies on the side of the crown that faces it most: seen edge-on it would be drawn out into streaks.
+        let side = (ps[1] - ps[0]).cross(ps[2] - ps[0]).abs();
+        let laid = |l: Vec3| if side.y >= side.x && side.y >= side.z { (l.x, l.z) } else if side.x > side.z { (l.z, l.y) } else { (l.x, l.y) };
         let inv = 1.0 / a;
         spans(q, [0, 0, sw as i32, sh as i32], |y, xa, xb| for x in xa..xb {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -167,9 +170,14 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             let mut c = cs[0] * b0 + cs[1] * b1 + cs[2] * b2;
             let ao;
             if leafy || mt == mat::NEEDLE {
-                let f = leaf.at((l.x + l.y * 0.8) * lk + seed * leaf.side as f32, (l.z + l.x * 0.6 * 0.0 + l.y * 0.6) * lk + seed * leaf.side as f32);
+                let (lu, lv) = if leafy { laid(l) } else { (l.x + l.y * 0.8, l.z + l.y * 0.6) };
+                let f = leaf.at(lu * lk + seed * leaf.side as f32, lv * lk + seed * leaf.side as f32);
                 let [fr, fg, _, fa] = f.to_le_bytes().map(|v| v as f32 / 255.0);
-                if leafy && made.bare * 1.04 > hash((l.x * 13.0).floor() + (l.y * 13.0).floor() * 1.7 + seed * 37.0, (l.z * 13.0).floor() + (l.y * 13.0).floor() * 3.1 + seed * 37.0) { continue; }
+                // Leaves fall in clusters with ragged edges until only branches are left.
+                if leafy && made.bare > 0.0 {
+                    let [gr, _, _, ga] = gaps.at(lu * hk + seed * 91.0, lv * hk + seed * 57.0).to_le_bytes().map(|v| v as f32 / 255.0);
+                    if made.bare * 1.04 > smooth(0.18, 0.82, ga * 0.62 + gr * 0.38) { continue; }
+                }
                 if leafy && n.dot(eye) < 0.42 * fa { continue; }
                 ao = 0.60 + 0.40 * smooth(0.15, 1.35, l.y);
                 c *= mixv(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two);

@@ -115,8 +115,13 @@ impl App {
     // ---- window ------------------------------------------------------------------------------------------------
 
     fn open_window(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let icon = { let n = 64; winit::window::Icon::from_rgba(crate::emblem::pixels(n), n as u32, n as u32).ok() };
-        let mut a = Window::default_attributes().with_title("Mundarium").with_window_icon(icon).with_min_inner_size(LogicalSize::new(240.0, 135.0)).with_visible(false);
+        let icon = |n: usize| winit::window::Icon::from_rgba(crate::emblem::pixels(n), n as u32, n as u32).ok();
+        let mut a = Window::default_attributes().with_title("Mundarium").with_window_icon(icon(if cfg!(windows) { 32 } else { 128 })).with_min_inner_size(LogicalSize::new(240.0, 135.0)).with_visible(false);
+        #[cfg(windows)]
+        { a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(128)); }
+        // The name by which desktops find the icon and the entry in their menus.
+        #[cfg(target_os = "linux")]
+        { a = winit::platform::x11::WindowAttributesExtX11::with_name(a, "mundarium", "mundarium"); a = winit::platform::wayland::WindowAttributesExtWayland::with_name(a, "mundarium", "mundarium"); }
         let size = self.args.size.unwrap_or((self.set.size[0], self.set.size[1]));
         a = a.with_inner_size(PhysicalSize::new(size.0, size.1));
         if let Some(p) = self.set.place && self.args.size.is_none() { a = a.with_position(PhysicalPosition::new(p[0], p[1])); }

@@ -471,6 +471,8 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
     let (iy0, iy1) = (((p.y0 - 0.5).ceil() as i32).max(t.y), ((p.y1 - 0.5).ceil() as i32).min(t.y + t.h));
     if iy0 >= iy1 || p.x1 <= p.x0 { return; }
     let (du, dv) = (s.w as f32 / (p.x1 - p.x0), s.h as f32 / (p.y1 - p.y0));
+    // A picture that is too small, because the right one is still being painted, must not show its squares.
+    if dv < 0.72 { return stamp_smooth(t, p, s, du, dv); }
     let us = (du * 65536.0) as i32;
     let tall = 1.0 / (p.y1 - p.y0);
     for y in iy0..iy1 {
@@ -492,6 +494,38 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
             let ch = |sh: u32, i: usize| { let v = ((k >> sh & 255) * p.tint[i] as u32 >> 8).min(255); if a > 247 { v } else { let b = *c >> sh & 255; (v * a + b * (255 - a) + 127) / 255 } };
             *c = ch(16, 0) << 16 | ch(8, 1) << 8 | ch(0, 2);
             if a > 127 { *d = z; }
+        }
+    }
+}
+
+/// The same with blended texels, for pictures shown larger than they were painted.
+fn stamp_smooth(t: &mut Tile, p: &Put, s: &Stamp, du: f32, dv: f32) {
+    let tall = 1.0 / (p.y1 - p.y0);
+    let at = |x: i32, y: i32| if x < 0 || y < 0 || x >= s.w as i32 || y >= s.h as i32 { 0 } else { s.tex[y as usize * s.w + x as usize] };
+    for y in ((p.y0 - 0.5).ceil() as i32).max(t.y)..((p.y1 - 0.5).ceil() as i32).min(t.y + t.h) {
+        let k = (p.y1 - y as f32 - 0.5) * tall;
+        let shift = p.bend * k * k;
+        let v = (y as f32 + 0.5 - p.y0) * dv - 0.5;
+        let (iv, fv) = (v.floor(), v - v.floor());
+        let z = p.z + (p.y1 - y as f32 - 0.5) * p.up;
+        for x in ((p.x0 + shift - 0.5).ceil() as i32).max(t.x)..((p.x1 + shift - 0.5).ceil() as i32).min(t.x + t.w) {
+            let o = (y - t.y) as usize * PITCH + (x - t.x) as usize;
+            if z <= t.dep[o] { continue; }
+            let u = (x as f32 + 0.5 - p.x0 - shift) * du - 0.5;
+            let (iu, fu) = (u.floor(), u - u.floor());
+            let (mut c, mut a) = ([0.0f32; 3], 0.0f32);
+            for (dx, dy, w) in [(0, 0, (1.0 - fu) * (1.0 - fv)), (1, 0, fu * (1.0 - fv)), (0, 1, (1.0 - fu) * fv), (1, 1, fu * fv)] {
+                let k = at(iu as i32 + dx, iv as i32 + dy);
+                let q = w * (k >> 24) as f32;
+                a += q;
+                for (i, c) in c.iter_mut().enumerate() { *c += q * (k >> (16 - 8 * i) & 255) as f32; }
+            }
+            if a < 10.0 { continue; }
+            let f = a / 255.0;
+            let mut out = 0;
+            for i in 0..3 { let sh = 16 - 8 * i as u32; let v = (c[i] / a * p.tint[i] as f32 / 256.0).min(255.0); out |= ((v * f + (t.col[o] >> sh & 255) as f32 * (1.0 - f)) as u32) << sh; }
+            t.col[o] = out;
+            if a > 127.0 { t.dep[o] = z; }
         }
     }
 }

@@ -42,14 +42,17 @@ impl Model {
         let mut order: Vec<usize> = (0..part.len()).collect();
         let size = |i: usize| (areas[part[i]] * 0.25).sqrt();
         order.sort_by(|&a, &b| size(b).total_cmp(&size(a)).then(part[a].cmp(&part[b])).then(a.cmp(&b)));
-        let mut place = vec![u16::MAX; m.verts.len()];
+        // Leaves are laid on the side of the crown that faces them most, so their corners may be needed once for each side.
+        let mut place = vec![[u16::MAX; 3]; m.verts.len()];
         let (mut sum, mut weight) = ([Vec3A::ZERO; 2], [0.0f32; 2]);
         for i in order {
             let t = &m.index[i * 3..i * 3 + 3];
             let mut tri = [0u16; 3];
+            let leaves = m.verts[t[0] as usize].color[3] == mat::LEAF;
+            let side = if leaves { let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).abs(); if n.y >= n.x && n.y >= n.z { 0 } else if n.x > n.z { 1 } else { 2 } } else { 0 };
             for (k, &v) in t.iter().enumerate() {
-                if place[v as usize] == u16::MAX {
-                    place[v as usize] = o.pos.len() as u16;
+                if place[v as usize][side] == u16::MAX {
+                    place[v as usize][side] = o.pos.len() as u16;
                     let q = &m.verts[v as usize];
                     let j = Vec3::new(q.joint[0] as f32, q.joint[1] as f32, q.joint[2] as f32) / 60.0;
                     let b = q.normal[3] as u8;
@@ -62,9 +65,9 @@ impl Model {
                     o.base.push(if k == mat::BANNER { Vec3A::ONE } else { vec3a(lin(q.color[0]), lin(q.color[1]), lin(q.color[2])) });
                     o.ao.push(if k == mat::LEAF || k == mat::NEEDLE { 0.60 + 0.40 * smooth(0.0, 0.6, p.y) } else { 0.62 + 0.38 * smooth(0.0, 0.5, p.y) });
                     let u = if n.x.abs() > n.z.abs() { p.z } else { p.x };
-                    o.uv.push([u, if n.y.abs() > 0.97 { p.z } else { p.y / (1.0 - n.y * n.y).max(0.0).sqrt().max(0.25) }]);
+                    o.uv.push(if leaves { [[p.x, p.z], [p.z, p.y], [p.x, p.y]][side] } else { [u, if n.y.abs() > 0.97 { p.z } else { p.y / (1.0 - n.y * n.y).max(0.0).sqrt().max(0.25) }] });
                 }
-                tri[k] = place[v as usize];
+                tri[k] = place[v as usize][side];
             }
             let a = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length();
             let top = (at(t[0]).y + at(t[1]).y + at(t[2]).y) / 3.0 > m.height * 0.62;
@@ -215,7 +218,7 @@ impl Sun<'_> {
         mul[mat::SKIN as usize] = mix(vec3a(0.46, 0.40, 0.36), vec3a(1.06, 1.02, 1.0), smooth(0.0, 0.75, two)) * if flags & fl::SICK != 0 { vec3a(0.62, 0.95, 0.55) } else { Vec3A::ONE };
         mul[mat::HAIR as usize] = Vec3A::splat(0.45 + seed * 1.1);
         let fall = k.extra[2] as f32 / 255.0;
-        mul[mat::LEAF as usize] = mix(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two) * mix(Vec3A::ONE, vec3a(1.7, 0.95, 0.35), smooth(seed * 0.55, seed * 0.55 + 0.45, fall));
+        mul[mat::LEAF as usize] = mix(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two) * mix(Vec3A::ONE, vec3a(1.7, 0.95, 0.35), smooth(seed * 0.55, seed * 0.55 + 0.45, fall)) * mix(Vec3A::ONE, vec3a(0.74, 0.60, 0.58), self.bare);
         mul[mat::NEEDLE as usize] = Vec3A::splat(0.80 + 0.38 * two);
         let soot = k.extra[0] as f32 / 255.0;
         let snow = k.tint[3] as f32 / 255.0;

@@ -3,19 +3,25 @@ use crate::ui::*;
 use glam::{Vec2, vec2};
 
 pub fn draw(u: &mut Ui, c: Vec2, r: f32) {
+    u.p.disc(c + vec2(0.0, r * 0.06), r * 1.03, [0, 0, 0, 120]);
+    face(u, c, r);
+}
+fn face(u: &mut Ui, c: Vec2, r: f32) {
     let p = &mut u.p;
-    p.disc(c + vec2(0.0, r * 0.06), r * 1.03, [0, 0, 0, 120]);
     p.disc(c, r, rgb(0xb18d4d));
     p.disc(c, r * 0.965, rgb(0xe4ca8c));
     p.disc(c, r * 0.90, rgb(0x5d4522));
     p.disc(c, r * 0.875, rgb(0x20405c));
     // Rows of the sea, land and mountains, cut to the circle by drawing them as thin lines.
     let k = r * 0.875;
-    let rows = (k * 2.0).ceil() as i32;
-    for i in 0..rows {
-        let y = (i as f32 + 0.5) / rows as f32 * 2.0 - 1.0;
+    // Whole rows of pixels: half covered ones would let the colours behind shine through.
+    let top = (c.y - k).floor();
+    for i in 0..(k * 2.0).ceil() as i32 + 1 {
+        let row = top + i as f32;
+        let y = (row + 0.5 - c.y) / k;
+        if y.abs() >= 1.0 { continue; }
         let w = (1.0 - y * y).max(0.0).sqrt();
-        let line = |p: &mut Paint, x0: f32, x1: f32, col: Col| { let (x0, x1) = (x0.max(-w), x1.min(w)); if x1 > x0 { p.fill(rect(c.x + x0 * k, c.y + y * k - 0.5, (x1 - x0) * k, 1.05), 0.0, col); } };
+        let line = |p: &mut Paint, x0: f32, x1: f32, col: Col| { let (x0, x1) = (x0.max(-w), x1.min(w)); if x1 > x0 { p.fill(rect(c.x + x0 * k, row, (x1 - x0) * k, 1.0), 0.0, col); } };
         // Sky
         if y < 0.20 { line(p, -1.0, 1.0, blend(rgb(0x2d5f83), rgb(0xa9cfd6), (y + 1.0) / 1.2)); }
         else { line(p, -1.0, 1.0, blend(rgb(0x3f8fa3), rgb(0x173a55), (y - 0.2) / 0.8)); }
@@ -39,7 +45,7 @@ pub fn pixels(n: usize) -> Vec<u8> {
     let sheet = |back: u32| {
         let mut u = Ui::new();
         u.start(vec2(big as f32, big as f32), 1.0, 0.0);
-        draw(&mut u, vec2(big as f32 * 0.5, big as f32 * 0.487), big as f32 * 0.47);
+        face(&mut u, Vec2::splat(big as f32 * 0.5), big as f32 * 0.49);
         let mut out = vec![back; big * big];
         crate::ui::soft::paint(&u.p.list, &u.p.masks, &u.p.images, &mut out, big, big, &pool);
         out

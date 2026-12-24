@@ -132,6 +132,13 @@ fn dye(seed: f32) -> vec3<f32> {
   var ao = 0.62 + 0.38 * sm(0.0, 0.5, in.local.y);
   let grain = textureSample(t_noise, s_rep, (in.local.xz + in.local.yy * vec2(0.7, 0.4)) / 2.1 + seed);
   let snow = in.tint.a;
+  // The pattern of leaves lies on the side of the crown that faces it most: seen edge-on it would be drawn out into streaks.
+  let lx = dpdx(in.local); let ly = dpdy(in.local);
+  let side = abs(cross(lx, ly));
+  let flat_y = side.y >= side.x && side.y >= side.z; let flat_x = side.x > side.z;
+  let laid = select(select(in.local.xy, in.local.zy, flat_x), in.local.xz, flat_y);
+  let laid_x = select(select(lx.xy, lx.zy, flat_x), lx.xz, flat_y);
+  let laid_y = select(select(ly.xy, ly.zy, flat_x), ly.xz, flat_y);
   switch mat {
     case 1u: { col = srgb(in.tint.rgb) * (0.9 + grain.r * 0.2); }
     case 2u: {
@@ -148,10 +155,13 @@ fn dye(seed: f32) -> vec3<f32> {
       warm = mix(warm, vec3(0.60, 0.48, 0.09), sm(0.75, 0.9, two));
       col *= (0.80 + 0.38 * two) * mix(vec3(1.0), vec3(1.12, 1.0, 0.72), seed * 0.6);
       col = mix(col, warm * (0.30 + dot(in.color, vec3(0.42))), sm(seed * 0.55, seed * 0.55 + 0.45, fall));
-      // Bare branches in winter: the crown thins out.
-      if (g.sun_col.w * leafy * mix(1.04, 0.62, in.extra.w) > hash(floor(in.local.xz * 13.0) + floor(in.local.yy * 13.0) * vec2(1.7, 3.1) + seed * 37.0)) { discard; }
+      // Bare branches in winter: leaves fall in clusters with ragged edges until only branches are left.
+      let gaps = textureSampleGrad(t_noise, s_rep, laid / 0.9 + seed * vec2(3.7, 5.3), laid_x / 0.9, laid_y / 0.9);
+      if (g.sun_col.w * leafy * mix(1.04, 0.62, in.extra.w) > sm(0.18, 0.82, gaps.a * 0.62 + gaps.r * 0.38)) { discard; }
       col = mix(col, vec3(0.16, 0.12, 0.085), g.sun_col.w * leafy * 0.8);
-      let leafs = textureSample(t_noise, s_rep, (in.local.xz * 1.0 + in.local.yx * vec2(0.8, 0.6)) / 1.35 + seed);
+      let hang = vec2(in.local.x + in.local.y * 0.8, in.local.z + in.local.y * 0.6);
+      let hang_x = vec2(lx.x + lx.y * 0.8, lx.z + lx.y * 0.6); let hang_y = vec2(ly.x + ly.y * 0.8, ly.z + ly.y * 0.6);
+      let leafs = textureSampleGrad(t_noise, s_rep, select(hang, laid, mat == 3u) / 1.35 + seed, select(hang_x, laid_x, mat == 3u) / 1.35, select(hang_y, laid_y, mat == 3u) / 1.35);
       col *= 0.58 + 0.80 * leafs.r;
       col = mix(vec3(dot(col, vec3(0.30, 0.59, 0.11))), col, 0.86);
       // Ragged outline instead of a smooth ball.
