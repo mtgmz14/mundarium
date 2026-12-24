@@ -229,7 +229,7 @@ impl Soft {
                         else if let (Some(s), Some(g), false) = (&sun_whole, &wide, alive[mesh]) {
                             sun.place(model, k, spot, grid, px, Parts::Still, Some(tints), out);
                             if model.lively { s.place(model, k, spot, g, px * view.fine, Parts::Moving, Some(tints), unsafe { actors.at(id) }); }
-                        } else { sun.place(model, k, spot, grid, px, Parts::All, (!alive[mesh]).then_some(tints), out); }
+                        } else { sun.place(model, k, spot, grid, px, Parts::All, Some(tints), out); }
                     }
                 }
             }
@@ -240,7 +240,8 @@ impl Soft {
         self.times.late = self.outs.iter().map(|o| o.late.len()).sum();
 
         let t = std::time::Instant::now();
-        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid, whole.map(|_| g));
+        let slight = match (whole, &wide) { (Some(v), Some(grid)) => Some(Slight { view: v, grid, out: &mut self.actors[0], land: g }), _ => None };
+        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid, slight);
         self.times.puffs = ms(t);
 
         // Put everything together, tile by tile.
@@ -279,12 +280,13 @@ impl Soft {
             let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * tall);
             let (cw, ch) = ((TW as i32).min(grid.w - cx), tall.min(grid.h - cy));
             t.start(cx - rim, cy - rim, cw + 2 * rim, ch + 2 * rim, back);
-            for o in outs { for &i in &o.bins[j] { paint(t, &o.tris[i as usize], art); } }
+            for o in outs { paint_all(t, o, j, art); }
             mark(0);
             land.draw(t);
             mark(1);
             small(t, outs, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
                 Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                Late::Dash(d) => dash(t, d),
                 Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
                 Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h, rim: &im.rim }); }
             });
@@ -322,6 +324,7 @@ impl Soft {
                 fn one(t: &mut impl Floor, l: &Late, crowd: &crowd::Crowd) {
                     match l {
                         Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                        Late::Dash(d) => dash(t, d),
                         Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
                         Late::Stamp { .. } => {}
                     }
@@ -334,13 +337,14 @@ impl Soft {
                     for &i in &o.bins[bin] { let q = &o.tris[i as usize].p; p.touch(q[0].x.min(q[1].x).min(q[2].x) - ox, q[0].y.min(q[1].y).min(q[2].y) - oy, q[0].x.max(q[1].x).max(q[2].x) - ox, q[0].y.max(q[1].y).max(q[2].y) - oy); }
                     for &(_, i) in &o.late_bins[bin] { match &o.late[i as usize] {
                         Late::Dot { x0, y0, x1, y1, .. } => p.touch(x0 - ox, y0 - oy, x1 - ox, y1 - oy),
+                        Late::Dash(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
                         Late::Figure { put, picture } => { let c = &crowd.pictures[*picture as usize].as_ref().unwrap().cut; p.touch(put.x - ox, put.y - oy, put.x + c.w as f32 * put.f - ox, put.y + c.h as f32 * put.f - oy); }
                         Late::Stamp { .. } => {}
                     } }
                 }
                 let t = unsafe { tiles.at(id) };
                 let hidden = finish::lay_out(t, rows, w, (cx, cy), cw, under, &p);
-                for o in actors { for &i in &o.bins[bin] { paint(t, &o.tris[i as usize], art); } }
+                for o in actors { paint_all(t, o, bin, art); }
                 small(t, actors, bin, late, |t, l| one(t, l, crowd));
                 finish::take_in(t, rows, w, (cx, cy), cw, edges, hidden.then_some(under), &p);
             }
@@ -397,8 +401,28 @@ fn small<T>(t: &mut T, outs: &[Out], bin: usize, n: usize, f: impl Fn(&mut T, &L
     late.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     for (_, w, i) in late { f(t, &outs[w as usize].late[i as usize]); }
 }
-/// `land` is given when it matters what floats high above the ground.
-fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid, land: Option<&Ground>) {
+/// How particles are shared out when the picture is woven: `out` takes those that are too thin and too quick for it, in
+/// points of the window, and the land tells what floats high above it.
+struct Slight<'a> { view: &'a View, grid: &'a Grid, out: &'a mut Out, land: &'a Ground }
+impl Slight<'_> {
+    /// Takes a particle if it is small enough.
+    fn take(&mut self, s: &Sprite, at: Vec3, art: &Art) -> bool {
+        if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
+        // The bright part of a picture is less than half as wide as the whole.
+        let half = s.size * self.view.px(at) * 0.385;
+        if half > 3.0 { return false; }
+        let d = if s.mode < 0.5 { Vec3::ZERO } else { Vec3::from_array(s.dir) * (s.size * s.long * 0.92) };
+        let (Some((a, wa)), Some((b, wb))) = (self.view.project(at - d), self.view.project(at + d)) else { return true };
+        let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32);
+        let d = Dash { a: a.to_array(), b: b.to_array(), z: [1.0 / wa, 1.0 / wb], half: half.max(0.4), col: [c[0], c[1], c[2], s.col[3].min(1.0)], add: s.add };
+        let (id, e, w) = (self.out.late.len() as u32, d.ends(), 1.0 / wa.min(wb));
+        self.out.late.push(Late::Dash(d));
+        let bins = &mut self.out.late_bins;
+        self.grid.touch(e[0], e[1], e[2], e[3], |b| bins[b].push((w, id)));
+        true
+    }
+}
+fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid, mut slight: Option<Slight>) {
     puffs.clear();
     puff_bins.resize_with(grid.tiles(), Vec::new);
     for b in &mut *puff_bins { b.clear(); }
@@ -408,6 +432,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let s: &Sprite = &scene.sprites[i as usize];
         if s.col[3] < 0.004 || s.size <= 0.0 { continue; }
         let at = Vec3::from_array(s.pos);
+        if let Some(q) = &mut slight && q.take(s, at, art) { continue; }
         let (sn, cs) = s.spin.sin_cos();
         let mut q = [P::default(); 4];
         let mut ok = true;
@@ -424,7 +449,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
-        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft, veil: land.is_some_and(|g| at.y > g.height(vec2(at.x, at.z)) + 0.7) });
+        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft, veil: slight.as_ref().is_some_and(|q| at.y > q.land.height(vec2(at.x, at.z)) + 0.7) });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }

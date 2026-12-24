@@ -47,9 +47,9 @@ pub trait Paint: Copy { fn paint(self) -> (u32, u8); }
 impl Paint for u32 { fn paint(self) -> (u32, u8) { (self, mat::PLAIN) } }
 impl Paint for (u32, u8) { fn paint(self) -> (u32, u8) { self } }
 
-pub struct Builder { tris: Vec<[Vertex; 3]>, stack: Vec<Affine3A>, now: Affine3A, col: [u8; 3], mat: u8, bone: u8, joint: Vec3, seed: u32 }
+pub struct Builder { tris: Vec<[Vertex; 3]>, stack: Vec<Affine3A>, now: Affine3A, col: [u8; 3], mat: u8, bone: u8, joint: Vec3, seed: u32, /** Meant for the middle distance: round things get fewer sides, trifles are left out. */ pub simple: bool }
 
-impl Default for Builder { fn default() -> Self { Builder { tris: vec![], stack: vec![], now: Affine3A::IDENTITY, col: [200; 3], mat: 0, bone: 0, joint: Vec3::ZERO, seed: 1 } } }
+impl Default for Builder { fn default() -> Self { Builder { tris: vec![], stack: vec![], now: Affine3A::IDENTITY, col: [200; 3], mat: 0, bone: 0, joint: Vec3::ZERO, seed: 1, simple: false } } }
 
 fn pack(n: Vec3) -> [i8; 3] { let n = n.normalize_or(Vec3::Y) * 127.0; [n.x as i8, n.y as i8, n.z as i8] }
 
@@ -84,6 +84,15 @@ impl Builder {
             .quad(b(-1., 1.), b(1., 1.), t(1., 1.), t(-1., 1.)).quad(b(1., -1.), b(-1., -1.), t(-1., -1.), t(1., -1.)).quad(t(-1., 1.), t(1., 1.), t(1., -1.), t(-1., -1.))
     }
     pub fn boxy(&mut self, c: Vec3, size: Vec3) -> &mut Self { self.block(c, size, Vec2::ONE) }
+    /// Leaves out those surfaces made by `f` that lie above `y` as a whole, because something else covers them.
+    pub fn below(&mut self, y: f32, f: impl FnOnce(&mut Self)) -> &mut Self {
+        let from = self.tris.len();
+        f(self);
+        let back = self.now.inverse();
+        let mut i = 0;
+        self.tris.retain(|t| { i += 1; i <= from || t.iter().any(|v| back.transform_point3(Vec3::from_array(v.pos)).y < y) });
+        self
+    }
     /// Beam between two points.
     pub fn beam(&mut self, a: Vec3, b: Vec3, w: f32) -> &mut Self {
         let d = b - a;
@@ -119,6 +128,7 @@ impl Builder {
     }
     /// Surface of revolution through `(radius, height)` points.
     pub fn lathe(&mut self, c: Vec3, n: usize, profile: &[(f32, f32)], round: bool) -> &mut Self {
+        let n = if self.simple && n > 5 { (n * 2).div_ceil(3) } else { n };
         let dir = |i: usize| { let a = i as f32 / n as f32 * std::f32::consts::TAU; vec3(a.cos(), 0.0, a.sin()) };
         for k in 0..profile.len() - 1 {
             let ((r0, y0), (r1, y1)) = (profile[k], profile[k + 1]);
@@ -138,6 +148,7 @@ impl Builder {
     pub fn dome(&mut self, c: Vec3, r: f32, h: f32, n: usize) -> &mut Self { let p: Vec<(f32, f32)> = (0..=4).map(|i| { let a = i as f32 / 4.0 * std::f32::consts::FRAC_PI_2; (r * a.cos(), h * a.sin()) }).collect(); self.lathe(c, n, &p, true) }
     /// Soft lump, for foliage and bodies. Lower parts are darker, which reads as depth.
     pub fn blob(&mut self, c: Vec3, r: Vec3, rings: usize, n: usize, rough: f32) -> &mut Self {
+        let (rings, n) = if self.simple { ((rings * 2 / 3).max(3), (n * 2).div_ceil(3)) } else { (rings, n) };
         let mut p = vec![vec![]; rings + 1];
         for (k, row) in p.iter_mut().enumerate() {
             let a = k as f32 / rings as f32 * std::f32::consts::PI;
@@ -176,4 +187,6 @@ impl Builder {
     }
 }
 
-pub fn mesh(f: impl FnOnce(&mut Builder)) -> Mesh { let mut b = Builder::default(); f(&mut b); b.build() }
+/// `simple` asks for a model for the middle distance.
+pub fn mesh_for(simple: bool, f: impl FnOnce(&mut Builder)) -> Mesh { let mut b = Builder { simple, ..Default::default() }; f(&mut b); b.build() }
+pub fn mesh(f: impl FnOnce(&mut Builder)) -> Mesh { mesh_for(false, f) }

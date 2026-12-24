@@ -402,25 +402,28 @@ pub fn scaffold() -> Mesh {
 // ---- people ------------------------------------------------------------------------------------------------
 
 /// Clothing by culture; `fighter` adds armour of the age.
-pub fn person(c: Culture, female: bool, fighter: bool, e: u8) -> Mesh {
-    mesh(|b| {
+/// A person of a people, sex, trade and age. `simple` is for those who are not looked at from close by.
+pub fn person(c: Culture, female: bool, fighter: bool, e: u8, simple: bool) -> Mesh {
+    mesh_for(simple, |b| {
         let (cloth, trim, hair) = match c { Culture::Halmar => (0xb08a5e, 0x6d4d30, 0x6b4a2c), Culture::Tazgar => (0xb56a3a, 0xd9b04a, 0x241a14), Culture::Yrven => (0x6f8a52, 0x9c8a5c, 0xc9a86a), Culture::Skarn => (0x6a6470, 0xa2673a, 0x8a4a2a) };
         let broad = if c == Culture::Skarn { 1.18 } else if c == Culture::Yrven { 0.90 } else { 1.0 };
         let tall = match c { Culture::Skarn => 0.90, Culture::Yrven => 1.10, _ => 1.0 };
         b.scaled(vec3(broad * 0.42, tall * 0.42, broad * 0.42), |b| {
-            for (s, bn) in [(1.0f32, bone::LEG_L), (-1.0, bone::LEG_R)] { b.bone(bn, vec3(0.0, 0.46, s * 0.085)).col(if fighter { 0x4a4038 } else { trim }).block(vec3(0.0, 0.0, s * 0.085), vec3(0.13, 0.44, 0.13), vec2(1.1, 1.1)).col(0x2f241b).boxy(vec3(0.03, 0.0, s * 0.085), vec3(0.19, 0.07, 0.13)); }
+            for (s, bn) in [(1.0f32, bone::LEG_L), (-1.0, bone::LEG_R)] { b.bone(bn, vec3(0.0, 0.46, s * 0.085)).col(if fighter { 0x4a4038 } else { trim }).below(0.43, |b| { b.block(vec3(0.0, 0.0, s * 0.085), vec3(0.13, 0.44, 0.13), vec2(1.1, 1.1)); }); if !simple { b.col(0x2f241b).boxy(vec3(0.03, 0.0, s * 0.085), vec3(0.19, 0.07, 0.13)); } }
             b.rest();
             let mail = fighter && e >= 1;
             b.col(if mail { [0x9a7a4a, 0xa98450, 0x8f959c, 0x4d5566, 0x59604c][e as usize & 7] } else { cloth }).mat(if mail && e < 3 { mat::METAL } else if mail { mat::PLAIN } else { mat::CLOTH });
-            if female && !fighter { b.lathe(vec3(0., 0.16, 0.), 8, &[(0.25, 0.0), (0.17, 0.30), (0.19, 0.55), (0.10, 0.66)], true); } else { b.block(vec3(0.0, 0.40, 0.0), vec3(0.24, 0.42, 0.34), vec2(0.92, 1.06)); if !fighter || e < 3 { b.block(vec3(0.0, 0.28, 0.0), vec3(0.27, 0.16, 0.36), vec2(0.88, 0.94)); } }
-            b.col(BANNER).mat(mat::BANNER).boxy(vec3(0.0, 0.42, 0.0), vec3(0.26, 0.075, 0.36));
+            if female && !fighter { b.lathe(vec3(0., 0.16, 0.), 8, &[(0.25, 0.0), (0.17, 0.30), (0.19, 0.55), (0.10, 0.66)], true); } else if simple && (!fighter || e < 3) { b.block(vec3(0.0, 0.28, 0.0), vec3(0.265, 0.54, 0.355), vec2(0.84, 1.01)); } else { b.block(vec3(0.0, 0.40, 0.0), vec3(0.24, 0.42, 0.34), vec2(0.92, 1.06)); if !fighter || e < 3 { b.below(0.43, |b| { b.block(vec3(0.0, 0.28, 0.0), vec3(0.27, 0.16, 0.36), vec2(0.88, 0.94)); }); } }
+            b.col(BANNER).mat(mat::BANNER).below(0.49, |b| { b.boxy(vec3(0.0, 0.42, 0.0), vec3(0.26, 0.075, 0.36)); });
             if fighter { b.quad(vec3(0.135, 0.44, 0.09), vec3(0.135, 0.44, -0.09), vec3(0.135, 0.80, -0.11), vec3(0.135, 0.80, 0.11)).quad(vec3(-0.135, 0.44, -0.09), vec3(-0.135, 0.44, 0.09), vec3(-0.135, 0.80, 0.11), vec3(-0.135, 0.80, -0.11)); }
-            for (s, bn) in [(1.0f32, bone::ARM_L), (-1.0, bone::ARM_R)] { b.bone(bn, vec3(0.0, 0.79, s * 0.20)).col(if mail && e < 3 { 0x8f8a80 } else { cloth }).mat(if fighter { mat::PLAIN } else { mat::CLOTH }).block(vec3(0.0, 0.46, s * 0.225), vec3(0.11, 0.35, 0.10), vec2(1.15, 1.15)).col(0xe0b48c).mat(mat::SKIN).boxy(vec3(0.0, 0.38, s * 0.225), vec3(0.09, 0.09, 0.09)); }
-            b.bone(bone::HEAD, vec3(0.0, 0.84, 0.0)).col(0xe0b48c).mat(mat::SKIN).blob(vec3(0.015, 0.965, 0.0), vec3(0.125, 0.145, 0.12), 5, 8, 0.0);
-            if fighter && e < 4 && e > 0 { b.col([0, 0xb08a4a, 0x9aa0a6, 0x7f868e][e as usize & 3]).mat(mat::METAL).lathe(vec3(0., 0.98, 0.), 8, &[(0.155, 0.0), (0.15, 0.08), (0.10, 0.17), (0.0, 0.21)], true); if c == Culture::Tazgar || e == 3 { b.col(BANNER).mat(mat::BANNER).beam(vec3(0., 1.18, 0.), vec3(-0.06, 1.36, 0.), 0.05); } }
+            for (s, bn) in [(1.0f32, bone::ARM_L), (-1.0, bone::ARM_R)] { b.bone(bn, vec3(0.0, 0.79, s * 0.20)).col(if mail && e < 3 { 0x8f8a80 } else { cloth }).mat(if fighter { mat::PLAIN } else { mat::CLOTH }).block(vec3(0.0, 0.46, s * 0.225), vec3(0.11, 0.35, 0.10), vec2(1.15, 1.15)); if !simple { b.col(0xe0b48c).mat(mat::SKIN).below(0.465, |b| { b.boxy(vec3(0.0, 0.38, s * 0.225), vec3(0.09, 0.09, 0.09)); }); } }
+            b.bone(bone::HEAD, vec3(0.0, 0.84, 0.0)).col(0xe0b48c).mat(mat::SKIN).below(1.0, |b| { if simple { b.lathe(vec3(0.015, 0.965, 0.0), 8, &[(0.055, -0.145), (0.125, -0.02), (0.125, 0.03)], true); } else { b.blob(vec3(0.015, 0.965, 0.0), vec3(0.125, 0.145, 0.12), 5, 8, 0.0); } });
+            if fighter && e < 4 && e > 0 { b.col([0, 0xb08a4a, 0x9aa0a6, 0x7f868e][e as usize & 3]).mat(mat::METAL).lathe(vec3(0., 0.98, 0.), 8, if simple { &[(0.155, 0.0), (0.14, 0.10), (0.0, 0.21)] } else { &[(0.155, 0.0), (0.15, 0.08), (0.10, 0.17), (0.0, 0.21)] }, true); if c == Culture::Tazgar || e == 3 { b.col(BANNER).mat(mat::BANNER).beam(vec3(0., 1.18, 0.), vec3(-0.06, 1.36, 0.), 0.05); } }
             else if fighter && e == 4 { b.col(0x4d5348).lathe(vec3(0., 0.99, 0.), 8, &[(0.20, 0.0), (0.15, 0.05), (0.12, 0.13), (0.0, 0.16)], true); }
             else {
-                b.col(hair).mat(mat::HAIR).lathe(vec3(-0.015, 0.955, 0.), 8, &[(0.142, -0.02), (0.148, 0.07), (0.09, 0.16), (0.0, 0.18)], true); if female { b.block(vec3(-0.10, 0.74, 0.0), vec3(0.08, 0.26, 0.20), vec2(1.0, 1.1)); }
+                // A hood hides all of the hair.
+                if c != Culture::Yrven { b.col(hair).mat(mat::HAIR).lathe(vec3(-0.015, 0.955, 0.), 8, if simple { &[(0.142, -0.02), (0.148, 0.07), (0.0, 0.18)] } else { &[(0.142, -0.02), (0.148, 0.07), (0.09, 0.16), (0.0, 0.18)] }, true); }
+                b.col(hair).mat(mat::HAIR); if female { b.block(vec3(-0.10, 0.74, 0.0), vec3(0.08, 0.26, 0.20), vec2(1.0, 1.1)); }
                 match c { Culture::Halmar if !female => { b.col(0xcfae62).cyl(vec3(0., 1.06, 0.), 0.25, 0.22, 0.02, 9).cyl(vec3(0., 1.07, 0.), 0.13, 0.10, 0.10, 8); } Culture::Tazgar => { b.col(0x5b3a26).cyl(vec3(0., 1.02, 0.), 0.16, 0.15, 0.08, 8).col(trim).cyl(vec3(0., 1.10, 0.), 0.12, 0.02, 0.16, 7); } Culture::Yrven => { b.col(0x55703c).lathe(vec3(-0.03, 0.93, 0.), 7, &[(0.17, -0.10), (0.16, 0.10), (0.05, 0.24), (0.0, 0.28)], true); } Culture::Skarn if !female => { b.col(hair).mat(mat::HAIR).block(vec3(0.10, 0.70, 0.0), vec3(0.09, 0.22, 0.17), vec2(1.1, 1.1)); } _ => {} }
             }
             let hand = vec3(0.05, 0.42, -0.225);
@@ -434,7 +437,7 @@ pub fn person(c: Culture, female: bool, fighter: bool, e: u8) -> Mesh {
             grip(b, bone::ROD); b.col(PALEWOOD).beam(hand, hand + vec3(0.95, 0.62, 0.0), 0.022).col(0xe8e8e8).beam(hand + vec3(0.95, 0.62, 0.0), hand + vec3(1.15, -0.36, 0.0), 0.006);
             grip(b, bone::SACK); b.col(0xb99a66).blob(vec3(-0.20, 0.66, 0.0), vec3(0.15, 0.20, 0.17), 4, 7, 0.15);
             grip(b, bone::STAFF); b.col(DARKWOOD).beam(hand - Vec3::Y * 0.40, hand + vec3(0.0, 0.85, 0.0), 0.035).col(0xe0b64e).mat(mat::METAL).blob(hand + vec3(0.0, 0.92, 0.0), Vec3::splat(0.07), 4, 6, 0.0);
-            if fighter && e < 3 { b.bone(bone::ARM_L, vec3(0.0, 0.79, 0.20)).col(BANNER).mat(mat::BANNER); let r = if c == Culture::Tazgar || c == Culture::Yrven { 0.17 } else { 0.21 }; b.with(glam::Affine3A::from_rotation_translation(glam::Quat::from_rotation_z(-FRAC_PI_2), vec3(0.08, 0.58, 0.27)), |b| { b.cyl(Vec3::ZERO, r, r * 0.92, 0.03, if c == Culture::Skarn { 4 } else { 9 }); b.col(0xc9a24a).mat(mat::METAL).dome(Vec3::Y * 0.03, r * 0.35, 0.05, 6); }); }
+            if fighter && e < 3 { b.bone(bone::ARM_L, vec3(0.0, 0.79, 0.20)).col(BANNER).mat(mat::BANNER); let r = if c == Culture::Tazgar || c == Culture::Yrven { 0.17 } else { 0.21 }; b.with(glam::Affine3A::from_rotation_translation(glam::Quat::from_rotation_z(-FRAC_PI_2), vec3(0.08, 0.58, 0.27)), |b| { b.cyl(Vec3::ZERO, r, r * 0.92, 0.03, if c == Culture::Skarn { 4 } else { 9 }); if !simple { b.col(0xc9a24a).mat(mat::METAL).dome(Vec3::Y * 0.03, r * 0.35, 0.05, 6); } }); }
         });
     })
 }
@@ -453,14 +456,15 @@ pub fn person_far(c: Culture, fighter: bool) -> Mesh {
 
 // ---- animals -----------------------------------------------------------------------------------------------
 
-pub fn beast(k: Beast) -> Mesh {
+/// An animal; `simple` as with people.
+pub fn beast(k: Beast, simple: bool) -> Mesh {
     // length, height at the shoulder, girth, neck, head, colours of coat, belly/mane
     let (l, h, g, neck, head, coat, second): (f32, f32, f32, f32, f32, u32, u32) = match k {
         Beast::Deer => (0.46, 0.44, 0.15, 0.20, 0.10, 0x9a6b3f, 0xd8c3a0), Beast::Bison => (0.68, 0.52, 0.29, 0.02, 0.17, 0x4f3a28, 0x35261a), Beast::Goat => (0.36, 0.32, 0.14, 0.10, 0.09, 0xc9bda6, 0x8d7f6a),
         Beast::Boar => (0.42, 0.28, 0.17, 0.00, 0.13, 0x54443a, 0x3a2e27), Beast::Wolf => (0.42, 0.30, 0.12, 0.08, 0.10, 0x7f7c78, 0xb8b2a8), Beast::Bear => (0.60, 0.42, 0.25, 0.02, 0.16, 0x4a3425, 0x3a281c),
         Beast::Sheep => (0.36, 0.28, 0.18, 0.05, 0.09, 0xe6dfcf, 0x3b332c), Beast::Cattle => (0.58, 0.44, 0.22, 0.05, 0.13, 0x8d5a3a, 0xe6d9c4), Beast::Horse => (0.56, 0.50, 0.17, 0.26, 0.12, 0x7a4f30, 0x2b1d14),
     };
-    mesh(|b| {
+    mesh_for(simple, |b| {
         let leg = h * 0.62;
         for (x, z, bn) in [(l * 0.34, 1.0f32, bone::FORE_L), (l * 0.34, -1.0, bone::FORE_R), (-l * 0.34, 1.0, bone::HIND_L), (-l * 0.34, -1.0, bone::HIND_R)] { b.bone(bn, vec3(x, leg + g * 0.25, z * g * 0.52)).col(if k == Beast::Sheep { second } else { coat }).block(vec3(x, 0.0, z * g * 0.52), vec3(0.055, leg + g * 0.34, 0.055), vec2(1.9, 1.5)); }
         b.rest().col(coat).blob(vec3(0.0, leg + g * 0.62, 0.0), vec3(l * 0.55, g * 0.78, g * 0.70), 6, 9, if k == Beast::Sheep { 0.16 } else { 0.04 });

@@ -80,11 +80,11 @@ impl Library {
         let far = m.len();
         for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(models::building_far(kind, c, e)); } } }
         let people = m.len();
-        for c in Culture::ALL { for female in [false, true] { for k in 0..6u8 { m.push(models::person(c, female, k > 0, k.saturating_sub(1))); } } }
+        for simple in [false, true] { for c in Culture::ALL { for female in [false, true] { for k in 0..6u8 { m.push(models::person(c, female, k > 0, k.saturating_sub(1), simple)); } } } }
         let people_far = m.len();
         for c in Culture::ALL { for f in [false, true] { m.push(models::person_far(c, f)); } }
         let beasts = m.len();
-        for b in Beast::ALL { m.push(models::beast(b)); }
+        for simple in [false, true] { for b in Beast::ALL { m.push(models::beast(b, simple)); } }
         let trees = m.len();
         for t in 0..10u8 { for v in 0..3 { m.push(models::tree(Tree::from_u8(t), v, false)); } }
         let trees_far = m.len();
@@ -99,16 +99,18 @@ impl Library {
     }
     pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { let v = if k == Kind::House { v as usize % models::VARIANTS } else { 0 }; self.house + ((k as usize * 4 + c as usize) * EPOCHS + e as usize) * models::VARIANTS + v }
     pub fn building_far(&self, k: Kind, c: Culture, e: u8) -> usize { self.far + (k as usize * 4 + c as usize) * EPOCHS + e as usize }
-    pub fn person(&self, c: Culture, female: bool, fighter: bool, e: u8) -> usize { self.people + (c as usize * 2 + female as usize) * 6 + if fighter { e as usize + 1 } else { 0 } }
+    /// From this many points per unit on, people and animals show their boots, hands and round heads.
+    const CLOSE: f32 = 118.0;
+    pub fn person(&self, c: Culture, female: bool, fighter: bool, e: u8, px: f32) -> usize { self.people + if px < Self::CLOSE { Self::PERSONS } else { 0 } + (c as usize * 2 + female as usize) * 6 + if fighter { e as usize + 1 } else { 0 } }
     pub fn person_far(&self, c: Culture, fighter: bool) -> usize { self.people_far + c as usize * 2 + fighter as usize }
-    pub fn beast(&self, b: Beast) -> usize { self.beasts + b as usize }
+    pub fn beast(&self, b: Beast, px: f32) -> usize { self.beasts + if px < Self::CLOSE { Beast::ALL.len() } else { 0 } + b as usize }
     /// Models of people, and of people and animals together, for those who keep pictures of them.
     pub const PERSONS: usize = 48;
     pub const FOLK: usize = Self::PERSONS + Beast::ALL.len();
     /// Number of a figure among them; `look` tells what the simple model of a person leaves out, see [`Inst::extra`].
     pub fn folk(&self, mesh: usize, look: u8) -> usize {
-        if mesh >= self.beasts { return Self::PERSONS + mesh - self.beasts; }
-        if mesh < self.people_far { return mesh - self.people; }
+        if mesh >= self.beasts { return Self::PERSONS + (mesh - self.beasts) % Beast::ALL.len(); }
+        if mesh < self.people_far { return (mesh - self.people) % Self::PERSONS; }
         let (c, fighter) = ((mesh - self.people_far) / 2, (mesh - self.people_far) % 2 == 1);
         (c * 2 + (look >> 3 & 1) as usize) * 6 + if fighter { (look & 7) as usize + 1 } else { 0 }
     }
@@ -386,7 +388,7 @@ impl Part {
             let child = p.flags & pf::CHILD != 0;
             let far = px < 24.0;
             let seed = p.seed;
-            let id = if far { s.lib.person_far(p.culture, fighter) } else { s.lib.person(p.culture, p.flags & pf::FEMALE != 0, fighter && !child, p.epoch) };
+            let id = if far { s.lib.person_far(p.culture, fighter) } else { s.lib.person(p.culture, p.flags & pf::FEMALE != 0, fighter && !child, p.epoch, px) };
             let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
             let r = (seed >> 9 & 1023) as f32 * 0.0123;
             let mut swims = false;
@@ -433,7 +435,7 @@ impl Part {
             let moving = b.pos.distance_squared(b.prev) > 1e-6;
             let (act, rate) = match b.act { Act::Run if moving => (Act::Run, 15.0), Act::Walk if moving => (Act::Walk, 8.0), Act::Graze => (Act::Graze, 1.2), Act::Fight => (Act::Run, 12.0), _ => (Act::Stand, 1.0) };
             let d = b.dir.normalize_or(Vec2::X);
-            self.lists[s.lib.beast(b.kind)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: [255, 255, 255, 0], anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
+            self.lists[s.lib.beast(b.kind, px)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: [255, 255, 255, 0], anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
             if swims {}
             else if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55))); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }

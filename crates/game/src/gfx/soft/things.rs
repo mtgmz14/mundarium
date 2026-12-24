@@ -25,12 +25,14 @@ pub struct Model {
     pub tris_total: usize,
     /// Some part of it turns or swings.
     pub lively: bool,
+    /// A person or an animal.
+    body: bool,
 }
 fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 
 impl Model {
     pub fn new(m: &Mesh) -> Model {
-        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tris_total: m.index.len() / 3 , lively: false};
+        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tris_total: m.index.len() / 3 , lively: false, body: false};
         if m.index.is_empty() { return o; }
         // Pieces that share corners form one part.
         let key = |p: [f32; 3]| p.map(|v| (v * 400.0).round() as i32);
@@ -95,6 +97,7 @@ impl Model {
         }
         o.looks = looks.len();
         o.lively = o.joints.iter().any(|j| j.0 != 0);
+        o.body = o.joints.iter().any(|j| matches!(j.0, bone::LEG_L | bone::FORE_L));
         o.mean = std::array::from_fn(|i| if weight[i] > 0.0 { sum[i] / weight[i] } else { sum[1 - i] / weight[1 - i].max(1e-6) });
         o
     }
@@ -104,7 +107,7 @@ impl Model {
 pub struct Tri { pub p: [P; 3], pub c: [[u8; 3]; 3], pub uv: [[f32; 2]; 3], pub tex: u8, pub mip: u8, /** Which surface it is; edges between surfaces are smoothed at the end. Nothing for none. */ pub mark: u8 }
 /// Things drawn after the ground because their edges are soft.
 #[derive(Clone, Copy)]
-pub enum Late { Dot { x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32 }, Stamp { put: Put, image: u32 }, Figure { put: Feet, picture: u32 } }
+pub enum Late { Dot { x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32 }, Dash(Dash), Stamp { put: Put, image: u32 }, Figure { put: Feet, picture: u32 } }
 
 /// What one worker has prepared in this frame.
 #[derive(Default)]
@@ -127,23 +130,22 @@ impl Grid {
     }
 }
 
-/// Colours of the corners of houses. They change so slowly that they are worked out anew only every few pictures.
+/// Colours of the corners of things. They change so slowly that they are worked out anew only every few pictures.
 pub struct Tints { slots: Vec<Mutex<Tint>>, now: u32, on: bool }
 #[derive(Default)]
 struct Tint { key: u64, at: u32, known: Vec<u32> }
 impl Tints {
-    /// Pictures that colours are kept for.
-    const KEEP: u32 = 8;
-    pub fn new() -> Tints { Tints { slots: (0..2048).map(|_| Mutex::default()).collect(), now: 0, on: false } }
+    pub fn new() -> Tints { Tints { slots: (0..4096).map(|_| Mutex::default()).collect(), now: 0, on: false } }
     /// The next picture begins. Without `on` nothing is remembered.
     pub fn turn(&mut self, on: bool) { self.now = self.now.wrapping_add(1); self.on = on; }
-    /// The colours of a thing as far as they are known; nothing if another thing is using the same place.
-    fn find(&self, key: u64, looks: usize) -> Option<MutexGuard<'_, Tint>> {
+    /// The colours of a thing as far as they are known; nothing if another thing is using the same place. They are kept
+    /// for about `keep` pictures.
+    fn find(&self, key: u64, looks: usize, keep: u32) -> Option<MutexGuard<'_, Tint>> {
         if !self.on { return None; }
         let mut t = self.slots[(key >> 32) as usize % self.slots.len()].try_lock().ok()?;
         let old = self.now.wrapping_sub(t.at);
         // Not all of them on the same day.
-        if t.key != key || old >= Self::KEEP + (key >> 60) as u32 % 4 { (t.key, t.at) = (key, self.now); t.known.clear(); t.known.resize(looks, 0); }
+        if t.key != key || old >= keep + (key >> 60) as u32 % (keep / 2) { (t.key, t.at) = (key, self.now); t.known.clear(); t.known.resize(looks, 0); }
         Some(t)
     }
 }
@@ -233,10 +235,11 @@ impl Sun<'_> {
         let sun_l = turn.matrix3.transpose() * Vec3A::from(e.sun);
         let (act, held) = (k.anim[0], k.anim[1]);
         let mut bones = [(Mat4::IDENTITY, Vec3A::ZERO, Vec3A::ZERO, true); 24];
+        let mut poses = [None; 24];
         let wind = e.wind.length();
         for (i, (b, j)) in m.joints.iter().enumerate().take(24) {
-            let p = pose(*b, *j, act, held, k.phase);
-            bones[i] = match p { None => (clip, sun_l, Vec3A::Y, false), Some(a) => (clip * Mat4::from(a), a.matrix3.transpose() * sun_l, a.matrix3.transpose() * Vec3A::Y, true) };
+            poses[i] = pose(*b, *j, act, held, k.phase);
+            bones[i] = match poses[i] { None => (clip, sun_l, Vec3A::Y, false), Some(a) => (clip * Mat4::from(a), a.matrix3.transpose() * sun_l, a.matrix3.transpose() * Vec3A::Y, true) };
         }
         let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
         let flags = k.anim[3];
@@ -271,9 +274,9 @@ impl Sun<'_> {
         let old = flags & fl::OLD != 0;
         // The eye as seen by every part, to tell at once which surfaces are turned away.
         let whole = k.cut >= 1e5 && sway == 0.0;
-        let back = world.inverse().transform_point3(self.view.eye);
-        let mut eyes = [Vec4::ZERO; 24];
-        for (i, (b, j)) in m.joints.iter().enumerate().take(24) { eyes[i] = if *b == 0 && act == 0 { back.extend(1.0) } else { pose(*b, *j, act, held, k.phase).map_or(Vec4::ZERO, |a| a.inverse().transform_point3(back).extend(1.0)) }; }
+        let back = world.inverse().transform_point3a(Vec3A::from(self.view.eye));
+        // Bones only turn and move, so going back is easy.
+        let eyes = poses.map(|a| a.map_or(Vec4::ZERO, |a| (a.matrix3.transpose() * (back - a.translation)).extend(1.0)));
         let place = &mut out.place;
         place.clear();
         place.resize(verts, P { x: 0.0, y: 0.0, z: -1.0 });
@@ -287,11 +290,14 @@ impl Sun<'_> {
             let iw = 1.0 / c.w;
             P { x: hw + c.x * iw * hw, y: hh - c.y * iw * hh, z: iw }
         };
-        // Anything that changes at once makes it another thing.
+        // Anything that changes at once makes it another thing. Whoever walks about is known by looks, direction and
+        // whereabouts; limbs swing too fast to keep their colours for long.
         let mut kept = tints.and_then(|t| {
             let mut key = m as *const Model as u64 ^ (parts == Parts::Moving) as u64;
-            for v in [k.pos[0].to_bits(), k.pos[2].to_bits(), k.cut.to_bits(), k.rot[0].to_bits(), k.scale.to_bits(), u32::from_le_bytes(k.tint), u32::from_le_bytes(k.anim), u32::from_le_bytes(k.extra)] { key = (key.rotate_left(23) ^ v as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15); }
-            t.find(key, m.looks)
+            let q = |v: f32, n: f32| (v * n).round() as i32 as u32;
+            let place = if m.body { [q(k.pos[0], 0.25), q(k.pos[2], 0.25), q(k.rot[0], 7.0) << 8 ^ q(k.rot[1], 7.0)] } else { [k.pos[0].to_bits(), k.pos[2].to_bits(), k.rot[0].to_bits()] };
+            for v in [place[0], place[1], place[2], k.cut.to_bits(), k.scale.to_bits(), u32::from_le_bytes(k.tint), u32::from_le_bytes(k.anim), u32::from_le_bytes(k.extra)] { key = (key.rotate_left(23) ^ v as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15); }
+            t.find(key, m.looks, if m.body { 3 } else { 8 })
         });
         let known = if let Some(t) = &mut kept { &mut t.known } else { out.known.clear(); out.known.resize(m.looks, 0); &mut out.known };
         let colour = |i: usize| -> u32 {
@@ -428,6 +434,49 @@ const DYES: [Vec3A; 7] = [vec3a(1.45, 1.75, 2.30), vec3a(1.05, 0.46, 0.55), vec3
 trait Half { fn powf_half(self) -> Self; }
 impl Half for Vec3A { #[inline(always)] fn powf_half(self) -> Vec3A { let v = super::simd::F4::new(self.x, self.y, self.z, 0.0).sqrt().arr(); vec3a(v[0], v[1], v[2]) } }
 
+/// Thin line that fades towards its ends, or a small soft spot if both ends are the same: a drop, a flake, a spark.
+#[derive(Clone, Copy)]
+pub struct Dash { pub a: [f32; 2], pub b: [f32; 2], /** Inverse distances of the ends. */ pub z: [f32; 2], /** Half of the width. */ pub half: f32, /** Red, green and blue up to 255, and strength. */ pub col: [f32; 4], /** 1 adds light, 0 covers. */ pub add: f32 }
+impl Dash {
+    /// Corners of the box around it.
+    pub fn ends(&self) -> [f32; 4] { let r = self.half + 0.5; [self.a[0].min(self.b[0]) - r, self.a[1].min(self.b[1]) - r, self.a[0].max(self.b[0]) + r, self.a[1].max(self.b[1]) + r] }
+}
+pub fn dash(t: &mut impl Floor, d: &Dash) {
+    let [left, top, right, low] = t.ends();
+    let e = d.ends();
+    let (iy0, iy1) = (((e[1] - 0.5).ceil() as i32).max(top), ((e[3] - 0.5).ceil() as i32).min(low));
+    let (cx, cy) = ((d.a[0] + d.b[0]) * 0.5, (d.a[1] + d.b[1]) * 0.5);
+    let (dx, dy) = (d.b[0] - d.a[0], d.b[1] - d.a[1]);
+    let len = (dx * dx + dy * dy).sqrt();
+    let spot = len < 0.5;
+    let (ux, uy) = if spot { (0.0, 1.0) } else { (dx / len, dy / len) };
+    let (reach, long) = (d.half + 0.5, if spot { d.half + 0.5 } else { len * 0.5 });
+    // What is thinner than a point covers only a part of it.
+    let full = (d.half * 2.0).min(1.0) * d.col[3] * 256.0;
+    let (z, dz) = ((d.z[0] + d.z[1]) * 0.5, (d.z[1] - d.z[0]) / len.max(0.5));
+    for y in iy0..iy1 {
+        let py = y as f32 + 0.5 - cy;
+        let (mut l, mut r) = (e[0], e[2]);
+        if uy.abs() > 1e-3 { let (m, w) = (cx + py * ux / uy, reach / uy.abs()); l = l.max(m - w); r = r.min(m + w); }
+        if ux.abs() > 1e-3 { let (m, w) = (cx - py * uy / ux, long / ux.abs()); l = l.max(m - w); r = r.min(m + w); }
+        let (x0, x1) = (((l - 0.5).ceil() as i32).max(left), ((r - 0.5).ceil() as i32).min(right));
+        if x0 >= x1 { continue; }
+        let (col, dep, veil) = t.row(x0, y, (x1 - x0) as usize);
+        for (i, (o, far)) in col.iter_mut().zip(dep).enumerate() {
+            let px = (x0 + i as i32) as f32 + 0.5 - cx;
+            let (side, along) = (px * uy - py * ux, px * ux + py * uy);
+            let k = if spot { (reach - (side * side + along * along).sqrt()).clamp(0.0, 1.0) } else { let f = along / long; (reach - side.abs()).clamp(0.0, 1.0) * (1.0 - f * f).max(0.0) };
+            if z + dz * along <= *far { continue; }
+            let a = (k * full) as u32;
+            if a < 3 { continue; }
+            let a = veil.map_or(a, |v| a * (256 - v[i] as u32) >> 8);
+            let keep = 256 - (a as f32 * (1.0 - d.add)) as u32;
+            let b = *o;
+            let ch = |s: u32, c: f32| ((c as u32 * a + (b >> s & 255) * keep) >> 8).min(255);
+            *o = b & 0xff000000 | ch(16, d.col[0]) << 16 | ch(8, d.col[1]) << 8 | ch(0, d.col[2]);
+        }
+    }
+}
 /// Rectangle with soft edges: every pixel is covered as much as the shape covers it.
 pub fn dot(t: &mut impl Floor, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32) {
     let [left, top, right, low] = t.ends();
@@ -447,6 +496,19 @@ pub fn dot(t: &mut impl Floor, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u3
             *o = ch(16) << 16 | ch(8) << 8 | ch(0);
             if a > 150 { *d = z; }
         }
+    }
+}
+/// Draws the triangles of one tile. They lie in the caches of other cores, so they are asked for a little ahead.
+pub fn paint_all(t: &mut Tile, o: &Out, bin: usize, art: &Art) {
+    let list = &o.bins[bin][..];
+    for (n, &i) in list.iter().enumerate() {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(&next) = list.get(n + 6) && let Some(k) = o.tris.get(next as usize) {
+            use std::arch::x86_64::*;
+            let at = k as *const Tri as *const i8;
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(at); _mm_prefetch::<_MM_HINT_T0>(at.add(std::mem::size_of::<Tri>() - 1)); }
+        }
+        paint(t, &o.tris[i as usize], art);
     }
 }
 /// Draws a prepared triangle.

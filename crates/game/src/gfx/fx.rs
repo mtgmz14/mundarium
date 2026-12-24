@@ -157,14 +157,14 @@ impl Brush<'_> {
     fn put(&mut self, s: Sprite) { if s.col[3] > 0.006 && s.size > 0.0 { self.out.push(s); } }
     /// Something soft that is lit by the day: smoke, dust, steam.
     fn puff(&mut self, p: Vec3, size: f32, tone: Vec3, a: f32, seed: i32, spin: f32) {
-        if !self.view.sees(p, size * 1.5) || size * self.view.px(p) < 0.6 { return; }
+        if !self.view.sees(p, size * 1.5) || size * self.view.wide_px(p) < 0.6 { return; }
         let col = tone * self.amb;
         let pic = if seed & 1 == 0 { Pic::Smoke } else { Pic::Smoke2 };
         self.put(Sprite::new(p, size, col, a, pic).spin(spin + seed as f32 * 1.7));
     }
     /// The same with light of its own.
     fn hot(&mut self, p: Vec3, size: f32, tone: Vec3, glow: Vec3, a: f32, seed: i32, spin: f32) {
-        if !self.view.sees(p, size * 1.5) || size * self.view.px(p) < 0.6 { return; }
+        if !self.view.sees(p, size * 1.5) || size * self.view.wide_px(p) < 0.6 { return; }
         let pic = if seed & 1 == 0 { Pic::Smoke } else { Pic::Smoke2 };
         self.put(Sprite::new(p, size, tone * self.amb + glow, a, pic).spin(spin + seed as f32 * 1.7));
     }
@@ -179,7 +179,7 @@ impl Brush<'_> {
         let l = d.length();
         if l < 1e-4 || !self.view.sees(mid, l) { return; }
         // The bright part of the picture is about three quarters of its half width.
-        let thin = 0.55 / self.view.px(mid);
+        let thin = 0.55 / self.view.wide_px(mid);
         let w = width.max(thin);
         let size = w * 2.6;
         let mut s = Sprite::new(mid, size, col, (alpha * (width / w).max(0.45)).min(1.0), Pic::Spark).along(d / l, l * 0.5 / size * 1.12);
@@ -191,7 +191,7 @@ impl Brush<'_> {
         if alpha < 0.01 || r < 0.05 { return; }
         let mid = self.g.place(c);
         if !self.view.sees(mid, r + 2.0) { return; }
-        let n = ((r * self.view.px(mid)).sqrt() * 1.6).clamp(14.0, 72.0) as i32;
+        let n = ((r * self.view.wide_px(mid)).sqrt() * 1.6).clamp(14.0, 72.0) as i32;
         let at = |i: i32| { let a = i as f32 / n as f32 * TAU; let q = c + vec2(a.cos(), a.sin()) * r; vec3(q.x, self.g.surface(q) + lift, q.y) };
         let pts: Vec<Vec3> = (0..=n).map(at).collect();
         for w in pts.windows(2) { self.streak(w[0], w[1], width, col, alpha, light); }
@@ -367,7 +367,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     }
     let mid = b.land(p);
     if !b.view.sees(mid, c.r + 6.0) { return; }
-    let px = b.view.px(mid);
+    let px = b.view.wide_px(mid);
     let focus = { let v = b.view; let d = if v.fwd.y < -0.02 { (v.eye.y - mid.y) / -v.fwd.y } else { 100.0 }; vec2(v.eye.x + v.fwd.x * d, v.eye.z + v.fwd.z * d) };
     let dist = b.view.eye.distance(mid).max(4.0);
     // Whether it rains or snows is decided by the air over every place, not by where the cloud was born.
@@ -408,7 +408,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
                 let y = g + tall * (1.0 - f);
                 let v = (vec3(drift.x * 0.35, -1.0, drift.z * 0.35)).normalize() * (0.55 + dist * 0.010);
                 let q = vec3(o.x, y, o.y);
-                if b.view.sees(q, 1.0) { b.streak(q - v, q, 0.0075f32.max(0.75 / b.view.px(q)), vec3(1.45, 1.60, 1.80) * (b.amb + 0.10), 0.72 * near, false); }
+                if b.view.sees(q, 1.0) { b.streak(q - v, q, 0.0075f32.max(0.75 / b.view.wide_px(q)), vec3(1.45, 1.60, 1.80) * (b.amb + 0.10), 0.72 * near, false); }
                 if i % 3 == 0 && px > 16.0 {
                     let f = (b.t * 1.9 + h(i, 3, 567)).fract();
                     b.put(Sprite::new(vec3(o.x, g + 0.03, o.y), 0.03 + 0.13 * f, vec3(0.85, 0.92, 1.0) * b.amb, 0.5 * (1.0 - f) * near, Pic::Ring).flat());
@@ -422,9 +422,9 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
                 if !b.view.sees(q, 0.2) { continue; }
                 // Most flakes are small, some near the eye are large.
                 let k = h(i, 4, 568);
-                let size = if ash { (0.05 * (0.7 + 0.6 * k)).max(1.0 / b.view.px(q)) } else { (0.045 + 0.055 * k * k * k).max((1.25 + 1.5 * k * k) / b.view.px(q)) };
+                let size = if ash { (0.05 * (0.7 + 0.6 * k)).max(1.0 / b.view.wide_px(q)) } else { (0.045 + 0.055 * k * k * k).max((1.25 + 1.5 * k * k) / b.view.wide_px(q)) };
                 let col = if ash { vec3(0.10, 0.095, 0.09) } else { vec3(0.95, 0.97, 1.0) };
-                b.put(Sprite::new(q, size, col * b.amb, 0.85 * near * smooth(0.0, 0.08, f), if ash { Pic::Dust } else if size * b.view.px(q) > 3.4 { Pic::Flake } else { Pic::Spark }).spin(b.t * 0.6 + i as f32));
+                b.put(Sprite::new(q, size, col * b.amb, 0.85 * near * smooth(0.0, 0.08, f), if ash { Pic::Dust } else if size * b.view.wide_px(q) > 3.4 { Pic::Flake } else { Pic::Spark }).spin(b.t * 0.6 + i as f32));
             }
         }
     }
@@ -471,7 +471,7 @@ fn fires(b: &mut Brush, s: &Shot) {
     for (c, p, k) in seen {
         let e = h(c, 0, 591);
         let at = s.ground.place(p);
-        let px = b.view.px(at);
+        let px = b.view.wide_px(at);
         if e < share { smoke(b, at + Vec3::Y * 0.35, 0.34 * grow, 1.25 * grow, 4.4 * (0.7 + 0.6 * k) * grow, 0.26, 0.17, 0.52 * sat(k * 1.4), if px > 9.0 { 5 } else { 3 }, c, 0.55); }
         if e < share * 1.6 {
             let g = grow.min(1.5);
@@ -495,7 +495,7 @@ fn chimneys(b: &mut Brush, s: &Shot) {
         if k.ruin > 0 && !hot { continue; }
         let at = vec3(k.pos.x, s.ground.height(k.pos), k.pos.y);
         if !b.view.sees(at, 6.0) { continue; }
-        let px = b.view.px(at);
+        let px = b.view.wide_px(at);
         let seed = k.id.0 as i32;
         let r = k.kind.half();
         if hot {
@@ -555,7 +555,7 @@ fn marches(b: &mut Brush, s: &Shot) {
     for p in &s.frame.parties {
         let at = b.land(p.pos);
         if !b.view.sees(at, 6.0) { continue; }
-        let px = b.view.px(at);
+        let px = b.view.wide_px(at);
         let seed = p.id.0 as i32;
         if p.afloat {
             // A white wake.
@@ -599,7 +599,7 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
             let foot = b.land(*pos);
             // The big one comes down slowly under a parachute of its own smoke, the small one simply falls.
             let at = foot + if *atom { vec3(0.0, left * 7.0, 0.0) } else { vec3(-0.35, 1.0, -0.1) * left * 9.0 };
-            let size = (0.55 + r * 0.02).max(9.0 / b.view.px(at));
+            let size = (0.55 + r * 0.02).max(9.0 / b.view.wide_px(at));
             b.things.push((Misc::Bomb, Inst { pos: (at + Vec3::Y * size * 0.9).to_array(), scale: size, rot: [1.0, 0.0], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }));
             for i in 1..8 { let f = i as f32 / 8.0; let q = at + if *atom { vec3(0.0, f * 2.4, 0.0) } else { vec3(-0.35, 1.0, -0.1) * f * 2.2 }; b.puff(q, size * (0.18 + 0.3 * f), vec3(0.80, 0.80, 0.82), 0.45 * (1.0 - f), i, f); }
             // A shrinking circle marks where it will fall.
@@ -629,8 +629,8 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
             b.dim(c, *r, 0.35 * k);
             // Flakes of hot ash.
             let mid = b.land(c);
-            let px = b.view.px(mid);
-            if px > 9.0 && b.view.sees(mid, *r) { for i in 0..90 { let f = (b.t * 0.12 + h(i, 4, 614)).fract(); let a = h(i, 5, 615) * TAU; let q = c + vec2(a.cos(), a.sin()) * r * h(i, 6, 616).sqrt() + b.wind * f; if !b.g.map.inside(q) { continue; } let at = vec3(q.x, b.g.surface(q) + 6.0 * (1.0 - f), q.y); let sz = 0.04f32.max(0.9 / b.view.px(at)); b.put(Sprite::new(at, sz, vec3(0.75, 0.78, 0.55) * b.amb, 0.7 * k, Pic::Dust).spin(i as f32)); } }
+            let px = b.view.wide_px(mid);
+            if px > 9.0 && b.view.sees(mid, *r) { for i in 0..90 { let f = (b.t * 0.12 + h(i, 4, 614)).fract(); let a = h(i, 5, 615) * TAU; let q = c + vec2(a.cos(), a.sin()) * r * h(i, 6, 616).sqrt() + b.wind * f; if !b.g.map.inside(q) { continue; } let at = vec3(q.x, b.g.surface(q) + 6.0 * (1.0 - f), q.y); let sz = 0.04f32.max(0.9 / b.view.wide_px(at)); b.put(Sprite::new(at, sz, vec3(0.75, 0.78, 0.55) * b.amb, 0.7 * k, Pic::Dust).spin(i as f32)); } }
         }
     }
 }
@@ -690,7 +690,7 @@ fn tornado(b: &mut Brush, p: Vec2, r: f32, fire: f32) {
         let c = p + sway(y);
         let q = vec3(c.x + a.cos() * d, foot.y + y, c.y + a.sin() * d);
         if !b.view.sees(q, 0.5) { continue; }
-        let sz = (0.07 + 0.08 * h(i, 6, 627)).max(1.2 / b.view.px(q));
+        let sz = (0.07 + 0.08 * h(i, 6, 627)).max(1.2 / b.view.wide_px(q));
         let tone = if i % 3 == 0 { vec3(0.42, 0.28, 0.15) } else if wet { vec3(0.8, 0.88, 0.92) } else { vec3(0.16, 0.18, 0.08) };
         b.put(Sprite::new(q, sz, tone * b.amb + blaze(0.5) * fire * 0.5, 0.95, Pic::Leaf).spin(t * 9.0 + i as f32));
     }
@@ -743,7 +743,7 @@ fn wave(b: &mut Brush, p: Vec2, front: f32, reach: f32, power: f32) {
     let k = sat(1.0 - front / reach);
     let crest = (0.40 + power * 0.46) * k.powf(0.6);
     if crest < 0.05 || front < 0.5 { return; }
-    let px = b.view.px(b.g.place(p));
+    let px = b.view.wide_px(b.g.place(p));
     // Close by the pieces are short enough to follow every bay, from afar there is no need for so many.
     let step = (9.0 / px.max(0.5)).clamp(0.55, 2.4).max(front * TAU / 420.0);
     let n = (front * TAU / step).ceil().max(16.0) as i32;
@@ -832,7 +832,7 @@ const CURSE: [Vec3; 3] = [vec3(0.62, 0.10, 0.20), vec3(0.42, 0.31, 0.19), vec3(0
 fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
     let f = sat(t / l.life);
     let seed = l.seed;
-    let near = |b: &Brush, p: Vec2, px: f32| { let at = b.land(p); (b.view.sees(at, 3.0) && b.view.px(at) > px).then_some(at) };
+    let near = |b: &Brush, p: Vec2, px: f32| { let at = b.land(p); (b.view.sees(at, 3.0) && b.view.wide_px(at) > px).then_some(at) };
     match l.what {
         Event::Hit(p) => if let Some(at) = near(b, p, 13.0) {
             let q = at + vec3(h(seed, 0, 671) - 0.5, 0.75, h(seed, 1, 672) - 0.5) * 0.4;
@@ -853,7 +853,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
         },
         Event::Cannon(p, q) => {
             let (a, c) = (b.land(p), b.land(q));
-            if !b.view.sees(a.lerp(c, 0.5), a.distance(c) + 2.0) || b.view.px(a) < 4.0 { return; }
+            if !b.view.sees(a.lerp(c, 0.5), a.distance(c) + 2.0) || b.view.wide_px(a) < 4.0 { return; }
             let d = (q - p).normalize_or(Vec2::X);
             let m = a + vec3(d.x * 0.6, 0.45, d.y * 0.6);
             if t < 0.12 { b.glow(m, 0.7, vec3(7.0, 4.4, 1.6), 1.0); }
@@ -923,7 +923,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             if !b.view.sees(at, r + 6.0) { return; }
             let c = BLESS[kind as usize & 7];
             let fade = smooth(0.0, 0.10, f) * smooth(1.0, 0.45, f);
-            let px = b.view.px(at);
+            let px = b.view.wide_px(at);
             for i in 0..2 { let g = sat(f * 1.5 - 0.22 * i as f32); if g > 0.0 && g < 1.0 { b.ring(p, r * (0.12 + 0.88 * (1.0 - (1.0 - g).powi(2))), 0.05 + 0.6 / px, 0.12, c * 3.0, 0.85 * (1.0 - g) * fade, true); } }
             let n = (18.0 + r * 3.0).min(60.0) as i32;
             for i in 0..n {
@@ -934,7 +934,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
                 let q = p + vec2(a.cos(), a.sin()) * r * 0.92 * ((i as f32 + 0.5) / n as f32).sqrt() + vec2((t * 2.0 + e * 20.0).sin(), (t * 1.7 + e * 30.0).cos()) * 0.18;
                 if !b.g.map.inside(q) { continue; }
                 let o = vec3(q.x, b.g.surface(q) + 0.15 + (1.6 + 2.4 * e) * g, q.y);
-                let sz = (0.05 + 0.05 * e).max(1.7 / b.view.px(o));
+                let sz = (0.05 + 0.05 * e).max(1.7 / b.view.wide_px(o));
                 let k = smooth(0.0, 0.12, g) * (1.0 - g);
                 b.put(Sprite::new(o, sz * 2.4, c * 2.2, 0.55 * k, Pic::Glow).light());
                 b.put(Sprite::new(o, sz * 1.3, c * 5.0 + 0.6, k, if i % 3 == 0 { Pic::Star } else { Pic::Glow }).light());
@@ -951,14 +951,14 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             let d = r * lerp(1.15, 0.30, smooth(0.0, 0.8, f));
             let n = (14.0 + r * 1.6).min(40.0) as i32;
             for i in 0..n { let a = i as f32 / n as f32 * TAU + t * 0.9; let e = h(seed, i, 711); let q = p + vec2(a.cos(), a.sin()) * d * (0.86 + 0.28 * e); if !b.g.map.inside(q) { continue; } b.puff(vec3(q.x, b.g.surface(q) + 0.35 + 0.9 * e * f, q.y), r * 0.13 + 0.35, c * 0.55, 0.50 * fade, i, t * (e - 0.5)); }
-            b.ring(p, d * 1.04, 0.05 + 0.5 / b.view.px(at), 0.15, c * 3.4, 0.55 * fade, true);
-            for i in 0..18 { let e = h(seed, i, 712); let a = i as f32 * 2.399 + t * 1.6; let g = sat(f * 1.3 - e * 0.3); let q = p + vec2(a.cos(), a.sin()) * d * (0.3 + 0.6 * e); if !b.g.map.inside(q) || g >= 1.0 { continue; } let o = vec3(q.x, b.g.surface(q) + 2.4 * (1.0 - g) + 0.1, q.y); let sz = 0.06f32.max(1.2 / b.view.px(o)); b.put(Sprite::new(o, sz, c * 2.6, 0.9 * fade, Pic::Glow).light()); }
+            b.ring(p, d * 1.04, 0.05 + 0.5 / b.view.wide_px(at), 0.15, c * 3.4, 0.55 * fade, true);
+            for i in 0..18 { let e = h(seed, i, 712); let a = i as f32 * 2.399 + t * 1.6; let g = sat(f * 1.3 - e * 0.3); let q = p + vec2(a.cos(), a.sin()) * d * (0.3 + 0.6 * e); if !b.g.map.inside(q) || g >= 1.0 { continue; } let o = vec3(q.x, b.g.surface(q) + 2.4 * (1.0 - g) + 0.1, q.y); let sz = 0.06f32.max(1.2 / b.view.wide_px(o)); b.put(Sprite::new(o, sz, c * 2.6, 0.9 * fade, Pic::Glow).light()); }
             b.dim(p, r * 1.2, 0.5 * fade);
         }
         Event::Birth(p) => if let Some(at) = near(b, p, 14.0) { for i in 0..5 { let e = h(seed, i, 721); let q = at + vec3((e - 0.5) * 0.7, 0.4 + 1.2 * f + 0.2 * e, (h(seed, i, 722) - 0.5) * 0.7); b.put(Sprite::new(q, 0.045 + 0.03 * e, vec3(3.4, 2.7, 1.6), 0.9 * smooth(0.0, 0.2, f) * (1.0 - f), Pic::Glow).light()); } },
         Event::Death(p) => if let Some(at) = near(b, p, 13.0) { for i in 0..3 { let e = h(seed, i, 723); b.puff(at + vec3((e - 0.5) * 0.25, 0.25 + 1.3 * f, (t * 2.0 + e * 9.0).sin() * 0.08), 0.10 + 0.20 * f, vec3(0.88, 0.90, 0.98), 0.42 * smooth(0.0, 0.15, f) * (1.0 - f), seed + i, f); } },
         Event::Cheer(p) => if let Some(at) = near(b, p, 7.0) {
-            for i in 0..22 { let a = h(seed, i, 724) * TAU; let e = h(seed, i, 725); let v = vec3(a.cos() * (0.5 + e), 2.6 + 1.6 * e, a.sin() * (0.5 + e)); let u = t * 0.9; let q = at + vec3(0.0, 0.5, 0.0) + v * u - Vec3::Y * 1.7 * u * u; let k = hue(((seed + i) % 24) as u8); let c = vec3(k[0] as f32, k[1] as f32, k[2] as f32) / 255.0; b.put(Sprite::new(q, 0.045f32.max(1.0 / b.view.px(q)), c * c * b.amb, 1.0 - f * f, Pic::Leaf).spin(t * 8.0 + i as f32)); }
+            for i in 0..22 { let a = h(seed, i, 724) * TAU; let e = h(seed, i, 725); let v = vec3(a.cos() * (0.5 + e), 2.6 + 1.6 * e, a.sin() * (0.5 + e)); let u = t * 0.9; let q = at + vec3(0.0, 0.5, 0.0) + v * u - Vec3::Y * 1.7 * u * u; let k = hue(((seed + i) % 24) as u8); let c = vec3(k[0] as f32, k[1] as f32, k[2] as f32) / 255.0; b.put(Sprite::new(q, 0.045f32.max(1.0 / b.view.wide_px(q)), c * c * b.amb, 1.0 - f * f, Pic::Leaf).spin(t * 8.0 + i as f32)); }
         },
         Event::LavaBomb(p, q) => {
             let (a, c) = (b.land(p) + Vec3::Y * 0.4, b.land(q));
@@ -981,13 +981,13 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
         Event::Epoch(p, _) => {
             let at = b.land(p);
             if !b.view.sees(at, 16.0) { return; }
-            let px = b.view.px(at);
+            let px = b.view.wide_px(at);
             let k = smooth(0.0, 0.08, f) * smooth(1.0, 0.4, f);
             let c = vec3(1.0, 0.82, 0.45);
             for i in 0..3 { let g = sat(f * 1.6 - 0.2 * i as f32); if g > 0.0 && g < 1.0 { b.ring(p, 1.0 + 11.0 * g, 0.05 + 0.7 / px, 0.15, c * 3.2, 0.9 * (1.0 - g), true); } }
             let w = 0.22 * (1.0 - 0.5 * f);
             b.put(Sprite::new(at + Vec3::Y * 9.0, w, c * 2.6, 0.40 * k, Pic::Spark).along(Vec3::Y, 9.5 / w).light());
-            for i in 0..40 { let e = h(seed, i, 751); let a = i as f32 * 2.399 + t * 0.7; let g = sat(f * 1.3 - 0.3 * e); if g <= 0.0 || g >= 1.0 { continue; } let q = at + vec3(a.cos() * (0.6 + 3.4 * e), 0.3 + 7.5 * g, a.sin() * (0.6 + 3.4 * e)); let sz = 0.07f32.max(1.6 / b.view.px(q)); b.put(Sprite::new(q, sz, c * 5.0, 1.0 - g, Pic::Star).spin(e * 6.0).light()); }
+            for i in 0..40 { let e = h(seed, i, 751); let a = i as f32 * 2.399 + t * 0.7; let g = sat(f * 1.3 - 0.3 * e); if g <= 0.0 || g >= 1.0 { continue; } let q = at + vec3(a.cos() * (0.6 + 3.4 * e), 0.3 + 7.5 * g, a.sin() * (0.6 + 3.4 * e)); let sz = 0.07f32.max(1.6 / b.view.wide_px(q)); b.put(Sprite::new(q, sz, c * 5.0, 1.0 - g, Pic::Star).spin(e * 6.0).light()); }
             b.lamp(p, 9.0, c * 1.1 * k);
         }
         Event::Whirl(_) => {}
@@ -1071,7 +1071,7 @@ fn ambient(b: &mut Brush, s: &Shot) {
         let y = b.g.surface(p).max(0.0) + 5.5 + 3.0 * h(i, 6, 806);
         let at = vec3(p.x, y, p.y);
         if !b.view.sees(at, 5.0) { continue; }
-        let px = b.view.px(at);
+        let px = b.view.wide_px(at);
         if px < 7.0 { continue; }
         let k = smooth(7.0, 11.0, px) * day;
         let d = (path(b.t + 0.2) - p).normalize_or(Vec2::X);

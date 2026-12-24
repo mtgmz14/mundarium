@@ -162,10 +162,10 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
         for c in Culture::ALL {
             let y = 28.6 + c as u8 as f32 * 1.0;
             for (i, (act, tool, f)) in [(Act::Stand, 0, false), (Act::Walk, 0, false), (Act::Carry, SACK, false), (Act::Chop, AXE, false), (Act::Hoe, HOE, false), (Act::Hammer, HAMMER, false), (Act::Fish, ROD, false), (Act::Talk, STAFF, false), (Act::Pray, 0, false), (Act::Stand, BLADE, true), (Act::Fight, BLADE, true), (Act::Shoot, BOW, true), (Act::Shoot, GUN, true)].into_iter().enumerate() {
-                put(lib.person(c, i % 2 == 1, f, epoch), 43.0 + i as f32 * 0.82, y, 0.9, 1.0, act, tool, c as u8 * 5);
+                put(lib.person(c, i % 2 == 1, f, epoch, 200.0), 43.0 + i as f32 * 0.82, y, 0.9, 1.0, act, tool, c as u8 * 5);
             }
         }
-        for (i, b) in Beast::ALL.iter().enumerate() { put(lib.beast(*b), 43.2 + i as f32 * 1.15, 33.2, 0.7, 1.0, if i % 3 == 0 { Act::Graze } else { Act::Walk }, 0, 0); }
+        for (i, b) in Beast::ALL.iter().enumerate() { put(lib.beast(*b, 200.0), 43.2 + i as f32 * 1.15, 33.2, 0.7, 1.0, if i % 3 == 0 { Act::Graze } else { Act::Walk }, 0, 0); }
         for i in 0..4 { put(lib.misc + i, 43.6 + i as f32 * 1.5, 34.7, 0.5, 1.0, Act::Stand, 0, 2); }
         for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, 0); }
     }

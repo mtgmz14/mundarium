@@ -76,14 +76,104 @@ impl Rows {
     }
 }
 
+/// Triangles up to this wide are filled in blocks shared by all of their rows, which takes less preparation. On things seen
+/// from above that is nearly all of them.
+#[cfg(target_arch = "x86_64")]
+const SLIM: i32 = 12;
+/// First and last column of a triangle, if it is that narrow.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn slim(p: &[P; 3], clip: &[i32; 4]) -> Option<(i32, i32)> {
+    let (l, r) = (p[0].x.min(p[1].x).min(p[2].x), p[0].x.max(p[1].x).max(p[2].x));
+    if r - l > SLIM as f32 { return None; }
+    Some((((l - 0.5).ceil() as i32).max(clip[0]), ((r - 0.5).ceil() as i32).min(clip[2])))
+}
+/// Fills a narrow triangle. `q` holds distance and pattern, `c` the colour: at the first pixel and their change in x and y.
+/// # Safety
+/// `e` must have been made for this tile, `x0..x1` must lie inside it, and a pattern must have its full size.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn tiny<const PLAIN: bool>(t: &mut Tile, e: &Rows, (x0, x1): (i32, i32), q: [F4; 3], c: [F4; 3], colour: u32, tex: Option<(&[u8], usize)>) {
+    use std::arch::x86_64::*;
+    if x0 >= x1 { return; }
+    let blocks = ((x1 - x0) as usize).div_ceil(4);
+    let end = (t.x + t.w) as f32;
+    let (ox, oy) = ((x0 - t.x) as usize, t.y);
+    if colour >> 24 != 0 { for y in e.y0..e.y2 { let m = &mut t.marks[(y - oy) as usize]; *m = (m.0.min(ox as u16), m.1.max((x1 - t.x) as u16)); } }
+    // Three spare pixels lie behind every row, so blocks of four may reach over its end.
+    assert!(ox + blocks * 4 <= PITCH && e.y0 >= oy && (e.y2 - oy) as usize * PITCH <= t.col.len().min(t.dep.len()));
+    unsafe {
+        let steps = _mm_set_ps(3.0, 2.0, 1.0, 0.0);
+        let four = _mm_set1_ps(4.0);
+        let first = _mm_add_ps(_mm_set1_ps(x0 as f32 + 0.5), steps);
+        let (zx, zy) = (_mm_shuffle_ps::<0>(q[1].0, q[1].0), _mm_shuffle_ps::<0>(q[2].0, q[2].0));
+        let dz = _mm_mul_ps(zx, four);
+        let mut line = _mm_add_ps(_mm_shuffle_ps::<0>(q[0].0, q[0].0), _mm_mul_ps(zx, steps));
+        let whole = _mm_set1_epi32(colour as i32);
+        let mark = _mm_srli_epi32::<24>(whole);
+        let across = |v: __m128| (_mm_mul_ps(_mm_shuffle_ps::<0>(v, v), steps), _mm_mul_ps(_mm_shuffle_ps::<0x55>(v, v), steps), _mm_mul_ps(_mm_shuffle_ps::<0xaa>(v, v), steps));
+        let (db, dg, dr) = across(c[1].0);
+        let (_, du, dv) = across(q[1].0);
+        let order = _mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+        for y in e.y0..e.y2 {
+            let yc = y as f32 + 0.5;
+            let l = e.a.x + (yc - e.a.y) * e.long;
+            let s = if y < e.y1 { e.a.x + (yc - e.a.y) * e.k0 } else { e.b.x + (yc - e.b.y) * e.k1 };
+            let (l, r) = if e.right { (l, s) } else { (s, l) };
+            let (l, r) = (_mm_set1_ps(l), _mm_set1_ps(r.min(end)));
+            let (mut x4, mut z4) = (first, line);
+            let o = (y - oy) as usize * PITCH + ox;
+            for k in 0..blocks {
+                let dp = t.dep.as_mut_ptr().add(o + 4 * k);
+                let old = _mm_loadu_ps(dp);
+                let near = _mm_and_ps(_mm_and_ps(_mm_cmple_ps(l, x4), _mm_cmplt_ps(x4, r)), _mm_cmpgt_ps(z4, old));
+                if _mm_movemask_ps(near) != 0 {
+                    _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near));
+                    let px = if PLAIN { whole } else {
+                        let (down, side) = (_mm_set1_ps((y - e.y0) as f32), _mm_set1_ps((4 * k) as f32));
+                        let v = _mm_add_ps(_mm_add_ps(c[0].0, _mm_mul_ps(c[2].0, down)), _mm_mul_ps(c[1].0, side));
+                        let (mut b, mut g, mut r) = (_mm_add_ps(_mm_shuffle_ps::<0>(v, v), db), _mm_add_ps(_mm_shuffle_ps::<0x55>(v, v), dg), _mm_add_ps(_mm_shuffle_ps::<0xaa>(v, v), dr));
+                        if let Some((tex, side_)) = tex {
+                            let v = _mm_add_ps(_mm_add_ps(q[0].0, _mm_mul_ps(q[2].0, down)), _mm_mul_ps(q[1].0, side));
+                            let at = |v: __m128, d: __m128| -> [i32; 4] { std::mem::transmute(_mm_srai_epi32::<16>(_mm_cvtps_epi32(_mm_add_ps(v, d)))) };
+                            let (u, v) = (at(_mm_shuffle_ps::<0x55>(v, v), du), at(_mm_shuffle_ps::<0xaa>(v, v), dv));
+                            let g4 = |i: usize| *tex.get_unchecked((v[i] as usize & (side_ - 1)) * side_ + (u[i] as usize & (side_ - 1))) as i32;
+                            // One number of the pattern for all colours of a pixel; 128 leaves them as they are.
+                            let w = _mm_mul_ps(_mm_cvtepi32_ps(_mm_set_epi32(g4(3), g4(2), g4(1), g4(0))), _mm_set1_ps(1.0 / 128.0));
+                            (b, g, r) = (_mm_mul_ps(b, w), _mm_mul_ps(g, w), _mm_mul_ps(r, w));
+                        }
+                        let (bg, rm) = (_mm_packs_epi32(_mm_cvttps_epi32(b), _mm_cvttps_epi32(g)), _mm_packs_epi32(_mm_cvttps_epi32(r), mark));
+                        _mm_shuffle_epi8(_mm_packus_epi16(bg, rm), order)
+                    };
+                    let cp = t.col.as_mut_ptr().add(o + 4 * k);
+                    _mm_storeu_si128(cp as *mut _, _mm_blendv_epi8(_mm_loadu_si128(cp as *const _), px, _mm_castps_si128(near)));
+                }
+                x4 = _mm_add_ps(x4, four);
+                z4 = _mm_add_ps(z4, dz);
+            }
+            line = _mm_add_ps(line, zy);
+        }
+    }
+}
+
 /// Solid colour.
 pub fn flat(t: &mut Tile, p: &[P; 3], colour: u32) {
     let a = area(p);
     if a.abs() < 1e-6 { return; }
+    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
+    let Some(e) = Rows::new(p, &clip) else { return };
     let (zx, zy) = slope(p, [p[0].z, p[1].z, p[2].z], 1.0 / a);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(x) = slim(p, &clip) {
+        let z = p[0].z + (x.0 as f32 + 0.5 - p[0].x) * zx + (e.y0 as f32 + 0.5 - p[0].y) * zy;
+        let none = F4::all(0.0);
+        return unsafe { tiny::<true>(t, &e, x, [F4::all(z), F4::all(zx), F4::all(zy)], [none; 3], colour, None) };
+    }
+    flat_wide(t, p, colour, &e, (zx, zy));
+}
+fn flat_wide(t: &mut Tile, p: &[P; 3], colour: u32, e: &Rows, (zx, zy): (f32, f32)) {
     let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
     let (tx, ty) = (t.x, t.y);
-    let Some(e) = Rows::new(p, &clip) else { return };
     let (col, dep, marks) = (&mut t.col[..], &mut t.dep[..], &mut t.marks[..]);
     for y in e.y0..e.y2 {
         let (x0, x1) = e.at(y, &clip);
@@ -127,7 +217,9 @@ unsafe fn plain(cr: &mut [u32], dr: &mut [f32], n: usize, mut z: f32, zx: f32, c
 
 /// Colour that changes smoothly between the corners (blue, green, red), optionally multiplied by a square pattern of the given side.
 pub struct Cloth<'a> { pub tex: Option<(&'a [u8], usize)>, pub uv: [[f32; 2]; 3], /** Goes into the top byte: number of the surface, or nothing. */ pub mark: u32 }
-pub fn shaded(t: &mut Tile, p: &[P; 3], c: [F4; 3], cloth: &Cloth) {
+pub fn shaded(t: &mut Tile, p: &[P; 3], c: [F4; 3], cloth: &Cloth) { shade(t, p, c, cloth, true); }
+#[inline(always)]
+fn shade(t: &mut Tile, p: &[P; 3], c: [F4; 3], cloth: &Cloth, #[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))] quick: bool) {
     let a = area(p);
     if a.abs() < 1e-6 { return; }
     let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
@@ -138,9 +230,14 @@ pub fn shaded(t: &mut Tile, p: &[P; 3], c: [F4; 3], cloth: &Cloth) {
     let plane = |v: &[F4; 3]| { let (d1, d2) = (v[1] - v[0], v[2] - v[0]); (d1 * y2 - d2 * y1, d2 * x1 - d1 * x2) };
     let q: [F4; 3] = std::array::from_fn(|i| F4::new(p[i].z, cloth.uv[i][0] * 65536.0, cloth.uv[i][1] * 65536.0, 0.0));
     let ((cx, cy), (qx, qy)) = (plane(&c), plane(&q));
+    if let Some((tex, side)) = cloth.tex { assert!(side.is_power_of_two() && tex.len() >= side * side); }
+    #[cfg(target_arch = "x86_64")]
+    if quick && let Some(x) = slim(p, &clip) {
+        let (dx, dy) = (F4::all(x.0 as f32 + 0.5 - p[0].x), F4::all(e.y0 as f32 + 0.5 - p[0].y));
+        return unsafe { tiny::<false>(t, &e, x, [q[0] + qx * dx + qy * dy, qx, qy], [c[0] + cx * dx + cy * dy, cx, cy], cloth.mark, cloth.tex) };
+    }
     let (tx, ty) = (t.x, t.y);
     let (col, dep, marks) = (&mut t.col[..], &mut t.dep[..], &mut t.marks[..]);
-    if let Some((tex, side)) = cloth.tex { assert!(side.is_power_of_two() && tex.len() >= side * side); }
     for y in e.y0..e.y2 {
         let (x0, x1) = e.at(y, &clip);
         if x0 >= x1 { continue; }
@@ -902,6 +999,70 @@ mod tests {
                 let (f, p) = ((fast[i] >> (c * 8) & 255) as i32, (plain[i] >> (c * 8) & 255) as i32);
                 assert!((f - p).abs() <= 3, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
             } }
+        }
+    }
+    /// Narrow triangles look the same whichever way they are filled.
+    #[test]
+    fn narrow_triangles_match_wide_ones() {
+        let mut rng = mundarium_sim::util::Rng::new(11);
+        let tex: Vec<u8> = (0..64 * 64).map(|_| 90 + rng.below(80) as u8).collect();
+        let (mut points, mut odd) = (0, 0);
+        for round in 0..6000 {
+            let (mut a, mut b) = (Tile::new(), Tile::new());
+            for t in [&mut a, &mut b] { t.start(30, 20, 60, 40, 0x102030); for (i, d) in t.dep.iter_mut().enumerate() { *d = if i % 7 == round % 7 { 0.0205 } else { 0.0 }; } }
+            let (x, y, size) = (rng.range(24.0, 94.0), rng.range(14.0, 64.0), rng.range(1.0, 11.5));
+            let p: [P; 3] = std::array::from_fn(|_| P { x: x + rng.f() * size, y: y + rng.f() * size, z: rng.range(0.0200, 0.0210) });
+            let mark = (round as u32 % 3) * 129 << 24;
+            if round % 4 == 0 {
+                flat(&mut a, &p, 0x405060 | mark);
+                let area = area(&p);
+                let clip = [30, 20, 90, 60];
+                if area.abs() >= 1e-6 && let Some(e) = Rows::new(&p, &clip) { flat_wide(&mut b, &p, 0x405060 | mark, &e, slope(&p, [p[0].z, p[1].z, p[2].z], 1.0 / area)); }
+            } else {
+                let c: [F4; 3] = std::array::from_fn(|_| F4::new(rng.range(20.0, 230.0), rng.range(20.0, 230.0), rng.range(20.0, 230.0), 0.0));
+                let cloth = Cloth { tex: (round % 4 > 1).then_some((&tex[..], 64)), uv: std::array::from_fn(|_| [rng.range(-20.0, 90.0), rng.range(-20.0, 90.0)]), mark };
+                shade(&mut a, &p, c, &cloth, true);
+                shade(&mut b, &p, c, &cloth, false);
+            }
+            for y in 0..40 { for x in 0..60 {
+                let o = y * PITCH + x;
+                let (u, v) = (a.col[o], b.col[o]);
+                points += (v != 0x102030) as usize;
+                // Rounding may give a point on an edge or at the very same distance to either side, seldom.
+                if (u == 0x102030) != (v == 0x102030) || u >> 24 != v >> 24 { odd += 1; continue; }
+                let far = [0, 8, 16].map(|k| ((u >> k & 255) as i32 - (v >> k & 255) as i32).abs()).into_iter().max().unwrap();
+                // A grain of the pattern may be missed by rounding as well.
+                if far > 3 { odd += 1; }
+            } }
+            for (m, n) in a.marks.iter().zip(&b.marks) { assert!(n.0 > n.1 || m.0 <= n.0 && m.1 >= n.1, "round {round}: smoothing would miss something"); }
+        }
+        assert!(points > 10_000 && odd * 400 < points, "{odd} of {points} points differ");
+    }
+    /// How long small triangles take. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn speed_of_triangles() {
+        let mut rng = mundarium_sim::util::Rng::new(3);
+        let tex: Vec<u8> = (0..64 * 64).map(|_| 90 + rng.below(80) as u8).collect();
+        for size in [3.0f32, 6.0, 11.0, 20.0] {
+            let list: Vec<[P; 3]> = (0..4000).map(|_| loop {
+                let (x, y) = (rng.range(0.0, 230.0), rng.range(0.0, 100.0));
+                let p: [P; 3] = std::array::from_fn(|_| P { x: x + rng.f() * size, y: y + rng.f() * size * 1.4, z: rng.range(0.0200, 0.0210) });
+                if area(&p) < -size * size * 0.3 { break p; }
+            }).collect();
+            let mut t = Tile::new();
+            for (name, kind, quick) in [("flat", 0, true), ("shaded", 1, true), ("shaded, wide", 1, false), ("pattern", 2, true), ("pattern, wide", 2, false)] {
+                let t0 = std::time::Instant::now();
+                const N: usize = 60;
+                for _ in 0..N {
+                    t.start(0, 0, TW as i32, TH as i32, 0);
+                    for (i, p) in list.iter().enumerate() {
+                        let c: [F4; 3] = std::array::from_fn(|k| F4::all(60.0 + ((i + k) % 7) as f32 * 20.0));
+                        if kind == 0 { flat(&mut t, p, 0x80405060); } else { shade(&mut t, p, c, &Cloth { tex: (kind == 2).then_some((&tex[..], 64)), uv: [[0.0, 3.0], [20.0, 3.0], [9.0, 30.0]], mark: 128 << 24 }, quick); }
+                    }
+                }
+                println!("{size:>4} {name:<14} {:.0} ns", t0.elapsed().as_secs_f64() * 1e9 / (N * list.len()) as f64);
+            }
         }
     }
     /// How long a pixel of ground takes. Run with `--ignored --nocapture`.
