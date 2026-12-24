@@ -120,7 +120,7 @@ impl Flight {
             let w = a.dist * self.r0.cosh() / (RHO * s + self.r0).cosh();
             ((a.dist / (RHO * RHO) * (self.r0.cosh() * (RHO * s + self.r0).tanh() - self.r0.sinh()) / u).clamp(0.0, 1.0), w)
         };
-        Camera { at: a.at.lerp(b.at, go), dist, yaw: lerp(a.yaw, b.yaw, k), tilt: lerp(a.tilt, b.tilt, k), ..b }
+        Camera { at: a.at.lerp(b.at, go), dist, yaw: lerp(a.yaw, b.yaw, k), tilt: lerp(a.tilt, b.tilt, k), over: lerp(a.over, b.over, k), ..b }
     }
 }
 
@@ -184,6 +184,7 @@ impl Stage {
     // Camera
     /// Lets the picture glide towards the wanted view.
     pub fn move_camera(&mut self, dt: f32) {
+        let mut over = None;
         if let Some(f) = &mut self.flight {
             f.t += dt;
             let c = f.at();
@@ -191,6 +192,7 @@ impl Stage {
             let (lift, rise) = (self.cam.lift, self.cam.rise);
             self.cam = Camera { lift, rise, ..c };
             self.want = Camera { lift, rise, ..if done { f.b } else { c } };
+            over = Some(c.over);
             if done { self.flight = None; }
         } else {
             let k = 1.0 - (-dt * 11.0).exp();
@@ -203,6 +205,8 @@ impl Stage {
         self.want.tilt = self.want.tilt.clamp(-0.45, 0.5);
         self.want.settle(&self.ground, dt);
         self.cam.settle(&self.ground, dt);
+        // Hills that pass by on the way do not matter, only those at the end of it.
+        if let Some(o) = over { (self.cam.over, self.want.over) = (o, o); }
         // How the eye moves within a second, evened out.
         let (c, k) = (&self.cam, 1.0 - (-dt * 9.0).exp());
         let old = std::mem::replace(&mut self.trail, *c);
@@ -214,7 +218,7 @@ impl Stage {
         let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt, ..self.cam };
         // The shorter way round.
         b.yaw = self.cam.yaw + ((yaw - self.cam.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI);
-        b.settle(&self.ground, 0.0);
+        let b = Camera { at: b.at, ..b.settled(&self.ground) };
         self.flight = Some(Flight::new(self.cam, b, pace));
     }
     /// Pans by a distance on the screen.

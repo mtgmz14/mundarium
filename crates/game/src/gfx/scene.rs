@@ -161,6 +161,9 @@ pub struct Lamps {
     pub light: Vec<[f32; 3]>,
     /// The same without flashes, when there are any.
     still: Vec<[f32; 3]>,
+    /// What the light is on its way to, and the cells where it has not got there yet. Lights that jump would leave a pattern
+    /// in a picture woven from several ones.
+    goal: Vec<[f32; 3]>, going: Vec<u32>, last: f32,
     at: f32,
     /// Something shines in `light`.
     lit: bool,
@@ -412,6 +415,12 @@ impl Part {
             if act == Act::Sail { let boat = s.lib.misc(Misc::Boat); self.lists[boat].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
             self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, p.epoch.min(4) | (p.flags & pf::FEMALE != 0) as u8 * 8] });
             if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
+            if s.env.night > 0.1 && px > 5.0 && torch(p) && !swims {
+                let up = at + Vec3::Y * (0.56 * size) + vec3(-d.y, 0.0, d.x) * (0.11 * size);
+                let k = s.env.night * (0.85 + 0.15 * (clock * 9.0 + r * 40.0).sin());
+                if p.epoch < 4 { self.sprites.push(Sprite { add: 0.45, ..Sprite::new(up, 0.085 * size, vec3(8.0, 3.4, 0.6), 0.9 * k, Pic::Flame).along(Vec3::Y, 1.5) }); }
+                self.sprites.push(Sprite::new(up, 0.20 * size, torch_light(p.epoch) * 2.6, 0.55 * k, Pic::Glow).light());
+            }
             // Soft contact shadow keeps small figures on the ground.
             if swims {}
             else if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55))); }
@@ -474,6 +483,19 @@ impl Lamps {
         self.new = false;
         let quick = !self.glows.is_empty() || self.glowed;
         self.glowed = !self.glows.is_empty();
+        let ease = 1.0 - (-(s.env.time - self.last).abs() * 9.0).exp();
+        self.last = s.env.time;
+        if !self.going.is_empty() {
+            self.new = true;
+            let (light, goal) = (&mut self.light, &self.goal);
+            self.going.retain(|&c| {
+                let (l, g) = (&mut light[c as usize], goal[c as usize]);
+                let left = (0..3).fold(0.0f32, |m, i| m.max((g[i] - l[i]).abs()));
+                if left < 0.004 { *l = g; return false; }
+                for i in 0..3 { l[i] += (g[i] - l[i]) * ease; }
+                true
+            });
+        }
         if self.light.len() == w * h && (s.env.time - self.at).abs() < if quick { 0.03 } else { 0.14 } { return; }
         // By day, with nothing on fire, there is nothing to paint.
         let shines = quick || s.env.night > 0.02 || !s.frame.fires.is_empty() || !s.frame.lava.is_empty();
@@ -481,9 +503,9 @@ impl Lamps {
         self.lit = shines;
         self.at = s.env.time;
         self.new = true;
-        self.light.clear();
-        self.light.resize(w * h, [0.0; 3]);
-        let light = &mut self.light;
+        self.goal.clear();
+        self.goal.resize(w * h, [0.0; 3]);
+        let light = &mut self.goal;
         let splat = |light: &mut Vec<[f32; 3]>, p: Vec2, r: f32, k: Vec3| {
             let (x0, x1) = ((p.x - r).max(0.0) as usize, ((p.x + r) as usize).min(w - 1));
             let (y0, y1) = ((p.y - r).max(0.0) as usize, ((p.y + r) as usize).min(h - 1));
@@ -503,15 +525,27 @@ impl Lamps {
                 splat(light, b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
             }
         }
+        // Armies and wanderers find their way by torches.
+        if night > 0.1 {
+            for p in &s.frame.people { if torch(p) { splat(light, p.prev.lerp(p.pos, s.alpha), 3.4, torch_light(p.epoch) * 0.62 * night); } }
+        }
         // Many small lamps together do not make a floodlight.
         if night > 0.02 { for l in light.iter_mut() { for v in l { *v = *v * 1.12 / (1.0 + *v * 0.62); } } }
         for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(light, p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
         for &(c, l) in &s.frame.lava { splat(light, s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
-        for p in &s.frame.parties { if night > 0.1 && !p.afloat { splat(light, p.pos, 4.2, vec3(1.0, 0.55, 0.22) * 0.7 * night); } }
+        // Whoever fights is lit from many sides at once.
+        for p in &s.frame.parties { if night > 0.1 && !p.afloat { let r = 4.2 + if p.fighting { (p.n as f32).sqrt() * 0.55 } else { 0.0 }; splat(light, p.pos, r, torch_light(p.epoch) * if p.fighting { 0.95 } else { 0.55 } * night); } }
         self.still.clear();
         if !self.glows.is_empty() { self.still.extend_from_slice(light); }
         for &(p, r, k) in &self.glows { splat(light, p, r, k); }
+        // Flashes come at once, and where every point is drawn each time nothing else has to wait either.
+        self.going.clear();
+        if quick || s.view.fine <= 1.0 || self.light.len() != w * h { std::mem::swap(&mut self.light, &mut self.goal); return; }
+        for (c, (l, g)) in self.light.iter().zip(&self.goal).enumerate() { if l != g { self.going.push(c as u32); } }
     }
 }
+/// One in five of those who are on the way together carries a light.
+fn torch(p: &PersonView) -> bool { p.flags & pf::PARTY != 0 && p.flags & (pf::CHILD | pf::AFLOAT) == 0 && p.seed % 5 == 2 }
+fn torch_light(epoch: u8) -> Vec3 { if epoch >= 4 { vec3(1.0, 0.86, 0.58) } else { vec3(1.0, 0.55, 0.22) } }
 /// Colour of the lamps people burn: resin, tallow, mushrooms or electricity.
 fn lamp_of(b: &BuildingView) -> Vec3 { if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) } }

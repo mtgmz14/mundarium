@@ -73,6 +73,9 @@ pub struct Land {
     /// Something laid over the land has changed and has to be shown; the second is set while the player waits for it.
     asked: bool,
     pub hasty: bool,
+    /// The ground has jumped, as when a bomb falls: every picture of it changes in the same instant, whatever it costs. The
+    /// flash hides that this takes a moment, and pictures that follow one by one would show as squares.
+    pub heaved: bool,
     /// Lowest and highest point of every chunk, and how far the land departs from nets with squares of 1, 2, 4... fine steps.
     bounds: Vec<[f32; 2]>,
     /// Fingerprint of the shape of every chunk, and chunks that moved while the next shadows were being laid.
@@ -102,7 +105,7 @@ fn glow(e: &Env) -> (Vec3, Vec3) { (e.sun_col * e.sun.y.max(0.0), e.sky * 0.95) 
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, born: Instant::now(), clock: 0.0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, born: Instant::now(), clock: 0.0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -110,7 +113,7 @@ impl Land {
         // Places of the old world may not exist in the new one.
         (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
         (self.now, self.next, self.past, self.over) = (None, None, None, None);
-        (self.asked, self.hasty, self.shifted, self.recast) = (false, false, false, false);
+        (self.asked, self.hasty, self.heaved, self.shifted, self.recast) = (false, false, false, false, false);
     }
     /// The coarse pictures, which stand in for all others, are not there yet.
     pub fn blank(&self, g: &Ground) -> bool { self.now.is_none() || (0..2).any(|lv| (0..g.map.h.div_ceil(span(lv))).any(|tz| (0..Self::cols(g, lv)).any(|tx| self.ready(g, lv, tx, tz).is_none()))) }
@@ -138,10 +141,14 @@ impl Land {
             self.cover = vec![0; (g.map.w / 4) * (g.map.h / 4)];
             g.renew();
         }
+        let mut jumps = 0;
         for (i, area, how) in g.fresh() {
             let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else { PATIENCE };
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
+            let was = self.bounds[i];
             if how & MOVED != 0 && self.measure(g, i, cx, cz) {
+                let b = self.bounds[i];
+                if was != [0.0; 2] && ((b[0] - was[0]).abs() > 1.0 || (b[1] - was[1]).abs() > 1.0) { jumps += 1; }
                 // Shadows laid before the land moved would leave it in the dark.
                 if let Some(m) = &mut self.now { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
                 if let Some(m) = &mut self.next { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
@@ -165,6 +172,7 @@ impl Land {
                 } }
             }
         }
+        if jumps > 1 && self.now.is_some() { self.heaved = true; }
     }
     #[inline(always)]
     fn face(g: &Ground, i: usize, j: usize) -> f32 { let o = j.min(g.fh - 1) * g.fw + i.min(g.fw - 1); g.fine[o] + g.wet[o][1].max(0.0) }
@@ -458,9 +466,12 @@ impl Land {
         let mut must = 12;
         // Changes of the land may not hold up the light: seasons and hours would stand still where much is going on.
         let keep = if ready && self.slots.iter().any(|s| Self::wants(s, id, frame, all)) { time * 0.5 } else { 0.0 };
+        let heaved = self.now.is_some() && std::mem::take(&mut self.heaved);
         if self.now.is_some() { for (urgency, lv, tx, tz, blur) in want {
-            if time <= 0.0 && (urgency > URGENT + 5.0 || must == 0) { break; }
-            if time <= keep && !blur && urgency > URGENT + 5.0 { continue; }
+            if !heaved {
+                if time <= 0.0 && (urgency > URGENT + 5.0 || must == 0) { break; }
+                if time <= keep && !blur && urgency > URGENT + 5.0 { continue; }
+            }
             must = (must - 1).max(0);
             let i = tz * Self::cols(g, lv) + tx;
             let mut k = self.index[lv][i];
@@ -471,7 +482,7 @@ impl Land {
             let whole = !s.full || self.now.as_ref().is_some_and(|m| m.light.id != s.lit_id);
             if !whole && s.dirty.is_none() { continue; }
             let cost = match s.dirty { Some(d) if !whole => self.cost[0] * (0.1 + 0.9 * ((d[2] - d[0]) * (d[3] - d[1])) as f32 / (LAND * LAND) as f32), _ => self.cost[0] };
-            if cost > longest { continue; }
+            if cost > longest && !heaved { continue; }
             let mut d = desk(k as usize, Job::Paint);
             (d.lv, d.tx, d.tz) = (lv, tx, tz);
             if !s.full { s.dirty = None; } else if let Some(r) = s.dirty.take() { d.rect = r; } else { d.rect = [0; 4]; }
@@ -682,7 +693,7 @@ impl Land {
             let n = it.n;
             // Ripples shrink to nothing for an eye above the clouds.
             const RP: f32 = 14.0;
-            let wave = (it.px > 2.4).then(|| ([(s.tx * span(s.lv)) as f32 * RP % 256.0, (s.tz * span(s.lv)) as f32 * RP % 256.0], RP / texels(s.lv)));
+            let wave = (it.px > 2.4).then(|| Wave::new([(s.tx * span(s.lv)) as f32 * RP, (s.tz * span(s.lv)) as f32 * RP], RP / texels(s.lv)));
             let f = Turf { tex: &s.lit, mist: [self.mist.z as i16, self.mist.y as i16, self.mist.x as i16], wave, far: self.haze, sea: &self.sea };
             for j in 0..n { for i in 0..n {
                 let o = it.first + j * (n + 1) + i;

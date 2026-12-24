@@ -1,5 +1,22 @@
 # Changelog / Historia zmian
 
+## Unreleased / W przygotowaniu
+
+What the first round of outside criticism found. / Co znalazła pierwsza runda krytyki z zewnątrz.
+
+- Full sharpness at 1080p on the processor alone: the picture is woven from several frames instead of enlarged. / Pełna
+  ostrość w 1080p na samym procesorze: obraz jest tkany z kilku klatek zamiast powiększany.
+- People, animals and armies stay people, animals and armies from afar. / Ludzie, zwierzęta i wojska z daleka zostają sobą.
+- Rivers follow the land: blocked ones rise into lakes, cut ones find a new bed. / Rzeki trzymają się terenu: zagrodzone
+  tworzą jeziora, przecięte szukają nowego koryta.
+- The first century has more to tell: scouts, first contacts, inventions, wild beasts. / Pierwszy wiek ma więcej do
+  opowiedzenia: zwiadowcy, pierwsze spotkania, wynalazki, dzikie zwierzęta.
+- Plagues kill until medicine is known, and strong earthquakes do more harm than weak ones. / Zarazy zabijają, dopóki nie
+  ma medycyny, a silne trzęsienia szkodzą bardziej niż słabe.
+- The observer names only what can be seen, looks over hills and follows battles by torchlight. / Obserwator nazywa tylko to,
+  co widać, omija wzgórza i śledzi bitwy w świetle pochodni.
+- The chronicle gives true reasons. / Kronika podaje prawdziwe powody.
+
 ## 0.9.0-beta.2
 
 What the first beta showed on other computers. / Co pierwsza beta pokazała na innych komputerach.

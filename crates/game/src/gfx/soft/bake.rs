@@ -440,6 +440,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
     let mut shade = [0.0f32; ROW];
     let k_tone = TONE as f32 / TONE_TOP;
     let soft = if lv >= 3 { 0.22 } else { 0.50 };
+    let rim = [1.9, 1.3, 0.7, 0.4][lv.min(3)] * if lv > 3 { 0.6 } else { 1.0 };
     for j in r[1]..r[3].min(LAND) {
         let z = oz + j as f32 * step;
         row.fill(g, ox, z, step, false);
@@ -462,8 +463,8 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             let vis = F4::all(1.0) - sm(0.05, 0.05 + soft, F4::read(&shade[i..]) - y - lift);
             let water = F4::all(0.5).lt(a[3]);
             let degrees = c[0] * 80.0 - 40.0 + e.heat;
-            // Snow comes gently, ice has a rim.
-            let cold = F4::pick(water, sm(0.25, -0.25, degrees), sm(1.2, -3.2, degrees));
+            // Snow comes gently, ice has a rim. From afar the rim is finer than a texel, which shows as much of it as falls there.
+            let cold = F4::pick(water, sm(rim, -rim, degrees), sm(1.2, -3.2, degrees));
             let (nx, nz) = (c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0);
             let ny = (F4::all(1.0) - nx * nx - nz * nz).max(F4::all(0.0)).sqrt();
             let direct = (nx * sx + ny * sy + nz * sz).max(F4::all(0.0)) * vis;

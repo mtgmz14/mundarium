@@ -252,8 +252,9 @@ impl Loom {
                 match q.seam(y, n, at.1) {
                     Some(k) if still => stir::<true>(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, &mut to),
                     _ if still => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
-                    _ => { stir::<false>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to); continue; }
+                    _ => { stir::<false>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to); smoke(rows[0], None, to.stir); continue; }
                 }
+                smoke(rows[0], Some(&*to.gain), to.stir);
                 // And beside it as at its edges.
                 let last = o + (w - at.0).div_ceil(n) - 1;
                 for r in [&mut r.gain, &mut r.was] { r[o - 1] = r[o]; let v = r[last]; r[last + 1..=o + lw].fill(v); }
@@ -608,6 +609,33 @@ fn stir<const LIGHT: bool>(rows: [&[u32]; 3], seen: &[u32], n: usize, at: usize,
     }
     stir_plain(rows, seen, n, at, out, from, w);
 }
+/// Drifting smoke changes all the time and a little everywhere, so that points of now would stand out from those before in a
+/// regular pattern. It is soft by itself: where it is thick, the coarse picture is all there is to see. `gain` tells
+/// where it stands still, if that is known.
+fn smoke(now: &[u32], gain: Option<&[i16]>, stir: &mut [u8]) {
+    const THIN: u8 = 26;
+    let w = now.len().min(stir.len());
+    let mut x = 0;
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        assert!(gain.is_none_or(|g| g.len() >= w));
+        while x + 8 <= w {
+            let get = |i: usize| _mm_srli_epi32::<24>(_mm_loadu_si128(now.as_ptr().add(x + i) as *const _));
+            let v = _mm_packs_epi32(get(0), get(4));
+            if _mm_movemask_epi8(_mm_cmpgt_epi16(v, _mm_set1_epi16(THIN as i16))) != 0 {
+                let moves = match gain { Some(g) => _mm_cmpgt_epi16(_mm_abs_epi16(_mm_loadu_si128(g.as_ptr().add(x) as *const _)), _mm_set1_epi16(CALM)), None => _mm_set1_epi16(-1) };
+                let v = _mm_and_si128(_mm_slli_epi16::<2>(_mm_subs_epu16(v, _mm_set1_epi16(THIN as i16))), moves);
+                let to = stir.as_mut_ptr().add(x) as *mut __m128i;
+                _mm_storel_epi64(to, _mm_max_epu8(_mm_loadl_epi64(to), _mm_packus_epi16(v, v)));
+            }
+            x += 8;
+        }
+    }
+    for x in x..w { if gain.is_none_or(|g| g[x].abs() > CALM) { stir[x] = stir[x].max(((now[x] >> 24) as u8).saturating_sub(THIN).saturating_mul(4)); } }
+}
+/// Brightness of a point that has changed by less than this, in quarters of a step, has not changed.
+const CALM: i16 = 5;
 /// Brightness of a point, four times over.
 fn bright(c: u32) -> i16 { ((c & 255) + (c >> 8 & 255) * 2 + (c >> 16 & 255)) as i16 }
 fn stir_plain([now, up, down]: [&[u32]; 3], seen: &[u32], n: usize, at: usize, out: &mut Change, a: usize, b: usize) {

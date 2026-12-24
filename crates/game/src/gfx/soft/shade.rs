@@ -73,7 +73,8 @@ impl Shade {
             }
         }
     }
-    /// The land has moved since the table was made: open ground stays open, whether it has sunk or risen.
+    /// The land has moved since the table was made: open ground stays open, whether it has sunk or risen. Where it has moved
+    /// a lot, nothing is left of what threw a shadow there.
     pub fn mend(&mut self, g: &Ground, x: usize, z: usize, side: usize) {
         if !self.done() || self.w < 2 { return; }
         let (u, v) = if self.swap { (z, x) } else { (x, z) };
@@ -82,9 +83,9 @@ impl Shade {
         let (y0, y1) = (lim((v as f32 - self.at.y) * self.res, self.h), lim((v as f32 + side as f32 - self.at.y) * self.res + 1.0, self.h));
         for j in y0..y1 { for i in x0..x1 {
             let o = j * self.w + i;
-            if self.s[o] > self.top[o] + 0.02 { continue; }
             let (a, b) = (self.at.x + i as f32 / self.res, self.at.y + j as f32 / self.res);
             let y = g.height(if self.swap { vec2(b, a) } else { vec2(a, b) });
+            if self.s[o] > self.top[o] + 0.02 && (y - self.top[o]).abs() < 0.25 { continue; }
             (self.s[o], self.top[o]) = (y, y);
         } }
     }

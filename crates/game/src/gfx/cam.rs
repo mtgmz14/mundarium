@@ -4,6 +4,8 @@ use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec3, vec4};
 use mundarium_sim::util::{lerp, smooth};
 
 pub const FOV: f32 = 0.52;
+/// No mountain is higher than this above its surroundings.
+const HIGHEST: f32 = 48.0;
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub at: Vec2,
@@ -15,6 +17,8 @@ pub struct Camera {
     pub tilt: f32,
     /// Extra angle with which the eye looks over a hill that stands too close.
     pub rise: f32,
+    /// The same for a hill further away, which would hide the place looked at.
+    pub over: f32,
     pub size: Vec2,
 }
 #[derive(Clone, Copy)]
@@ -37,12 +41,12 @@ pub fn ortho(w: f32, h: f32, n: f32, f: f32) -> Mat4 { Mat4::from_cols(vec3(2.0 
 
 impl Camera {
     pub const NEAR: f32 = 9.0;
-    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, rise: 0.0, size: map }; c.dist = c.farthest(); c }
+    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, rise: 0.0, over: 0.0, size: map }; c.dist = c.farthest(); c }
     /// Distance from which the whole cabinet fits into the picture.
     pub fn farthest(&self) -> f32 { self.size.max_element() * 2.30 }
     /// 0 close to the ground, 1 above the whole continent.
     pub fn zoom(&self) -> f32 { ((self.dist / Self::NEAR).ln() / (self.farthest() / Self::NEAR).ln()).clamp(0.0, 1.0) }
-    pub fn pitch(&self) -> f32 { (lerp(0.56, 1.02, smooth(0.0, 1.0, self.zoom())) + self.tilt + self.rise).clamp(0.30, 1.45) }
+    pub fn pitch(&self) -> f32 { (lerp(0.56, 1.02, smooth(0.0, 1.0, self.zoom())) + self.tilt + self.rise.max(self.over)).clamp(0.30, 1.45) }
     pub fn view(&self, screen: Vec2) -> View { self.wide(screen, 1.0) }
     /// The same view with a wider rim: what lies just outside the picture belongs to it as well.
     pub fn wide(&self, screen: Vec2, rim: f32) -> View {
@@ -61,14 +65,45 @@ impl Camera {
         let slack = lerp(2.0, 0.5 * self.size.min_element(), smooth(0.75, 1.0, self.zoom()));
         self.at = self.at.clamp(Vec2::splat(slack), (self.size - slack).max(Vec2::splat(slack)));
         if self.zoom() > 0.93 { self.at = self.at.lerp(self.size * 0.5, (dt * 2.5).min(1.0) * smooth(0.93, 1.0, self.zoom())); }
-        let want = g.mean_level(self.at, (self.dist * 0.08).min(12.0)).max(0.0) * smooth(1.0, 0.6, self.zoom()) + 0.25 - self.size.y * 0.055 * smooth(0.86, 1.0, self.zoom());
-        self.lift += (want - self.lift) * (1.0 - (-dt * 3.0).exp());
-        // Do not fly through hills, nor so close to one that it would be cut open: look down more steeply, and only if that is
-        // not enough go higher. Land may rise under the hand of the player while they watch.
-        let mut rise = 0.0;
-        while rise < 0.9 && (Camera { rise, ..*self }).short(g) > 0.0 { rise += 0.06; }
-        self.rise += (rise - self.rise) * (1.0 - (-dt * 5.0).exp());
+        self.lift += (self.level(g) - self.lift) * (1.0 - (-dt * 3.0).exp());
+        self.over += (self.hidden(g) - self.over) * (1.0 - (-dt * 1.6).exp());
+        self.rise += (self.steep(g) - self.rise) * (1.0 - (-dt * 5.0).exp());
         self.lift += self.short(g).max(0.0);
+    }
+    /// The view as it will be once everything has come to rest.
+    pub fn settled(mut self, g: &Ground) -> Camera { for _ in 0..3 { self.settle(g, 10.0); } self }
+    /// Height of the place looked at.
+    fn level(&self, g: &Ground) -> f32 { g.mean_level(self.at, (self.dist * 0.08).min(12.0)).max(0.0) * smooth(1.0, 0.6, self.zoom()) + 0.25 - self.size.y * 0.055 * smooth(0.86, 1.0, self.zoom()) }
+    /// Extra angle needed not to fly through hills, nor so close to one that it would be cut open: the eye looks down more
+    /// steeply, and only if that is not enough it goes higher. Land may rise under the hand of the player while they watch.
+    fn steep(&self, g: &Ground) -> f32 {
+        let mut rise = 0.0;
+        while rise < 0.9 && (Camera { rise, over: 0.0, ..*self }).short(g) > 0.0 { rise += 0.06; }
+        rise
+    }
+    /// Extra angle needed so that no hill stands between the eye and the place it looks at with most of its surroundings.
+    pub fn hidden(&self, g: &Ground) -> f32 {
+        let near = smooth(0.80, 0.62, self.zoom());
+        if near <= 0.0 { return 0.0; }
+        let plain = Camera { rise: 0.0, over: 0.0, ..*self }.pitch();
+        let (back, side) = (vec2(-self.yaw.sin(), self.yaw.cos()), vec2(self.yaw.cos(), self.yaw.sin()));
+        // Beyond this even the highest mountain is below the line of sight.
+        let far = (HIGHEST / plain.tan()).min(self.dist);
+        let needed = |p: Vec2| -> f32 {
+            let foot = g.surface(p) + 0.35;
+            let (mut slope, mut s) = (0.0f32, 0.9);
+            while s < far {
+                let q = p + back * s;
+                if q.x < 0.0 || q.y < 0.0 || q.x > self.size.x || q.y > self.size.y { break; }
+                slope = slope.max((g.height(q) - foot) / s);
+                s += 0.45 + s * 0.03;
+            }
+            slope.atan()
+        };
+        let r = (self.dist * 0.10).min(9.0);
+        let mut round = [side, -side, back, -back].map(|d| needed((self.at + d * r).clamp(Vec2::ZERO, self.size)));
+        round.sort_by(f32::total_cmp);
+        (needed(self.at).max(round[2]) + 0.08 - plain).clamp(0.0, 0.85) * near
     }
     /// How much too low the eye is for the land in front of it, which has to stay beyond the nearest plane.
     fn short(&self, g: &Ground) -> f32 {

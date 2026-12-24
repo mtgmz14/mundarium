@@ -346,11 +346,23 @@ pub struct Turf<'a> {
     pub tex: &'a [u32],
     /// Colour of mist: blue, green, red.
     pub mist: [i16; 3],
-    /// First ripple texel, and ripple texels per ground texel; no ripples from very far away.
-    pub wave: Option<([f32; 2], f32)>,
+    /// Ripples; none from very far away.
+    pub wave: Option<Wave>,
     /// Ripples have the strength `z * far[0] - far[1]`, between nothing and full, for the inverse distance `z`.
     pub far: [f32; 2],
     pub sea: &'a Sea,
+}
+/// The same table of ripples is laid over the water twice, the second time larger and turned, so that nothing seems to repeat.
+#[derive(Clone, Copy)]
+pub struct Wave { /** First ripple texel of both. */ from: [[f32; 2]; 2], /** Ripple texels per ground texel. */ step: f32 }
+/// How the second layer lies over the first.
+const TURN: (f32, f32) = (0.61 * 0.7986, 0.61 * 0.6018);
+impl Wave {
+    /// For a picture that starts at `place`, counted in ripple texels, with `step` of them to a texel of the ground.
+    pub fn new([x, y]: [f32; 2], step: f32) -> Wave {
+        let m = |v: f32| v.rem_euclid(RIPPLE as f32);
+        Wave { from: [[m(x), m(y)], [m(x * TURN.0 - y * TURN.1), m(x * TURN.1 + y * TURN.0)]], step }
+    }
 }
 const TOP: i32 = ((LAND - 2) as i32) << 16;
 /// Scale of light and mist in a knot.
@@ -435,14 +447,18 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
         let mut gain = _mm_cvtps_epi32(_mm_add_ps(b.0, _mm_mul_ps(db.0, _mm_set1_ps(1.5))));
         let dg = _mm_cvtps_epi32(_mm_mul_ps(db.0, _mm_set1_ps(4.0)));
         // Ripples: place in 1/256 of a texel.
-        let (mut ru, mut rv, mut dru, mut drv) = (_mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128());
-        if let Some((w, s)) = f.wave {
-            let k = _mm_set1_ps(s / 256.0);
-            ru = _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(uf, k), _mm_set1_ps(w[0] * 256.0)));
-            rv = _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(vf, k), _mm_set1_ps(w[1] * 256.0)));
-            let k4 = _mm_mul_ps(k, _mm_set1_ps(4.0));
-            dru = _mm_cvtps_epi32(_mm_mul_ps(us, k4));
-            drv = _mm_cvtps_epi32(_mm_mul_ps(vs, k4));
+        let mut place = [_mm_setzero_si128(); 4];
+        let mut moves = [_mm_setzero_si128(); 4];
+        if let Some(w) = f.wave {
+            let k = _mm_set1_ps(w.step / 256.0);
+            let (u, v, du, dv) = (_mm_mul_ps(uf, k), _mm_mul_ps(vf, k), _mm_mul_ps(us, k), _mm_mul_ps(vs, k));
+            let (c, s) = (_mm_set1_ps(TURN.0), _mm_set1_ps(TURN.1));
+            let turned = |u: __m128, v: __m128| [u, v, _mm_sub_ps(_mm_mul_ps(u, c), _mm_mul_ps(v, s)), _mm_add_ps(_mm_mul_ps(u, s), _mm_mul_ps(v, c))];
+            let (at, by) = (turned(u, v), turned(du, dv));
+            for i in 0..4 {
+                place[i] = _mm_cvtps_epi32(_mm_add_ps(at[i], _mm_set1_ps(w.from[i / 2][i % 2] * 256.0)));
+                moves[i] = _mm_cvtps_epi32(_mm_mul_ps(by[i], _mm_set1_ps(4.0)));
+            }
         }
         let mist = _mm_set_epi16(0, f.mist[2] << 3, f.mist[1] << 3, f.mist[0] << 3, 0, f.mist[2] << 3, f.mist[1] << 3, f.mist[0] << 3);
         let (zero, top) = (_mm_setzero_si128(), _mm_set1_epi32(TOP - 1));
@@ -476,7 +492,7 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 let mut c0 = pair(one(a & 0xffffffff, 0), one(a >> 32, 1), _mm_shuffle_epi8(fu, p01));
                 let mut c1 = pair(one(b & 0xffffffff, 2), one(b >> 32, 3), _mm_shuffle_epi8(fu, p23));
                 if f.wave.is_some() && _mm_movemask_epi8(_mm_packs_epi16(_mm_cmpgt_epi16(c0, shore), _mm_cmpgt_epi16(c1, shore))) & 0x8888 != 0 {
-                    (c0, c1) = swell(c0, c1, ru, rv, z4, f);
+                    (c0, c1) = swell(c0, c1, &place, z4, f);
                 }
                 let g = _mm_srai_epi32::<8>(gain);
                 let g = _mm_packs_epi32(g, g);
@@ -487,7 +503,7 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 else { _mm_storeu_si128(cp as *mut _, _mm_blendv_epi8(_mm_loadu_si128(cp as *const _), c, _mm_castps_si128(near))); _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near)); }
             }
             u4 = _mm_add_epi32(u4, du); v4 = _mm_add_epi32(v4, dv); z4 = _mm_add_ps(z4, dz); gain = _mm_add_epi32(gain, dg);
-            ru = _mm_add_epi32(ru, dru); rv = _mm_add_epi32(rv, drv);
+            for (p, m) in place.iter_mut().zip(moves) { *p = _mm_add_epi32(*p, m); }
             i += 4;
         }
     }
@@ -497,28 +513,33 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
 /// The ripples must have their full size.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, ru: std::arch::x86_64::__m128i, rv: std::arch::x86_64::__m128i, z: std::arch::x86_64::__m128, f: &Turf) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
+unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, at: &[std::arch::x86_64::__m128i; 4], z: std::arch::x86_64::__m128, f: &Turf) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
     use std::arch::x86_64::*;
     unsafe {
         let s = f.sea;
         let fade = _mm_min_ps(_mm_max_ps(_mm_sub_ps(_mm_mul_ps(z, _mm_set1_ps(f.far[0])), _mm_set1_ps(f.far[1])), _mm_setzero_ps()), _mm_set1_ps(1.0));
         let dim = |v: __m128i| _mm_cvtps_epi32(_mm_mul_ps(_mm_cvtepi32_ps(v), fade));
         let m = _mm_set1_epi32(255);
-        let (x, y) = (_mm_srai_epi32::<8>(ru), _mm_srai_epi32::<8>(rv));
-        let x = _mm_and_si128(x, m);
-        let o0 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(y, m)));
-        let o1 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(_mm_add_epi32(y, _mm_set1_epi32(1)), m)));
-        let (a, b) = (std::mem::transmute::<__m128i, [u32; 4]>(o0), std::mem::transmute::<__m128i, [u32; 4]>(o1));
         let t = s.ripple.as_ptr();
-        // Two neighbours from each of two rows make one number of 32 bits.
-        let four = |i: usize| (t.add(a[i] as usize) as *const u16).read_unaligned() as u32 | ((t.add(b[i] as usize) as *const u16).read_unaligned() as u32) << 16;
-        let q = _mm_set_epi32(four(3) as i32, four(2) as i32, four(1) as i32, four(0) as i32);
-        let (fx, fy) = (_mm_srli_epi32::<2>(_mm_and_si128(ru, m)), _mm_srli_epi32::<2>(_mm_and_si128(rv, m)));
-        let k = _mm_set1_epi32(64);
-        let wx = _mm_or_si128(_mm_sub_epi32(k, fx), _mm_slli_epi32::<8>(fx));
-        let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
-        let wy = _mm_or_si128(_mm_sub_epi32(k, fy), _mm_slli_epi32::<16>(fy));
-        let r = _mm_srai_epi32::<12>(_mm_madd_epi16(_mm_maddubs_epi16(wx, q), wy));
+        // One layer of ripples, times 4096.
+        let layer = |ru: __m128i, rv: __m128i| {
+            let (x, y) = (_mm_srai_epi32::<8>(ru), _mm_srai_epi32::<8>(rv));
+            let x = _mm_and_si128(x, m);
+            let o0 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(y, m)));
+            let o1 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(_mm_add_epi32(y, _mm_set1_epi32(1)), m)));
+            let (a, b) = (std::mem::transmute::<__m128i, [u32; 4]>(o0), std::mem::transmute::<__m128i, [u32; 4]>(o1));
+            // Two neighbours from each of two rows make one number of 32 bits.
+            let four = |i: usize| (t.add(a[i] as usize) as *const u16).read_unaligned() as u32 | ((t.add(b[i] as usize) as *const u16).read_unaligned() as u32) << 16;
+            let q = _mm_set_epi32(four(3) as i32, four(2) as i32, four(1) as i32, four(0) as i32);
+            let (fx, fy) = (_mm_srli_epi32::<2>(_mm_and_si128(ru, m)), _mm_srli_epi32::<2>(_mm_and_si128(rv, m)));
+            let k = _mm_set1_epi32(64);
+            let wx = _mm_or_si128(_mm_sub_epi32(k, fx), _mm_slli_epi32::<8>(fx));
+            let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
+            let wy = _mm_or_si128(_mm_sub_epi32(k, fy), _mm_slli_epi32::<16>(fy));
+            _mm_madd_epi16(_mm_maddubs_epi16(wx, q), wy)
+        };
+        let both = _mm_add_epi32(layer(at[0], at[1]), layer(at[2], at[3]));
+        let r = _mm_srai_epi32::<14>(_mm_add_epi32(both, _mm_add_epi32(both, both)));
         // Strength for the depth under every pixel; land has none.
         let code = |c: __m128i, hi: bool| *s.code.get_unchecked(if hi { _mm_extract_epi16::<7>(c) as usize >> 6 } else { _mm_extract_epi16::<3>(c) as usize >> 6 } & 255);
         let kd = _mm_set_epi32(code(c1, true) as i32, code(c1, false) as i32, code(c0, true) as i32, code(c0, false) as i32);
@@ -550,11 +571,16 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
             let k = unsafe { super::art::blend(f.tex.as_ptr().add(i), LAND, (su >> 9 & 127) as u32, (sv >> 9 & 127) as u32) };
             let mut w = [(k & 255) as i32, (k >> 8 & 255) as i32, (k >> 16 & 255) as i32];
             let code = f.sea.code[(k >> 24) as usize];
-            if let (true, Some((o, s))) = (code != 0, f.wave) {
-                let (x, y) = (((o[0] + a[2] / 65536.0 * s) * 256.0) as i32, ((o[1] + a[3] / 65536.0 * s) * 256.0) as i32);
+            if let (true, Some(wave)) = (code != 0, f.wave) {
                 let one = |x: i32, y: i32| f.sea.ripple[((y & 255) << 8 | (x & 255)) as usize] as i32;
-                let (i, j, fx, fy) = (x >> 8, y >> 8, x & 255, y & 255);
-                let r = ((one(i, j) * (256 - fx) + one(i + 1, j) * fx) * (256 - fy) + (one(i, j + 1) * (256 - fx) + one(i + 1, j + 1) * fx) * fy) >> 16;
+                // One layer of ripples, times 65536.
+                let layer = |o: [f32; 2], u: f32, v: f32| {
+                    let (x, y) = (((o[0] + u) * 256.0) as i32, ((o[1] + v) * 256.0) as i32);
+                    let (i, j, fx, fy) = (x >> 8, y >> 8, x & 255, y & 255);
+                    (one(i, j) * (256 - fx) + one(i + 1, j) * fx) * (256 - fy) + (one(i, j + 1) * (256 - fx) + one(i + 1, j + 1) * fx) * fy
+                };
+                let (u, v) = (a[2] / 65536.0 * wave.step, a[3] / 65536.0 * wave.step);
+                let r = (layer(wave.from[0], u, v) + layer(wave.from[1], u * TURN.0 - v * TURN.1, u * TURN.1 + v * TURN.0)) * 3 >> 18;
                 let fade = (a[1] * f.far[0] - f.far[1]).clamp(0.0, 1.0);
                 let foam = (((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230) as f32 * fade) as i32;
                 for i in 0..3 { w[i] = (w[i] + ((r * (code & 0xffff) as i32 >> 7) as f32 * fade) as i32).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
@@ -1070,7 +1096,7 @@ mod tests {
     #[ignore]
     fn speed() {
         let sea = Sea { ripple: (0..RIPPLE * RIPPLE + 1).map(|i| (i * 37 % 101) as i8).collect(), code: std::array::from_fn(|i| if i > 127 { 40 | (i as u32 & 7) << 16 } else { 0 }), white: [255; 3] };
-        for (name, alpha, wave) in [("land", 100u32, None), ("land, ripples on", 100, Some(([3.0, 5.0], 1.5))), ("water", 200, Some(([3.0, 5.0], 1.5)))] {
+        for (name, alpha, wave) in [("land", 100u32, None), ("land, ripples on", 100, Some(Wave::new([3.0, 5.0], 1.5))), ("water", 200, Some(Wave::new([3.0, 5.0], 1.5)))] {
             let tex: Vec<u32> = (0..LAND * LAND).map(|i| (i as u32).wrapping_mul(2654435761) & 0xffffff | alpha << 24).collect();
             for q in [8.0, 16.0, 32.0, 64.0] {
                 let (k, cols, rows) = net(q, 0.1);

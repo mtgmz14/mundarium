@@ -23,7 +23,7 @@ struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: 
 
 /// What has to be in the picture for the line under it to be true.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Proof { Nothing, Fire(Vec2), Fight(Id), Party(Id), Wild(Id) }
+enum Proof { Nothing, Fire(Vec2), Fight(Id), Party(Id), Wild(Id), /** A calamity or what it has left behind. */ Peril(Vec2) }
 impl Proof {
     fn holds(self, s: &Stage) -> bool {
         let Some(f) = s.frame() else { return true };
@@ -32,12 +32,15 @@ impl Proof {
             Proof::Fire(p) => flames(s, f, p) >= 3,
             Proof::Fight(id) => f.parties.iter().any(|p| p.id == id && p.fighting),
             Proof::Party(id) => f.parties.iter().any(|p| p.id == id),
+            Proof::Peril(p) => f.hazards.iter().any(|h| h.pos().distance(p) < 40.0) || flames(s, f, p) >= 3 || !lonely(s, f, p),
             Proof::Wild(id) => f.beasts.iter().find(|b| b.id == id).is_some_and(|b| in_the_wild(f, b.pos)),
         }
     }
 }
 /// Burning cells around a place.
 fn flames(s: &Stage, f: &Frame, p: Vec2) -> usize { let w = s.ground.map.w; f.fires.iter().filter(|c| { let c = c.0 as usize; vec2((c % w) as f32, (c / w) as f32).distance_squared(p) < 6.5 * 6.5 }).count() }
+/// The open sea far from any town, where nothing is left to be seen a moment later.
+fn lonely(s: &Stage, f: &Frame, p: Vec2) -> bool { let m = &s.ground.map; m.depth(m.cell(p)) > 0.8 && f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 24.0) }
 fn in_the_wild(f: &Frame, p: Vec2) -> bool { f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 3.0) }
 
 struct Fresh { entry: Entry, born: f32, shown: bool }
@@ -124,6 +127,9 @@ impl Director {
             let houses = f.buildings.iter().filter(|b| b.pos.distance(k.at) < 4.0).count() as f32;
             k.tilt = (0.46 * smooth(0.05, 0.30, trees)).max(0.30 * smooth(0.0, 4.0, houses));
         }
+        // From the side where no mountain stands in the way, if that is not too far round.
+        let blind = |turn: f32| Camera { at: k.at, dist: k.dist, yaw: yaw + turn, tilt: k.tilt, ..s.cam }.hidden(&s.ground) + turn.abs() * 0.16;
+        let yaw = yaw + [0.0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4].into_iter().min_by(|a, b| blind(*a).total_cmp(&blind(*b))).unwrap_or(0.0);
         self.there = false;
         s.fly_over(k.at, k.dist, yaw, k.tilt, k.pace);
         self.shot = Some(k);
@@ -183,6 +189,7 @@ impl Director {
             // A battle that is over is told through those who fought it. An empty field says nothing.
             let men = if matches!(e.0.fact, Fact::Battle { .. }) { f.parties.iter().filter(|p| p.pos.distance(e.0.pos) < 16.0).max_by_key(|p| p.n) } else { None };
             if matches!(e.0.fact, Fact::Battle { .. }) && men.is_none() { w -= 60.0; }
+            if matches!(e.0.fact, Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. }) && lonely(s, f, e.0.pos) { w -= 60.0; }
             let (subject, dist) = men.map_or((Subject::Spot(e.0.pos), dist), |p| (Subject::Party(p.id), 21.0));
             all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.pos), dist, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
         }
@@ -199,7 +206,8 @@ impl Director {
                 _ => continue,
             };
             let subject = if matches!(h, Hazard::Tornado { .. }) { Subject::Tornado } else { Subject::Spot(p) };
-            all.push(Shot { subject, key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: true, wide: 1, ..still.clone() });
+            let w = if lonely(s, f, p) { w * 0.4 } else { w };
+            all.push(Shot { subject, proof: Proof::Peril(p), key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: true, wide: 1, ..still.clone() });
         }
         for p in &f.parties {
             let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();

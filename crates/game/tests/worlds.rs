@@ -1,6 +1,6 @@
 //! The whole way from the simulation to the picture, without a window: worlds of different sizes follow one another on the
 //! same table, as when a player goes from one to the next.
-use glam::{Vec2, vec2};
+use glam::{Vec2, vec2, vec3};
 use mundarium::{canvas::{Canvas, Craft}, link::{Cmd, Link, Note}, stage::{Layer, Stage}, store::Renderer, ui::paint::Paint};
 use mundarium_sim::{map::MapCfg, model::Fx, power::Power, view::Focus, world::WorldCfg};
 use std::time::{Duration, Instant};
@@ -140,4 +140,38 @@ fn a_mountain_raised_before_the_eye_has_no_holes() {
         assert!(top > 6.0, "the land did not rise ({top})");
         assert!(cut == 0, "from {dist}: {cut} rays meet land that is cut away, the closest at {worst} of the nearest plane");
     }
+}
+
+/// A mountain between the eye and the place looked at makes the eye look down more steeply, and only for as long as it is
+/// needed.
+#[test]
+fn no_mountain_hides_the_place_looked_at() {
+    let mut t = Table::new();
+    t.begin(4, 128);
+    let (p, dist) = (vec2(76.0, 60.0), 40.0);
+    let plain = |t: &Table| { let c = t.stage.cam; mundarium::gfx::cam::Camera { over: 0.0, rise: 0.0, ..c }.pitch() };
+    // How far from the place the line of sight ends.
+    let miss = |t: &Table| {
+        let c = t.stage.cam;
+        let v = c.view(vec2(480.0, 270.0));
+        let to = vec3(p.x, t.stage.ground.surface(p) + 0.35, p.y);
+        t.stage.ground.hit(v.eye, (to - v.eye).normalize()).map_or(99.0, |h| vec2(h.x, h.z).distance(p))
+    };
+    while !t.turn(p, dist, 16.0) {}
+    for _ in 0..200 { t.stage.move_camera(0.016); }
+    assert!(t.stage.cam.over < 0.02 && miss(&t) < 1.5, "open land needs no other angle ({}, {})", t.stage.cam.over, miss(&t));
+    // The eye stands to the south.
+    for _ in 0..260 { t.link.send(Cmd::Cast { power: Power::Raise, pos: p + vec2(0.0, 8.0), to: p + vec2(0.0, 8.0), size: 1 }); t.turn(p, dist, 16.0); std::thread::sleep(Duration::from_millis(3)); }
+    for _ in 0..300 { t.turn(p, dist, 16.0); }
+    let ridge = (0..40).map(|i| t.stage.ground.height(p + vec2(0.0, i as f32 * 0.5))).fold(0.0, f32::max);
+    println!("a ridge of {ridge:.1} over {:.1}, {:.2} steeper than {:.2}, missed by {:.2}", t.stage.ground.surface(p), t.stage.cam.over, plain(&t), miss(&t));
+    assert!(ridge > t.stage.ground.surface(p) + 7.0, "the ridge did not rise ({ridge})");
+    assert!(t.stage.cam.over > 0.1 && miss(&t) < 1.5, "the place is hidden: the line of sight ends {} away", miss(&t));
+    // A flight there knows the angle beforehand.
+    let over = t.stage.cam.over;
+    t.stage.fly(vec2(20.0, 20.0), 60.0, 0.0, 1.0);
+    while t.stage.flight.is_some() { t.stage.move_camera(0.016); }
+    t.stage.fly(p, dist, 0.0, 1.0);
+    while t.stage.flight.is_some() { t.stage.move_camera(0.016); }
+    assert!((t.stage.cam.over - over).abs() < 0.05 && miss(&t) < 1.5, "after a flight {} instead of {over}, missed by {}", t.stage.cam.over, miss(&t));
 }

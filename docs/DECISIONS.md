@@ -211,3 +211,39 @@ znikała. Teraz zależy tylko od wielkości okna. Teren upraszcza się jedynie w
 Powyżej 5 mln punktów świat jest tkany w połowie szerokości i wysokości, a potem dokładnie dwa razy powiększany filtrem
 sześciennym. Interfejs jest rysowany w pełnej ostrości. Daje to 34–48 kl./s zamiast 13–20. Z kartą graficzną 4K jest rysowane
 w całości, a gdy karta nie nadąża, działa D28.
+
+## D47. Rzeki trzymają się terenu
+Po meteorycie, bombie albo usypaniu grzbietu woda wisiała na ścianach krateru, a dalszy bieg płynął znikąd. Teraz każda rzeka
+musi prowadzić do morza, krawędzi mapy albo innej rzeki. Gdy coś przetnie koryto, dalszy odcinek wysycha, a woda szuka nowej
+drogi w dół. Zagrodzona podnosi się stopniowo i tworzy jezioro, aż przeleje się przez najniższe miejsce albo po 9 jednostkach
+głębokości przetnie zaporę. O zmianie koryta przy osadzie mówi kronika. Pomosty bez wody pod sobą niszczeją. Ta sama zasada
+poprawiła generator map: rzeka wypływa z jeziora nie wyżej niż jego lustro, a potoki nie płyną już po grzbietach.
+
+Sprawdzone na 24 nowych światach (362 rzeki) i 24 światach po 14 katastrof każdy (`crates/sim/tests/water.rs`).
+
+## D48. Kamera widzi to, na co patrzy
+Kamera unosi się, gdy wzgórze zasłania środek kadru, a obserwator wybiera stronę, z której zasłania go najmniej. Puste morze
+liczy się dla niego mniej niż ląd, a naturalne meteoryty próbują trafić w ląd: uderzenie w ocean w nocy było chwilą, w której
+nic nie widać.
+
+## D49. Pochodnie nocą
+Nocne bitwy były czarną plamą. Oddziały niosą w nocy pochodnie, które oświetlają ludzi i ziemię wokół. Mapa świateł przechodzi
+płynnie między odświeżeniami, więc światło idzie razem z oddziałem.
+
+## D50. Fale z dwóch warstw
+Jedna powtarzana tekstura fal dawała na pełnym morzu widoczną kratę. Dwie warstwy, w tym jedna obrócona i większa, nie układają
+się w powtarzalny wzór.
+
+## D51. Po uderzeniu cały grunt zmienia się naraz
+Obrazy ziemi były wymieniane po jednym, więc przez sekundę obok krateru stały prostokąty starej łąki, a na nim cienie drzew,
+których już nie było. Gdy teren skacze o więcej niż jednostkę, wszystkie widoczne obrazy powstają w tej samej klatce, a cienie
+z tego miejsca znikają. Trwa to chwilę dłużej niż zwykła klatka, ale zasłania to błysk. Ruchomy dym bierze kolor z najnowszej
+klatki, bo sklejany z kilku miał na brzegach kratkę.
+
+## D52. Siła trzęsienia ziemi ma znaczenie
+Pomiar na czterech ziarnach i trzech epokach pokazał, że najsłabsze i najsilniejsze trzęsienie burzyły prawie tyle samo. Domy
+mają teraz różną jakość, a straty rosną z siłą: w roku 130 to 8, 34 i 69 % budynków.
+
+## D53. Numery w zapisach są przypięte testem
+Zapis trzyma numery wariantów, a nie nazwy. Nowy wpis kroniki wstawiony w środek listy zepsułby cicho starsze zapisy. Test
+`stored_names_keep_their_numbers` pozwala dopisywać tylko na końcu.

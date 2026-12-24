@@ -3,8 +3,8 @@
 ## Teraz
 Etap 5, runda krytyki 1 z co najmniej 5: poprawki po niej są prawie skończone.
 
-Zostało z rundy 1: grzbiet zasłaniający temat ujęcia, ciemne bitwy nocą, schodkowe brzegi lodu z daleka, woda przy urwiskach i w
-kraterach, drobne uwagi. Potem uzupełnić kolumnę „Co zrobiłem” w `CRITIQUE.md` i zlecić rundę 2.
+Z rundy 1 zostały drobne uwagi i sprawdzenie poprawek na zdjęciach. Potem uzupełnić kolumnę „Co zrobiłem” w `CRITIQUE.md` i
+zlecić rundę 2.
 
 Balans 24 światów po 400 lat, commit 80f8740 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51597298915)): żaden nie
 wymarł, na końcu 3229–6623 mieszkańców i 7–15 państw, 12–106 wojen, 1–12 upadków, najdłuższa cisza w kronice 3–16 lat. Udziały
