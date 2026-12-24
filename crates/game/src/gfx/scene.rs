@@ -1,0 +1,372 @@
+//! Turns a snapshot of the simulation into lists of things to draw. Both renderers read the same lists.
+use super::cam::View;
+use super::env::Env;
+use super::ground::Ground;
+use super::mesh::{Mesh, bone};
+use super::models;
+use super::noise::Pic;
+use bytemuck::{Pod, Zeroable};
+use glam::{Vec2, Vec3, vec2, vec3};
+use mundarium_sim::culture::{Culture, EPOCHS};
+use mundarium_sim::map::*;
+use mundarium_sim::model::*;
+use mundarium_sim::party::{Arm, arm_of};
+use mundarium_sim::util::{hash01, sat, smooth};
+use mundarium_sim::view::*;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct Inst {
+    pub pos: [f32; 3], pub scale: f32,
+    /// cosine and sine of the heading, height above which the model is cut off, animation phase
+    pub rot: [f32; 2], pub cut: f32, pub phase: f32,
+    /// banner colour, snow cover
+    pub tint: [u8; 4],
+    /// activity, tool, random seed, flags
+    pub anim: [u8; 4],
+    /// char, second random number, autumn, unused
+    pub extra: [u8; 4],
+}
+pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; }
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct Sprite {
+    pub pos: [f32; 3], pub size: f32,
+    /// linear colour (may exceed 1 for light) and opacity
+    pub col: [f32; 4],
+    /// direction for stretched sprites, length factor
+    pub dir: [f32; 3], pub long: f32,
+    pub spin: f32, pub pic: f32,
+    /// 0 faces the viewer, 1 lies on the ground, 2 stretched along `dir`
+    pub mode: f32,
+    /// 1 adds light, 0 covers
+    pub add: f32,
+}
+impl Sprite {
+    pub fn new(pos: Vec3, size: f32, col: Vec3, a: f32, pic: Pic) -> Sprite { Sprite { pos: pos.to_array(), size, col: [col.x, col.y, col.z, a], dir: [0.0; 3], long: 1.0, spin: 0.0, pic: pic as u8 as f32, mode: 0.0, add: 0.0 } }
+    pub fn spin(mut self, s: f32) -> Self { self.spin = s; self }
+    pub fn light(mut self) -> Self { self.add = 1.0; self }
+    pub fn flat(mut self) -> Self { self.mode = 1.0; self }
+    pub fn along(mut self, d: Vec3, long: f32) -> Self { self.dir = d.to_array(); self.long = long; self.mode = 2.0; self }
+}
+
+// ---- library of meshes -------------------------------------------------------------------------------------
+
+pub struct Library { pub meshes: Vec<Mesh>, house: usize, far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
+#[derive(Clone, Copy)]
+pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, Plinth }
+impl Library {
+    pub fn new() -> Library {
+        let mut m = vec![];
+        let house = m.len();
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(if kind == Kind::House || v == 0 { models::building(kind, c, e, v) } else { Mesh::default() }); } } } }
+        let far = m.len();
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(models::building_far(kind, c, e)); } } }
+        let people = m.len();
+        for c in Culture::ALL { for female in [false, true] { for k in 0..6u8 { m.push(models::person(c, female, k > 0, k.saturating_sub(1))); } } }
+        let people_far = m.len();
+        for c in Culture::ALL { for f in [false, true] { m.push(models::person_far(c, f)); } }
+        let beasts = m.len();
+        for b in Beast::ALL { m.push(models::beast(b)); }
+        let trees = m.len();
+        for t in 0..10u8 { for v in 0..3 { m.push(models::tree(Tree::from_u8(t), v, false)); } }
+        let trees_far = m.len();
+        for t in 0..10u8 { m.push(models::tree(Tree::from_u8(t), 0, true)); }
+        let tufts = m.len();
+        for k in 0..5 { m.push(models::tuft(k)); }
+        let ships = m.len();
+        for e in 0..EPOCHS as u8 { m.push(models::ship(e)); }
+        let misc = m.len();
+        m.extend([models::boat(), models::cart(), models::cannon(), models::standard(), models::cube(), models::rock(), models::bomb(), models::scaffold(), models::bridge(), Mesh::default()]);
+        Library { meshes: m, house, far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
+    }
+    pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { let v = if k == Kind::House { v as usize % models::VARIANTS } else { 0 }; self.house + ((k as usize * 4 + c as usize) * EPOCHS + e as usize) * models::VARIANTS + v }
+    pub fn building_far(&self, k: Kind, c: Culture, e: u8) -> usize { self.far + (k as usize * 4 + c as usize) * EPOCHS + e as usize }
+    pub fn person(&self, c: Culture, female: bool, fighter: bool, e: u8) -> usize { self.people + (c as usize * 2 + female as usize) * 6 + if fighter { e as usize + 1 } else { 0 } }
+    pub fn person_far(&self, c: Culture, fighter: bool) -> usize { self.people_far + c as usize * 2 + fighter as usize }
+    pub fn beast(&self, b: Beast) -> usize { self.beasts + b as usize }
+    pub fn tree(&self, t: u8, v: usize, far: bool) -> usize { if far { self.trees_far + t as usize } else { self.trees + t as usize * 3 + v % 3 } }
+    pub fn tuft(&self, k: usize) -> usize { self.tufts + k % 5 }
+    pub fn ship(&self, e: u8) -> usize { self.ships + e as usize }
+    pub fn misc(&self, m: Misc) -> usize { self.misc + m as usize }
+}
+
+/// Banner colours: warm, muted, far enough apart to be told from each other on the map.
+pub fn hue(h: u8) -> [u8; 3] {
+    const K: [u32; 24] = [0xb8372f, 0x2f6fa8, 0xd99a2b, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xe0763a, 0x5561c9, 0x8a5a34, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x7f8a94, 0xa8432a, 0x3a3f7a, 0xc9b48a, 0x5fae7a, 0x9a2f6a];
+    if h == 255 { return [150, 146, 138]; }
+    let v = K[h as usize % K.len()];
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+
+// ---- the frame being drawn ---------------------------------------------------------------------------------
+
+#[derive(Default)]
+pub struct Scene {
+    /// Instances per mesh of the library.
+    pub lists: Vec<Vec<Inst>>,
+    pub sprites: Vec<Sprite>,
+    /// Trees per chunk, rebuilt only when the chunk changes.
+    trees: Vec<(u32, Vec<(u8, u8, Inst)>)>,
+    bridges: Vec<Vec<Inst>>,
+    /// Glow of lamps, fires and lava on the ground, one texel per cell.
+    pub light: Vec<[f32; 3]>,
+    light_at: f32,
+    pub light_new: bool,
+    /// Shade thrown by clouds over the whole map, `gpu::CLOUD` texels wide.
+    pub cloud: Vec<u8>,
+    pub drawn: Stats,
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stats { pub people: usize, pub trees: usize, pub buildings: usize, pub beasts: usize, pub sprites: usize }
+
+pub struct Shot<'a> {
+    pub frame: &'a Frame, pub ground: &'a Ground, pub lib: &'a Library, pub env: &'a Env, pub view: &'a View,
+    /// Position between the last two simulation steps, `0..1`.
+    pub alpha: f32,
+    /// Clock for movement of bodies; stands still in pause.
+    pub clock: f32,
+    pub focus: Focus, pub zoom: f32, pub detail: f32,
+}
+
+impl Scene {
+    pub fn clear(&mut self, lib: &Library) { self.lists.resize_with(lib.meshes.len(), Vec::new); for l in &mut self.lists { l.clear(); } self.sprites.clear(); self.drawn = Stats::default(); }
+
+    pub fn build(&mut self, s: &Shot) {
+        self.nature(s);
+        self.houses(s);
+        self.people(s);
+        self.beasts(s);
+        self.parties(s);
+        self.lights(s);
+    }
+
+    fn nature(&mut self, s: &Shot) {
+        let (g, v) = (s.ground, s.view);
+        let cols = g.cols();
+        self.trees.resize_with(g.stamp.len(), || (u32::MAX, vec![]));
+        self.bridges.resize_with(g.stamp.len(), Vec::new);
+        let far_px = 21.0;
+        for i in 0..g.stamp.len() {
+            if self.trees[i].0 != g.stamp[i] { self.plant(i, g); self.trees[i].0 = g.stamp[i]; }
+            let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
+            let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
+            if !v.sees(mid, 14.0) { continue; }
+            let px = v.px(mid);
+            if !self.trees[i].1.is_empty() {
+                let warm = g.map.celsius(g.map.cell(vec2(cx, cy)));
+                let snow = (s.env.snow(warm) * 255.0) as u8;
+                let fall = (s.env.autumn() * 255.0) as u8;
+                let far = px < far_px;
+                for (t, var, inst) in &self.trees[i].1 {
+                    let mut k = *inst;
+                    k.tint[3] = snow; k.extra[2] = fall; k.extra[3] = far as u8 * 255;
+                    self.lists[s.lib.tree(*t, *var as usize, far)].push(k);
+                }
+                self.drawn.trees += self.trees[i].1.len();
+            }
+            if !self.bridges[i].is_empty() { let b = s.lib.misc(Misc::Bridge); let l = &mut self.lists[b]; l.extend_from_slice(&self.bridges[i]); }
+            if px > 46.0 && s.detail > 0.0 { self.litter(s, i, cols); }
+        }
+    }
+    fn plant(&mut self, i: usize, g: &Ground) {
+        let cols = g.cols();
+        let (cx, cy) = (i % cols * CHUNK, i / cols * CHUNK);
+        let list = &mut self.trees[i].1;
+        list.clear();
+        self.bridges[i].clear();
+        for y in cy..(cy + CHUNK).min(g.map.h) { for x in cx..(cx + CHUNK).min(g.map.w) {
+            let c = y * g.map.w + x;
+            let t = g.map.tree[c];
+            if t != 0 {
+                let r = |k: u32| hash01(x as i32, y as i32, k);
+                let p = vec2(x as f32 + 0.5 + (r(1) - 0.5) * 0.62, y as f32 + 0.5 + (r(2) - 0.5) * 0.62);
+                let size = (0.30 + 0.78 * (g.map.tree_size[c] as f32 / 255.0).sqrt()) * (0.86 + 0.34 * r(3)) * 1.06;
+                let a = r(4) * 6.283;
+                list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
+            }
+            if g.map.road[c] > 0 && g.map.depth(c) > 0.35 {
+                let near = |dx: i32, dy: i32| g.map.idx(x as i32 + dx, y as i32 + dy).is_some_and(|n| g.map.road[n] > 0);
+                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+                    let two = near(dx, dy) as u8 + near(-dx, -dy) as u8;
+                    if two == 2 || (two == 1 && !(near(dy, -dx) && near(-dy, dx))) {
+                        let l = ((dx * dx + dy * dy) as f32).sqrt();
+                        self.bridges[i].push(Inst { pos: [x as f32 + 0.5, g.level[c].max(g.map.water[c]) + 0.16, y as f32 + 0.5], scale: 1.0, rot: [dx as f32 / l, dy as f32 / l], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] });
+                        break;
+                    }
+                }
+            }
+        } }
+    }
+    /// Grass, stones and flowers close to the eye.
+    fn litter(&mut self, s: &Shot, i: usize, cols: usize) {
+        let g = s.ground;
+        let (cx, cy) = (i % cols * CHUNK, i / cols * CHUNK);
+        let snow = s.env;
+        for y in cy..(cy + CHUNK).min(g.map.h) { for x in cx..(cx + CHUNK).min(g.map.w) {
+            let c = y * g.map.w + x;
+            if g.map.is_water(c) || g.map.road[c] > 0 || g.map.crop[c] > 0 || g.map.wear[c] > 90 { continue; }
+            let mid = vec3(x as f32 + 0.5, g.map.height[c], y as f32 + 0.5);
+            let px = s.view.px(mid);
+            if px < 46.0 || !s.view.sees(mid, 1.0) { continue; }
+            let fade = smooth(46.0, 66.0, px);
+            let lush = g.map.grass[c] as f32 / 255.0;
+            let n = (lush * 5.5 * s.detail) as i32 + 1;
+            for k in 0..n {
+                let r = |j: u32| hash01(x as i32 * 7 + k, y as i32 * 5 - k, 40 + j);
+                let kind = if r(1) < 0.06 { 2 } else if r(1) < 0.13 && lush > 0.45 { 3 } else if r(1) < 0.17 && lush > 0.5 { 4 } else { (r(2) * 2.0) as usize };
+                if kind != 2 && lush < 0.12 { continue; }
+                let p = vec2(x as f32 + r(3), y as f32 + r(4));
+                let a = r(5) * 6.283;
+                self.lists[s.lib.tuft(kind)].push(Inst { pos: [p.x, g.height(p) - 0.01, p.y], scale: (0.75 + 0.7 * r(6)) * fade * if kind < 2 { 0.75 + lush * 0.5 } else { 1.0 }, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow.snow(g.map.celsius(c)) * 255.0) as u8], anim: [0, 0, (r(7) * 255.0) as u8, 0], extra: [0, (r(8) * 255.0) as u8, (snow.autumn() * 120.0) as u8, 0] });
+            }
+        } }
+    }
+
+    fn houses(&mut self, s: &Shot) {
+        for b in &s.frame.buildings {
+            let y = s.ground.height(b.pos);
+            let p = vec3(b.pos.x, y, b.pos.y);
+            if !s.view.sees(p, 3.2) { continue; }
+            let px = s.view.px(p);
+            let far = px < 8.5 && b.done >= 1.0;
+            let id = if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) };
+            let h = s.lib.meshes[id].height;
+            let c = s.ground.map.cell(b.pos);
+            let snow = (s.env.snow(s.ground.map.celsius(c)) * 255.0) as u8;
+            let k = hue(b.hue);
+            let mut flags = 0;
+            if b.lit { flags |= fl::LIT; }
+            if b.ruin > 0 { flags |= fl::RUIN; }
+            if s.focus == Focus::Building(b.id) { flags |= fl::PICKED; }
+            // On the map of the whole continent houses are drawn a little larger, or towns would vanish.
+            let scale = 1.0 + 0.45 * smooth(9.0, 3.5, px);
+            let cut = if b.done < 1.0 { 0.06 + h * b.done } else if b.ruin > 0 { h * (0.62 - (b.ruin as f32 * 0.014).min(0.42)) } else { 1e6 };
+            let deck = if b.kind == Kind::Dock { s.ground.water(b.pos).0.max(y) } else { y };
+            self.lists[id].push(Inst { pos: [p.x, deck - 0.02, p.z], scale, rot: [b.angle.cos(), b.angle.sin()], cut, phase: s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 70.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
+            if b.done < 1.0 && px > 12.0 && !matches!(b.kind, Kind::Wall | Kind::Gate | Kind::Monument) { let r = b.kind.half(); let id = s.lib.misc(Misc::Scaffold); self.lists[id].push(Inst { pos: [p.x, y, p.z], scale: r, rot: [b.angle.cos(), b.angle.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
+            self.drawn.buildings += 1;
+        }
+    }
+
+    fn people(&mut self, s: &Shot) {
+        let clock = s.clock;
+        for p in &s.frame.people {
+            if p.flags & pf::AFLOAT != 0 { continue; }
+            let q = p.prev.lerp(p.pos, s.alpha);
+            let y = s.ground.surface(q);
+            let at = vec3(q.x, y, q.y);
+            if !s.view.sees(at, 1.0) { continue; }
+            let px = s.view.px(at);
+            if px < 3.2 { continue; }
+            // Figures shrink more slowly than the land, so that a crowd stays readable from above.
+            let grow = (7.5 / (px * 0.42)).clamp(1.0, 2.1) * smooth(3.2, 4.6, px);
+            let fighter = p.flags & pf::FIGHTER != 0;
+            let child = p.flags & pf::CHILD != 0;
+            let far = px < 24.0;
+            let seed = p.seed;
+            let id = if far { s.lib.person_far(p.culture, fighter) } else { s.lib.person(p.culture, p.flags & pf::FEMALE != 0, fighter && !child, p.epoch) };
+            let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
+            let r = (seed >> 9 & 1023) as f32 * 0.0123;
+            let moving = p.pos.distance_squared(p.prev) > 1e-6;
+            let (act, rate) = match p.act {
+                Act::Walk | Act::Carry | Act::Run if !moving => (Act::Stand, 1.4),
+                Act::Walk | Act::Carry => (p.act, 9.5), Act::Run => (Act::Run, 14.0), Act::Chop | Act::Dig | Act::Hoe => (p.act, 5.2), Act::Hammer => (p.act, 8.0), Act::Fight => (p.act, 11.0), Act::Talk => (p.act, 3.2), a => (a, 1.4),
+            };
+            let tool = match act {
+                Act::Chop => bone::AXE, Act::Dig | Act::Hoe => bone::HOE, Act::Hammer => bone::HAMMER, Act::Fish => bone::ROD, Act::Carry => bone::SACK,
+                _ if fighter && !child => match arm_of(p.culture, p.epoch, seed) { Arm::Blade => bone::BLADE, Arm::Bow => bone::BOW, Arm::Gun | Arm::Cannon => bone::GUN },
+                Act::Shoot => if p.epoch >= 3 { bone::GUN } else { bone::BOW }, _ if p.flags & pf::LEADER != 0 => bone::STAFF, _ => 0,
+            };
+            let k = hue(p.hue);
+            let mut flags = 0;
+            if p.flags & pf::SICK != 0 { flags |= fl::SICK; }
+            if p.flags & pf::GLOW != 0 { flags |= fl::GLOW; }
+            if p.flags & pf::OLD != 0 { flags |= fl::OLD; }
+            if s.focus == Focus::Person(p.id) { flags |= fl::PICKED; }
+            let d = p.dir.normalize_or(Vec2::X);
+            if act == Act::Sail { let boat = s.lib.misc(Misc::Boat); self.lists[boat].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
+            self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, 0] });
+            if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
+            // Soft contact shadow keeps small figures on the ground.
+            if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            self.drawn.people += 1;
+        }
+    }
+
+    fn beasts(&mut self, s: &Shot) {
+        for b in &s.frame.beasts {
+            let q = b.prev.lerp(b.pos, s.alpha);
+            let at = vec3(q.x, s.ground.surface(q), q.y);
+            if !s.view.sees(at, 1.0) { continue; }
+            let px = s.view.px(at);
+            if px < 4.0 { continue; }
+            let grow = (6.5 / (px * 0.5)).clamp(1.0, 1.9) * smooth(4.0, 5.5, px);
+            let moving = b.pos.distance_squared(b.prev) > 1e-6;
+            let (act, rate) = match b.act { Act::Run if moving => (Act::Run, 15.0), Act::Walk if moving => (Act::Walk, 8.0), Act::Graze => (Act::Graze, 1.2), Act::Fight => (Act::Run, 12.0), _ => (Act::Stand, 1.0) };
+            let d = b.dir.normalize_or(Vec2::X);
+            self.lists[s.lib.beast(b.kind)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: [255, 255, 255, 0], anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
+            if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            self.drawn.beasts += 1;
+        }
+    }
+
+    fn parties(&mut self, s: &Shot) {
+        for p in &s.frame.parties {
+            let at = s.ground.place(p.pos);
+            if !s.view.sees(at, 6.0) { continue; }
+            let px = s.view.px(at);
+            let k = hue(p.hue);
+            let d = p.dir.normalize_or(Vec2::X);
+            let side = vec2(-d.y, d.x);
+            let inst = |q: Vec2, y: f32, scale: f32| Inst { pos: [q.x, y, q.y], scale, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.id.0 as u8, 0], extra: [0; 4] };
+            if p.afloat {
+                let n = (p.n as usize).div_ceil(12).clamp(1, 6);
+                for i in 0..n { let o = d * -((i / 2) as f32 * 2.3) + side * (((i % 2) as f32 - 0.5) * 1.7 * (n > 1) as u8 as f32); let q = p.pos + o; let y = s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03; self.lists[s.lib.ship(p.epoch)].push(inst(q, y, (9.0 / px).clamp(1.0, 2.2))); }
+                continue;
+            }
+            match p.errand {
+                Errand::Settle | Errand::Move | Errand::Refuge => { let n = (p.n as usize / 7).clamp(1, 5); let id = s.lib.misc(Misc::Cart); for i in 0..n { let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 }; self.lists[id].push(inst(q, s.ground.surface(q), (8.0 / px).clamp(1.0, 2.0))); } }
+                _ => { let id = s.lib.misc(Misc::Standard); let n = (p.n as usize / 14).clamp(1, 4); for i in 0..n { let q = p.pos + d * 0.3 + side * ((i as f32 - (n as f32 - 1.0) * 0.5) * 1.3); self.lists[id].push(inst(q, s.ground.surface(q), (15.0 / px).clamp(1.0, 3.2))); } }
+            }
+        }
+    }
+
+    /// Paints the glow of windows, fires and molten rock into the light map. A few times per second is enough.
+    fn lights(&mut self, s: &Shot) {
+        let (w, h) = (s.ground.map.w, s.ground.map.h);
+        self.light_new = false;
+        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < 0.11 { return; }
+        self.light_at = s.env.time;
+        self.light_new = true;
+        self.light.clear();
+        self.light.resize(w * h, [0.0; 3]);
+        let mut splat = |p: Vec2, r: f32, k: Vec3| {
+            let (x0, x1) = ((p.x - r).max(0.0) as usize, ((p.x + r) as usize).min(w - 1));
+            let (y0, y1) = ((p.y - r).max(0.0) as usize, ((p.y + r) as usize).min(h - 1));
+            for y in y0..=y1 { for x in x0..=x1 { let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(p) / r; if d < 1.0 { let f = (1.0 - d * d).powi(2); let l = &mut self.light[y * w + x]; l[0] += k.x * f; l[1] += k.y * f; l[2] += k.z * f; } } }
+        };
+        let night = s.env.night;
+        let t = s.env.time;
+        if night > 0.02 {
+            for b in &s.frame.buildings {
+                if !b.lit { continue; }
+                // Not everybody goes to bed at the same time.
+                let late = hash01(b.seed as i32, 3, 8);
+                let on = smooth(late * 0.5, late * 0.5 + 0.12, night);
+                let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
+                let col = if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) };
+                let d = vec2(b.angle.cos(), b.angle.sin());
+                splat(b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
+            }
+        }
+        for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
+        for &(c, l) in &s.frame.lava { splat(s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
+        for p in &s.frame.parties { if night > 0.1 && !p.afloat { splat(p.pos, 4.2, vec3(1.0, 0.55, 0.22) * 0.7 * night); } }
+        for z in &s.frame.hazards {
+            match z { Hazard::Meteor { pos, r, fuse } => splat(*pos, 10.0 + r * 3.0, vec3(1.0, 0.6, 0.3) * 1.6 * smooth(30.0, 0.0, *fuse as f32)), Hazard::Beam { pos, to, age, .. } => { let l = pos.distance(*to).max(0.1); let q = pos.lerp(*to, sat((*age as f32 - 14.0) * World::LANCE / l)); splat(q, 13.0, vec3(1.0, 0.92, 0.70) * 3.0); } Hazard::Volcano { pos, erupt, .. } if *erupt > 0 => splat(*pos, 16.0, vec3(1.0, 0.35, 0.1) * 0.9), _ => {} }
+        }
+    }
+}
+use mundarium_sim::world::World;

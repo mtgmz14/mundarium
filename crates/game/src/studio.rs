@@ -1,0 +1,110 @@
+//! Pictures without a window: grows a world (or loads one), places the camera and saves what it sees.
+//! `mundarium studio --seed 3 --years 80 --views "far;town:0,60;at:120,200,30" --out dir`
+use crate::gfx::{cam::Camera, env::Env, gpu::*, ground::Ground, scene::*};
+use glam::{Vec2, vec2};
+use mundarium_sim::{map::*, model::*, power::Power, save, view::*, world::*};
+
+pub fn arg(k: &str) -> Option<String> { let a: Vec<String> = std::env::args().collect(); a.iter().position(|x| x == k).and_then(|i| a.get(i + 1).cloned()) }
+pub fn num<T: std::str::FromStr>(k: &str, d: T) -> T { arg(k).and_then(|v| v.parse().ok()).unwrap_or(d) }
+
+pub fn save_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
+    let f = std::io::BufWriter::new(std::fs::File::create(path).expect("cannot write the picture"));
+    let mut e = png::Encoder::new(f, w, h);
+    e.set_color(png::ColorType::Rgb);
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    e.write_header().unwrap().write_image_data(&rgb).unwrap();
+}
+
+pub fn world() -> World {
+    if let Some(p) = arg("--load") { return save::read(&mut std::io::BufReader::new(std::fs::File::open(p).unwrap())).unwrap_or_else(|_| panic!("damaged save")).1; }
+    let mut c = WorldCfg { map: MapCfg { seed: num("--seed", 1), size: num("--size", 384), shape: Shape::ALL[num("--shape", 0usize) % 5], ..Default::default() }, ..Default::default() };
+    if let Some(t) = arg("--tribes") { for (i, v) in t.split(',').enumerate() { c.tribes[i] = v.parse().unwrap(); } }
+    let mut w = World::new(c);
+    for _ in 0..num("--years", 40u64) * YEAR { w.tick(); w.fx.clear(); }
+    if let Some(p) = arg("--store") { let h = save::header_of(&w); save::write(&w, &h, &mut std::fs::File::create(p).unwrap()).unwrap_or_else(|_| panic!("cannot store")); }
+    w
+}
+
+pub fn run() {
+    let mut w = world();
+    let (sw, sh): (u32, u32) = (num("--w", 1600), num("--h", 900));
+    let lib = Library::new();
+    println!("models: {} meshes, {} vertices", lib.meshes.len(), lib.meshes.iter().map(|m| m.verts.len()).sum::<usize>());
+    let q = Quality { msaa: num("--msaa", 4), shadow: num("--shadow", 2048), ..Default::default() };
+    let mut gpu = Gpu::new(None, (sw, sh), q, &lib, true).expect("no graphics");
+    println!("{}", gpu.name);
+    if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); }
+    if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; }
+    let mut towns: Vec<(u32, Vec2)> = w.towns.iter().map(|(_, t)| (t.people.len() as u32, t.pos)).collect();
+    towns.sort_by_key(|t| std::cmp::Reverse(t.0));
+    let mut ground = Ground::new(w.map.w, w.map.h);
+    let mut frame = Frame::default();
+    let mut scene = Scene::default();
+    let out = arg("--out").unwrap_or(".".into());
+    for (i, v) in arg("--views").unwrap_or("far".into()).split(';').enumerate() {
+        let size = vec2(w.map.w as f32, w.map.h as f32);
+        let mut cam = Camera::new(size);
+        let (kind, rest) = v.split_once(':').unwrap_or((v, ""));
+        let n: Vec<f32> = rest.split(',').filter_map(|x| x.parse().ok()).collect();
+        match kind {
+            "town" => { let t = towns.get(n[0] as usize).copied().unwrap_or((0, size * 0.5)); cam.at = t.1; cam.dist = n[1]; cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
+            "at" => { cam.at = vec2(n[0], n[1]); cam.dist = n[2]; cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0); }
+            // power:index,size,ticks,distance uses a power next to the largest town
+            "power" => { let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); let _ = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8); for _ in 0..n[2] as u32 { w.tick(); } cam.at = t; cam.dist = n[3]; }
+            // sheet:epoch shows every building of an age, people and animals on a bare plain
+            "sheet" => { sheet(&lib, &mut gpu, n[0] as u8, &format!("{out}/{i:02}.png"), (sw, sh), n.get(1).copied().unwrap_or(0.0)); continue; }
+            _ => {}
+        }
+        w.frame(Focus::None, 0, &mut frame);
+        ground.update(&frame.chunks);
+        frame.chunks.clear();
+        for _ in 0..60 { cam.settle(&ground, 0.2); }
+        let time = w.tick as f32 * 0.1;
+        let env = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, frame.wind * time * 10.0, 0.0);
+        let view = cam.view(vec2(sw as f32, sh as f32));
+        scene.clear(&lib);
+        let t = std::time::Instant::now();
+        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail });
+        let t1 = t.elapsed();
+        gpu.sync(&mut ground, &mut scene, None);
+        gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), Dressing::default()).unwrap();
+        let px = gpu.pixels();
+        println!("{i} {v}: scene {:.1} ms, all {:.0} ms, {:?}", t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
+        save_png(&format!("{out}/{i:02}.png"), sw, sh, &px);
+        frame.fx.clear(); frame.news.clear();
+    }
+}
+
+fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), page: f32) {
+    use mundarium_sim::culture::Culture;
+    let mut g = Ground::new(96, 64);
+    g.map.height.fill(1.0); g.map.grass.fill(90); g.map.biome.fill(Biome::Steppe as u8); g.map.temp.fill(130); g.map.moist.fill(110);
+    let all: Vec<_> = (0..24).map(|i| g.map.chunk(i, 7)).collect();
+    g.update(&all);
+    let env = Env::new(100.0, num("--day", 0.45), num("--season", 0.35), 0.0, 0.0, 0.0, vec2(0.02, 0.01), Vec2::ZERO, 0.0);
+    let mut cam = Camera::new(vec2(96.0, 64.0));
+    cam.at = vec2(48.0, 33.0); cam.dist = 74.0; cam.tilt = -0.02;
+    if page > 0.0 { cam.dist = 15.0; cam.at = vec2(48.0, 32.0); }
+    for _ in 0..60 { cam.settle(&g, 0.2); }
+    let view = cam.view(vec2(size.0 as f32, size.1 as f32));
+    let mut s = Scene::default();
+    s.clear(lib);
+    let mut put = |id: usize, x: f32, z: f32, yaw: f32, scale: f32, act: Act, tool: u8, hue_: u8| { let k = hue(hue_); let h = g.height(vec2(x, z)); s.lists[id].push(Inst { pos: [x, h, z], scale, rot: [yaw.cos(), yaw.sin()], cut: 1e6, phase: x * 0.7 + z, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (x * 37.0) as u8, 1], extra: [0, (z * 53.0 + x * 11.0) as u8, 0, 0] }); };
+    if page == 0.0 {
+        for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() { put(lib.building(*k, c, epoch, 0), 8.0 + (i % 9) as f32 * 10.0 - if i >= 9 { -4.0 } else { 0.0 }, 8.0 + c as u8 as f32 * 14.0 + (i / 9) as f32 * 6.0, 1.2, 1.7, Act::Stand, 0, c as u8 * 3); } }
+    } else {
+        use crate::gfx::mesh::bone::*;
+        for c in Culture::ALL {
+            let y = 28.6 + c as u8 as f32 * 1.0;
+            for (i, (act, tool, f)) in [(Act::Stand, 0, false), (Act::Walk, 0, false), (Act::Carry, SACK, false), (Act::Chop, AXE, false), (Act::Hoe, HOE, false), (Act::Hammer, HAMMER, false), (Act::Fish, ROD, false), (Act::Talk, STAFF, false), (Act::Pray, 0, false), (Act::Stand, BLADE, true), (Act::Fight, BLADE, true), (Act::Shoot, BOW, true), (Act::Shoot, GUN, true)].into_iter().enumerate() {
+                put(lib.person(c, i % 2 == 1, f, epoch), 43.0 + i as f32 * 0.82, y, 0.9, 1.0, act, tool, c as u8 * 5);
+            }
+        }
+        for (i, b) in Beast::ALL.iter().enumerate() { put(lib.beast(*b), 43.2 + i as f32 * 1.15, 33.2, 0.7, 1.0, if i % 3 == 0 { Act::Graze } else { Act::Walk }, 0, 0); }
+        for i in 0..4 { put(lib.misc + i, 43.6 + i as f32 * 1.5, 34.7, 0.5, 1.0, Act::Stand, 0, 2); }
+        for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, 0); }
+    }
+    gpu.sync(&mut g, &mut s, None);
+    gpu.draw(size, &g, &s, lib, &env, &view, 0.1, Dressing::default()).unwrap();
+    save_png(path, size.0, size.1, &gpu.pixels());
+}

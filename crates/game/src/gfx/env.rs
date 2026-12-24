@@ -1,0 +1,53 @@
+//! Light and air for the hour, the season and the weather.
+use glam::{Mat4, Vec2, Vec3, vec2, vec3};
+use mundarium_sim::util::{sat, smooth};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Env {
+    pub time: f32, pub day: f32, pub season: f32, pub heat: f32, pub warm: f32, pub gloom: f32, pub wind: Vec2, pub drift: Vec2,
+    /// Direction towards the brighter of sun and moon.
+    pub sun: Vec3, pub sun_col: Vec3, pub sky: Vec3, pub low: Vec3, pub fog: Vec3, pub haze: f32,
+    /// 0 by day, 1 at night: how much windows and lamps matter.
+    pub night: f32, pub clouds: f32, pub flash: f32,
+}
+impl Env {
+    pub fn new(time: f32, day: f32, season: f32, heat: f32, warm: f32, gloom: f32, wind: Vec2, drift: Vec2, flash: f32) -> Env {
+        let a = (day - 0.5) * std::f32::consts::TAU;
+        let up = a.cos();
+        // Sun crosses the southern sky, never exactly behind the viewer, higher in summer.
+        let high = 0.80 + 0.14 * ((season - 0.37) * std::f32::consts::TAU).cos();
+        let arc = |t: f32, h: f32| { let e = (t.cos() * h).max(0.0); let az = t * 0.92 - 0.30; vec3(-az.sin() * (1.0 - e * e).sqrt(), e.max(0.17), az.cos() * (1.0 - e * e).sqrt() * 0.86).normalize() };
+        let sun = arc(a.clamp(-1.52, 1.52), high);
+        let ma = if day < 0.5 { (day) * std::f32::consts::TAU } else { (day - 1.0) * std::f32::consts::TAU };
+        let moon = arc(ma.clamp(-1.4, 1.4) * 0.8, 0.86);
+        let dayk = smooth(-0.06, 0.26, up);
+        let warmth = smooth(0.62, 0.02, up) * dayk;
+        let night = smooth(0.16, -0.14, up);
+        let dim = 1.0 - gloom * 0.75;
+        let s = vec3(1.0, 0.955, 0.87).lerp(vec3(1.0, 0.56, 0.27), warmth) * 3.05 * dayk * dim;
+        let m = vec3(0.42, 0.56, 0.95) * 0.62 * smooth(0.02, -0.16, up);
+        let (dir, col) = if s.element_sum() > m.element_sum() { (sun, s) } else { (moon, m) };
+        let sky = vec3(0.46, 0.60, 0.82) * 0.62 * dayk * (0.55 + 0.45 * dim) + vec3(0.84, 0.55, 0.52) * 0.72 * warmth + vec3(0.10, 0.145, 0.27) * 0.95 * night;
+        let low = vec3(0.42, 0.36, 0.27) * 0.42 * dayk + vec3(0.045, 0.05, 0.085) * night + vec3(0.42, 0.25, 0.17) * 0.55 * warmth;
+        let fog = vec3(0.62, 0.72, 0.84) * 0.62 * dayk * dim + vec3(0.95, 0.62, 0.46) * 0.95 * warmth + vec3(0.03, 0.045, 0.085) * night;
+        let fl = Vec3::splat(flash);
+        Env { time, day, season, heat, warm, gloom, wind, drift, sun: dir, sun_col: col + fl * 1.4, sky: sky + fl * vec3(0.7, 0.78, 1.0), low: low + fl * 0.3, fog, haze: 0.10 + gloom * 0.5, night, clouds: 0.36, flash }
+    }
+    /// Orthographic view from the light, fitted around a sphere.
+    pub fn light_view(&self, centre: Vec3, r: f32, texels: f32) -> Mat4 {
+        let up = if self.sun.y > 0.99 { Vec3::X } else { Vec3::Y };
+        let right = self.sun.cross(up).normalize();
+        let u = right.cross(self.sun);
+        // Snap to whole texels, otherwise shadow edges crawl when the camera moves.
+        let t = 2.0 * r / texels;
+        let c = centre - right * (centre.dot(right).rem_euclid(t)) - u * (centre.dot(u).rem_euclid(t));
+        let far = r * 2.0 + 120.0;
+        super::cam::ortho(2.0 * r, 2.0 * r, 0.0, far) * super::cam::look(c + self.sun * (far * 0.5), -self.sun, up)
+    }
+    pub fn snow(&self, celsius: f32) -> f32 { smooth(1.0, -3.0, celsius + self.heat) }
+    pub fn autumn(&self) -> f32 { let d = ((self.season - 0.63 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.17, 0.03, d) }
+    pub fn bare(&self) -> f32 { let d = ((self.season - 0.88 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.18, 0.05, d) }
+    /// Brightness of open ground, used by simple effects that need one number.
+    pub fn level(&self) -> f32 { sat((self.sun_col * 0.30 + self.sky).element_sum() / 3.0) }
+}
+pub fn heading(a: f32) -> Vec2 { vec2(a.cos(), a.sin()) }

@@ -1,0 +1,216 @@
+struct Patch { @location(0) at: vec4<u32> };  // first fine sample x, y, step, squares per side
+struct LandV { @builtin(position) clip: vec4<f32>, @location(0) @interpolate(perspective, centroid) pos: vec3<f32> };
+
+fn grid(vi: u32, k: Patch, wet: bool) -> vec3<f32> {
+  let row = k.at.w + 3u;
+  let i = i32(vi % row) - 1; let j = i32(vi / row) - 1;
+  let n = i32(k.at.w);
+  let last = vec2<i32>(textureDimensions(t_height)) - 1;
+  let c = min(vec2<i32>(i32(k.at.x), i32(k.at.y)) + clamp(vec2(i, j), vec2(0), vec2(n)) * i32(k.at.z), last);
+  // The outermost ring hangs down and hides cracks between levels of detail.
+  let hem = !wet && ((i < 0 && c.x > 0) || (j < 0 && c.y > 0) || (i > n && c.x < last.x) || (j > n && c.y < last.y));
+  let y = select(textureLoad(t_height, c, 0).r, textureLoad(t_wet, c, 0).r, wet);
+  return vec3(f32(c.x) * 0.5, y - select(0.0, 0.35 + f32(k.at.z) * 0.5, hem), f32(c.y) * 0.5);
+}
+@vertex fn land_vs(@builtin(vertex_index) vi: u32, k: Patch) -> LandV { let p = grid(vi, k, false); return LandV(g.vp * vec4(p, 1.0), p); }
+@vertex fn land_shadow(@builtin(vertex_index) vi: u32, k: Patch) -> @builtin(position) vec4<f32> { return g.lvp * vec4(grid(vi, k, false), 1.0); }
+@vertex fn water_vs(@builtin(vertex_index) vi: u32, k: Patch) -> LandV { let p = grid(vi, k, true); return LandV(g.vp * vec4(p, 1.0), p); }
+
+struct Soil { col: vec3<f32>, n: vec3<f32>, glow: vec3<f32>, gloss: f32 };
+
+fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
+  let big = textureSample(t_noise, s_rep, p / 83.0);
+  let mid = textureSample(t_noise, s_rep, p / 13.0 + 0.37);
+  let fin = textureSample(t_noise, s_rep, p / 2.9 + 0.71);
+  let warp = (vec2(mid.g, mid.a) - 0.5) * 1.5 + (vec2(fin.g, fin.a) - 0.5) * 0.35;
+  let uv = (p + warp) * g.map.zw;
+  let a = textureSample(t_m0, s_lin, uv);
+  let b = textureSample(t_m1, s_lin, uv);
+  let c = textureSample(t_m2, s_lin, uv);
+  let depth = textureSample(t_wet, s_lin, fine_uv(p)).g;
+  let grain = fin.r - 0.5; let clump = mid.a - 0.5; let broad = big.g - 0.5;
+
+  var damp = sat(b.g + sm(-0.32, 0.05, depth) * 0.9);
+  var col = mix(g.pal[0].rgb, g.pal[1].rgb, damp) * (1.0 + grain * 0.35);
+  // Sand lies in ripples, darker where the sea wets it.
+  let sand = sm(0.30, 0.62, a.b + clump * 0.35);
+  let ripple = sin((p.x * 0.6 + p.y + mid.g * 7.0) * 9.0) * 0.035 * sm(0.09, 0.02, g.low.w);
+  col = mix(col, g.pal[5].rgb * (1.0 + grain * 0.16 + broad * 0.22 + ripple) * (1.0 - 0.42 * sm(-0.22, 0.10, depth)), sand);
+  // Grass, from parched to juicy, in patches.
+  let grass = sm(0.16, 0.52, a.r + clump * 0.45 + grain * 0.22);
+  let green = mix(g.pal[3].rgb, g.pal[2].rgb, sat(a.g * 1.25 - 0.12 + broad * 0.85 + clump * 0.30));
+  col = mix(col, green * (1.0 + grain * 0.36 + clump * 0.30 + broad * 0.15), grass * (1.0 - sand * 0.55));
+  // Woods: litter below the trees, a closed canopy when seen from far away.
+  let wood = sm(0.18, 0.75, b.r + clump * 0.35);
+  let crown = 0.62 + 0.75 * fin.b * mid.r + (mid.b - 0.5) * 0.3;
+  col = mix(col, mix(g.pal[4].rgb * (1.0 + grain * 0.4), g.pal[10].rgb * crown, g.opts.w), wood * mix(0.80, 0.92, g.opts.w));
+  // Rock shows its layers on slopes.
+  let layer = sin(p.x * 0.31 + p.y * 0.17 + n0.y * 9.0 + mid.b * 5.0) * 0.5 + 0.5;
+  let rock = sm(0.34, 0.66, a.a + clump * 0.35 + grain * 0.2);
+  let stone = mix(g.pal[7].rgb, g.pal[6].rgb, sat(0.30 + layer * 0.35 + fin.b * 0.45 + broad * 0.5));
+  col = mix(col, stone * (0.86 + 0.30 * fin.a), rock);
+  col = mix(col, vec3(0.115, 0.108, 0.105) * (0.75 + fin.b * 0.6), sm(0.2, 0.7, c.a) * 0.85);
+
+  // Fields: furrows follow the strip, every strip has its own crop.
+  // Of the four nearest cells the strip with the greatest weight wins, which rounds the corners.
+  let fp = p + warp * 0.10 - 0.5; let fi = vec2<i32>(floor(fp)); let ff = fract(fp);
+  var ids = array<i32, 4>(); var crops = array<f32, 4>(); var ws = array<f32, 4>((1.0 - ff.x) * (1.0 - ff.y), ff.x * (1.0 - ff.y), (1.0 - ff.x) * ff.y, ff.x * ff.y);
+  for (var i = 0; i < 4; i++) { let q = clamp(fi + vec2(i & 1, i >> 1u), vec2(0), vec2<i32>(g.map.xy) - 1); crops[i] = textureLoad(t_m2, q, 0).g; ids[i] = select(-1, i32(textureLoad(t_cell, q, 0).r * 255.0 + 0.5), crops[i] > 0.0); }
+  var best = 0.0; var second = 0.0; var who = 0;
+  for (var i = 0; i < 4; i++) { var sum = 0.0; for (var j = 0; j < 4; j++) { if (ids[j] == ids[i]) { sum += ws[j]; } } if (sum > best + 1e-4) { if (ids[i] != ids[who]) { second = best; } best = sum; who = i; } else if (ids[i] != ids[who]) { second = max(second, sum); } }
+  let crop = crops[who];
+  if (crop > 0.0) {
+    let plot = u32(ids[who]);
+    let ang = f32(plot & 7u) * 0.3927;
+    let u = dot(p, vec2(cos(ang), sin(ang))) * 3.4 + mid.g * 0.6;
+    let w = fwidth(u);
+    let row = mix(0.5, abs(fract(u) - 0.5) * 2.0, sm(0.75, 0.25, w));
+    let kind = (plot >> 3u) & 3u;
+    var ripe = g.pal[14].rgb; var young = g.pal[13].rgb;
+    if (kind == 2u) { ripe = vec3(0.50, 0.40, 0.13); young = young * vec3(0.75, 1.0, 0.95); }
+    if (kind == 3u) { ripe = vec3(0.24, 0.27, 0.06); young = young * vec3(0.62, 0.86, 0.60); }
+    let leaf = mix(young, ripe, sm(0.52, 0.92, crop + grain * 0.10));
+    let cover = sm(0.02, 0.45, crop) * (0.25 + 0.75 * sm(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
+    var f = mix(g.pal[15].rgb * (0.80 + 0.30 * row + grain * 0.3), leaf * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12), cover);
+    // Balks between strips.
+    f = mix(f, green * 0.78, sm(0.34, 0.12, best - second) * 0.80);
+    col = f;
+  }
+  // Trodden earth and roads.
+  let worn = sm(0.32, 0.72, c.r + clump * 0.55 + grain * 0.25);
+  col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + clump * 0.2), worn * 0.88 * step(crop, 0.0));
+  let rd = textureSample(t_road, s_lin, (p + (vec2(fin.g, fin.a) - 0.5) * 0.10) * g.map.zw);
+  let way = sm(0.30, 0.62, rd.r + (grain * 0.5 + clump * 0.25) * (1.0 - rd.g * 0.7));
+  if (way > 0.0) {
+    let ruts = 1.0 - 0.16 * sm(0.55, 0.75, rd.r) * sm(0.98, 0.80, rd.r);
+    let dirt = g.pal[11].rgb * (0.92 + grain * 0.35) * ruts;
+    // Setts: rows of stones, each a little different, with dark joints.
+    let cp = p * vec2(3.1, 3.9) + (vec2(mid.g, mid.a) - 0.5) * 1.2; let cr = floor(cp.y); let cu = cp.x + hash(vec2(cr, 3.7)) * 4.0;
+    let cc = vec2(floor(cu), cr); let cd = abs(vec2(fract(cu), fract(cp.y)) - 0.5) * 2.0; let joint = sm(0.98, 0.72, max(cd.x, cd.y));
+    let near = sm(0.075, 0.022, g.low.w);
+    let sett = g.pal[12].rgb * mix(0.86, (0.72 + 0.42 * hash(cc)) * (0.42 + 0.58 * joint), near) * (0.96 + grain * 0.22) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
+    let kerb = 1.0 - 0.28 * sm(0.62, 0.42, rd.r) * rd.g;
+    col = mix(col, mix(dirt, sett * kerb, sm(0.35, 0.65, rd.g)), way);
+  }
+  // Scars: burnt ground, poisoned ground.
+  let burn = sm(0.10, 0.75, b.a + clump * 0.4 + grain * 0.25);
+  col = mix(col, g.pal[9].rgb * (0.55 + 0.6 * fin.a), burn * 0.90);
+  let rad = sm(0.04, 0.55, c.b + clump * 0.2 * step(0.02, c.b));
+  col = mix(col, vec3(0.30, 0.285, 0.13) * (0.75 + 0.5 * fin.a + clump * 0.4), rad * 0.72);
+  var glow = vec3(0.32, 0.62, 0.12) * rad * pow(fin.b, 3.0) * (0.03 + 0.30 * g.right.w);
+
+  // Snow lies on what is flat and undisturbed.
+  let cold = sm(1.2, -3.2, (b.b * 80.0 - 40.0) + g.up.w + clump * 4.5 + grain * 2.0);
+  let snow = cold * sm(0.52, 0.80, n0.y + grain * 0.12) * (1.0 - 0.55 * way) * (1.0 - 0.45 * worn) * (1.0 - 0.35 * wood * (1.0 - g.opts.w)) * sm(0.03, -0.12, depth);
+  col = mix(col, g.pal[8].rgb * (0.94 + 0.10 * fin.a), snow);
+
+  var out: Soil;
+  // Small relief that only light can show.
+  let bump = (1.0 - snow * 0.75) * sm(0.10, 0.015, g.low.w);
+  let e = vec2(0.035, 0.0);
+  let hx = textureSample(t_noise, s_rep, (p + e.xy) / 2.9 + 0.71).r - fin.r;
+  let hz = textureSample(t_noise, s_rep, (p + e.yx) / 2.9 + 0.71).r - fin.r;
+  let k = bump * (0.16 + rock * 0.42 + worn * 0.10 - way * rd.g * 0.06);
+  out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0);
+  out.col = col * mix(1.0, 0.86 + 0.28 * fin.a, bump * 0.6);
+  out.gloss = damp * 0.4 + snow * 0.15;
+
+  // Molten rock under a cracking crust.
+  let lava = textureLoad(t_cell, clamp(vec2<i32>(p + warp * 0.8), vec2(0), vec2<i32>(g.map.xy) - 1), 0).a;
+  if (lava > 0.0) {
+    let flow = textureSample(t_noise, s_rep, p / 6.5 + vec2(g.eye.w * 0.012, g.eye.w * 0.007));
+    let hot = sat(lava * 1.5 + (flow.b - 0.62) * 1.7);
+    out.col = mix(out.col, vec3(0.030, 0.024, 0.022), sm(0.0, 0.10, lava));
+    glow += vec3(5.2, 1.05, 0.10) * pow(hot, 2.2) * sm(0.0, 0.12, lava);
+  }
+  out.glow = glow;
+  return out;
+}
+fn cursor(p: vec2<f32>) -> vec3<f32> {
+  if (g.ring.w <= 0.0) { return vec3(0.0); }
+  let d = distance(p, g.ring.xy) - g.ring.z;
+  let w = max(g.low.w * 1.4, 0.035);
+  let dash = 0.75 + 0.25 * sin(atan2(p.y - g.ring.y, p.x - g.ring.x) * 24.0 + g.eye.w * 1.5);
+  return g.ring_col.rgb * g.ring.w * (sm(w * 1.8, w * 0.4, abs(d)) * dash + 0.10 * sm(0.0, -0.4 - w, d));
+}
+
+@fragment fn land_fs(in: LandV) -> @location(0) vec4<f32> {
+  let p = in.pos.xz;
+  let t = textureSample(t_norm, s_lin, fine_uv(p));
+  let nx = t.r * 2.0 - 1.0; let nz = t.g * 2.0 - 1.0;
+  let n0 = normalize(vec3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.02)), nz));
+  let s = soil(p, n0, t.b);
+  var c = lit(s.col, s.n, in.pos, t.b) + s.glow;
+  let v = normalize(g.eye.xyz - in.pos);
+  let h = normalize(v + g.sun.xyz);
+  c += g.sun_col.rgb * pow(max(dot(s.n, h), 0.0), 26.0) * s.gloss * 0.10;
+  let o = textureSample(t_over, s_lin, p * g.map.zw);
+  c = mix(c, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.ring_col.w);
+  return vec4(haze(c, in.pos) + cursor(p), 1.0);
+}
+
+@fragment fn water_fs(in: LandV) -> @location(0) vec4<f32> {
+  let p = in.pos.xz;
+  let w = textureSample(t_wet, s_lin, fine_uv(p));
+  let t = g.eye.w;
+  let mid = textureSample(t_noise, s_rep, p / 11.0 + 0.2);
+  let d = w.g + (mid.r - 0.5) * 0.05;
+  if (d <= 0.0) { discard; }
+  let run = length(w.ba);
+  // Ripples travel with the current in rivers and with the wind on open water.
+  let a0 = fract(t * 0.22); let a1 = fract(t * 0.22 + 0.5); let mixer = abs(a0 * 2.0 - 1.0);
+  let dir = w.ba * 1.9;
+  let r0 = textureSample(t_wave, s_rep, (p - dir * a0) / 4.2).rg; let r1 = textureSample(t_wave, s_rep, (p - dir * a1) / 4.2 + 0.43).rg;
+  let sea0 = textureSample(t_wave, s_rep, p / 9.0 + vec2(t * 0.011, t * 0.016)).rg; let sea1 = textureSample(t_wave, s_rep, p / 5.3 + vec2(-t * 0.017, t * 0.009)).rg; let sea2 = textureSample(t_wave, s_rep, p / 37.0 + vec2(t * 0.004, -t * 0.003)).rg;
+  let flat_ = mix(r0, r1, mixer) * 2.0 - 1.0;
+  let open = (sea0 + sea1 + sea2 * 0.8) * 1.0 - 1.4;
+  let calm = 0.35 + 0.65 * sm(0.1, 1.6, d);
+  let q = mix(open * 0.30 * calm, flat_ * 0.20, sm(0.04, 0.22, run));
+  let n = normalize(vec3(-q.x, 1.0, -q.y));
+  let v = normalize(g.eye.xyz - in.pos);
+  let shade = shadow(in.pos, vec3(0.0, 1.0, 0.0)) * overcast(in.pos);
+
+  let deep = sm(0.15, 5.5, d + (mid.g - 0.5) * 0.9);
+  let thick = 1.0 - exp(-d * 1.35);
+  var body = mix(g.pal[17].rgb, g.pal[18].rgb, sqrt(deep)) * (0.90 + dot(q, vec2(0.75, 0.45)) * 1.15);
+  body = mix(body, vec3(0.16, 0.20, 0.13), textureSample(t_m1, s_lin, p * g.map.zw).g * 0.30 * sm(0.03, 0.2, run + 0.03));
+  let light = g.sun_col.rgb * max(g.sun.y, 0.0) * shade * 0.85 + g.sky.rgb * 0.95 + lamps(p) * 0.8;
+  var col = body * light;
+  let f = 0.03 + 0.97 * pw(1.0 - max(dot(n, v), 0.0), 5.0);
+  col = mix(col, g.fog.rgb * 1.15 + g.sky.rgb * 0.5, sat(f * 1.35));
+  let hv = normalize(v + g.sun.xyz);
+  col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * 1.7);
+  // Glitter where small waves catch the light.
+  let sp = textureSample(t_noise, s_rep, p / 3.1 + vec2(t * 0.05, -t * 0.03)).r * textureSample(t_noise, s_rep, p / 2.3 - vec2(t * 0.04, t * 0.05)).r;
+  col += (g.sun_col.rgb * shade + lamps(p)) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
+
+  // Surf: lines of foam roll towards the shore.
+  let lace = textureSample(t_noise, s_rep, p / 4.6 + vec2(t * 0.012, t * 0.010));
+  let roll = fract(d * 1.05 + t * 0.085 + mid.g * 1.1);
+  let line = sm(0.30, 0.02, roll) * sm(1.45, 0.25, d) * sm(0.02, 0.10, roll);
+  let still = sm(0.02, 0.15, run);
+  var foam = line * sm(0.30, 0.62, lace.b + lace.a * 0.45 - 0.15) * (1.0 - still);
+  foam = max(foam, sm(0.13, 0.02, d + (lace.r - 0.5) * 0.14) * mix(0.80, 0.22, still));
+  // White water: thin threads carried by the current, dense only where the river falls steeply.
+  let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
+  let thread = mix(w0, w1, mixer);
+  foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.55 * sm(0.14, 0.04, g.low.w));
+  foam = max(foam, sm(0.70, 0.90, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.30 * sm(2.0, 4.0, d) * sm(0.012, 0.05, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
+  var big = 0.0; for (var i = 0; i < 4; i++) { big = max(big, textureSampleLevel(t_wet, s_lin, fine_uv(p + array<vec2<f32>, 4>(vec2(1.4, 0.0), vec2(-1.4, 0.0), vec2(0.0, 1.4), vec2(0.0, -1.4))[i]), 0.0).g); }
+  foam *= sm(0.12, 0.55, big);
+  var alpha = max(sat(thick * 1.12), f);
+  let white = g.pal[19].rgb * (g.sun_col.rgb * max(g.sun.y, 0.15) * shade * 0.80 + g.sky.rgb + lamps(p));
+  // Winter closes still water with ice.
+  let temp = textureSample(t_m1, s_lin, p * g.map.zw).b * 80.0 - 40.0 + g.up.w;
+  let floe = textureSample(t_noise, s_rep, p.yx / 67.0 + 0.4);
+  let ice = sm(-1.5, -4.0, temp + (floe.a + floe.g) * 3.4 + run * 5.0 + sm(1.0, 6.0, d) * 4.0);
+  let crack = sm(0.80, 0.97, mid.b) * 0.4 + sm(0.86, 0.98, lace.b) * 0.25;
+  col = mix(col, white * vec3(0.72, 0.84, 0.92) * (0.80 + 0.2 * lace.g - crack * 0.5), ice * 0.92);
+  alpha = max(alpha, ice * 0.95);
+  foam *= 1.0 - ice;
+  col = mix(col, white, foam);
+  alpha = max(alpha, foam) * sm(0.0, 0.045, d);
+  let o = textureSample(t_over, s_lin, p * g.map.zw);
+  col = mix(col, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.ring_col.w * 0.6);
+  return vec4(haze(col, in.pos) + cursor(p), alpha);
+}
