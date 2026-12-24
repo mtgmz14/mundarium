@@ -135,9 +135,14 @@ impl Ground {
                 rocky += k * self.mats[0][c][3] as f32;
                 if self.level[c] > NO_WATER { ls += k * self.level[c]; ln += k; top = top.max(self.level[c]); low = low.min(self.level[c]); fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
             } }
-            // Bare rock is broken up into ledges.
+            // Bare rock is broken up into crags and ledges.
             let r = rocky / 255.0;
-            if r > 0.05 { let (x, y) = (i as f32 * 0.5, j as f32 * 0.5); s += (lattice(x * 0.62, y * 0.62, 5) + lattice(x * 1.3, y * 1.3, 9) * 0.5 - 0.75) * r * 0.62; }
+            if r > 0.05 {
+                let (x, y) = (i as f32 * 0.5, j as f32 * 0.5);
+                let ridge = |k: f32, seed: u32| { let v = 1.0 - (lattice(x * k + y * 0.03, y * k, seed) * 2.0 - 1.0).abs(); v * v };
+                s += (lattice(x * 0.62, y * 0.62, 5) + lattice(x * 1.3, y * 1.3, 9) * 0.5 - 0.75) * r * 0.62;
+                s += (ridge(0.17, 21) * 2.1 + ridge(0.36, 22) * 1.0 - 1.15) * smooth(0.25, 0.95, r);
+            }
             let o = j * self.fw + i;
             self.fine[o] = s;
             self.wet[o] = if ln > 0.02 { let l = ls / ln; let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0; [l, (l - s).max(DRY), fx * speed, fy * speed] } else { [s - 4.0, DRY, 0.0, 0.0] };
@@ -284,7 +289,7 @@ pub fn palette(season: f32, warm: f32) -> [[f32; 4]; PALETTE] {
     let sum = sp + su + au + wi;
     let mix = |a: u32, b: u32, d: u32, e: u32| (c(a) * sp + c(b) * su + c(d) * au + c(e) * wi) / sum;
     let dry = sat(warm * 0.35);
-    let lush = mix(0x76914c, 0x66823f, 0x868545, 0x74764b).lerp(c(0x98904c), dry);
+    let lush = mix(0x788f54, 0x6c8449, 0x86854a, 0x74764e).lerp(c(0x959052), dry);
     let faded = mix(0xa8a063, 0xb8a468, 0xb1965a, 0x9c8d60);
     // 0 dry soil, 1 wet soil, 2 lush grass, 3 faded grass, 4 forest floor, 5 sand, 6 pale rock, 7 dark rock, 8 snow, 9 scorch,
     // 10 canopy, 11 dirt road, 12 paving, 13 young crop, 14 ripe crop, 15 furrow, 16 stubble, 17 shallow water, 18 deep water, 19 foam

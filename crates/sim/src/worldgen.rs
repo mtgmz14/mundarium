@@ -16,7 +16,7 @@ pub fn generate(cfg: &MapCfg) -> Map {
     elevation(&mut map, cfg, &mut rng, s);
     erode(&mut map, &mut rng);
     hollows(&mut map, &mut rng, s);
-    settle_slopes(&mut map, 6, 1.9);
+    settle_slopes(&mut map, 36, s);
     sea(&mut map);
     climate(&mut map, cfg, s);
     rivers(&mut map);
@@ -85,12 +85,15 @@ fn elevation(map: &mut Map, cfg: &MapCfg, rng: &mut Rng, s: u32) {
                 if d < d1 { (d2, b, d1, a) = (d1, a, d, i); } else if d < d2 { (d2, b) = (d, i); }
             }
             let seam = strength[a.min(b) * k + a.max(b)];
-            let belt = smooth(1.0, 0.0, (d2 - d1) / (26.0 + 22.0 * seam)) * seam;
+            let near = d2 - d1;
+            let belt = smooth(1.0, 0.0, near / (30.0 + 26.0 * seam)) * seam;
             let crest = ridged(q.x / 64.0, q.y / 64.0, 5, s ^ 0x77);
-            let mountain = belt * (0.25 + 0.75 * crest) * 33.0 * smooth(0.02, 0.22, inland);
+            let mountain = belt * (0.28 + 0.72 * crest) * 32.0 * smooth(0.02, 0.22, inland);
+            // Foothills reach far beyond the range itself, so that no mountain stands on a table.
+            let foot = smooth(1.0, 0.0, near / (58.0 + 44.0 * seam)) * seam * (0.40 + 0.80 * ridged(q.x / 27.0, q.y / 27.0, 3, s ^ 0x2121)) * 6.5 * smooth(0.04, 0.26, inland);
             let hill = m::pow(sat(fbm(q.x / 48.0, q.y / 48.0, 4, s ^ 0x3131) + 0.45), 1.7) * 8.0 * smooth(0.04, 0.35, inland);
             let plain = m::pow(inland, 0.75) * 4.2 + 0.25 + fbm(x / 22.0, y / 22.0, 3, s ^ 0x4242) * 0.7 * smooth(0.0, 0.1, inland);
-            plain + (hill + mountain) * relief
+            plain + (hill + foot + mountain) * relief
         } else {
             let d = -l;
             -0.35 - m::pow(sat(d / 0.9), 0.8) * 13.0 + fbm(x / 30.0, y / 30.0, 3, s ^ 0x777) * 1.4 * smooth(0.0, 0.15, d)
@@ -169,15 +172,16 @@ fn hollows(map: &mut Map, rng: &mut Rng, s: u32) {
     }
 }
 
-/// Lets material slide until no step between neighbours exceeds `max`.
-fn settle_slopes(map: &mut Map, rounds: usize, max: f32) {
+/// Lets material slide until slopes are as steep as their rock can bear: soft in one place, hard cliffs in another.
+fn settle_slopes(map: &mut Map, rounds: usize, s: u32) {
     let (w, h) = (map.w, map.h);
+    let bear: Vec<f32> = (0..w * h).map(|c| { let (x, y) = ((c % w) as f32, (c / w) as f32); 0.72 + 0.85 * smooth(-0.05, 0.42, fbm(x / 34.0, y / 34.0, 3, s ^ 0x7a1)) }).collect();
     for _ in 0..rounds {
         for y in 1..h - 1 {
             for x in 1..w - 1 {
                 let c = y * w + x;
                 for n in [c + 1, c + w] {
-                    let d = map.height[c] - map.height[n];
+                    let (d, max) = (map.height[c] - map.height[n], bear[c]);
                     if d.abs() > max { let k = (d.abs() - max) * 0.25 * d.signum(); map.height[c] -= k; map.height[n] += k; }
                 }
             }

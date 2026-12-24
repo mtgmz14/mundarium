@@ -201,7 +201,7 @@ impl Map {
         } else if self.biome[c] == Biome::Ash as u8 && self.fert[c] < 60 { Biome::Ash }
         else if h < 0.75 + n * 0.5 && s < 0.5 && t > -4.0 && near_sea() { Biome::Beach }
         else if t < -7.0 + n * 2.0 && s < 1.6 { Biome::Snow }
-        else if s > 1.15 + n * 0.3 || h > 21.0 + n * 3.0 { Biome::Rock }
+        else if s > 1.05 + n * 0.3 || h > 18.5 + n * 4.0 { Biome::Rock }
         else if t < -0.5 + n { Biome::Tundra }
         else if m > 0.74 + n * 0.1 && s < 0.18 && h < 6.0 && t > 3.0 { Biome::Swamp }
         else if t < 6.0 + n { if m > 0.36 + n * 0.1 { Biome::Taiga } else { Biome::Steppe } }

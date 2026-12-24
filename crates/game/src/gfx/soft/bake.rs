@@ -168,7 +168,7 @@ impl Painter<'_> {
         let (ox, oz) = ((tx * span(lv)) as f32, (tz * span(lv)) as f32);
         let (w, h) = (g.map.w, g.map.h);
         let (big, midt, fint) = (self.art.noise(83.0, step), self.art.noise(13.0, step), self.art.noise(2.9, step));
-        let floet = self.art.noise(67.0, step);
+        let (floet, wallt) = (self.art.noise(67.0, step), self.art.noise(8.6, step));
         let mats = [Still::new(&g.mats[0], w, h), Still::new(&g.mats[1], w, h), Still::new(&g.mats[2], w, h)];
         let far = canopy(lv);
         let pal = |i: usize| c3(self.pal[i]);
@@ -207,7 +207,7 @@ impl Painter<'_> {
                 let ripple = if lv >= 3 { (sway((x * 0.6 + z + m[1] * 7.0) * 1.43) - 0.5) * 0.07 } else { F4::all(0.0) };
                 col = mix3(col, mul3(pal(5), (grain * 0.16 + broad * 0.22 + ripple + 1.0) * (F4::all(1.0) - sm(-0.22, 0.10, depth) * 0.42)), sand);
                 let grass = sm(0.16, 0.52, ma[0] + clump * 0.45 + grain * 0.22) * (F4::all(1.0) - sand * 0.55);
-                let juicy = sat(ma[1] * 1.25 - 0.12 + broad * 0.85 + clump * 0.30);
+                let juicy = sat(ma[1] * 1.15 - 0.05 + broad * 0.50 + clump * 0.24);
                 let gb = grain * 0.36 + clump * 0.30 + broad * 0.15 + 1.0;
                 col = mul3(col, not(grass));
                 let (mut lush, mut faded) = (grass * gb * juicy, grass * gb * not(juicy));
@@ -217,9 +217,29 @@ impl Painter<'_> {
                 let k = not(wood);
                 col = mul3(col, k); lush = lush * k; faded = faded * k;
                 let mut woods = wood * wb;
-                let layer = sway(x * 0.0493 + z * 0.027 + ny * 1.432 + m[2] * 0.796);
+                // Rock shows its layers on slopes. The grain of a steep face is seen from the side it looks to, not from above.
                 let rock = sm(0.34, 0.66, ma[3] + clump * 0.35 + grain * 0.2);
-                let stone = mul3(mix3(pal(7), pal(6), sat(layer * 0.35 + f[2] * 0.45 + broad * 0.5 + 0.30)), f[3] * 0.30 + 0.86);
+                let steep = sm(0.95, 0.80, ny) * F4::pick(F4::all(0.0).lt(rock), F4::all(1.0), F4::all(0.0));
+                let sheer = F4::all(0.0).lt(steep).bits() != 0;
+                let y = F4::read(&row.y[i..]);
+                let turn = sm(0.40, 0.60, nx.abs() / (nx.abs() + nz.abs() + 0.001));
+                let (mut rough, mut relief) = ([f[1], f[2], f[3]], [F4::all(0.0); 2]);
+                if sheer {
+                    let k = wallt.1;
+                    let o = 0.71 * wallt.0.side as f32 - 0.5;
+                    let see = |u: F4, v: F4| { let (u, v) = ((u * k + o).arr(), (v * 1.3 * k + o).arr()); F4::channels(std::array::from_fn(|q| wallt.0.at(u[q], v[q]))) };
+                    let (fx, fz) = (see(F4::all(z), y), see(x, y));
+                    for (r, q) in rough.iter_mut().zip([1, 2, 3]) { *r = mix(*r, mix(fz[q], fx[q], turn), steep); }
+                    if lv >= 3 {
+                        let on = F4::all(0.5).lt(turn);
+                        let here = F4::pick(on, fx[3], fz[3]);
+                        let e = 0.12f32.max(step);
+                        let drop = F4::all(e) / ny;
+                        relief = [see(F4::pick(on, F4::all(z), x + e), y - nx * drop)[3] - here, see(F4::pick(on, F4::all(z + e), x), y - nz * drop)[3] - here].map(|v| v * rock * steep * (1.3 * 0.12 / e * if lv == 3 { 0.5 } else { 1.0 }));
+                    }
+                }
+                let layer = sway(y * 0.382 + m[2] * 0.477 + broad * 1.432);
+                let stone = mul3(mix3(pal(7), pal(6), sat(layer * 0.30 * steep + (rough[0] - 0.5) * 0.5 + broad * 0.6 + (m[0] - 0.5) * 0.6 + 0.34)), (rough[2] * 0.30 + 0.84) * (F4::all(1.0) - sm(0.86, 0.99, rough[1]) * 0.34));
                 let mut fade = |col: &mut C3, over: C3, t: F4| { *col = mix3(*col, over, t); let k = not(t); lush = lush * k; faded = faded * k; woods = woods * k; };
                 fade(&mut col, stone, rock);
                 let worn = sm(0.32, 0.72, mc[0] + clump * 0.55 + grain * 0.25);
@@ -280,8 +300,8 @@ impl Painter<'_> {
                     let e = 0.035f32.max(step);
                     let hx = four(fint, std::array::from_fn(|k| xs[k] + e), z, 0.71)[0] - f[0];
                     let hz = four(fint, xs, z + e, 0.71)[0] - f[0];
-                    let k = (rock * 0.42 + worn * 0.10 + 0.16) * (if lv == 3 { 0.5 } else { 1.0 } * 3.0 * (0.035 / e));
-                    nx = nx - hx * k; nz = nz - hz * k;
+                    let k = (rock * 0.26 * not(steep) + worn * 0.10 + 0.16) * (if lv == 3 { 0.5 } else { 1.0 } * 3.0 * (0.035 / e));
+                    nx = nx - hx * k - relief[0]; nz = nz - hz * k - relief[1];
                     let l = (nx * nx + nz * nz + ny * ny).sqrt();
                     nx = nx / l; nz = nz / l;
                     col = mul3(col, f[3] * 0.17 + 0.915);
@@ -294,19 +314,20 @@ impl Painter<'_> {
                     let run = F4::read(&row.run[i..]);
                     let deep = sm(0.15, 5.5, d + (m[1] - 0.5) * 0.9).sqrt();
                     let body = mix3(pal(17), pal(18), deep);
+                    let body = mix3(body, [F4::all(0.040), F4::all(0.115), F4::all(0.120)], sm(0.02, 0.10, run) * 0.60);
                     let body = mix3(body, [F4::all(0.16), F4::all(0.20), F4::all(0.13)], mb[1] * 0.30 * sm(0.03, 0.2, run + 0.03));
                     // 1 - exp(-1.35 d), close enough for the eye.
-                    let q = d * 1.35 * 0.25 + 1.0;
+                    // The bed of a river shows only along the banks.
+                    let q = (d + sm(0.02, 0.10, run) * sm(0.05, 0.40, d) * 1.6) * 1.35 * 0.25 + 1.0;
                     let thick = sat((F4::all(1.0) - F4::all(1.0) / (q * q * q * q)) * 1.12);
                     let floor: C3 = std::array::from_fn(|s| (col[s] + lush * self.pal[2][s] + faded * self.pal[3][s] + woods * self.pal[4][s]) * 0.80);
                     let wet = mix3(floor, body, thick);
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
                     let z0 = F4::all(0.0);
                     lush = F4::pick(under, z0, lush); faded = F4::pick(under, z0, faded); woods = F4::pick(under, z0, woods);
-                    let floe = four(floet, [z; 4], 0.0, 0.4);
-                    let floe2 = four((floet.0, floet.1), xs, z, 0.4);
-                    let _ = floe;
-                    temp = F4::pick(under, warmth + (floe2[3] + floe2[1]) * 3.4 + run * 5.0 + sm(1.0, 6.0, d) * 4.0 + 2.0, temp);
+                    let floe = four(floet, xs, z, 0.4);
+                    // Ice grows from the banks and leaves the current open until the frost is hard; see `light`.
+                    temp = F4::pick(under, warmth + floe[3] * 2.6 + f[3] * 0.9 + d.max(F4::all(0.0)).min(F4::all(2.0)) * 2.4 + run * 9.0 + sm(2.0, 7.0, d) * 5.0 + 1.45, temp);
                     lie = F4::pick(under, F4::all(0.92) - sm(0.80, 0.97, m[2]) * 0.30 + (f[1] - 0.5) * 0.12, lie);
                     // Rivers keep out of the range where surf rolls.
                     let surf = (d * 50.0).min(F4::all(127.0)).max(sm(0.03, 0.12, run) * 80.0);
@@ -424,14 +445,16 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, over: Option<&[[u8; 4]
             let depth = F4::read(&row.depth[i..]);
             let y = F4::read(&row.y[i..]) + depth.max(F4::all(0.0));
             let vis = F4::all(1.0) - sm(0.05, 0.05 + soft, F4::read(&shade[i..]) - y);
-            let cold = sm(1.2, -3.2, c[0] * 80.0 - 40.0 + e.heat);
+            let water = F4::all(0.5).lt(a[3]);
+            let degrees = c[0] * 80.0 - 40.0 + e.heat;
+            // Snow comes gently, ice has a rim.
+            let cold = F4::pick(water, sm(0.25, -0.25, degrees), sm(1.2, -3.2, degrees));
             let (nx, nz) = (c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0);
             let ny = (F4::all(1.0) - nx * nx - nz * nz).max(F4::all(0.0)).sqrt();
             let direct = (nx * sx + ny * sy + nz * sz).max(F4::all(0.0)) * vis;
             let hemi = ny * 0.5 + 0.5;
             let ao = c[3];
             let snow = cold * b[3];
-            let water = F4::all(0.5).lt(a[3]);
             let lamp: C3 = if lampy { let q: [[f32; 3]; 4] = std::array::from_fn(|k| lamp_at(&l.lamps, w, h, ox + (i + k) as f32 * step, z)); std::array::from_fn(|s| F4::new(q[0][s], q[1][s], q[2][s], q[3][s])) } else { [F4::all(0.0); 3] };
             let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); t.four(xs, [z; 4]) });
             let mut idx = [[0i32; 4]; 3];

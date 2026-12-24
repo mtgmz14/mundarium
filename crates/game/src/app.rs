@@ -55,7 +55,8 @@ pub struct App {
     quiet: f32, idle: f32,
     held: HashSet<KeyCode>, shift: bool,
     drag: Option<Drag>, brush: f32,
-    focused: bool, hidden: bool,
+    /// `pinned`: a script says whether the window is in front.
+    focused: bool, hidden: bool, pinned: bool,
     last: Instant, next: Instant,
     /// What the last picture showed; the same picture need not be drawn again.
     drawn: u64, stale: bool,
@@ -65,7 +66,7 @@ pub struct App {
     waiting: bool, curtain: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
-    scale: f32, slow: f32, fast: f32, work: f32, fps: f32,
+    scale: f32, slow: f32, fast: f32, work: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
@@ -73,7 +74,7 @@ pub struct App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32 }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11] }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -104,7 +105,7 @@ impl App {
         Ok(App {
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, fps: 0.0, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -436,6 +437,8 @@ impl App {
     /// Builds the interface and draws the picture. Returns false if the last picture is still right.
     fn draw(&mut self, dt: f32) -> Result<bool, String> {
         let Some(size) = self.canvas.as_ref().map(|c| c.size()) else { return Ok(false) };
+        let mut lap = Instant::now();
+        let mut mark = |l: &mut Log, i: usize| { l.laps[i] += lap.elapsed().as_secs_f32() * 1000.0; lap = Instant::now(); };
         let (w, h) = (size.0 as f32, size.1 as f32);
         let k = if self.set.ui > 0.0 { self.set.ui } else if self.mode == Mode::Mini { (h / 270.0).clamp(0.8, 2.2) } else { (h / 1000.0).min(w / 1500.0).clamp(0.72, 3.0) };
         let craft = self.craft();
@@ -463,6 +466,7 @@ impl App {
         self.hand(dt);
         self.settle();
 
+        mark(&mut self.log, 1);
         let new_veil = self.stage.lay(dt);
         let snap = match (&self.picture, self.keep) { (Some((_, ui)), _) => Some(*ui), (None, Some(_)) if world => Some(false), _ => None };
         // The same picture again would only warm the room.
@@ -472,13 +476,16 @@ impl App {
         let aim = 1000.0 / self.wanted_fps().clamp(20.0, 60.0);
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
-        if world { self.stage.compose(focus, craft.detail(), c.halo()); c.sync(&mut self.stage, new_veil); }
+        if world { self.stage.compose(focus, craft.detail(), c.halo()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
         if let Err(e) = c.draw(&self.stage, world, &mut self.ui.p, aim, snap) {
             // The card is gone or refuses: the processor takes over.
             if self.canvas.as_ref().is_some_and(|c| c.card()) { self.set.renderer = Renderer::Processor; self.open_canvas()?; self.hud.say(say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}"), Icon::Warn); } else { return Err(e); }
             return Ok(true);
         }
-        if let Some(shot) = c.shot() { self.take(shot); }
+        mark(&mut self.log, 4);
+        for i in 0..4 { self.log.draw[i] += c.laps[i]; }
+        if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } }
+        if let Some(shot) = c.shot() { self.take(shot); mark(&mut self.log, 5); }
         Ok(true)
     }
     /// What becomes of a picture that was kept: a screenshot or the small image of a save.
@@ -536,12 +543,15 @@ impl App {
         self.last = begin;
         let dt = real.min(0.1);
         self.step(dt);
+        self.log.laps[0] += begin.elapsed().as_secs_f32() * 1000.0;
         let new = if self.hidden && self.keep.is_none() { false } else { self.draw(dt)? };
         self.ui.input.next_frame();
         self.ui.ticks.clear();
         let work = begin.elapsed().as_secs_f32() * 1000.0;
         if new { self.adapt(work, dt); }
-        self.fps += (1.0 / real.max(1e-4) - self.fps) * 0.05;
+        // Pictures are counted over half a second.
+        self.count += new as u32; self.since += real;
+        if self.since >= 0.5 { self.fps = self.count as f32 / self.since; self.count = 0; self.since = 0.0; }
         self.note(real, work, new);
         if self.leaving.is_some_and(|t| t.elapsed().as_secs() > 20) { self.exit = true; }
         // A still picture is checked less often; a hidden window hardly ever.
@@ -607,6 +617,7 @@ impl App {
             "cast" => if let (Some(p), Some(at)) = (power(word(1)), xy(2)) { let to = xy(5).unwrap_or(at); self.link.send(Cmd::Cast { power: p, pos: at, to, size: num(4).unwrap_or(1.0) as u8 }); },
             "casttown" => if let (Some(p), Some(x)) = (power(word(1)), towns.get(num(2).unwrap_or(0.0) as usize)) { self.link.send(Cmd::Cast { power: p, pos: x.1, to: x.1 + Vec2::X * 9.0, size: num(3).unwrap_or(1.0) as u8 }); },
             "observe" => self.watch(word(1) != "off"),
+            "focus" => { self.pinned = true; self.focused = word(1) != "off"; }
             "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg))); }
             "load" => self.order(Order::Load(PathBuf::from(word(1)))),
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
@@ -624,7 +635,7 @@ impl App {
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
-        if new { l.work.push(work); }
+        if new { l.work.push(work); l.pictures += 1; }
         l.age += real; l.total += real;
         if l.age < 10.0 { return; }
         let part = |v: &mut Vec<f32>, q: f32| -> f32 { if v.is_empty() { return 0.0; } v.sort_unstable_by(f32::total_cmp); v[((v.len() - 1) as f32 * q) as usize] };
@@ -632,10 +643,11 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory());
-        l.frames.clear(); l.work.clear(); l.age = 0.0;
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize));
+        l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11];
     }
 }
+fn list(v: &[f32], n: usize) -> String { v.iter().map(|v| format!("{:.2}", v / n.max(1) as f32)).collect::<Vec<_>>().join("/") }
 /// Megabytes in use by this process.
 fn memory() -> f32 { std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<f32>().ok())).map_or(0.0, |p| p * 4096.0 / 1048576.0) }
 
@@ -649,7 +661,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => { if !self.playing { self.exit = true; el.exit(); } else { self.leave(); } }
             WindowEvent::Resized(s) => { if s.width > 0 && s.height > 0 { if let Some(c) = &mut self.canvas { c.resize(s.width, s.height); } self.stale = true; } self.hidden = s.width == 0 || s.height == 0; }
             WindowEvent::Occluded(o) => { self.hidden = o; self.stale = true; }
-            WindowEvent::Focused(f) => { self.focused = f; if !f { self.held.clear(); self.ui.input.down = [false; 3]; self.shift = false; } self.next = Instant::now(); }
+            WindowEvent::Focused(f) => { if !self.pinned { self.focused = f; } if !f { self.held.clear(); self.ui.input.down = [false; 3]; self.shift = false; } self.next = Instant::now(); }
             WindowEvent::RedrawRequested => { self.stale = true; }
             WindowEvent::CursorMoved { position, .. } => { let p = vec2(position.x as f32, position.y as f32); if p.distance(self.ui.input.mouse) > 1.5 { self.quiet = 0.0; self.idle = self.idle.min(self.set.observer as f32 * 0.5); } self.ui.input.mouse = p; self.ui.input.inside = true; }
             WindowEvent::CursorEntered { .. } => self.ui.input.inside = true,

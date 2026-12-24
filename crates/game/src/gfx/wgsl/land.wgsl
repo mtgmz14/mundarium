@@ -18,7 +18,7 @@ fn grid(vi: u32, k: Patch, wet: bool) -> vec3<f32> {
 
 struct Soil { col: vec3<f32>, n: vec3<f32>, glow: vec3<f32>, gloss: f32 };
 
-fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
+fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let big = textureSample(t_noise, s_rep, p / 83.0);
   let mid = textureSample(t_noise, s_rep, p / 13.0 + 0.37);
   let fin = textureSample(t_noise, s_rep, p / 2.9 + 0.71);
@@ -38,17 +38,21 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   col = mix(col, g.pal[5].rgb * (1.0 + grain * 0.16 + broad * 0.22 + ripple) * (1.0 - 0.42 * sm(-0.22, 0.10, depth)), sand);
   // Grass, from parched to juicy, in patches.
   let grass = sm(0.16, 0.52, a.r + clump * 0.45 + grain * 0.22);
-  let green = mix(g.pal[3].rgb, g.pal[2].rgb, sat(a.g * 1.25 - 0.12 + broad * 0.85 + clump * 0.30));
+  let green = mix(g.pal[3].rgb, g.pal[2].rgb, sat(a.g * 1.15 - 0.05 + broad * 0.50 + clump * 0.24));
   col = mix(col, green * (1.0 + grain * 0.36 + clump * 0.30 + broad * 0.15), grass * (1.0 - sand * 0.55));
   // Woods: litter below the trees, a closed canopy when seen from far away.
   let wood = sm(0.18, 0.75, b.r + clump * 0.35);
   let crown = 0.62 + 0.75 * fin.b * mid.r + (mid.b - 0.5) * 0.3;
   col = mix(col, mix(g.pal[4].rgb * (1.0 + grain * 0.4), g.pal[10].rgb * crown, g.opts.w), wood * mix(0.80, 0.92, g.opts.w));
-  // Rock shows its layers on slopes.
-  let layer = sin(p.x * 0.31 + p.y * 0.17 + n0.y * 9.0 + mid.b * 5.0) * 0.5 + 0.5;
+  // Rock shows its layers on slopes. The grain of a steep face is seen from the side it looks to, not from above.
   let rock = sm(0.34, 0.66, a.a + clump * 0.35 + grain * 0.2);
-  let stone = mix(g.pal[7].rgb, g.pal[6].rgb, sat(0.30 + layer * 0.35 + fin.b * 0.45 + broad * 0.5));
-  col = mix(col, stone * (0.86 + 0.30 * fin.a), rock);
+  let steep = sm(0.95, 0.80, n0.y);
+  let turn = sm(0.40, 0.60, abs(n0.x) / (abs(n0.x) + abs(n0.z) + 0.001));
+  let face_x = textureSample(t_noise, s_rep, vec2(p.y, y * 1.3) / 8.6 + 0.71); let face_z = textureSample(t_noise, s_rep, vec2(p.x, y * 1.3) / 8.6 + 0.71);
+  let face = mix(fin, mix(face_z, face_x, turn), steep);
+  let layer = sin(y * 2.4 + mid.b * 3.0 + broad * 9.0) * 0.5 + 0.5;
+  let stone = mix(g.pal[7].rgb, g.pal[6].rgb, sat(0.34 + layer * 0.30 * steep + (face.g - 0.5) * 0.5 + broad * 0.6 + (mid.r - 0.5) * 0.6));
+  col = mix(col, stone * (0.84 + 0.30 * face.a) * (1.0 - 0.34 * sm(0.86, 0.99, face.b)), rock);
   col = mix(col, vec3(0.115, 0.108, 0.105) * (0.75 + fin.b * 0.6), sm(0.2, 0.7, c.a) * 0.85);
 
   // Fields: furrows follow the strip, every strip has its own crop.
@@ -110,8 +114,13 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   let e = vec2(0.035, 0.0);
   let hx = textureSample(t_noise, s_rep, (p + e.xy) / 2.9 + 0.71).r - fin.r;
   let hz = textureSample(t_noise, s_rep, (p + e.yx) / 2.9 + 0.71).r - fin.r;
-  let k = bump * (0.16 + rock * 0.42 + worn * 0.10 - way * rd.g * 0.06);
-  out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0);
+  let k = bump * (0.16 + rock * 0.26 * (1.0 - steep) + worn * 0.10 - way * rd.g * 0.06);
+  // The same for steep rock, along the face.
+  let on_x = turn > 0.5; let drop = n0.xz / n0.y * 0.12;
+  let f0 = select(face_z.a, face_x.a, on_x);
+  let fx = textureSample(t_noise, s_rep, vec2(select(p.x + 0.12, p.y, on_x), (y - drop.x) * 1.3) / 8.6 + 0.71).a - f0;
+  let fz = textureSample(t_noise, s_rep, vec2(select(p.x, p.y + 0.12, on_x), (y - drop.y) * 1.3) / 8.6 + 0.71).a - f0;
+  out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0 + vec3(-fx, 0.0, -fz) * bump * rock * steep * 1.3);
   out.col = col * mix(1.0, 0.86 + 0.28 * fin.a, bump * 0.6);
   out.gloss = damp * 0.4 + snow * 0.15;
 
@@ -131,7 +140,7 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   let t = textureSample(t_norm, s_lin, fine_uv(p));
   let nx = t.r * 2.0 - 1.0; let nz = t.g * 2.0 - 1.0;
   let n0 = normalize(vec3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.02)), nz));
-  let s = soil(p, n0, t.b);
+  let s = soil(p, in.pos.y, n0, t.b);
   var c = lit(s.col, s.n, in.pos, t.b) + s.glow;
   let v = normalize(g.eye.xyz - in.pos);
   let h = normalize(v + g.sun.xyz);
@@ -163,8 +172,10 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   let shade = shadow(in.pos, vec3(0.0, 1.0, 0.0)) * overcast(in.pos);
 
   let deep = sm(0.15, 5.5, d + (mid.g - 0.5) * 0.9);
-  let thick = 1.0 - exp(-d * 1.35);
+  // The bed of a river shows only along the banks.
+  let thick = 1.0 - exp(-(d + sm(0.02, 0.10, run) * sm(0.05, 0.40, d) * 1.6) * 1.35);
   var body = mix(g.pal[17].rgb, g.pal[18].rgb, sqrt(deep)) * (0.90 + dot(q, vec2(0.75, 0.45)) * 1.15);
+  body = mix(body, vec3(0.040, 0.115, 0.120), sm(0.02, 0.10, run) * 0.60);
   body = mix(body, vec3(0.16, 0.20, 0.13), textureSample(t_m1, s_lin, p * g.map.zw).g * 0.30 * sm(0.03, 0.2, run + 0.03));
   let light = g.sun_col.rgb * max(g.sun.y, 0.0) * shade * 0.85 + g.sky.rgb * 0.95 + lamps(p) * 0.8;
   var col = body * light;
@@ -187,7 +198,7 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
   let thread = mix(w0, w1, mixer);
   foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.55 * sm(0.14, 0.04, g.low.w));
-  foam = max(foam, sm(0.70, 0.90, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.30 * sm(2.0, 4.0, d) * sm(0.012, 0.05, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
+  foam = max(foam, sm(0.86, 0.99, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.24 * sm(2.0, 4.0, d) * sm(0.02, 0.10, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
   var big = 0.0; for (var i = 0; i < 4; i++) { big = max(big, textureSampleLevel(t_wet, s_lin, fine_uv(p + array<vec2<f32>, 4>(vec2(1.4, 0.0), vec2(-1.4, 0.0), vec2(0.0, 1.4), vec2(0.0, -1.4))[i]), 0.0).g); }
   foam *= sm(0.12, 0.55, big);
   var alpha = max(sat(thick * 1.12), f);
@@ -195,8 +206,10 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   // Winter closes still water with ice.
   let temp = textureSample(t_m1, s_lin, p * g.map.zw).b * 80.0 - 40.0 + g.up.w;
   let floe = textureSample(t_noise, s_rep, p.yx / 67.0 + 0.4);
-  let ice = sm(-1.5, -4.0, temp + (floe.a + floe.g) * 3.4 + run * 5.0 + sm(1.0, 6.0, d) * 4.0);
-  let crack = sm(0.80, 0.97, mid.b) * 0.4 + sm(0.86, 0.98, lace.b) * 0.25;
+  // It grows from the banks, keeps a sharp rim and leaves the current open until the frost is hard.
+  let frost = temp + floe.a * 2.6 + lace.a * 0.9 + min(d, 2.0) * 2.4 + run * 9.0 + sm(2.0, 7.0, d) * 5.0;
+  let ice = sm(-1.2, -1.7, frost);
+  let crack = sm(0.80, 0.97, mid.b) * 0.4 + sm(0.86, 0.98, lace.b) * 0.25 - sm(-2.6, -1.4, frost) * 0.35;
   col = mix(col, white * vec3(0.72, 0.84, 0.92) * (0.80 + 0.2 * lace.g - crack * 0.5), ice * 0.92);
   alpha = max(alpha, ice * 0.95);
   foam *= 1.0 - ice;

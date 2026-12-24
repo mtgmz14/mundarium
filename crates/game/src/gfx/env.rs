@@ -14,12 +14,13 @@ impl Env {
     pub fn new(time: f32, day: f32, season: f32, heat: f32, warm: f32, gloom: f32, wind: Vec2, drift: Vec2, flash: f32) -> Env {
         let a = (day - 0.5) * std::f32::consts::TAU;
         let up = a.cos();
-        // Sun crosses the southern sky, never exactly behind the viewer, higher in summer.
-        let high = 0.80 + 0.14 * ((season - 0.37) * std::f32::consts::TAU).cos();
-        let arc = |t: f32, h: f32| { let e = (t.cos() * h).max(0.0); let az = t * 0.92 - 0.30; vec3(-az.sin() * (1.0 - e * e).sqrt(), e.max(0.17), az.cos() * (1.0 - e * e).sqrt() * 0.86).normalize() };
+        // The sun shines from the side for most of the day, so that shadows show the shape of things even at noon, and goes
+        // down behind the scene, with long shadows towards the viewer. It never climbs very high, a little higher in summer.
+        let high = 0.63 + 0.09 * ((season - 0.37) * std::f32::consts::TAU).cos();
+        let arc = |t: f32, h: f32| { let e = (t.cos() * h).max(0.0); let az = -1.22 - t * 0.80; vec3(-az.sin() * (1.0 - e * e).sqrt(), e.max(0.17), az.cos() * (1.0 - e * e).sqrt() * 0.86).normalize() };
         let sun = arc(a.clamp(-1.52, 1.52), high);
         let ma = if day < 0.5 { (day) * std::f32::consts::TAU } else { (day - 1.0) * std::f32::consts::TAU };
-        let moon = arc(ma.clamp(-1.4, 1.4) * 0.8, 0.86);
+        let moon = arc(ma.clamp(-1.4, 1.4) * 0.8, 0.76);
         let dayk = smooth(-0.06, 0.26, up);
         let warmth = smooth(0.62, 0.02, up) * dayk;
         let night = smooth(0.16, -0.14, up);

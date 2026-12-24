@@ -22,7 +22,7 @@ impl Craft {
 struct Easel { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, size: (u32, u32) }
 enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, low: Vec<u32>, keep: Vec<u32> } }
 
-pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)> }
+pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
 
 impl Canvas {
     /// Opens the wanted renderer; without a usable graphics card the processor takes over.
@@ -33,13 +33,13 @@ impl Canvas {
             // A broken driver may also panic; that must not take the game down with it.
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Gpu::new(target, size, craft.card(), &stage.lib, want == Renderer::Card))).unwrap_or_else(|_| Err("the graphics driver failed".into()));
             match made {
-                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, shot: None }); }
+                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, shot: None, laps: [0.0; 4] }); }
                 Err(e) => why = Some(e),
             }
         }
         let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
         let soft = Soft::new(&stage.lib, threads);
-        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, low: vec![], keep: vec![] }, craft, size, why, shot: None })
+        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, low: vec![], keep: vec![] }, craft, size, why, shot: None, laps: [0.0; 4] })
     }
     pub fn card(&self) -> bool { matches!(self.back, Back::Card(_)) }
     /// Brightness of drawn halos: the card adds a glow of its own.
@@ -66,6 +66,8 @@ impl Canvas {
         let (w, h) = self.size;
         let zoom = s.cam.zoom();
         let inner = self.inner();
+        let mut last = std::time::Instant::now();
+        let mut lap = || { let n = std::time::Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         match &mut self.back {
             Back::Card(g) => {
                 g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap)?;
@@ -81,18 +83,23 @@ impl Canvas {
                     None => { keep.resize(n, 0); None }
                 };
                 let out: &mut [u32] = match &mut buffer { Some(b) => b, None => keep };
+                self.laps[3] = lap();
                 if !world { out.fill(0x0a0706); }
-                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on); }
+                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on); self.laps[0] = lap(); }
                 else {
                     low.resize((inner.0 * inner.1) as usize, 0);
                     soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on);
+                    self.laps[0] = lap();
                     crate::gfx::soft::finish::enlarge(low, inner, out, (w, h), soft.pool());
                 }
+                self.laps[1] = lap();
                 if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }
                 crate::ui::soft::paint(&ui.list, &ui.masks, &ui.images, out, w as usize, h as usize, soft.pool());
+                self.laps[2] = lap();
                 if snap == Some(true) { self.shot = Some((w, h, bytes(out))); }
                 ui.masks.dirty = None; ui.images.dirty = None;
                 if let Some(b) = buffer { b.present().map_err(|e| e.to_string())?; }
+                self.laps[3] += lap();
             }
         }
         Ok(())
