@@ -742,12 +742,13 @@ impl World {
         best.filter(|b| b.0 > 0.24).map(|b| b.1)
     }
 
-    /// Sends out settlers when the town is full and fed.
+    /// Sends out settlers when the town is full and fed, or so crowded that the land around cannot feed it any more.
     fn expand(&mut self, id: Id, years: f32, known: Known) {
         let t = &self.towns[id];
         let pop = t.people.len();
         let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 86, Culture::Yrven => 58, Culture::Skarn => 64 };
-        if pop < limit || years < 0.38 || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
+        let crowded = pop > limit * 3 / 2;
+        if pop < limit || years < 0.38 && !crowded || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
         if self.people.len() > self.map.len() / 34 { return; }
         let (state, culture, pos) = (t.state, t.culture, t.pos);
         if self.wars.iter().any(|w| w.a == state || w.b == state) && self.rng.chance(0.7) { return; }

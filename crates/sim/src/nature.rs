@@ -569,6 +569,9 @@ impl World {
             self.map.grass[c] -= bite;
             self.beasts[id].food = (self.beasts[id].food + bite as f32 * 0.028).min(1.0);
             if g / 32 != (g - bite) / 32 { self.map.mark(c, DIRTY_GROUND); }
+        } else if kind == Beast::Goat && town.some() {
+            // Goats of the mountain people live on moss, bark and thistles where nothing else would.
+            self.beasts[id].food = (self.beasts[id].food + 0.14).min(1.0);
         }
         // Owned herds stay on the town's pasture and yield milk and wool.
         let home = if town.some() {
