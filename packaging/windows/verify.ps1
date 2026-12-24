@@ -64,7 +64,7 @@ $said = Play $exe "first" @("--size", "1024x640") @(
   "speed 4", "until 12", "speed 1", "town 0 34", "wait 5", "shot $Out\3-town.png",
   "casttown Fire 0 2", "wait 4", "shot $Out\4-fire.png",
   "casttown Atom 0 1", "wait 3", "shot $Out\5-atom.png", "wait 6", "shot $Out\6-after.png",
-  "say", "speed 0", "wait 2", "print", "save $world", "wait 2", "key Escape", "wait 2", "shot $Out\7-menu.png", "quit") 12
+  "say", "speed 0", "wait 2", "print", "save $world", "wait 2", "key Escape", "wait 2", "key Escape", "wait 2", "shot $Out\7-menu.png", "quit") 12
 $before = Print $said
 Need $before "the saved world is $before"
 Need (Test-Path $world) "the save is where it belongs: $world, $((Get-Item $world).Length) bytes"

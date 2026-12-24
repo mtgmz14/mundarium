@@ -53,7 +53,7 @@ pub struct Gpu {
     s_lin: wgpu::Sampler, s_rep: wgpu::Sampler, s_cmp: wgpu::Sampler,
     globals: wgpu::Buffer, noise: wgpu::TextureView, wave: wgpu::TextureView, sheet: wgpu::TextureView, cloud: wgpu::Texture,
     pipes: Pipes, bright: wgpu::RenderPipeline, down: wgpu::RenderPipeline, up: wgpu::RenderPipeline, grade: wgpu::RenderPipeline,
-    vb: wgpu::Buffer, ib: wgpu::Buffer, ranges: Vec<(u32, u32, i32)>,
+    vb: wgpu::Buffer, ib: wgpu::Buffer, ranges: Vec<(u32, u32)>,
     grids: wgpu::Buffer, grid_ranges: [(u32, u32); 3],
     inst: Grow, puffs: Grow, patches: Grow, water: Grow, casters: Grow,
     shadow: wgpu::TextureView, shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
@@ -125,9 +125,10 @@ impl Gpu {
         let cloud = dev.create_texture(&desc2(CLOUD, CLOUD, 1, 1, wgpu::TextureFormat::R8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST));
         let globals = dev.create_buffer(&wgpu::BufferDescriptor { label: Some("globals"), size: size_of::<Globals>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 
-        // All models share one pair of buffers.
+        // All models share one pair of buffers. The numbers of corners count from its beginning: some drivers (Apple's for
+        // virtual machines) take only 16 bits of a separate base and would draw houses in place of people.
         let (mut verts, mut index, mut ranges) = (Vec::<Vertex>::new(), Vec::<u32>::new(), vec![]);
-        for m in &lib.meshes { ranges.push((index.len() as u32, m.index.len() as u32, verts.len() as i32)); verts.extend_from_slice(&m.verts); index.extend_from_slice(&m.index); }
+        for m in &lib.meshes { ranges.push((index.len() as u32, m.index.len() as u32)); let base = verts.len() as u32; verts.extend_from_slice(&m.verts); index.extend(m.index.iter().map(|i| i + base)); }
         let init = |b: &[u8], usage| dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: b, usage });
         let vb = init(cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let ib = init(cast_slice(&index), wgpu::BufferUsages::INDEX);
@@ -376,8 +377,8 @@ impl Gpu {
         self.puffs.fill(&self.dev, &self.queue, cast_slice(&puffs));
 
         let mut enc = self.dev.create_command_encoder(&Default::default());
-        let grid = |p: &mut wgpu::RenderPass, buf: &wgpu::Buffer, r: &[std::ops::Range<u32>; 3]| { p.set_vertex_buffer(0, buf.slice(..)); p.set_index_buffer(self.grids.slice(..), wgpu::IndexFormat::Uint32); for k in 0..3 { if !r[k].is_empty() { let (a, n) = self.grid_ranges[k]; p.draw_indexed(a..a + n, 0, r[k].clone()); } } };
-        let things = |p: &mut wgpu::RenderPass, shadow: bool| { if batches.is_empty() { return; } p.set_vertex_buffer(0, self.vb.slice(..)); p.set_vertex_buffer(1, self.inst.buf.slice(..)); p.set_index_buffer(self.ib.slice(..), wgpu::IndexFormat::Uint32); for (i, r) in &batches { if shadow && (*i >= lib.tuft(0) && *i <= lib.tuft(4) || *i == lib.misc(Misc::Plinth)) { continue; } let (a, n, b) = self.ranges[*i]; p.draw_indexed(a..a + n, b, r.clone()); } };
+        let grid = |p: &mut wgpu::RenderPass, buf: &wgpu::Buffer, r: &[std::ops::Range<u32>; 3]| { p.set_index_buffer(self.grids.slice(..), wgpu::IndexFormat::Uint32); for k in 0..3 { if !r[k].is_empty() { let (a, n) = self.grid_ranges[k]; p.set_vertex_buffer(0, buf.slice(r[k].start as u64 * size_of::<[u32; 4]>() as u64..)); p.draw_indexed(a..a + n, 0, 0..r[k].len() as u32); } } };
+        let things = |p: &mut wgpu::RenderPass, shadow: bool| { if batches.is_empty() { return; } p.set_vertex_buffer(0, self.vb.slice(..)); p.set_index_buffer(self.ib.slice(..), wgpu::IndexFormat::Uint32); for (i, r) in &batches { if shadow && (*i >= lib.tuft(0) && *i <= lib.tuft(4) || *i == lib.misc(Misc::Plinth)) { continue; } let (a, n) = self.ranges[*i]; p.set_vertex_buffer(1, self.inst.buf.slice(r.start as u64 * size_of::<Inst>() as u64..)); p.draw_indexed(a..a + n, 0, 0..r.len() as u32); } };
         if shadows {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shadow"), color_attachments: &[], depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &self.shadow, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() });
             p.set_bind_group(0, &land.bind, &[]);

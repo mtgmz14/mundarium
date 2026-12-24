@@ -95,6 +95,8 @@ impl Tale {
         Tale { seed, shape: format!("{:?}", w.cfg.map.shape), size: w.cfg.map.size, years: w.years.clone(), told, tally: w.tally.clone(), digest: w.digest(), ms: t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst }
     }
     fn end(&self) -> &YearStat { self.years.last().unwrap() }
+    /// Kind of land, in the language of the documents.
+    fn land(&self) -> &str { match self.shape.as_str() { "Continent" => "kontynent", "Twins" => "dwa lądy", "Archipelago" => "archipelag", "InnerSea" => "morze w środku", "Highlands" => "góry", s => s } }
     /// People in year `y`.
     fn people(&self, y: usize) -> u32 { self.years[(y.max(1) - 1).min(self.years.len() - 1)].people.iter().sum() }
     /// Mean over the second half, when the world is grown up.
@@ -156,7 +158,13 @@ fn report(r: &[Tale]) {
     out.push(format!("people at the end {}, mean of the second half {}", span(&|t| t.people(t.years.len()) as f32), span(&|t| t.mean())));
     out.push(format!("fewest people after the first century {}", span(&|t| (100..=t.years.len()).map(|y| t.people(y)).min().unwrap_or(0) as f32)));
     for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?}: share {:.0}%, present in {:.0}% of worlds (over 40 people), largest people in {:.0}%", avg(&|t| t.kind(k) / t.mean().max(1.0)) * 100.0, avg(&|t| (t.kind(k) > 40.0) as u8 as f32) * 100.0, avg(&|t| (0..4).all(|j| t.kind(k) >= t.kind(j)) as u8 as f32) * 100.0)); }
-    for e in 1..=4u8 { let v: Vec<f32> = r.iter().filter_map(|t| t.epoch(e).map(|y| y as f32)).collect(); out.push(format!("epoch {e}: reached in {} worlds, first in year {:.0} on average ({:.0} to {:.0})", v.len(), v.iter().sum::<f32>() / v.len().max(1) as f32, v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(f32::MIN, f32::max))); }
+    for e in 1..=4u8 {
+        let v: Vec<u32> = r.iter().filter_map(|t| t.epoch(e)).collect();
+        out.push(match (v.iter().min(), v.iter().max()) {
+            (Some(a), Some(b)) => format!("epoch {e}: reached in {} worlds, first in year {:.0} on average ({a} to {b})", v.len(), v.iter().sum::<u32>() as f32 / v.len() as f32),
+            _ => format!("epoch {e}: reached in no world"),
+        });
+    }
     out.push(format!("per 100 years: wars {}, battles {}, towns taken {}, revolts {}, splits {}, fallen states {}, alliances {}, plagues {}, famines {}", per(&|a| a.wars), per(&|a| a.battles), per(&|a| a.taken), per(&|a| a.revolts), per(&|a| a.splits), per(&|a| a.fallen), per(&|a| a.alliances), per(&|a| a.plagues), per(&|a| a.famines)));
     for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?} per 100 years: wars begun {}, towns taken {}, towns lost {}, fallen in battle {}", per(&|a| a.began[k]), per(&|a| a.took[k]), per(&|a| a.gave[k]), per(&|a| a.slain[k]))); }
     out.push(format!("deaths: age {:.0}%, hunger {:.0}%, illness {:.0}%, battle {:.0}%, disasters {:.0}%, beasts {:.0}%", part(r, |a| a.by_age), part(r, |a| a.by_hunger), part(r, |a| a.by_illness), part(r, |a| a.by_battle), part(r, |a| a.by_peril), part(r, |a| a.by_beast)));
@@ -168,7 +176,7 @@ fn report(r: &[Tale]) {
         let rows: Vec<String> = r.iter().map(|t| {
             let (y, a, n) = (t.end(), &t.tally, t.years.len());
             let epochs: Vec<String> = (1..=4).map(|e| t.epoch(e).map_or("–".into(), |e| e.to_string())).collect();
-            format!("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | `{:016x}` |", t.seed, t.shape, t.people(n / 4), t.people(n / 2), t.people(n * 3 / 4), t.people(n), y.towns, y.states, epochs.join(" · "), a.wars, a.taken, a.fallen, a.plagues, a.famines, t.dull(), t.digest)
+            format!("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | `{:016x}` |", t.seed, t.land(), t.people(n / 4), t.people(n / 2), t.people(n * 3 / 4), t.people(n), y.towns, y.states, epochs.join(" · "), a.wars, a.taken, a.fallen, a.plagues, a.famines, t.dull(), t.digest)
         }).collect();
         std::fs::write(p, rows.join("\n") + "\n").unwrap();
     }
@@ -182,17 +190,17 @@ fn chart(r: &[Tale]) -> String {
     const INK: [&str; 4] = ["#c98f1f", "#c8492f", "#3f9e6e", "#5b86d0"];
     let (cols, pw, ph, gap, left, top) = (6usize, 180.0f32, 104.0f32, 20.0f32, 52.0f32, 78.0f32);
     let rows = r.len().div_ceil(cols);
-    let years = r.iter().map(|t| t.years.len()).max().unwrap_or(1) as f32;
+    let years = r.iter().map(|t| t.end().year).max().unwrap_or(1) as f32;
     let most = r.iter().flat_map(|t| t.years.iter().flat_map(|y| y.people)).max().unwrap_or(1) as f32;
     let step = [500.0f32, 1000.0, 2000.0, 5000.0].into_iter().find(|s| most / s <= 4.0).unwrap_or(10000.0);
     let high = (most / step).ceil() * step;
     let (w, h) = (left + cols as f32 * (pw + gap) + 4.0, top + rows as f32 * (ph + 36.0) + 24.0);
     let mut s = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" font-family=\"system-ui, 'Segoe UI', Helvetica, Arial, sans-serif\">\n<rect width=\"{w}\" height=\"{h}\" rx=\"10\" fill=\"#1a1c22\"/>\n");
-    let _ = writeln!(s, "<text x=\"{left}\" y=\"32\" fill=\"#f2ead8\" font-size=\"17\" font-weight=\"600\">People of four kinds in {} worlds over {years} years</text>", r.len());
+    let _ = writeln!(s, "<text x=\"{left}\" y=\"32\" fill=\"#f2ead8\" font-size=\"17\" font-weight=\"600\">Liczebność czterech ludów w {} światach przez {years} lat</text>", r.len());
     for (k, c) in Culture::ALL.iter().enumerate() { let x = left + k as f32 * 104.0; let _ = writeln!(s, "<line x1=\"{x}\" y1=\"52\" x2=\"{}\" y2=\"52\" stroke=\"{}\" stroke-width=\"3\" stroke-linecap=\"round\"/><text x=\"{}\" y=\"56.5\" fill=\"#d9d0bc\" font-size=\"13\">{c:?}</text>", x + 18.0, INK[k], x + 26.0); }
     for (i, t) in r.iter().enumerate() {
         let (x, y) = (left + (i % cols) as f32 * (pw + gap), top + (i / cols) as f32 * (ph + 36.0) + 14.0);
-        let _ = writeln!(s, "<text x=\"{x}\" y=\"{}\" fill=\"#b8ae99\" font-size=\"12\">{} · {}</text>", y - 5.0, t.seed, t.shape);
+        let _ = writeln!(s, "<text x=\"{x}\" y=\"{}\" fill=\"#b8ae99\" font-size=\"12\">{} · {}</text>", y - 5.0, t.seed, t.land());
         for g in 0..=(high / step) as u32 {
             let v = y + ph - ph * g as f32 * step / high;
             let _ = writeln!(s, "<line x1=\"{x}\" y1=\"{v:.1}\" x2=\"{}\" y2=\"{v:.1}\" stroke=\"#fff\" stroke-opacity=\"{}\"/>", x + pw, if g == 0 { 0.28 } else { 0.08 });

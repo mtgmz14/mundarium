@@ -718,6 +718,19 @@ impl App {
 }
 fn list(v: &[f32], n: usize) -> String { v.iter().map(|v| format!("{:.2}", v / n.max(1) as f32)).collect::<Vec<_>>().join("/") }
 /// Megabytes in use by this process.
+#[cfg(windows)]
+fn memory() -> f32 {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Use { bytes: u32, faults: u32, top: usize, now: usize, pools: [usize; 4], paged: usize, paged_top: usize }
+    unsafe extern "system" { fn GetCurrentProcess() -> *mut std::ffi::c_void; fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, out: *mut Use, bytes: u32) -> i32; }
+    let mut u = Use { bytes: size_of::<Use>() as u32, ..Default::default() };
+    // SAFETY: the system fills a record of the size it is told.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut u, u.bytes) } == 0 { return 0.0; }
+    u.now as f32 / 1048576.0
+}
+/// Megabytes in use by this process.
+#[cfg(not(windows))]
 fn memory() -> f32 { std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<f32>().ok())).map_or(0.0, |p| p * 4096.0 / 1048576.0) }
 
 impl ApplicationHandler for App {
