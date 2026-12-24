@@ -29,8 +29,29 @@ fn main() {
             other => bad = Some(other.to_string()),
         }
     }
-    if let Some(b) = bad { eprintln!("Unknown option: {b}\n\n{HELP}"); std::process::exit(2); }
-    if let Err(e) = mundarium::app::run(o) { eprintln!("Mundarium: {e}"); std::process::exit(1); }
+    // A script has nobody who could close a message.
+    let alone = o.script.is_some();
+    if let Some(b) = bad { tell(&format!("Unknown option: {b}\n\n{HELP}"), alone); std::process::exit(2); }
+    match std::panic::catch_unwind(|| mundarium::app::run(o)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => { tell(&e, alone); std::process::exit(1); }
+        Err(_) => { tell(mundarium::story::t("Gra zatrzymała się z powodu błędu. Szczegóły zapisano w pliku crash.txt w folderze z zapisami.", "The game stopped because of an error. The details are in the file crash.txt in the folder with your saves."), alone); std::process::exit(3); }
+    }
+}
+
+/// Says why the game cannot go on. On Windows nobody sees the standard output of a program with a window.
+fn tell(text: &str, alone: bool) {
+    eprintln!("Mundarium: {text}");
+    #[cfg(windows)]
+    if !alone {
+        #[link(name = "user32")]
+        unsafe extern "system" { fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32; }
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // Both texts live until the call returns, and 0x10 asks for the sign of an error.
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Mundarium").as_ptr(), 0x10); }
+    }
+    #[cfg(not(windows))]
+    let _ = alone;
 }
 const HELP: &str = "Mundarium, a living diorama of a world
 

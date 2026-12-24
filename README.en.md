@@ -1,0 +1,121 @@
+<img src="assets/icon/mundarium-256.png" width="96" align="right" alt="">
+
+# Mundarium
+
+**A living diorama of a world on your desk.** Mundarium is a god simulator: four peoples found settlements, trade,
+quarrel, invent and fall on their own, while you watch, or reach in at any moment to create or destroy something.
+It is made for a second screen: the observer camera finds what is worth watching by itself.
+
+[Wersja polska](README.md) · [Download](https://github.com/mtgmz14/mundarium/releases) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md)
+
+![A town of the Halmar](docs/pictures/town.jpg)
+
+| | |
+|---|---|
+| ![The whole world](docs/pictures/world.jpg) | ![Night](docs/pictures/night.jpg) |
+| ![A town of the Skarn](docs/pictures/skarn.jpg) | ![Atomic blast](docs/pictures/atom.jpg) |
+| ![Observer](docs/pictures/observer.jpg) | ![Charts](docs/pictures/charts.jpg) |
+
+All pictures are screenshots of the running game, here with the Polish interface.
+
+## What lives here
+
+- **A world** with rivers, climate, seasons, ores, forests, herds and hunters, grown from a seed and a few settings.
+- **People**, each with a name, age, traits, family, trade and needs. Settlements grow into towns, towns form states, and
+  states trade, make peace, invade each other, revolt and fall. Five epochs, from hearths to industry.
+- **Four peoples** that really live differently: farming Halmar, roaming Tazgar, forest Yrven and mining Skarn.
+- **32 powers** in six groups: land, life, favours, curses, elements and weapons. They act on the world and on each
+  other: fire spreads, rain puts it out, floods ruin fields, and poisoned land drives people away.
+- **A chronicle** in which every line comes from the simulation. A click takes the camera there.
+
+## Download and installation
+
+Ready files are on the [Releases](https://github.com/mtgmz14/mundarium/releases) page.
+
+| System | File |
+|---|---|
+| Windows 10/11 | `mundarium-…-windows-x64-setup.exe` (installer with shortcuts and an uninstaller) |
+| Windows 10/11 without installation | `mundarium-…-windows-x64-portable.zip` |
+| Debian, Ubuntu, Mint | `mundarium-…-linux-x64.deb` |
+| other Linux | `mundarium-…-linux-x64.tar.gz` |
+| macOS 11 or newer | `mundarium-…-macos-universal.zip` |
+
+### The Windows SmartScreen warning
+
+The installer is not signed with a paid certificate, so Windows shows a blue window, "Windows protected your PC", at the
+first start. Click **More info** and then **Run anyway**. Before that you can check that the file is the one from this
+page. In PowerShell:
+
+```powershell
+Get-FileHash .\mundarium-*-setup.exe -Algorithm SHA256
+```
+
+The result has to be the same as in `SHA256SUMS.txt` next to the release. The installer needs no administrator rights.
+
+### macOS
+
+The program is not signed with an Apple certificate either. After the first try to start it, open *System Settings →
+Privacy & Security* and choose *Open Anyway*.
+
+### Where the saves are
+
+Windows: `%APPDATA%\Mundarium`, Linux: `~/.local/share/mundarium`, macOS: `~/Library/Application Support/Mundarium`.
+With a file called `portable.txt` next to the program everything goes to the folder `data` beside it. Uninstalling never
+removes your worlds without asking.
+
+## Controls
+
+| | |
+|---|---|
+| move | right mouse button or `W` `A` `S` `D` |
+| zoom, turn | wheel, `Q` and `E` |
+| select a person, town or animal | left button |
+| powers | the bar below, then the left button in the world; `[` and `]` change the size |
+| pause, speed | `Space`, `1`–`4` |
+| observer | `O` |
+| chronicle, realms, charts, layers | `C`, `B`, `G`, `L` |
+| borderless full screen, small window | `F11`, `F10` |
+| quick save, screenshot, hide the interface | `F5`, `F12`, `H` |
+
+Every key can be changed in the settings.
+
+## Second screen
+
+- **The observer** (`O`) leads the camera from a battle to a fire to a new settlement and says what you see. It also
+  starts by itself after a while without input.
+- **The small window** (`F10`) has no frame and stays above the others.
+- The settings let you choose the **monitor**, the kind of window and the language.
+- While you work in another window the game slows down to 24 pictures a second and uses about a third of what it uses in
+  the foreground. The measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) (in Polish).
+
+## Requirements
+
+A graphics card with DirectX 12, Vulkan or Metal, **or** none: the game has a second renderer of its own that uses only
+the processor, and chooses it when there is no card. A 64-bit processor with SSE4.2 (practically every one since 2009) or
+Apple Silicon, about 400 MB of memory. No internet is needed; the game sends nothing anywhere.
+
+## Building from source
+
+You need [Rust](https://rustup.rs) 1.100 or newer, and on Linux the packages `libasound2-dev` and `pkg-config`.
+
+```sh
+git clone https://github.com/mtgmz14/mundarium
+cd mundarium
+cargo run --release -p mundarium      # the game
+cargo test --workspace --profile fast # the tests
+```
+
+Without the sound library: `cargo run --release -p mundarium --no-default-features`.
+
+| Folder | What it holds |
+|---|---|
+| `crates/sim` | the simulation: fixed step, seed, fully deterministic, no graphics |
+| `crates/game` | the game: two renderers, interface, sound, saves |
+| `crates/lab` | many worlds without graphics, with reports |
+| `packaging` | installers and the scripts that try them |
+| `docs` | decisions, plan, progress and performance (in Polish) |
+
+## Licence
+
+[MIT](LICENSE). The typeface Aileron (Sora Sagano) is CC0; the libraries are listed in
+[THIRD-PARTY.txt](THIRD-PARTY.txt).

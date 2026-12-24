@@ -1,0 +1,60 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libraries for sound
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy && rustup default 1.100.1 && rustc -V
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --workspace --locked --profile fast
+      - name: Lints
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --locked --profile fast --all-targets -- -D warnings
+      # The same seed has to give the same world on every system, otherwise saved seeds and reports are worth nothing.
+      - name: Fingerprints of three worlds
+        shell: bash
+        run: |
+          cargo build --locked --profile fast -p mundarium-lab
+          for s in 4 9 17; do echo "seed $s $(target/fast/mundarium-lab run --seed $s --size 192 --years 80 --every 80 | grep digest)"; done | tee prints.txt
+          test "$(grep -c digest prints.txt)" = 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prints-${{ matrix.os }}
+          path: prints.txt
+
+  same-everywhere:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: prints-*
+      - run: |
+          head -v prints-*/prints.txt
+          for f in prints-*/prints.txt; do tr -d '\r' < "$f" | cmp - <(tr -d '\r' < prints-ubuntu-24.04/prints.txt); done
+          echo "The three systems agree."

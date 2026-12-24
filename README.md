@@ -1,0 +1,126 @@
+<img src="assets/icon/mundarium-256.png" width="96" align="right" alt="">
+
+# Mundarium
+
+**Żywa makieta świata na Twoim biurku.** Mundarium to symulator boga: cztery ludy same zakładają osady, handlują,
+kłócą się, wynajdują i upadają, a Ty patrzysz albo w dowolnej chwili sięgasz do środka i coś tworzysz lub niszczysz.
+Gra jest pomyślana na drugi ekran: kamera obserwatora sama znajduje to, co warto zobaczyć.
+
+[English version](README.en.md) · [Pobierz](https://github.com/mtgmz14/mundarium/releases) · [Historia zmian](CHANGELOG.md) · [Autorstwo](CREDITS.md)
+
+![Miasto Halmarów](docs/pictures/town.jpg)
+
+| | |
+|---|---|
+| ![Cały świat](docs/pictures/world.jpg) | ![Noc](docs/pictures/night.jpg) |
+| ![Miasto Skarnów](docs/pictures/skarn.jpg) | ![Wybuch atomowy](docs/pictures/atom.jpg) |
+| ![Obserwator](docs/pictures/observer.jpg) | ![Wykresy](docs/pictures/charts.jpg) |
+
+Wszystkie obrazy to zrzuty z działającej gry.
+
+## Co tu żyje
+
+- **Świat** z rzekami, klimatem, porami roku, złożami, lasami, stadami i drapieżnikami. Każdy powstaje z ziarna i ustawień.
+- **Ludzie**, każdy z imieniem, wiekiem, cechami, rodziną, zawodem i potrzebami. Osady rosną w miasta, miasta tworzą
+  państwa, a te handlują, zawierają pokój, najeżdżają się, buntują i upadają. Pięć epok, od ognisk po przemysł.
+- **Cztery ludy**, które naprawdę żyją inaczej: rolni Halmarowie, koczowniczy Tazgarzy, leśni Yrvenowie i górniczy Skarnowie.
+- **32 moce** w sześciu grupach: ziemia, życie, łaski, klątwy, żywioły i broń. Działają na świat i na siebie nawzajem:
+  ogień się rozchodzi, deszcz go gasi, powódź niszczy pola, a skażenie wygania ludzi.
+- **Kronika**, w której każdy wpis wynika z symulacji. Kliknięcie przenosi kamerę na miejsce.
+
+## Pobieranie i instalacja
+
+Gotowe pliki są na stronie [Releases](https://github.com/mtgmz14/mundarium/releases).
+
+| System | Plik |
+|---|---|
+| Windows 10/11 | `mundarium-…-windows-x64-setup.exe` (instalator ze skrótami i deinstalatorem) |
+| Windows 10/11 bez instalacji | `mundarium-…-windows-x64-portable.zip` |
+| Debian, Ubuntu, Mint | `mundarium-…-linux-x64.deb` |
+| inny Linux | `mundarium-…-linux-x64.tar.gz` |
+| macOS 11 lub nowszy | `mundarium-…-macos-universal.zip` |
+
+### Ostrzeżenie Windows SmartScreen
+
+Instalator nie jest podpisany płatnym certyfikatem, więc przy pierwszym uruchomieniu Windows pokaże niebieskie okno
+„System Windows ochronił ten komputer”. Kliknij **Więcej informacji**, a potem **Uruchom mimo to**.
+Zanim to zrobisz, możesz sprawdzić, czy plik jest tym z tej strony. W PowerShellu:
+
+```powershell
+Get-FileHash .\mundarium-*-setup.exe -Algorithm SHA256
+```
+
+Wynik ma być taki sam jak w pliku `SHA256SUMS.txt` obok wydania. Instalator działa bez uprawnień administratora.
+
+### macOS
+
+Program też nie jest podpisany certyfikatem Apple. Po próbie uruchomienia otwórz *Ustawienia systemowe → Prywatność
+i ochrona* i wybierz *Otwórz mimo to*.
+
+### Gdzie są zapisy
+
+Windows: `%APPDATA%\Mundarium`, Linux: `~/.local/share/mundarium`, macOS: `~/Library/Application Support/Mundarium`.
+Gdy obok programu leży plik `portable.txt`, wszystko trafia do folderu `data` obok niego. Odinstalowanie nie usuwa
+światów bez pytania.
+
+## Sterowanie
+
+| | |
+|---|---|
+| przesuwanie | prawy przycisk myszy lub `W` `A` `S` `D` |
+| przybliżanie, obrót | kółko, `Q` i `E` |
+| wybór mieszkańca, osady, zwierzęcia | lewy przycisk |
+| moce | dolny pasek, potem lewy przycisk na świecie; `[` i `]` zmieniają rozmiar |
+| pauza, prędkość | `Spacja`, `1`–`4` |
+| obserwator | `O` |
+| kronika, państwa, wykresy, nakładki | `C`, `B`, `G`, `L` |
+| pełny ekran bez ramki, małe okno | `F11`, `F10` |
+| szybki zapis, zrzut ekranu, ukrycie interfejsu | `F5`, `F12`, `H` |
+
+Wszystkie klawisze można zmienić w ustawieniach.
+
+## Drugi ekran
+
+- **Obserwator** (`O`) prowadzi kamerę od bitwy przez pożar do nowej osady i podpisuje, co widać. Włącza się też sam po
+  chwili bezczynności.
+- **Małe okno** (`F10`) nie ma ramki i zostaje nad innymi oknami.
+- W ustawieniach wybierzesz **monitor**, tryb okna i język.
+- Gdy pracujesz w innym oknie, gra zwalnia do 24 klatek na sekundę i zużywa około jednej trzeciej tego, co na pierwszym
+  planie. Pomiary są w [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Wymagania
+
+Karta graficzna z DirectX 12, Vulkanem lub Metalem **albo** żadna: gra ma drugi, własny sposób rysowania samym
+procesorem i wybiera go, gdy karty nie ma. Procesor 64-bitowy z SSE4.2 (praktycznie każdy od 2009 roku) lub Apple
+Silicon, około 400 MB pamięci. Internet nie jest potrzebny, gra niczego nie wysyła.
+
+## Budowanie ze źródeł
+
+Potrzebny jest [Rust](https://rustup.rs) 1.100 lub nowszy, a na Linuksie pakiety `libasound2-dev` i `pkg-config`.
+
+```sh
+git clone https://github.com/mtgmz14/mundarium
+cd mundarium
+cargo run --release -p mundarium      # gra
+cargo test --workspace --profile fast # testy
+```
+
+Bez biblioteki dźwięku: `cargo run --release -p mundarium --no-default-features`.
+
+| Folder | Zawartość |
+|---|---|
+| `crates/sim` | symulacja: stały krok, ziarno, pełny determinizm, bez grafiki |
+| `crates/game` | gra: dwa sposoby rysowania, interfejs, dźwięk, zapisy |
+| `crates/lab` | symulacje wielu światów bez grafiki i raporty |
+| `packaging` | instalatory i ich sprawdzanie |
+| `docs` | [decyzje](docs/DECISIONS.md), [plan](docs/PLAN.md), [postęp](docs/PROGRESS.md), [wydajność](docs/PERFORMANCE.md) |
+
+```sh
+cargo run --release -p mundarium-lab -- run --seed 7 --years 300 --every 25   # jeden świat w liczbach
+cargo run --release -p mundarium-lab -- batch --from 1 --to 20 --years 400    # dwadzieścia światów
+```
+
+## Licencja
+
+[MIT](LICENSE). Krój pisma Aileron (Sora Sagano) jest na licencji CC0, a biblioteki są wypisane w
+[THIRD-PARTY.txt](THIRD-PARTY.txt).

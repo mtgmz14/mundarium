@@ -6,6 +6,7 @@ use crate::hud::{Hud, Now, Page, SPEEDS, Wish};
 use crate::keys::Action;
 use crate::link::{Cmd, Link, Note, SaveJob};
 use crate::menu::{Facts, Menu, Order, Screen, world_name};
+use crate::pace::Pace;
 use crate::script::Script;
 use crate::sound::{self, Sound, Touch};
 use crate::stage::{Layer, Stage};
@@ -67,6 +68,7 @@ pub struct App {
     waiting: bool, curtain: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
+    pace: Pace, /** Time since the last new picture. */ lately: f32,
     scale: f32, slow: f32, fast: f32, work: f32, /** How far frames depart from the mean, and the part of a frame that grows with the number of points. */ stray: f32, points: f32, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
@@ -109,7 +111,7 @@ impl App {
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -406,6 +408,7 @@ impl App {
                     self.link.send(Cmd::Open(DEMO));
                 }
                 Note::Records(r) => self.hud.records = Some(r),
+                Note::Print { tick, digest } => println!("world tick {tick} print {digest:016x}"),
             }
         }
         if !self.link.alive() {
@@ -561,11 +564,20 @@ impl App {
         if self.fast > 3.0 { self.sharpen(to.min(self.scale * 1.18)); }
     }
 
+    /// The same for a graphics card, see [`Pace`].
+    fn adapt_card(&mut self, since: f32) {
+        if !self.set.adapt || self.stage.parcel.is_none() || self.curtain > 0.0 || self.saving() || self.hidden { return; }
+        let screen = self.window.as_ref().and_then(|w| w.current_monitor()).and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |r| r as f32 / 1000.0);
+        let fps = if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) }.min(screen.max(30.0));
+        if let Some(to) = self.pace.turn(since, 1.0 / fps, self.scale) { self.scale = to; }
+    }
+
     /// A window of another size gets as many points as the one before.
     fn resharpen(&mut self, size: (u32, u32)) {
         let area = size.0 as f32 * size.1 as f32;
         if self.area > 0.0 { self.scale = (self.scale * (self.area / area).sqrt()).clamp(0.45, 1.0); }
         (self.area, self.slow, self.fast) = (area, 0.0, 0.0);
+        self.pace.forget();
     }
     fn sharpen(&mut self, to: f32) {
         let to = if to > 0.97 { 1.0 } else { to };
@@ -589,7 +601,11 @@ impl App {
         self.sound.turn(&self.stage, &self.set, sound::Now { paused: self.paused || (self.playing && self.menu.top().is_some()), silent, ticks: &self.ui.ticks }, dt);
         self.ui.ticks.clear();
         let work = begin.elapsed().as_secs_f32() * 1000.0;
-        if new { self.adapt(work, dt); }
+        self.lately += real;
+        if new {
+            let since = std::mem::take(&mut self.lately);
+            if self.canvas.as_ref().is_some_and(|c| c.card()) { self.adapt_card(since); } else { self.adapt(work, dt); }
+        }
         // Pictures are counted over half a second.
         self.count += new as u32; self.since += real;
         if self.since >= 0.5 { self.fps = self.count as f32 / self.since; self.count = 0; self.since = 0.0; }
@@ -661,7 +677,10 @@ impl App {
             "observe" => self.watch(word(1) != "off"),
             "focus" => { self.pinned = true; self.focused = word(1) != "off"; }
             "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg))); }
-            "load" => self.order(Order::Load(PathBuf::from(word(1)))),
+            // A world opened with a pause stays exactly as it was saved.
+            "load" => { self.order(Order::Load(PathBuf::from(word(1)))); self.paused = word(2) == "paused"; }
+            "print" => self.link.send(Cmd::Print),
+            "day" => self.link.send(Cmd::Day(num(1).unwrap_or(0.5))),
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
             "name" => { self.name = c[1..].join(" "); self.stage.cfg.name = self.name.clone(); }
             "set" => {

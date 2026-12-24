@@ -2,7 +2,7 @@
 //!
 //! wait SECONDS · move X Y · click X Y [left|right|middle] · drag X Y X2 Y2 [button] [SECONDS] · wheel X Y STEPS · key NAME · text WORDS
 //! shot FILE [clean] · size W H · speed 0..4 · look X Y DISTANCE [YAW] · town N [DISTANCE] · state N · person · building KIND · cast POWER X Y [SIZE] [X2 Y2]
-//! casttown POWER N [SIZE] · observe on|off · focus on|off · new SEED [SIZE] · load FILE · save FILE · name TEXT · set KEY VALUE · until YEAR · say · quit
+//! casttown POWER N [SIZE] · observe on|off · focus on|off · new SEED [SIZE] · load FILE [paused] · save FILE · print · day 0..1 · name TEXT · set KEY VALUE · until YEAR · say · quit
 use std::io::BufRead;
 use std::sync::mpsc::{Receiver, channel};
 

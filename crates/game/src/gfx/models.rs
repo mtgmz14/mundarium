@@ -316,7 +316,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             },
             Kind::School => {
                 body(b, c, e, vec3(-0.25, 0.0, 0.0), 1.55, 2.10, 0.92, 1, true);
-                let col = if c == Culture::Skarn { k.trim } else if c == Culture::Yrven { k.trim } else { (0xe6dcc4, 0) };
+                let col = if matches!(c, Culture::Skarn | Culture::Yrven) { k.trim } else { (0xe6dcc4, 0) };
                 for i in 0..5 { let z = -0.84 + i as f32 * 0.42; b.col(col).cyl(vec3(0.92, 0.06, z), 0.065, 0.055, 0.78, 7).boxy(vec3(0.92, 0.84, z), vec3(0.16, 0.05, 0.16)); }
                 b.col(STONE).boxy(vec3(0.86, 0.0, 0.0), vec3(0.50, 0.06, 2.06)); b.col(k.roof2).quad(vec3(1.10, 0.90, 1.05), vec3(1.10, 0.90, -1.05), vec3(0.42, 1.16, -1.05), vec3(0.42, 1.16, 1.05)).quad(vec3(1.10, 0.88, -1.05), vec3(1.10, 0.88, 1.05), vec3(0.42, 1.14, 1.05), vec3(0.42, 1.14, -1.05));
                 // A globe in front says what is done here.

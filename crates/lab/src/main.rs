@@ -1,3 +1,4 @@
+mod jpeg;
 mod run;
 use mundarium_sim::{worldgen::generate, map::*, util::*};
 use std::time::Instant;
@@ -71,6 +72,7 @@ fn main() {
         "fires" => run::fires(),
         "batch" => run::batch(),
         "time" => run::time_use(),
-        _ => eprintln!("usage: mundarium-lab maps|map|biomes|run|batch [--seed N] [--size N] [--years N] [--out file.png]"),
+        "jpeg" => jpeg::run(),
+        _ => eprintln!("usage: mundarium-lab maps|map|biomes|run|batch|fires|time|jpeg [--seed N] [--size N] [--years N] [--out file.png]"),
     }
 }

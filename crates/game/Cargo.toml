@@ -29,3 +29,5 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "v
 [build-dependencies]
 winresource = "0.1.34"
 
+[lints]
+workspace = true

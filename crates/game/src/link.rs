@@ -27,6 +27,10 @@ pub enum Cmd {
     New(Box<WorldCfg>),
     Favourite(Id, bool),
     Rename(String),
+    /// Asks for the fingerprint of the world.
+    Print,
+    /// Sets the clock: 0 midnight, 0.5 noon. For pictures.
+    Day(f32),
     Quit,
 }
 pub struct SaveJob { pub path: PathBuf, pub name: String, pub auto: bool, pub stamp: u64, pub thumb: (u16, u16, Vec<u8>) }
@@ -39,6 +43,8 @@ pub enum Note {
     SaveFailed(String),
     LoadFailed(String),
     Records(Box<Records>),
+    /// Two worlds with the same step and the same fingerprint are the same in every detail.
+    Print { tick: u64, digest: u64 },
 }
 
 /// One picture of the world on its way to the window.
@@ -156,6 +162,8 @@ impl Mill {
             Cmd::Focus(f) => { self.focus = f; self.fresh = true; }
             Cmd::Records => if let Some(w) = &self.world { let _ = self.out.send(Note::Records(Box::new(w.records()))); }
             Cmd::Favourite(id, on) => if let Some(p) = self.world.as_mut().and_then(|w| w.people.get_mut(id)) { p.favourite = on; self.fresh = true; }
+            Cmd::Print => if let Some(w) = &self.world { let _ = self.out.send(Note::Print { tick: w.tick, digest: w.digest() }); }
+            Cmd::Day(d) => if let Some(w) = &mut self.world { w.day = d.rem_euclid(1.0); self.fresh = true; }
             Cmd::Rename(n) => if let Some(w) = &mut self.world { w.cfg.name = n; }
             Cmd::New(cfg) => self.elsewhere(move || Ok(Box::new(World::new(*cfg)))),
             Cmd::Open(b) => self.elsewhere(move || save::read(&mut &b[..]).map(|r| Box::new(r.1)).map_err(|e| e.to_string())),

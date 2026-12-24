@@ -67,7 +67,7 @@ impl World {
             let (c, p) = spot(self);
             if matches!(self.map.biome(c), Biome::Steppe | Biome::Meadow | Biome::Savanna | Biome::Beach) { let dir = self.wind.normalize_or(Vec2::X); self.start_tornado(p, dir, 0.6); }
         }
-        if self.rng.chance(0.022 * k) { let (_, p) = spot(self); let (a, power) = (self.rng.f() * 6.28, self.rng.range(0.35, 1.0)); self.start_quake(p, vec2(m::cos(a), m::sin(a)), power); }
+        if self.rng.chance(0.022 * k) { let (_, p) = spot(self); let (a, power) = (self.rng.f() * std::f32::consts::TAU, self.rng.range(0.35, 1.0)); self.start_quake(p, vec2(m::cos(a), m::sin(a)), power); }
         if self.rng.chance(0.0030 * k) { let (_, p) = spot(self); let r = self.rng.range(2.4, 4.6); self.hazards.push(Hazard::Meteor { pos: p, r, fuse: 40 }); }
         if self.rng.chance(0.0034 * k) { let (c, p) = spot(self); if self.map.height[c] > 6.0 || (self.map.biome(c).water() && self.map.height[c] > -5.0) { self.start_volcano(p, 0.75); } }
         if self.wet > 0.35 && self.rng.chance(0.06 * k) {
@@ -209,9 +209,15 @@ impl World {
                 let p = self.map.center(c) - pos;
                 let rough = 1.0 + 0.22 * gnoise(p.x * 0.35, p.y * 0.35, 57);
                 let k = (1.0 - d / r).max(0.0);
-                let want = base.max(-3.0) + peak * k.powf(1.35) * rough - smooth(r * 0.17, 0.0, d) * peak * 0.22;
+                let want = base.max(-3.0) + peak * m::pow(k, 1.35) * rough - smooth(r * 0.17, 0.0, d) * peak * 0.22;
                 let h = self.map.height[c];
-                if want > h { let to = h + (want - h) * 0.085; self.set_height(c, to); moved.push(c); if self.map.occ[c] != 0 && *age > 12 { self.break_building_at(c); } if *age == 40 { self.map.tree[c] = 0; self.map.grass[c] /= 3; self.map.scorch[c] = self.map.scorch[c].max(140); } }
+                if want > h {
+                    let to = h + (want - h) * 0.085;
+                    self.set_height(c, to);
+                    moved.push(c);
+                    if self.map.occ[c] != 0 && *age > 12 { self.break_building_at(c); }
+                    if *age == 40 { self.map.tree[c] = 0; self.map.grass[c] /= 3; self.map.scorch[c] = self.map.scorch[c].max(140); }
+                }
             }
             self.resettle_water(&moved);
             if *age % 6 == 0 { self.fx.push(Fx::Tremor(pos, 0.5)); self.scare(pos, r + 7.0, 70); }
@@ -297,7 +303,7 @@ impl World {
         self.scars.push((pos, r * if atom { 1.5 } else { 0.8 }, self.tick + YEAR * if atom { 60 } else { 6 }));
         if !atom { return; }
         // First the light, faster than anything can move.
-        for (s, d) in self.crowd.near(pos, r) { if let Some(id) = self.people.id_at(s as usize) { let x = d.sqrt() / r; self.hurt(id, 190.0 * (1.0 - x).powf(1.4), Fate::Peril(Peril::Atom)); if let Some(p) = self.people.get_mut(id) { p.dose += 1.3 * (1.0 - x); } } }
+        for (s, d) in self.crowd.near(pos, r) { if let Some(id) = self.people.id_at(s as usize) { let x = d.sqrt() / r; self.hurt(id, 190.0 * m::pow(1.0 - x, 1.4), Fate::Peril(Peril::Atom)); if let Some(p) = self.people.get_mut(id) { p.dose += 1.3 * (1.0 - x); } } }
         for (s, d) in self.herd.near(pos, r) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 190.0 * (1.0 - d.sqrt() / r); } }
         for (c, d) in self.map.disc(pos, r) {
             let x = d / r;
@@ -360,7 +366,7 @@ impl World {
         let old = *front;
         *front += 0.52;
         let f = *front;
-        let crest = power * (1.0 - f / reach).max(0.0).powf(0.55);
+        let crest = power * m::pow((1.0 - f / reach).max(0.0), 0.55);
         for (c, d) in self.map.disc(pos, f) {
             if d < old { continue; }
             let p = self.map.center(c);

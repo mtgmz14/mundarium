@@ -16,3 +16,6 @@ libm.workspace = true
 [features]
 # Measures where the time of a tick goes; only for the lab.
 laps = []
+
+[lints]
+workspace = true

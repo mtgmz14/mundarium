@@ -1,0 +1,108 @@
+name: release
+
+# A tag such as v1.0.0 or v1.0.0-beta.1 builds everything and publishes it. Tags with a hyphen become pre-releases.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$V\"$" Cargo.toml || { echo "Cargo.toml has another version than the tag"; exit 1; }
+          grep -q "^## $V" CHANGELOG.md || { echo "CHANGELOG.md does not know version $V"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc -V
+      - run: cargo test --workspace --locked --profile fast
+      - run: cargo build --release --locked -p mundarium
+      - run: packaging\windows\pack.ps1 -Version ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    # The oldest system on offer, so that the program also runs on systems of the last few years.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc -V
+      - run: cargo test --workspace --locked --profile fast
+      - run: cargo build --release --locked -p mundarium
+      - run: packaging/linux/pack.sh ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustup target add x86_64-apple-darwin aarch64-apple-darwin && rustc -V
+      - run: cargo test --workspace --locked --profile fast
+      - run: cargo build --release --locked -p mundarium --target aarch64-apple-darwin
+      - run: cargo build --release --locked -p mundarium --target x86_64-apple-darwin
+      - run: packaging/macos/pack.sh ${{ needs.version.outputs.version }} target/aarch64-apple-darwin/release/mundarium target/x86_64-apple-darwin/release/mundarium
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: parts
+          merge-multiple: true
+      - name: Sums and notes
+        run: |
+          cd parts && sha256sum mundarium-* | tee SHA256SUMS.txt && cd ..
+          awk -v v="${{ needs.version.outputs.version }}" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
+          cat packaging/release-notes.md >> notes.md
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" parts/* --verify-tag --title "Mundarium ${{ needs.version.outputs.version }}" --notes-file notes.md $PRE
+
+  verify:
+    needs: [version, publish]
+    uses: ./.github/workflows/verify.yml
+    with:
+      tag: ${{ github.ref_name }}

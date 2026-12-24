@@ -9,6 +9,7 @@ pub mod hud;
 pub mod keys;
 pub mod link;
 pub mod menu;
+pub mod pace;
 pub mod pool;
 pub mod script;
 pub mod sound;

@@ -100,6 +100,8 @@ impl Director {
             Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
         };
         match at { Some(p) => k.at = p, None => k.time = k.time.min(k.age + 2.5) }
+        // The line about a person follows what the person does.
+        if let (Subject::Person(i), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if d.id == i { k.caption = portrait(d, k.at); } }
         if let Some(f) = &mut s.flight { f.follow(k.at); return; }
         let ease = smooth(0.0, 2.5, k.age);
         let w = &mut s.want;
@@ -107,8 +109,6 @@ impl Director {
         w.yaw += k.turn * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
         w.tilt *= 1.0 - (dt * 0.5).min(1.0);
-        // The line about a person follows what the person does.
-        if let (Subject::Person(_), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if s.place(Focus::Person(d.id)).is_some_and(|p| p.distance(k.at) < 0.5) { k.caption = portrait(d, k.at); } }
     }
 
     /// Weighs everything that could be shown now.

@@ -14,7 +14,7 @@ fn cfg(seed: u64) -> WorldCfg {
 /// Map with territories, houses, roads and people drawn on top.
 pub fn picture(w: &World) -> Vec<u8> {
     let mut p = preview(&w.map);
-    let hue = |h: u8| { let a = h as f32 * 0.618_034 * 6.283; [140.0 + 110.0 * a.cos(), 140.0 + 110.0 * (a + 2.1).cos(), 140.0 + 110.0 * (a + 4.2).cos()] };
+    let hue = |h: u8| { let a = h as f32 * 0.618_034 * std::f32::consts::TAU; [140.0 + 110.0 * a.cos(), 140.0 + 110.0 * (a + 2.1).cos(), 140.0 + 110.0 * (a + 4.2).cos()] };
     for c in 0..w.map.len() {
         let mut k = [p[c * 3] as f32, p[c * 3 + 1] as f32, p[c * 3 + 2] as f32];
         if let Some(t) = w.towns.at(w.map.owner[c] as usize) { let s = w.states.get(t.state).map_or([0.0; 3], |s| hue(s.hue)); let edge = w.map.neighbors4(c).any(|n| w.towns.at(w.map.owner[n] as usize).map(|u| u.state) != Some(t.state)); let a = if edge { 0.75 } else { 0.18 }; for i in 0..3 { k[i] = k[i] * (1.0 - a) + s[i] * a; } }

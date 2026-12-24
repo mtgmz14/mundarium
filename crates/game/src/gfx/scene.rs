@@ -230,7 +230,7 @@ impl Scene {
                 let r = |k: u32| hash01(x as i32, y as i32, k);
                 let p = vec2(x as f32 + 0.5 + (r(1) - 0.5) * 0.62, y as f32 + 0.5 + (r(2) - 0.5) * 0.62);
                 let size = (0.30 + 0.78 * (g.map.tree_size[c] as f32 / 255.0).sqrt()) * (0.86 + 0.34 * r(3)) * 1.06;
-                let a = r(4) * 6.283;
+                let a = r(4) * std::f32::consts::TAU;
                 list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
             }
             if g.map.road[c] > 0 && g.map.depth(c) > 0.35 {
@@ -265,7 +265,7 @@ impl Scene {
                 let kind = if r(1) < 0.06 { 2 } else if r(1) < 0.13 && lush > 0.45 { 3 } else if r(1) < 0.17 && lush > 0.5 { 4 } else { (r(2) * 2.0) as usize };
                 if kind != 2 && lush < 0.12 { continue; }
                 let p = vec2(x as f32 + r(3), y as f32 + r(4));
-                let a = r(5) * 6.283;
+                let a = r(5) * std::f32::consts::TAU;
                 self.lists[s.lib.tuft(kind)].push(Inst { pos: [p.x, g.height(p) - 0.01, p.y], scale: (0.75 + 0.7 * r(6)) * fade * if kind < 2 { 0.75 + lush * 0.5 } else { 1.0 }, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow.snow(g.map.celsius(c)) * 255.0) as u8], anim: [0, 0, (r(7) * 255.0) as u8, 0], extra: [0, (r(8) * 255.0) as u8, (snow.autumn() * 120.0) as u8, 0] });
             }
         } }
@@ -312,8 +312,7 @@ impl Scene {
         for p in &s.frame.people {
             if p.flags & pf::AFLOAT != 0 || open[s.ground.chunk_at(p.pos)] != 3 { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
-            let y = s.ground.surface(q);
-            let at = vec3(q.x, y, q.y);
+            let mut at = vec3(q.x, s.ground.surface(q), q.y);
             if !s.view.sees(at, 1.0) { continue; }
             let px = s.view.px(at);
             if px < 3.2 { continue; }
@@ -326,6 +325,8 @@ impl Scene {
             let id = if far { s.lib.person_far(p.culture, fighter) } else { s.lib.person(p.culture, p.flags & pf::FEMALE != 0, fighter && !child, p.epoch) };
             let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
             let r = (seed >> 9 & 1023) as f32 * 0.0123;
+            let mut swims = false;
+            if p.act != Act::Sail { (at.y, swims) = s.ground.footing(q, 0.27 * size); }
             let moving = p.pos.distance_squared(p.prev) > 1e-6;
             let (act, rate) = match p.act {
                 Act::Walk | Act::Carry | Act::Run if !moving => (Act::Stand, 1.4),
@@ -347,7 +348,8 @@ impl Scene {
             self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, 0] });
             if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             // Soft contact shadow keeps small figures on the ground.
-            if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55))); }
+            if swims {}
+            else if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55))); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
@@ -359,16 +361,19 @@ impl Scene {
         for b in &s.frame.beasts {
             if open[s.ground.chunk_at(b.pos)] != 3 { continue; }
             let q = b.prev.lerp(b.pos, s.alpha);
-            let at = vec3(q.x, s.ground.surface(q), q.y);
+            let mut at = vec3(q.x, s.ground.surface(q), q.y);
             if !s.view.sees(at, 1.0) { continue; }
             let px = s.view.px(at);
             if px < 4.0 { continue; }
             let grow = (6.5 / (px * 0.5)).clamp(1.0, 1.9) * smooth(4.0, 5.5, px);
+            let swims;
+            (at.y, swims) = s.ground.footing(q, 0.30 * b.size * grow);
             let moving = b.pos.distance_squared(b.prev) > 1e-6;
             let (act, rate) = match b.act { Act::Run if moving => (Act::Run, 15.0), Act::Walk if moving => (Act::Walk, 8.0), Act::Graze => (Act::Graze, 1.2), Act::Fight => (Act::Run, 12.0), _ => (Act::Stand, 1.0) };
             let d = b.dir.normalize_or(Vec2::X);
             self.lists[s.lib.beast(b.kind)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: [255, 255, 255, 0], anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
-            if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55))); }
+            if swims {}
+            else if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55))); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }

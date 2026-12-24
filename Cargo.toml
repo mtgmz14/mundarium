@@ -3,10 +3,24 @@ resolver = "3"
 members = ["crates/sim", "crates/lab", "crates/game"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.9.0-beta.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/mtgmz14/mundarium"
+
+# Matters of taste; everything else that clippy finds is an error in the automatic tests.
+[workspace.lints.clippy]
+collapsible_if = "allow"
+manual_is_multiple_of = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+possible_missing_else = "allow"
+precedence = "allow"
+needless_range_loop = "allow"
+chunks_exact_to_as_chunks = "allow"
+should_implement_trait = "allow"
+# `!(a < b)` also catches what is not a number, and that is why it is written so.
+neg_cmp_op_on_partial_ord = "allow"
 
 [workspace.dependencies]
 mundarium-sim = { path = "crates/sim" }

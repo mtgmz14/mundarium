@@ -344,6 +344,15 @@ impl Ground {
         let c = self.map.cell(p);
         if self.map.road[c] > 0 && self.map.depth(c) > 0.35 { l + 0.24 } else if d < 0.35 { g } else { l }
     }
+    /// The same for a body that can swim: in deep water it sinks in by `draught`. Also says whether it swims.
+    pub fn footing(&self, p: Vec2, draught: f32) -> (f32, bool) {
+        let g = self.height(p);
+        let (l, d) = self.water(p);
+        if d <= 0.0 { return (g, false); }
+        let c = self.map.cell(p);
+        if self.map.road[c] > 0 && self.map.depth(c) > 0.35 { return (l + 0.24, false); }
+        (g.max(l - draught), d > draught)
+    }
     pub fn normal(&self, p: Vec2) -> Vec3 { let e = 0.45; vec3(self.height(p - vec2(e, 0.0)) - self.height(p + vec2(e, 0.0)), 2.0 * e, self.height(p - vec2(0.0, e)) - self.height(p + vec2(0.0, e))).normalize() }
     pub fn place(&self, p: Vec2) -> Vec3 { vec3(p.x, self.surface(p), p.y) }
     /// First point where a ray meets the land or the water.

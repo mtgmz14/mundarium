@@ -2,3 +2,7 @@
 # gives the same results on every machine.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=x86-64-v2"]
+
+# The program for Windows brings its own C runtime, so nothing else has to be installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

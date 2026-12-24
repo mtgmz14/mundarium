@@ -149,7 +149,7 @@ impl World {
     pub fn new(cfg: WorldCfg) -> World {
         let map = crate::worldgen::generate(&cfg.map);
         let mut w = World {
-            rng: Rng::new(cfg.map.seed ^ 0x5eed_0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
+            rng: Rng::new(cfg.map.seed ^ 0x005e_ed0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
             burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],

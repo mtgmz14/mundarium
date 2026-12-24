@@ -99,8 +99,10 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   // Scars: burnt ground, poisoned ground.
   let burn = sm(0.10, 0.75, b.a + clump * 0.4 + grain * 0.25);
   col = mix(col, g.pal[9].rgb * (0.55 + 0.6 * fin.a), burn * 0.90);
+  // Poison bleaches what grows and lies in pale streaks on what has burnt.
   let rad = sm(0.04, 0.55, c.b + clump * 0.2 * step(0.02, c.b));
-  col = mix(col, vec3(0.30, 0.285, 0.13) * (0.75 + 0.5 * fin.a + clump * 0.4), rad * 0.72);
+  let streak = sm(0.10, 0.42, clump + grain * 0.5);
+  col = mix(col, vec3(0.255, 0.235, 0.150) * (0.75 + 0.5 * fin.a + clump * 0.4), rad * mix(0.62, 0.10 + 0.30 * streak, burn));
   var glow = vec3(0.32, 0.62, 0.12) * rad * pow(fin.b, 3.0) * (0.03 + 0.30 * g.right.w);
 
   // Snow lies on what is flat and undisturbed.

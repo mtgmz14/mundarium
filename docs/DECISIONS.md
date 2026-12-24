@@ -107,3 +107,28 @@ W pustych światach wilki głodowały obok jeleni: były niewiele szybsze od zdo
 
 ## D23. Ziemia zmienia się na obrazie dopiero wtedy, gdy widać różnicę
 Trawa rośnie i gleba ubożeje bez przerwy, ale różnicy o jeden stopień z 255 nie widać. Obraz ziemi odświeża się dopiero, gdy pole odejdzie od narysowanego o tyle, że da się to zauważyć; zero jest zawsze traktowane dokładnie, a kształt terenu i ogień od razu. Światło układa się od nowa, gdy słońce się przesunie albo barwa zmieni się o ponad 2%. To one, a nie liczba mieszkańców, zajmowały połowę czasu klatki.
+
+## D24. Sam procesor także w tle: połowa wątków i 24 obrazy na sekundę
+Gdy okno nie jest aktywne, gra rysuje domyślnie 24 obrazy na sekundę (do wyboru 10, 24, 30 lub bez zmian), a połowa wątków
+śpi. Dziesięć obrazów wyglądało na zacięcie, 24 wciąż daje płynny ruch chmur i ludzi. Symulacji to nie spowalnia.
+
+## D25. Krótsza i jaśniejsza noc
+Noc zajmuje około jednej piątej doby (test `nights_take_a_fifth_of_the_time`). Gra jest do oglądania, a przez pół doby było
+ciemno. Księżyc świeci mocniej i oświetla dachy, lampy oświetlają ściany i ulice.
+
+## D26. Folder danych bez dodatkowej biblioteki
+Położenie zapisów liczy własny kod (kilkanaście linii w `store.rs`). Popularna biblioteka `directories` wciągała kod na
+licencji MPL-2.0; bez niej wszystkie zależności są na MIT, Apache-2.0, Zlib, BSD, ISC lub Unicode.
+
+## D27. Instalator Windows: Inno Setup
+Jest na maszynach GitHub Actions, pozwala na dowolne użycie, ma polskie tłumaczenie, instaluje bez uprawnień administratora
+i sam robi deinstalator. NSIS wymagałby więcej własnego kodu, a MSI (WiX) nie daje nic, czego gra potrzebuje.
+
+## D28. Ostrość na karcie graficznej
+Karta nie mówi, ile czasu zajmuje jej obraz, więc gra patrzy, czy obrazy przychodzą na czas. Po półtorej sekundy spóźnień
+zmniejsza rozdzielczość świata, po dłuższym spokoju próbuje ją podnieść, a nieudana próba wydłuża przerwę do następnej
+(`pace.rs` z testami na udawanych kartach).
+
+## D29. Wczesna beta
+Wydanie 0.9.0-beta.1 powstaje przed rundami krytyki, bo instalator i wersje na Windows i macOS można uruchomić tylko na
+maszynach GitHub Actions. Lepiej dowiedzieć się wcześnie, co tam nie działa.

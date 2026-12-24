@@ -129,7 +129,7 @@ impl Painter<'_> {
         if crops[who] == 0 { return None; }
         let crop = crops[who] as f32 / 255.0;
         let plot = ids[who] as u32;
-        let ang = (plot & 7) as f32 * 0.3927;
+        let ang = (plot & 7) as f32 * std::f32::consts::FRAC_PI_8;
         let u = p.dot(vec2(ang.cos(), ang.sin())) * 3.4 + midg * 0.6;
         let near = smf(0.75, 0.25, 3.4 * step);
         let row = 0.5 + ((u.rem_euclid(1.0) - 0.5).abs() * 2.0 - 0.5) * near;
@@ -289,8 +289,12 @@ impl Painter<'_> {
                     if way.lt(F4::all(0.001)).bits() != 15 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], way); }
                 }
                 if scars {
-                    fade(&mut col, mul3(pal(9), f[3] * 0.6 + 0.55), sm(0.10, 0.75, mb[3] + clump * 0.4 + grain * 0.25) * 0.90 * F4::pick(mb[3].lt(F4::all(0.02)), F4::all(0.0), F4::all(1.0)));
-                    fade(&mut col, mul3([F4::all(0.30), F4::all(0.285), F4::all(0.13)], f[3] * 0.5 + clump * 0.4 + 0.75), sm(0.04, 0.55, mc[2] + clump * 0.2 * F4::pick(mc[2].lt(F4::all(0.02)), F4::all(0.0), F4::all(1.0))) * 0.72);
+                    let burn = sm(0.10, 0.75, mb[3] + clump * 0.4 + grain * 0.25) * F4::pick(mb[3].lt(F4::all(0.02)), F4::all(0.0), F4::all(1.0));
+                    fade(&mut col, mul3(pal(9), f[3] * 0.6 + 0.55), burn * 0.90);
+                    // Poison bleaches what grows and lies in pale streaks on what has burnt.
+                    let streak = sm(0.10, 0.42, clump + grain * 0.5);
+                    let rad = sm(0.04, 0.55, mc[2] + clump * 0.2 * F4::pick(mc[2].lt(F4::all(0.02)), F4::all(0.0), F4::all(1.0)));
+                    fade(&mut col, mul3([F4::all(0.255), F4::all(0.235), F4::all(0.150)], f[3] * 0.5 + clump * 0.4 + 0.75), rad * (F4::all(0.62) + burn * (streak * 0.30 - 0.52)));
                 }
                 let rest = sm(0.52, 0.80, ny + grain * 0.12) * (F4::all(1.0) - way * 0.55) * (F4::all(1.0) - worn * 0.45) * (F4::all(1.0) - wood * (0.35 * (1.0 - far)));
                 let warmth = mb[2] * 80.0 - 40.0;

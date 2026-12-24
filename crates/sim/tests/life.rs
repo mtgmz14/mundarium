@@ -8,7 +8,7 @@ fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.cl
 fn generations_of_ordinary_life() {
     let mut w = world(2, 256, [2; 4]);
     let start = w.people.len();
-    let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; 17], std::collections::HashSet::new());
+    let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; 17], std::collections::BTreeSet::new());
     let mut traders = 0;
     for _ in 0..140 {
         run(&mut w, 1);
