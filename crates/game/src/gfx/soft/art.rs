@@ -48,6 +48,8 @@ pub enum Pattern { Grain, Thatch, Tile, Stone, Plank, Leaf, Strata, Wood, Needle
 pub const PATTERNS: usize = 9;
 /// Pattern texels per unit of the model, along the surface and up the slope.
 pub const DENSITY: [[f32; 2]; PATTERNS] = [[90.0, 90.0], [70.0, 34.0], [8.5 * 8.0, 6.5 * 8.0], [3.6 * 16.0, 6.2 * 8.0], [7.0 * 8.0, 24.0], [70.0, 70.0], [5.0, 9.0], [2.2, 12.0], [84.0, 84.0]];
+/// Logarithm of the larger of the two.
+pub const FINEST: [f32; PATTERNS] = [6.4919, 6.1293, 6.0875, 5.8480, 5.8074, 6.1293, 3.1699, 3.5850, 6.3923];
 
 pub struct Art {
     pub noise: Vec<Tiled>,

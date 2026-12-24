@@ -55,7 +55,7 @@ impl Link {
         let (out, notes) = channel();
         let slot = Arc::new(Slot::default());
         let s = slot.clone();
-        let thread = std::thread::Builder::new().name("world".into()).stack_size(8 << 20).spawn(move || Mill::new(rx, out, s).run()).expect("cannot start a thread");
+        let thread = std::thread::Builder::new().name("world".into()).stack_size(8 << 20).spawn(move || { crate::pool::give_way(); Mill::new(rx, out, s).run() }).expect("cannot start a thread");
         Link { tx, notes, slot, thread: Some(thread) }
     }
     pub fn send(&self, c: Cmd) { let _ = self.tx.send(c); }

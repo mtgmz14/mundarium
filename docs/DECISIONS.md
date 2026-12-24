@@ -101,3 +101,9 @@ Ludy różnią się tym, z czego żyją, więc to samo pole jest dla nich warte 
 - Pola wyjałowiały się po 60–100 latach i ludność spadała o połowę. Zużyta ziemia odpoczywa teraz pod trawą, a miasto zaorywa lepszą.
 - Lasy znikały, bo rzemieślnicy zużywali drewno bez umiaru. Drewna idzie mniej, od drugiej epoki drwale sadzą, a późne epoki budują z cegły i żelaza.
 - Lęk przed potęgą: gdy jeden kraj ma ponad 20% ludzi, pozostali zaczynają się go bać i łączyć przeciw niemu.
+
+## D22. Przyroda, która trwa
+W pustych światach wilki głodowały obok jeleni: były niewiele szybsze od zdobyczy. Teraz drapieżniki są wyraźnie szybsze, tropią zdobycz z 70 pól, dzielą się łupem ze stadem, a niedźwiedzie żywią się też tym, co rośnie. Rozmnażanie zależy od najedzenia, wieku i tego, ilu pobratymców żyje w pobliżu, więc fale liczebności same gasną. Gdy drapieżników prawie nie ma, a zwierzyny jest dużo, nowe wychodzą z głębokich lasów. Osiem pustych światów przez 160 lat: roślinożercy 14–401, drapieżniki 1–44, bez wymarcia.
+
+## D23. Ziemia zmienia się na obrazie dopiero wtedy, gdy widać różnicę
+Trawa rośnie i gleba ubożeje bez przerwy, ale różnicy o jeden stopień z 255 nie widać. Obraz ziemi odświeża się dopiero, gdy pole odejdzie od narysowanego o tyle, że da się to zauważyć; zero jest zawsze traktowane dokładnie, a kształt terenu i ogień od razu. Światło układa się od nowa, gdy słońce się przesunie albo barwa zmieni się o ponad 2%. To one, a nie liczba mieszkańców, zajmowały połowę czasu klatki.

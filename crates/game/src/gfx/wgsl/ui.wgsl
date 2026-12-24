@@ -60,6 +60,8 @@ fn boxed(p: vec2<f32>, r: vec4<f32>, rad: f32) -> f32 {
     let d = boxed(p, vec4(o.rect.xy + s, o.rect.zw - s), o.par.x);
     let t = clamp(0.5 - d / (2.0 * s), 0.0, 1.0);
     cover = t * t * (3.0 - 2.0 * t);
+    // Hidden by the box that casts it.
+    if (all(p > o.uv.xy) && all(p < o.uv.zw)) { cover = 0.0; }
   }
   return vec4(c.rgb, c.a * cover);
 }

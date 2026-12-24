@@ -64,7 +64,7 @@ pub struct Quad {
 /// One-channel or coloured picture that grows shelf by shelf.
 pub struct Atlas { pub side: usize, pub px: Vec<u8>, pub deep: usize, shelf: (usize, usize, usize), /** Rows changed since they were last sent to the card. */ pub dirty: Option<(usize, usize)>, /** Raised when everything was thrown away. */ pub round: u32 }
 impl Atlas {
-    fn new(side: usize, deep: usize) -> Atlas { Atlas { side, px: vec![0; side * side * deep], deep, shelf: (1, 1, 0), dirty: Some((0, side)), round: 0 } }
+    pub(super) fn new(side: usize, deep: usize) -> Atlas { Atlas { side, px: vec![0; side * side * deep], deep, shelf: (1, 1, 0), dirty: Some((0, side)), round: 0 } }
     fn place(&mut self, w: usize, h: usize) -> Option<(usize, usize)> {
         let (mut x, mut y, mut tall) = self.shelf;
         if x + w + 1 > self.side { x = 1; y += tall + 1; tall = 0; }
@@ -151,7 +151,11 @@ impl Paint {
     pub fn fill(&mut self, r: Rect, radius: f32, c: Col) { self.put(r, kind::FILL, [radius, 0.0], [0.0; 4], c, c); }
     pub fn grade(&mut self, r: Rect, radius: f32, a: Col, b: Col) { self.put(r, kind::FILL, [radius, 0.0], [0.0; 4], a, b); }
     pub fn outline(&mut self, r: Rect, radius: f32, width: f32, c: Col) { self.put(r, kind::LINE, [radius, width], [0.0; 4], c, c); }
-    pub fn shadow(&mut self, r: Rect, radius: f32, soft: f32, c: Col) { let q = r.grow(soft); self.put(q, kind::SHADOW, [radius, soft], [0.0; 4], c, c); }
+    /// Soft shadow of a box. Nothing is drawn below `over`, the box that lies on top and hides it anyway.
+    pub fn shadow(&mut self, r: Rect, radius: f32, soft: f32, c: Col, over: Rect) {
+        let k = radius * 0.3 + 1.0;
+        self.put(r.grow(soft), kind::SHADOW, [radius, soft], [over.x + k, over.y + k, over.x + over.w - k, over.y + over.h - k], c, c);
+    }
     pub fn line(&mut self, a: Vec2, b: Vec2, width: f32, c: Col) { self.line2(a, b, width, c, c); }
     pub fn line2(&mut self, a: Vec2, b: Vec2, width: f32, c: Col, d: Col) {
         let h = width * 0.5 + 1.0;

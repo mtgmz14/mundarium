@@ -1,5 +1,6 @@
 //! Last touches on every tile: smooth edges, and off to the picture that goes to the window.
 use super::art::blend;
+pub use crate::ui::soft::BAND;
 use super::raster::*;
 use crate::pool::Split;
 use mundarium_sim::util::smooth;
@@ -38,9 +39,11 @@ fn copy(out: &mut [u32], src: &[u32]) {
     use std::arch::x86_64::*;
     let n = out.len().min(src.len());
     // The picture will not be read again soon, so it goes past the cache.
-    if out.as_ptr() as usize & 15 != 0 { out[..n].copy_from_slice(&src[..n]); return; }
-    unsafe { for i in 0..n / 4 { _mm_stream_si128(out.as_mut_ptr().add(i * 4) as *mut _, _mm_and_si128(_mm_loadu_si128(src.as_ptr().add(i * 4) as *const _), _mm_set1_epi32(0xffffff))); } }
-    for i in n & !3..n { out[i] = src[i] & 0xffffff; }
+    let head = ((16 - (out.as_ptr() as usize & 15)) / 4 % 4).min(n);
+    for i in 0..head { out[i] = src[i] & 0xffffff; }
+    let m = head + (n - head & !3);
+    unsafe { for i in (head..m).step_by(4) { _mm_stream_si128(out.as_mut_ptr().add(i) as *mut _, _mm_and_si128(_mm_loadu_si128(src.as_ptr().add(i) as *const _), _mm_set1_epi32(0xffffff))); } }
+    for i in m..n { out[i] = src[i] & 0xffffff; }
 }
 #[cfg(not(target_arch = "x86_64"))]
 fn copy(out: &mut [u32], src: &[u32]) { for (o, s) in out.iter_mut().zip(src) { *o = s & 0xffffff; } }
@@ -99,8 +102,9 @@ fn ease(px: &[u32], o: usize) -> u32 {
 }
 
 /// Enlarges a picture smoothly, with a slight gain at edges (Catmull and Rom), for screens with more points than the
-/// processor can draw in time.
-pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32, u32), pool: &crate::pool::Pool) {
+/// processor can draw in time. `then` may add something to every finished band of `BAND` rows before it leaves: it gets
+/// the number of the band and its pixels.
+pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32, u32), pool: &crate::pool::Pool, then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
     let (sw, sh, w, h) = (sw as usize, sh as usize, w as usize, h as usize);
     // Four neighbours and their weights in 1/64 for every column and row.
     let plan = |n: usize, m: usize| -> Vec<(i32, [i8; 4])> {
@@ -115,10 +119,11 @@ pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32,
         }).collect()
     };
     let (cols, rows) = (plan(w, sw), plan(h, sh));
-    const BAND: usize = 24;
     let out = Split::new(out);
     pool.run(h.div_ceil(BAND), |_, b| {
         let (y0, y1) = (b * BAND, ((b + 1) * BAND).min(h));
+        ROOM.with_borrow_mut(|room| {
+        room.resize(BAND * w, 0);
         // Rows already stretched sideways; neighbouring rows of the result use the same ones.
         let mut ready: [(i32, Vec<u32>); 4] = std::array::from_fn(|_| (i32::MIN, vec![0u32; w]));
         let mut line = vec![0u32; sw + 8];
@@ -134,26 +139,32 @@ pub fn enlarge(src: &[u32], (sw, sh): (u32, u32), out: &mut [u32], (w, h): (u32,
                 across(&line, &cols, &mut ready[slot].1);
             }
             let at = |i: i32| ready[(first + i).rem_euclid(4) as usize].1.as_slice();
-            down([at(0), at(1), at(2), at(3)], ky, unsafe { out.range(y * w, w) });
+            down([at(0), at(1), at(2), at(3)], ky, &mut room[(y - y0) * w..(y - y0 + 1) * w]);
         }
+        // Put together close at hand and sent off in one go: memory is slower than all of the sums above.
+        then(b, &mut room[..(y1 - y0) * w]);
+        copy(unsafe { out.range(y0 * w, (y1 - y0) * w) }, &room[..(y1 - y0) * w]);
+        });
     });
 }
+thread_local! { static ROOM: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) }; }
 fn mix4(p: [u32; 4], k: [i8; 4]) -> u32 { let mut o = 0; for s in [0, 8, 16] { let v: i32 = (0..4).map(|i| (p[i] >> s & 255) as i32 * k[i] as i32).sum(); o |= ((v + 32 >> 6).clamp(0, 255) as u32) << s; } o }
 #[cfg(target_arch = "x86_64")]
 fn across(line: &[u32], cols: &[(i32, [i8; 4])], out: &mut [u32]) {
     use std::arch::x86_64::*;
     unsafe {
         let order = _mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
-        let (one, half) = (_mm_set1_epi16(1), _mm_set1_epi32(32));
-        for ((x, k), o) in cols.iter().zip(out) {
-            let at = (x + 4).max(0) as usize;
-            if at + 4 > line.len() { *o = line[line.len() - 1]; continue; }
+        let half = _mm_set1_epi16(32);
+        // Four points at a time: products of neighbours are added sideways, two points per register.
+        let one = |c: &(i32, [i8; 4])| {
+            let at = ((c.0 + 4).max(0) as usize).min(line.len() - 4);
             let p = _mm_shuffle_epi8(_mm_loadu_si128(line.as_ptr().add(at) as *const _), order);
-            let v = _mm_madd_epi16(_mm_maddubs_epi16(p, _mm_set1_epi32(i32::from_le_bytes(k.map(|v| v as u8)))), one);
-            let v = _mm_srai_epi32::<6>(_mm_add_epi32(v, half));
-            let v = _mm_packs_epi32(v, v);
-            *o = _mm_cvtsi128_si32(_mm_packus_epi16(v, v)) as u32;
-        }
+            _mm_maddubs_epi16(p, _mm_set1_epi32(i32::from_le_bytes(c.1.map(|v| v as u8))))
+        };
+        let two = |a: &(i32, [i8; 4]), b: &(i32, [i8; 4])| _mm_srai_epi16::<6>(_mm_add_epi16(_mm_hadd_epi16(one(a), one(b)), half));
+        let n = cols.len().min(out.len());
+        for (c, o) in cols[..n].chunks_exact(4).zip(out.chunks_exact_mut(4)) { _mm_storeu_si128(o.as_mut_ptr() as *mut _, _mm_packus_epi16(two(&c[0], &c[1]), two(&c[2], &c[3]))); }
+        for i in n & !3..n { let v = two(&cols[i], &cols[i]); out[i] = _mm_cvtsi128_si32(_mm_packus_epi16(v, v)) as u32; }
     }
 }
 #[cfg(not(target_arch = "x86_64"))]
@@ -191,7 +202,7 @@ mod tests {
         let src: Vec<u32> = (0..sw * sh).map(|i| { let (x, y) = (i % sw, i / sw); if y < 20 { 0x204060 } else { x | (y << 8) | 0x800000 } }).collect();
         for (w, h) in [(262u32, 146u32), (200, 111), (132, 74), (393, 219)] {
             let mut out = vec![0u32; (w * h) as usize];
-            enlarge(&src, (sw, sh), &mut out, (w, h), &pool);
+            enlarge(&src, (sw, sh), &mut out, (w, h), &pool, &|_, _| {});
             for y in 0..h { for x in 0..w {
                 let c = out[(y * w + x) as usize];
                 let sy = (y as f32 + 0.5) * sh as f32 / h as f32 - 0.5;

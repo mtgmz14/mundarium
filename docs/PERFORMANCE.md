@@ -20,6 +20,29 @@ Dla porównania ta sama scena przez llvmpipe: 204 ms.
 
 Zmierzone osobno: ziemia 2,9–5,5 ns na piksel zależnie od wielkości czworokąta, woda 6,6–9,0 ns. Wielkość kafla (od 128×120 do 384×120) nie ma znaczenia.
 
+## Prawdziwe okno gry, 1920×1080, renderer CPU
+Mierzy sama gra (`--log plik`), z interfejsem, symulacją w osobnym wątku i prezentacją obrazu przez X11 (Xvfb). Widok gęstego miasta z odległości 60, prędkość 1×. Pierwszych 10 s po wczytaniu nie liczę, bo wtedy malują się obrazy ziemi. Dwie wartości: seed 16 i seed 18, mapa 512, rok 190, ok. 9,4–9,6 tys. mieszkańców, 93–110 miast.
+
+| Krok | FPS | klatka, mediana | 95. centyl | 99. centyl | ostrość |
+|---|---|---|---|---|---|
+| przed | 25,6 / 26,3 | 21,1 / 20,7 ms | 74,2 / 81,0 | 84,6 / 99,0 | 0,45 |
+| zmiany ziemi pole po polu, nie całymi kawałkami | 51,0 / 51,9 | 18,7 / 18,3 | 25,6 / 25,8 | 31,0 / 31,4 | 0,45 |
+| interfejs malowany razem z powiększaniem, pomijanie niewidocznych kawałków, budżet pracy w tle | 58,3 / 58,3 | 16,7 / 16,6 | 22,6 / 22,8 | 27,1 / 28,6 | 0,45–0,48 |
+| światło układane na nowo tylko wtedy, gdy trzeba | 57,8 / 57,6 | 16,7 / 16,7 | 23,7 / 23,3 | 30,2 / 28,4 | 0,45–0,53 |
+| praca w tle równo rozłożona, wątek świata ustępuje rysowaniu | 58,7 / 58,6 | 16,7 / 16,7 | 21,5 / 21,7 | 24,9 / 26,2 | 0,48–0,53 |
+
+Świat docelowy (seed 16, mapa 512, rok 125–127, **5,5 tys. mieszkańców**, 79 miast, 11 państw), po przeniesieniu pracy w tle w przerwy między klatkami:
+
+| Widok | FPS | praca nad klatką, mediana | klatka, 95. centyl | 99. centyl |
+|---|---|---|---|---|
+| gęste miasto z odległości 60 | 58,5–59,4 | 13,5 ms | 20,5–21,8 | 24,6–27,4 |
+| cały świat | 59,3–59,8 | 11,0 ms | 17,9–18,7 | 22,8–23,8 |
+| miasto z bliska (28) | 59,1–59,3 | 10,7–11,6 ms | 18,3–19,6 | 22,4–24,8 |
+
+Co przeszkadzało najbardziej: po każdym kroku symulacji gra liczyła od nowa 265 całych kawałków ziemi (35,8 ms), choć zmieniało się kilkadziesiąt pól. Porównanie pole po polu z małym progiem niewidocznych zmian zajmuje 0,52 ms.
+
+Pozostałe spóźnione klatki przychodzą seriami. W tym samym czasie `/proc/stat` pokazuje, że gospodarz maszyny wirtualnej zabiera ok. 7% czasu procesora, więc na tę część nie mam wpływu.
+
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).
 

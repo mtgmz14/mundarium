@@ -129,11 +129,15 @@ pub struct Scene {
     /// Trees per chunk, rebuilt only when the chunk changes.
     trees: Vec<(u32, Vec<(u8, u8, Inst)>)>,
     bridges: Vec<Vec<Inst>>,
+    /// What can be seen of every chunk: anything at all, and figures as small as people.
+    open: Vec<u8>,
     /// Glow of lamps, fires and lava on the ground, one texel per cell.
     pub light: Vec<[f32; 3]>,
     /// The same without flashes, when there are any.
     still: Vec<[f32; 3]>,
     light_at: f32,
+    /// Something shines in `light`.
+    lit: bool,
     pub light_new: bool,
     /// Short-lived lights: place, reach and colour. Filled by the effects.
     pub glows: Vec<(Vec2, f32, Vec3)>,
@@ -160,6 +164,7 @@ impl Scene {
     pub fn clear(&mut self, lib: &Library) { self.lists.resize_with(lib.meshes.len(), Vec::new); for l in &mut self.lists { l.clear(); } self.sprites.clear(); self.drawn = Stats::default(); }
 
     pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx) {
+        self.survey(s);
         self.nature(s);
         self.houses(s);
         self.people(s);
@@ -172,6 +177,18 @@ impl Scene {
     /// Lamps and fires that stay long enough to be painted into remembered pictures.
     pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
 
+    /// Most of a large world lies outside the picture. Whole chunks are ruled out first, everything in them after that
+    /// without another look.
+    fn survey(&mut self, s: &Shot) {
+        let (g, v) = (s.ground, s.view);
+        let cols = g.cols();
+        self.open.clear();
+        self.open.extend((0..g.stamp.len()).map(|i| {
+            let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
+            let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
+            v.sees(mid, 24.0) as u8 | ((v.px(mid) > 2.2) as u8) << 1
+        }));
+    }
     fn nature(&mut self, s: &Shot) {
         let (g, v) = (s.ground, s.view);
         let cols = g.cols();
@@ -255,7 +272,9 @@ impl Scene {
     }
 
     fn houses(&mut self, s: &Shot) {
+        let open = std::mem::take(&mut self.open);
         for b in &s.frame.buildings {
+            if open[s.ground.chunk_at(b.pos)] & 1 == 0 { continue; }
             let y = s.ground.height(b.pos);
             let p = vec3(b.pos.x, y, b.pos.y);
             if !s.view.sees(p, 3.2) { continue; }
@@ -284,12 +303,14 @@ impl Scene {
             }
             self.drawn.buildings += 1;
         }
+        self.open = open;
     }
 
     fn people(&mut self, s: &Shot) {
         let clock = s.clock;
+        let open = std::mem::take(&mut self.open);
         for p in &s.frame.people {
-            if p.flags & pf::AFLOAT != 0 { continue; }
+            if p.flags & pf::AFLOAT != 0 || open[s.ground.chunk_at(p.pos)] != 3 { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
             let y = s.ground.surface(q);
             let at = vec3(q.x, y, q.y);
@@ -330,10 +351,13 @@ impl Scene {
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
+        self.open = open;
     }
 
     fn beasts(&mut self, s: &Shot) {
+        let open = std::mem::take(&mut self.open);
         for b in &s.frame.beasts {
+            if open[s.ground.chunk_at(b.pos)] != 3 { continue; }
             let q = b.prev.lerp(b.pos, s.alpha);
             let at = vec3(q.x, s.ground.surface(q), q.y);
             if !s.view.sees(at, 1.0) { continue; }
@@ -348,6 +372,7 @@ impl Scene {
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }
+        self.open = open;
     }
 
     fn parties(&mut self, s: &Shot) {
@@ -377,7 +402,11 @@ impl Scene {
         self.light_new = false;
         let quick = !self.glows.is_empty() || self.glowed;
         self.glowed = !self.glows.is_empty();
-        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < if quick { 0.03 } else { 0.11 } { return; }
+        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < if quick { 0.03 } else { 0.14 } { return; }
+        // By day, with nothing on fire, there is nothing to paint.
+        let shines = quick || s.env.night > 0.02 || !s.frame.fires.is_empty() || !s.frame.lava.is_empty();
+        if self.light.len() == w * h && !shines && !self.lit { return; }
+        self.lit = shines;
         self.light_at = s.env.time;
         self.light_new = true;
         self.light.clear();

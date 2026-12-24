@@ -31,11 +31,38 @@ pub struct Ground {
     pub cell: Vec<[u8; 4]>,
     /// Road profile (255 in the middle) and how paved it is.
     pub road: Vec<[u8; 2]>,
+    /// Changes whenever anything that can be seen in a chunk has changed.
     pub stamp: Vec<u32>,
+    /// Chunks that look different since this list was last emptied, and which of their cells (x and z, first and last + 1).
     pub stale: Vec<u32>,
+    pub area: Vec<[u8; 4]>,
+    /// How they have changed, see [`HASTE`] and [`MOVED`].
+    pub news: Vec<u8>,
     lava: Vec<(u32, u8)>,
     clock: u32,
+    /// Chunks that have come at least once.
+    known: Vec<bool>,
+    /// Work of one update: what has to be done in every cell, and in which cells there is anything to do.
+    todo: Vec<u8>,
+    cells: Vec<u32>,
 }
+
+/// How far a value may drift before the picture follows, in the order of `Chunk::bytes`. Slow values (moisture, grass,
+/// growth, wear, scorch) change everywhere all the time; differences this small cannot be seen, and painting them would
+/// take more time than everything else together.
+const SLACK: [u8; 14] = [0, 3, 10, 14, 14, 0, 18, 0, 14, 0, 12, 6, 0, 0];
+/// Marks of one update: materials to mix, road to lay, trees or anything else that is drawn from the map itself.
+const MIX: u8 = 1;
+const LAY: u8 = 2;
+const SEEN: u8 = 4;
+/// Change of a chunk that has to be seen at once: land that moved, roads, felled trees, burnt ground. Grass that grows and
+/// paths that wear in can wait a moment.
+pub const HASTE: u8 = 8;
+/// The surface itself has moved.
+pub const MOVED: u8 = 16;
+/// Beside the marks of the simulation: roads, and ground that has just been burnt.
+const ROADS: u8 = 128;
+const BURNT: u8 = 64;
 
 /// Cubic B-spline weights at the two positions the fine grid needs.
 const AT: [[f32; 4]; 2] = [[1.0 / 48.0, 23.0 / 48.0, 23.0 / 48.0, 1.0 / 48.0], [1.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0, 0.0]];
@@ -53,43 +80,104 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], area: vec![[0; 4]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
+    /// Chunk under a point.
+    #[inline]
+    pub fn chunk_at(&self, p: Vec2) -> usize { (p.y.max(0.0) as usize / CHUNK).min(self.rows() - 1) * self.cols() + (p.x.max(0.0) as usize / CHUNK).min(self.cols() - 1) }
 
     /// Takes over changed pieces and refreshes what depends on them. Returns true if the shape of the land changed.
     pub fn update(&mut self, chunks: &[Chunk]) -> bool {
         if chunks.is_empty() { return false; }
         self.clock += 1;
-        for k in chunks { self.map.apply(k); }
         let (cols, rows) = (self.cols(), self.rows());
-        let mut touched = vec![0u8; cols * rows];
-        for k in chunks { touched[k.index as usize] |= k.what; }
-        // Neighbours share the border cells used for slopes, shorelines and roads.
-        let mut wide = touched.clone();
-        for k in chunks {
-            let (x, y) = (k.index as i32 % cols as i32, k.index as i32 / cols as i32);
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] { let (a, b) = (x + dx, y + dy); if a >= 0 && b >= 0 && (a as usize) < cols && (b as usize) < rows { wide[b as usize * cols + a as usize] |= k.what; } }
-        }
-        let list: Vec<(usize, u8)> = wide.iter().enumerate().filter(|(_, w)| **w != 0).map(|(i, w)| (i, *w)).collect();
-        let span = |i: usize| (i % cols * CHUNK, i / cols * CHUNK);
         let (w, h) = (self.map.w, self.map.h);
-        for &(i, _) in &list { let (cx, cy) = span(i); for y in cy..(cy + CHUNK).min(h) { for x in cx..(cx + CHUNK).min(w) { self.derive(x, y); } } }
-        for &(i, what) in &list { if what & DIRTY_SHAPE != 0 { let (cx, cy) = span(i); self.raise(cx, cy); } }
-        for &(i, what) in &list { if what & DIRTY_SHAPE != 0 { let (cx, cy) = span(i); self.slopes(cx, cy); } }
-        for &(i, _) in &list {
-            let (cx, cy) = span(i);
-            self.pave(cx, cy);
-            self.stamp[i] = self.clock;
-            self.stale.push(i as u32);
+        // Chunks whose surface has to be raised anew, and those that only need new slopes.
+        let mut shape = vec![0u8; cols * rows];
+        let mut moved = false;
+        for k in chunks {
+            let (cx, cy) = (k.index as usize % cols * CHUNK, k.index as usize / cols * CHUNK);
+            let first = !std::mem::replace(&mut self.known[k.index as usize], true);
+            let mut i = 0;
+            for y in cy..(cy + CHUNK).min(h) { for x in cx..(cx + CHUNK).min(w) {
+                let what = self.accept(y * w + x, k, i, first);
+                i += 1;
+                if what == 0 { continue; }
+                if what & DIRTY_SHAPE != 0 {
+                    moved = true;
+                    self.note(x, y, 2, MIX | LAY);
+                    for (r, bit) in [(3, 1u8), (9, 2)] {
+                        for b in y.saturating_sub(r) / CHUNK..=(y + r).min(h - 1) / CHUNK { for a in x.saturating_sub(r) / CHUNK..=(x + r).min(w - 1) / CHUNK { shape[b * cols + a] |= bit; } }
+                    }
+                }
+                if what & DIRTY_GROUND != 0 { self.note(x, y, 0, MIX | SEEN); }
+                if what & BURNT != 0 { self.note(x, y, 0, HASTE); }
+                if what & DIRTY_TREES != 0 { self.note(x, y, 1, MIX); self.note(x, y, 0, SEEN | HASTE); }
+                if what & ROADS != 0 { self.note(x, y, 2, LAY); self.note(x, y, 0, SEEN | HASTE); }
+            } }
         }
-        self.stale.sort_unstable();
-        self.stale.dedup();
-        list.iter().any(|l| l.1 & DIRTY_SHAPE != 0)
+        let cells = std::mem::take(&mut self.cells);
+        for &c in &cells {
+            let (x, y) = (c as usize % w, c as usize / w);
+            if self.todo[c as usize] & MIX != 0 && self.derive(x, y) { self.todo[c as usize] |= SEEN; }
+        }
+        for i in 0..shape.len() { if shape[i] & 1 != 0 { self.raise(i % cols * CHUNK, i / cols * CHUNK); } }
+        for i in 0..shape.len() { if shape[i] != 0 { self.slopes(i % cols * CHUNK, i / cols * CHUNK); self.touch(i, [0, 0, CHUNK as u8, CHUNK as u8], HASTE | MOVED); } }
+        for &c in &cells {
+            let (x, y) = (c as usize % w, c as usize / w);
+            let what = std::mem::take(&mut self.todo[c as usize]);
+            let paved = what & LAY != 0 && self.pave(x, y);
+            if paved || what & SEEN != 0 { self.touch(y / CHUNK * cols + x / CHUNK, [(x % CHUNK) as u8, (y % CHUNK) as u8, (x % CHUNK) as u8 + 1, (y % CHUNK) as u8 + 1], what & HASTE); }
+        }
+        self.cells = cells;
+        self.cells.clear();
+        moved
+    }
+    /// Remembers what has to be done around a cell.
+    #[inline]
+    fn note(&mut self, x: usize, y: usize, r: usize, what: u8) {
+        for b in y.saturating_sub(r)..=(y + r).min(self.map.h - 1) { for a in x.saturating_sub(r)..=(x + r).min(self.map.w - 1) {
+            let c = b * self.map.w + a;
+            if self.todo[c] == 0 { self.cells.push(c as u32); }
+            self.todo[c] |= what;
+        } }
+    }
+    fn touch(&mut self, i: usize, r: [u8; 4], how: u8) {
+        self.news[i] |= how;
+        let a = &mut self.area[i];
+        if a[2] == 0 { self.stale.push(i as u32); *a = r; } else { *a = [a[0].min(r[0]), a[1].min(r[1]), a[2].max(r[2]), a[3].max(r[3])]; }
+        self.stamp[i] = self.clock;
+    }
+    /// Everything has to be drawn again.
+    pub fn renew(&mut self) { for i in 0..self.area.len() { self.touch(i, [0, 0, CHUNK as u8, CHUNK as u8], HASTE | MOVED); } }
+    /// Hands over the list of what looks different and starts a new one.
+    pub fn fresh(&mut self) -> Vec<(usize, [u8; 4], u8)> { let (area, news) = (&mut self.area, &mut self.news); self.stale.drain(..).map(|i| (i as usize, std::mem::take(&mut area[i as usize]), std::mem::take(&mut news[i as usize]))).collect() }
+
+    /// Takes over one cell. Tells what is different enough to be seen.
+    #[inline]
+    fn accept(&mut self, c: usize, k: &Chunk, i: usize, first: bool) -> u8 {
+        let m = &mut self.map;
+        let mut what = if first { DIRTY_SHAPE | DIRTY_GROUND | DIRTY_TREES | ROADS } else { 0 };
+        let ([h, l], f, o, b) = (k.shape[i], k.flow[i], k.owner[i], &k.bytes[i]);
+        if first || (h - m.height[c]).abs() > 0.02 || (l - m.water[c]).abs() > 0.02 || f != m.flow[c] { (m.height[c], m.water[c], m.flow[c]) = (h, l, f); what |= DIRTY_SHAPE; }
+        if o != m.owner[c] { m.owner[c] = o; what |= DIRTY_GROUND; }
+        let mut j = 0;
+        let mut take = |v: &mut u8, bit: u8| {
+            let (n, s) = (b[j], SLACK[j]);
+            j += 1;
+            // Nothing at all is always taken exactly, or a burnt place would never heal completely.
+            if *v != n && (first || v.abs_diff(n) > s || n == 0) { *v = n; what |= bit; }
+        };
+        take(&mut m.biome[c], DIRTY_GROUND); take(&mut m.temp[c], DIRTY_GROUND); take(&mut m.moist[c], DIRTY_GROUND); take(&mut m.fert[c], 0); take(&mut m.grass[c], DIRTY_GROUND);
+        take(&mut m.tree[c], DIRTY_TREES); take(&mut m.tree_size[c], DIRTY_TREES); take(&mut m.ore[c], DIRTY_GROUND); take(&mut m.wear[c], DIRTY_GROUND); take(&mut m.road[c], ROADS);
+        take(&mut m.scorch[c], DIRTY_GROUND | BURNT); take(&mut m.rad[c], DIRTY_GROUND); take(&mut m.crop[c], DIRTY_GROUND); take(&mut m.plot[c], DIRTY_GROUND);
+        what
     }
 
-    fn derive(&mut self, x: usize, y: usize) {
+    /// Mixes the materials of a cell. Returns true if it looks different now.
+    fn derive(&mut self, x: usize, y: usize) -> bool {
         let m = &self.map;
         let c = y * m.w + x;
         let at = |dx: i32, dy: i32| ((y as i32 + dy).clamp(0, m.h as i32 - 1) as usize) * m.w + (x as i32 + dx).clamp(0, m.w as i32 - 1) as usize;
@@ -112,10 +200,12 @@ impl Ground {
         let lush = match b { Biome::Jungle => 0.95, Biome::Swamp => 0.62, Biome::Forest => 0.80, Biome::Meadow => 0.72, Biome::Taiga => 0.52, Biome::Tundra => 0.22, Biome::Savanna => 0.12, Biome::Steppe => 0.20, _ => 0.15 } * 0.72 + wet * 0.30;
         let mud = match b { Biome::Swamp => 0.75, Biome::River | Biome::Lake => 0.55, _ => 0.0 };
         let q = |v: f32| (sat(v) * 255.0) as u8;
-        self.mats[0][c] = [m.grass[c], q(lush), q(sand), q(rock)];
-        self.mats[1][c] = [q(wood), q(mud), q((m.celsius(c) + 40.0) / 80.0), m.scorch[c]];
-        self.mats[2][c] = [q(smooth(40.0, 215.0, m.wear[c] as f32)), m.crop[c], m.rad[c], if b == Biome::Ash { 200 } else { 0 }];
-        self.cell[c] = [m.plot[c], (m.owner[c] & 255) as u8, m.ore[c], self.cell[c][3]];
+        let mats = [[m.grass[c], q(lush), q(sand), q(rock)], [q(wood), q(mud), q((m.celsius(c) + 40.0) / 80.0), m.scorch[c]], [q(smooth(40.0, 215.0, m.wear[c] as f32)), m.crop[c], m.rad[c], if b == Biome::Ash { 200 } else { 0 }]];
+        let cell = [m.plot[c], (m.owner[c] & 255) as u8, m.ore[c], self.cell[c][3]];
+        let new = self.cell[c] != cell || (0..3).any(|i| self.mats[i][c] != mats[i]);
+        for i in 0..3 { self.mats[i][c] = mats[i]; }
+        self.cell[c] = cell;
+        new
     }
 
     /// Smooth surface and water over one chunk.
@@ -163,14 +253,16 @@ impl Ground {
         } }
     }
 
-    /// Paints the roads of one chunk as smooth bands instead of squares.
-    fn pave(&mut self, cx: usize, cy: usize) {
+    /// Paints the roads of one cell as smooth bands instead of squares. Returns true if they look different now.
+    fn pave(&mut self, cx: usize, cy: usize) -> bool {
         let m = &self.map;
         let has = |x: i32, y: i32| m.idx(x, y).is_some_and(|c| m.road[c] > 0);
         // Centre of the way inside a cell, moved off the grid a little.
         let hub = |x: i32, y: i32| { let k = m.idx(x, y).map_or(0, |c| m.road[c]); let j = if k == 1 { 0.34 } else { 0.18 }; vec2(x as f32 + 0.5 + (hash01(x, y, 61) - 0.5) * j, y as f32 + 0.5 + (hash01(x, y, 62) - 0.5) * j) };
         let row = m.w * ROAD;
-        for y in cy as i32..(cy + CHUNK).min(m.h) as i32 { for x in cx as i32..(cx + CHUNK).min(m.w) as i32 {
+        let (x, y) = (cx as i32, cy as i32);
+        let mut new = false;
+        {
             let mut segs: [(Vec2, Vec2, u8); 40] = [(Vec2::ZERO, Vec2::ZERO, 0); 40];
             let mut n = 0;
             let mut full = [false; 4];
@@ -200,9 +292,11 @@ impl Ground {
                 }
                 if full[(i * 2 / ROAD) + (j * 2 / ROAD) * 2] { best = -0.2; kind = m.road[y as usize * m.w + x as usize]; }
                 let c = (y as usize * ROAD + j) * row + x as usize * ROAD + i;
-                self.road[c] = [(sat(0.5 - best * 2.6) * 255.0) as u8, [0, 0, 190, 255][kind as usize & 3]];
+                let v = [(sat(0.5 - best * 2.6) * 255.0) as u8, [0, 0, 190, 255][kind as usize & 3]];
+                new |= std::mem::replace(&mut self.road[c], v) != v;
             } }
-        } }
+        }
+        new
     }
 
     #[inline]
@@ -221,13 +315,11 @@ impl Ground {
         let cols = self.cols();
         let change = |g: &mut Ground, c: u32, v: u8| {
             let k = &mut g.cell[c as usize][3];
-            if *k != v { *k = v; let (x, y) = (c as usize % g.map.w, c as usize / g.map.w); g.stale.push((y / CHUNK * cols + x / CHUNK) as u32); }
+            if *k != v { *k = v; let (x, y) = (c as usize % g.map.w, c as usize / g.map.w); let (a, b) = ((x % CHUNK) as u8, (y % CHUNK) as u8); let (i, t) = (y / CHUNK * cols + x / CHUNK, g.stamp[y / CHUNK * cols + x / CHUNK]); g.touch(i, [a, b, a + 1, b + 1], HASTE); g.stamp[i] = t; }
         };
         let old = std::mem::take(&mut self.lava);
         for &(c, _) in &old { if now.binary_search_by_key(&c, |n| n.0).is_err() { change(self, c, 0); } }
         for &(c, v) in &now { change(self, c, v); }
-        self.stale.sort_unstable();
-        self.stale.dedup();
         self.lava = now;
     }
     pub fn height(&self, p: Vec2) -> f32 {
@@ -296,4 +388,38 @@ pub fn palette(season: f32, warm: f32) -> [[f32; 4]; PALETTE] {
     let all = [c(0x9c8763), c(0x5b4836), lush, faded, mix(0x54552e, 0x4a4f29, 0x6b5230, 0x584b33), c(0xdcc89a), c(0xa19889), c(0x6b655e), c(0xf0f4f8), c(0x37332f), mix(0x57702f, 0x4c672b, 0x8a6a30, 0x5c5a38), c(0xb09870), c(0x9d978b),
         mix(0x86a04a, 0x8fa348, 0xa89a4a, 0x8a7d55), c(0xd3b054), c(0x75593f), c(0xb59a63), c(0x4fb0a8), c(0x0d3a52), c(0xf2f7f6)];
     all.map(|v| [v.x, v.y, v.z, 1.0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// How long changes of a grown world take. `MUN=file cargo test --profile fast -p mundarium ground_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ground_speed() {
+        let f = std::fs::File::open(std::env::var("MUN").expect("MUN=file")).unwrap();
+        let mut w = mundarium_sim::save::read(&mut std::io::BufReader::new(f)).unwrap().1;
+        let mut g = Ground::new(w.map.w, w.map.h);
+        let mut out = mundarium_sim::view::Frame::default();
+        w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+        let t = std::time::Instant::now();
+        g.update(&out.chunks);
+        println!("first {} chunks {:.1} ms", out.chunks.len(), t.elapsed().as_secs_f32() * 1000.0);
+        g.fresh();
+        let (mut ms, mut sent, mut seen, mut making) = (vec![], 0, 0, 0.0);
+        for _ in 0..600 {
+            w.tick(); w.fx.clear();
+            out.chunks.clear(); out.fx.clear(); out.news.clear();
+            let t = std::time::Instant::now();
+            w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+            making += t.elapsed().as_secs_f32();
+            let t = std::time::Instant::now();
+            g.update(&out.chunks);
+            ms.push(t.elapsed().as_secs_f32() * 1000.0);
+            sent += out.chunks.len(); seen += g.stale.len();
+            g.fresh();
+        }
+        ms.sort_by(f32::total_cmp);
+        println!("a year: {:.0} chunks sent and {:.0} repainted per step, snapshot {:.2} ms, update median {:.2} p95 {:.2} worst {:.2} ms", sent as f32 / 600.0, seen as f32 / 600.0, making / 0.6, ms[300], ms[570], ms[599]);
+    }
 }

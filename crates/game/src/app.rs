@@ -67,7 +67,7 @@ pub struct App {
     waiting: bool, curtain: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
-    scale: f32, slow: f32, fast: f32, work: f32, fps: f32, count: u32, since: f32,
+    scale: f32, slow: f32, fast: f32, work: f32, /** How far frames depart from the mean, and the part of a frame that grows with the number of points. */ stray: f32, points: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
@@ -75,7 +75,7 @@ pub struct App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11] }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], rest: f32, tris: usize }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -108,7 +108,7 @@ impl App {
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -143,7 +143,7 @@ impl App {
         let mut c = Canvas::open(self.window.clone(), size, self.set.renderer, craft, &self.stage, threads)?;
         // A processor cannot fill a very large window in time; start lower and climb if there is room.
         if !c.card() { self.scale = (2_300_000.0 / (size.0 as f32 * size.1 as f32)).sqrt().clamp(0.4, 1.0); c.set(self.craft()); }
-        self.stage.ground.stale = (0..self.stage.ground.stamp.len() as u32).collect();
+        self.stage.ground.renew();
         self.canvas = Some(c);
         // Letters and pictures have to be sent to the new card.
         self.ui.p.masks.dirty = Some((0, self.ui.p.masks.side)); self.ui.p.images.dirty = Some((0, self.ui.p.images.side));
@@ -495,7 +495,7 @@ impl App {
         }
         mark(&mut self.log, 4);
         for i in 0..4 { self.log.draw[i] += c.laps[i]; }
-        if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } }
+        if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } self.log.tris += t.tris; }
         if let Some(shot) = c.shot() { self.take(shot); mark(&mut self.log, 5); }
         Ok(true)
     }
@@ -542,9 +542,23 @@ impl App {
         self.work += (work - self.work) * 0.08;
         if !self.set.adapt || self.stage.parcel.is_none() || self.curtain > 0.0 { return; }
         let budget = 1000.0 / if self.set.fps == 0 { 60.0 } else { (self.set.fps as f32).clamp(30.0, 144.0) };
-        if self.work > budget * 0.98 { self.slow += dt; self.fast = 0.0; } else if self.work < budget * 0.62 { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
-        if self.slow > 1.6 && self.scale > 0.45 { self.scale = (self.scale * 0.90).max(0.45); self.slow = 0.0; self.work *= 0.85; }
-        if self.fast > 5.0 && self.scale < 1.0 { self.scale = (self.scale * 1.10).min(1.0); if self.scale > 0.96 { self.scale = 1.0; } self.fast = 0.0; }
+        self.stray += ((work - self.work).abs() - self.stray) * 0.05;
+        // Nine frames out of ten should come in time, and part of a frame costs the same at any sharpness.
+        let load = self.work + self.stray * 1.6;
+        let Some(points) = self.canvas.as_ref().and_then(|c| c.times()).map(|t| t.raster + t.land * 0.5) else { return };
+        self.points += (points - self.points) * 0.05;
+        let room = budget * 0.97 - load;
+        let to = (self.scale * (1.0 + room / self.points.max(1.0)).clamp(0.5, 1.6).sqrt()).clamp(0.45, 1.0);
+        if to < self.scale * 0.97 { self.slow += dt; self.fast = 0.0; } else if to > self.scale * 1.05 { self.fast += dt; self.slow = 0.0; } else { self.slow = (self.slow - dt).max(0.0); self.fast = 0.0; }
+        if self.slow > 1.2 { self.sharpen(to.max(self.scale * 0.82)); }
+        if self.fast > 4.0 { self.sharpen(to.min(self.scale * 1.10)); }
+    }
+
+    fn sharpen(&mut self, to: f32) {
+        let to = if to > 0.97 { 1.0 } else { to };
+        self.work += self.points * ((to / self.scale).powi(2) - 1.0);
+        self.points *= (to / self.scale).powi(2);
+        (self.scale, self.slow, self.fast) = (to, 0.0, 0.0);
     }
 
     /// One round: everything that happened, then a picture. Returns the time until the next one.
@@ -571,6 +585,7 @@ impl App {
         let every = if self.hidden { 0.1 } else { 1.0 / self.wanted_fps().min(if new || self.quiet < 1.0 { 1e4 } else { 24.0 }) };
         let every = Duration::from_secs_f32(every);
         self.next = (self.next + every).max(Instant::now().checked_sub(every).unwrap_or(begin));
+        if new { if let Some(c) = &mut self.canvas { c.rest(&self.stage, self.next); } }
         Ok(self.next.saturating_duration_since(Instant::now()))
     }
 
@@ -645,6 +660,7 @@ impl App {
     /// Numbers for long tests: one line every ten seconds.
     fn note(&mut self, real: f32, work: f32, new: bool) {
         use std::io::Write;
+        let (done, rest) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0), |t| (t.done, t.rest));
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
@@ -656,7 +672,8 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} triangles={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1));
+        l.done = done; l.rest = rest; l.tris = 0;
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11];
     }
 }

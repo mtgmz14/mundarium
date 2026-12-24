@@ -218,7 +218,7 @@ impl Gpu {
     /// Sends changed pieces of the land to the card.
     pub fn sync(&mut self, g: &mut Ground, scene: &mut Scene, overlay: Option<&[[u8; 4]]>) {
         let (w, h) = (g.map.w as u32, g.map.h as u32);
-        if self.land.as_ref().is_none_or(|l| (l.w, l.h) != (w, h)) { self.land = Some(self.new_land(g)); g.stale = (0..g.stamp.len() as u32).collect(); }
+        if self.land.as_ref().is_none_or(|l| (l.w, l.h) != (w, h)) { self.land = Some(self.new_land(g)); g.renew(); }
         let l = self.land.as_mut().unwrap();
         let q = &self.queue;
         let put = |t: &wgpu::Texture, x: u32, y: u32, w: u32, h: u32, bytes: u32, data: &[u8]| q.write_texture(wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All }, data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bytes), rows_per_image: None }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
@@ -251,7 +251,7 @@ impl Gpu {
             l.solid_n = s.len() as u32;
             l.solids = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: cast_slice(&s), usage: wgpu::BufferUsages::VERTEX });
         }
-        g.stale.clear();
+        g.fresh();
         if scene.light_new && scene.light.len() == (w * h) as usize { let d: Vec<[u16; 4]> = scene.light.iter().map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect(); put(&l.light, 0, 0, w, h, 8, cast_slice(&d)); scene.light_new = false; }
         if let Some(o) = overlay { put(&l.over, 0, 0, w, h, 4, cast_slice(o)); }
         if scene.cloud.len() == (CLOUD * CLOUD) as usize { put(&self.cloud, 0, 0, CLOUD, CLOUD, 1, &scene.cloud); }

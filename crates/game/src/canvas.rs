@@ -83,6 +83,8 @@ impl Canvas {
                     None => { keep.resize(n, 0); None }
                 };
                 let out: &mut [u32] = match &mut buffer { Some(b) => b, None => keep };
+                let bands = crate::ui::soft::Bands::new(&ui.list, &ui.masks, &ui.images, w as usize, h as usize);
+                let mut done = false;
                 self.laps[3] = lap();
                 if !world { out.fill(0x0a0706); }
                 else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on); self.laps[0] = lap(); }
@@ -90,11 +92,14 @@ impl Canvas {
                     low.resize((inner.0 * inner.1) as usize, 0);
                     soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_on);
                     self.laps[0] = lap();
-                    crate::gfx::soft::finish::enlarge(low, inner, out, (w, h), soft.pool());
+                    // The interface goes over every band at once, unless a picture without it is wanted.
+                    done = snap != Some(false);
+                    crate::gfx::soft::finish::enlarge(low, inner, out, (w, h), soft.pool(), &|b, rows| if done { bands.band(b, rows) });
                 }
                 self.laps[1] = lap();
                 if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }
-                crate::ui::soft::paint(&ui.list, &ui.masks, &ui.images, out, w as usize, h as usize, soft.pool());
+                if !done { crate::ui::soft::paint(&ui.list, &ui.masks, &ui.images, out, w as usize, h as usize, soft.pool()); }
+                drop(bands);
                 self.laps[2] = lap();
                 if snap == Some(true) { self.shot = Some((w, h, bytes(out))); }
                 ui.masks.dirty = None; ui.images.dirty = None;
@@ -103,6 +108,11 @@ impl Canvas {
             }
         }
         Ok(())
+    }
+    /// Uses the time until the next picture for work that can be done at any time.
+    pub fn rest(&mut self, s: &Stage, until: std::time::Instant) {
+        if s.parcel.is_none() { return; }
+        if let Back::Mill { soft, .. } = &mut self.back { soft.rest(&s.ground, &s.scene, &s.lib, &s.env, &s.drawn, s.veil_on, until); }
     }
     pub fn shot(&mut self) -> Option<(u32, u32, Vec<u8>)> { self.shot.take() }
 }

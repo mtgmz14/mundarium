@@ -151,7 +151,7 @@ impl Ui {
     /// Dark glass with a brass rim.
     pub fn sheet(&mut self, r: Rect, a: f32) {
         let rad = self.u(7.0);
-        self.p.shadow(r.moved(0.0, self.u(3.0)), rad, self.u(14.0), [0, 0, 0, 120]);
+        self.p.shadow(r.moved(0.0, self.u(3.0)), rad, self.u(14.0), [0, 0, 0, 120], r);
         self.p.grade(r, rad, alpha(rgb(0x20232b), a), alpha(rgb(0x15171c), a));
         self.p.outline(r, rad, 1.0f32.max(self.k.round()), alpha(BRASS, 0.42));
         let i = r.inset(rad, 0.0);
@@ -161,7 +161,7 @@ impl Ui {
     /// Brass plate with engraved letters.
     pub fn plate(&mut self, r: Rect) {
         let rad = self.u(4.0);
-        self.p.shadow(r.moved(0.0, self.u(2.0)), rad, self.u(9.0), [0, 0, 0, 140]);
+        self.p.shadow(r.moved(0.0, self.u(2.0)), rad, self.u(9.0), [0, 0, 0, 140], r);
         self.p.grade(r, rad, rgb(0xe3c98b), rgb(0xae8a4c));
         self.p.outline(r, rad, self.k.max(1.0), alpha(rgb(0x5d4522), 0.8));
         self.p.outline(r.grow(-self.u(2.5)), rad * 0.6, 1.0f32.max(self.k * 0.8), alpha(rgb(0x6e5328), 0.45));

@@ -39,14 +39,14 @@ pub struct Soft {
     puff_bins: Vec<Vec<u32>>,
     pub smooth_edges: bool,
     pub times: Times,
-    /// Milliseconds a frame takes without work in the background, smoothed.
-    busy: f32,
+    /// Milliseconds of processor time that work in the background still has to get.
+    owed: f32,
 }
 /// Shape of a thing for its shadow.
 enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32 } }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize }
+pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
 
 impl Soft {
     pub fn new(lib: &Library, threads: usize) -> Soft {
@@ -66,12 +66,12 @@ impl Soft {
         }).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), busy: 10.0 }
+        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0 }
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); }
     pub fn sync(&mut self, g: &mut Ground, over: Option<&[[u8; 4]]>) {
-        if let Some(o) = over { self.land.over = Some(o.to_vec()); }
+        if let Some(o) = over { self.land.veil(o); }
         if !g.stale.is_empty() { self.stand.stale = true; }
         self.land.soil(g);
     }
@@ -90,33 +90,24 @@ impl Soft {
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
         let (casts, sorts) = (&self.casts, &self.sorts);
-        let caster = |s: &mut Shade| {
-            for (i, list) in scene.lists.iter().enumerate() {
-                if list.is_empty() || matches!(casts[i], Cast::None) { continue; }
-                for k in list {
-                    let at = Vec3::from_array(k.pos);
-                    match &casts[i] {
-                        Cast::Crown { r, h, sharp } => { let r = r * k.scale; if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, h * k.scale, *sharp); } }
-                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * k.rot[1], p.y.min(top), p.x * k.rot[1] + p.z * k.rot[0]) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
-                        Cast::None => {}
-                    }
-                }
-            }
-        };
+        let caster = casters(casts, sorts, scene);
         // The coarsest pictures have to be there before anything can be shown.
         while self.land.blank(g) {
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(next.pop(), desks);
         }
         self.land.prepare(g, scene, env, view, &self.art, &self.pool, focus, k, fog);
-        // Painting goes on beside drawing, as far as time allows.
-        let threads = self.pool.size() as f32;
-        let spare = if aim <= 0.0 { 1e6 } else { ((aim * 0.80 - self.busy) * threads * 0.8).clamp(4.0, 14.0) };
-        let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
-        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 });
+        // Work in the background belongs between frames, see `rest`. Beside drawing only what cannot wait any longer is done:
+        // places seen for the first time are blurred until they are painted, which is worth a few slower frames.
+        let blurred = self.land.stats.missing > 5;
+        self.owed = (self.owed + if blurred { 9.0 } else { 5.0 }).min(30.0);
+        let spare = if aim <= 0.0 { 1e6 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
+        let mut seedlings = if spare > 0.0 { self.grove.plan(&calm, view, spare * 0.35) } else { vec![] };
+        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
         let mut next = shop.moment();
+        for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
         self.times.land = ms(t0);
 
         // Things are shared out in small portions, so that no core waits long for another.
@@ -218,7 +209,7 @@ impl Soft {
         let tiles = Split::new(&mut self.tiles);
         let frame = Split::new(frame);
         let edges = self.smooth_edges;
-        let patience = if aim <= 0.0 { 1e6 } else { 3.0 };
+        let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let chores = desks.len() + seedlings.len();
         let (desk, moment, seedling, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop);
         let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
@@ -257,11 +248,45 @@ impl Soft {
             mark(4);
         });
         self.times.parts = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
+        self.owed = (self.owed - self.times.parts[5]).max(-20.0);
         self.land.collect(next.pop(), desks);
         self.grove.collect(seedlings);
         self.times.raster = ms(t);
         self.times.all = ms(t0);
-        self.busy += (self.times.all - self.times.parts[5] / threads - self.busy) * 0.08;
+    }
+    /// Work in the background while nothing has to be drawn: new light, changed ground, trees seen from another side.
+    /// Returns before `until`, or a little later if a piece of work took longer than expected.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rest(&mut self, g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, veil: f32, until: std::time::Instant) {
+        let calm = env.calm();
+        let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
+        let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
+        let threads = self.pool.size() as f32;
+        for _ in 0..12 {
+            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
+            if left < 1.2 || self.owed < -15.0 { return; }
+            // Two threads often share one core, so four of them do the work of a little more than two.
+            let spare = (left * threads * 0.6).min(24.0);
+            let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
+            let caster = casters(&self.casts, &self.sorts, scene);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
+            let mut next = shop.moment();
+            for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
+            let n = desks.len() + seedlings.len();
+            let t = std::time::Instant::now();
+            {
+                let land = &self.land;
+                let (desk, moment, seedling, shop, art) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop, &self.art);
+                self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &calm, view); });
+            }
+            drop(shop);
+            self.land.collect(next.pop(), desks);
+            self.grove.collect(seedlings);
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            self.times.rest += ms;
+            self.owed -= ms * threads * 0.6;
+            if n == 0 { return; }
+        }
     }
 }
 fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid) {
@@ -293,6 +318,22 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
+    }
+}
+/// Everything that throws a shadow on the ground, ready to be laid into a table.
+fn casters<'a>(casts: &'a [Cast], sorts: &'a [Sort], scene: &'a Scene) -> impl Fn(&mut Shade) + Sync + 'a {
+    move |s: &mut Shade| {
+            for (i, list) in scene.lists.iter().enumerate() {
+                if list.is_empty() || matches!(casts[i], Cast::None) { continue; }
+                for k in list {
+                    let at = Vec3::from_array(k.pos);
+                    match &casts[i] {
+                        Cast::Crown { r, h, sharp } => { let r = r * k.scale; if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, h * k.scale, *sharp); } }
+                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * k.rot[1], p.y.min(top), p.x * k.rot[1] + p.z * k.rot[0]) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
+                        Cast::None => {}
+                    }
+                }
+            }
     }
 }
 fn pool_run(p: &Pool, n: usize, f: impl Fn(usize, usize) + Sync) { p.run(n, f); }

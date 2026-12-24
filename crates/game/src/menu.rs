@@ -84,7 +84,7 @@ impl Menu {
     fn title(&mut self, u: &mut Ui, store: &Store, facts: &Facts) -> Option<Order> {
         let w = u.u(430.0);
         let r = rect(0.0, 0.0, w, u.size.y);
-        u.p.shadow(r, 0.0, u.u(40.0), [0, 0, 0, 150]);
+        u.p.shadow(r, 0.0, u.u(40.0), [0, 0, 0, 150], r);
         u.p.grade(r, 0.0, [30, 32, 39, 238], [17, 18, 22, 246]);
         u.p.fill(rect(r.right() - u.k.max(1.0) * 1.5, 0.0, u.k.max(1.0) * 1.5, r.h), 0.0, alpha(BRASS, 0.75));
         u.p.fill(rect(r.right() - u.u(7.0), 0.0, u.k.max(1.0), r.h), 0.0, alpha(BRASS, 0.25));

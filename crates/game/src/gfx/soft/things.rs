@@ -279,6 +279,7 @@ impl Sun<'_> {
             for c in 0..3 { s[c] = ((s[c] as f32 + (self.fog[c] - s[c] as f32) * mist) * dim) as u8; }
             s[0] as u32 | (s[1] as u32) << 8 | (s[2] as u32) << 16 | 1 << 24
         };
+        let (depth, shift) = (size.max(1.0).log2(), [seed * 61.0, two * 47.0]);
         let bins = &mut out.bins;
         let own = (at.x * 37.0) as i32 as u8 ^ (at.z * 53.0) as i32 as u8;
         for (i, t) in m.tris[..n].iter().enumerate() {
@@ -297,9 +298,13 @@ impl Sun<'_> {
             let mt = m.mat[t[0] as usize];
             let (tex, mip, uv) = match weave(mt) {
                 Some(w) => {
-                    let d = DENSITY[w as usize];
-                    let l = (d[0].max(d[1]) / size.max(1.0)).log2().ceil().max(0.0) as usize;
-                    if l > 3 { (255, 0, [[0.0; 2]; 3]) } else { let s = 1.0 / (1 << l) as f32; let o = [seed * 61.0, two * 47.0]; (w as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + o[0]) * s, (q[1] * d[1] + o[1]) * s] })) }
+                    // How many times the pattern has to be halved so that it does not flicker.
+                    let l = (FINEST[w as usize] - depth).ceil().max(0.0) as usize;
+                    if l > 3 { (255, 0, [[0.0; 2]; 3]) } else {
+                        let d = DENSITY[w as usize];
+                        let s = [1.0, 0.5, 0.25, 0.125][l];
+                        (w as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + shift[0]) * s, (q[1] * d[1] + shift[1]) * s] }))
+                    }
                 }
                 None => (255, 0, [[0.0; 2]; 3]),
             };

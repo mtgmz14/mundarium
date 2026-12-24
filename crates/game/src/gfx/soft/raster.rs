@@ -249,6 +249,8 @@ pub struct Turf<'a> {
     pub mist: [i16; 3],
     /// First ripple texel, and ripple texels per ground texel; no ripples from very far away.
     pub wave: Option<([f32; 2], f32)>,
+    /// Ripples have the strength `z * far[0] - far[1]`, between nothing and full, for the inverse distance `z`.
+    pub far: [f32; 2],
     pub sea: &'a Sea,
 }
 const TOP: i32 = ((LAND - 2) as i32) << 16;
@@ -375,7 +377,7 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 let mut c0 = pair(one(a & 0xffffffff, 0), one(a >> 32, 1), _mm_shuffle_epi8(fu, p01));
                 let mut c1 = pair(one(b & 0xffffffff, 2), one(b >> 32, 3), _mm_shuffle_epi8(fu, p23));
                 if f.wave.is_some() && _mm_movemask_epi8(_mm_packs_epi16(_mm_cmpgt_epi16(c0, shore), _mm_cmpgt_epi16(c1, shore))) & 0x8888 != 0 {
-                    (c0, c1) = swell(c0, c1, ru, rv, f.sea);
+                    (c0, c1) = swell(c0, c1, ru, rv, z4, f);
                 }
                 let g = _mm_srai_epi32::<8>(gain);
                 let g = _mm_packs_epi32(g, g);
@@ -396,9 +398,12 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
 /// The ripples must have their full size.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, ru: std::arch::x86_64::__m128i, rv: std::arch::x86_64::__m128i, s: &Sea) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
+unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, ru: std::arch::x86_64::__m128i, rv: std::arch::x86_64::__m128i, z: std::arch::x86_64::__m128, f: &Turf) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
     use std::arch::x86_64::*;
     unsafe {
+        let s = f.sea;
+        let fade = _mm_min_ps(_mm_max_ps(_mm_sub_ps(_mm_mul_ps(z, _mm_set1_ps(f.far[0])), _mm_set1_ps(f.far[1])), _mm_setzero_ps()), _mm_set1_ps(1.0));
+        let dim = |v: __m128i| _mm_cvtps_epi32(_mm_mul_ps(_mm_cvtepi32_ps(v), fade));
         let m = _mm_set1_epi32(255);
         let (x, y) = (_mm_srai_epi32::<8>(ru), _mm_srai_epi32::<8>(rv));
         let x = _mm_and_si128(x, m);
@@ -420,10 +425,10 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
         let kd = _mm_set_epi32(code(c1, true) as i32, code(c1, false) as i32, code(c0, true) as i32, code(c0, false) as i32);
         let low = _mm_set1_epi32(0xffff);
         // Brightness in 1/64, foam in 1/32768.
-        let d = _mm_srai_epi32::<1>(_mm_madd_epi16(r, _mm_and_si128(kd, low)));
+        let d = dim(_mm_srai_epi32::<1>(_mm_madd_epi16(r, _mm_and_si128(kd, low))));
         let tear = _mm_add_epi32(_mm_set1_epi32(150), _mm_add_epi32(r, r));
         let w = _mm_min_epi32(_mm_srai_epi32::<1>(_mm_madd_epi16(_mm_srli_epi32::<16>(kd), tear)), _mm_set1_epi32(230 << 7));
-        let w = _mm_max_epi32(w, _mm_setzero_si128());
+        let w = dim(_mm_max_epi32(w, _mm_setzero_si128()));
         let (p0, p1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
         let white = _mm_set_epi16(0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6, 0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6);
         // More than white would not fit into sixteen bits later on.
@@ -451,8 +456,9 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 let one = |x: i32, y: i32| f.sea.ripple[((y & 255) << 8 | (x & 255)) as usize] as i32;
                 let (i, j, fx, fy) = (x >> 8, y >> 8, x & 255, y & 255);
                 let r = ((one(i, j) * (256 - fx) + one(i + 1, j) * fx) * (256 - fy) + (one(i, j + 1) * (256 - fx) + one(i + 1, j + 1) * fx) * fy) >> 16;
-                let foam = ((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230);
-                for i in 0..3 { w[i] = (w[i] + (r * (code & 0xffff) as i32 >> 7)).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
+                let fade = (a[1] * f.far[0] - f.far[1]).clamp(0.0, 1.0);
+                let foam = (((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230) as f32 * fade) as i32;
+                for i in 0..3 { w[i] = (w[i] + ((r * (code & 0xffff) as i32 >> 7) as f32 * fade) as i32).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
             }
             for i in 0..3 { w[i] = (w[i] as f32 * b[i] / GAIN + f.mist[i] as f32 * b[3] / GAIN).clamp(0.0, 255.0) as i32; }
             *c = (w[2] << 16 | w[1] << 8 | w[0]) as u32;
@@ -698,7 +704,7 @@ mod tests {
             for (i, k) in k.iter_mut().enumerate() { k.a[0] += (i as f32 * 1.7).sin() * q * 0.3; k.y += (i as f32 * 2.3).cos() * q * 0.3; }
             let mut t = Tile::new();
             t.start(20, 10, 100, 60, 0);
-            paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, sea: &sea });
+            paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, far: [0.0, -1.0], sea: &sea });
             for y in 0..60 { for x in 0..100 { assert!(t.col[y * PITCH + x] != 0, "hole at {x} {y}, squares of {q}"); } }
         }
     }
@@ -740,7 +746,7 @@ mod tests {
                 let mut t = Tile::new();
                 let t0 = std::time::Instant::now();
                 const N: usize = 400;
-                for _ in 0..N { t.start(0, 0, TW as i32, TH as i32, 0); paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [100; 3], wave, sea: &sea }); }
+                for _ in 0..N { t.start(0, 0, TW as i32, TH as i32, 0); paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [100; 3], wave, far: [0.0, -1.0], sea: &sea }); }
                 println!("{name}, squares of {q}: {:.2} ns per pixel", t0.elapsed().as_secs_f64() * 1e9 / (N * TW * TH) as f64);
             }
         }

@@ -232,7 +232,8 @@ impl Brush<'_> {
             if d >= 1.0 { continue; }
             let v = &mut self.shade[y as usize * SHADE + x as usize];
             // Shades overlap like panes of smoked glass.
-            *v = (255.0 - (255.0 - *v as f32) * (1.0 - k * (1.0 - d).powf(0.8))) as u8;
+            let e = 1.0 - d;
+            *v = (255.0 - (255.0 - *v as f32) * (1.0 - k * e * (1.28 - 0.28 * e))) as u8;
         } }
     }
     fn lamp(&mut self, p: Vec2, r: f32, col: Vec3) { self.glows.push((p, r, col)); }
