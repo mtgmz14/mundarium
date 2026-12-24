@@ -125,9 +125,14 @@ impl App {
         // The name by which desktops find the icon and the entry in their menus.
         #[cfg(target_os = "linux")]
         { a = winit::platform::x11::WindowAttributesExtX11::with_name(a, "mundarium", "mundarium"); a = winit::platform::wayland::WindowAttributesExtWayland::with_name(a, "mundarium", "mundarium"); }
+        // The first window takes four fifths of the screen and stands in its middle; later ones open where they were left.
+        let screen = el.primary_monitor().or_else(|| el.available_monitors().next()).map(|m| (m.position(), m.size()));
+        let fresh = self.set.place.is_none() && self.args.size.is_none();
+        if fresh && let Some((_, z)) = screen { let s = first_size((z.width, z.height)); self.set.size = [s.0, s.1]; }
         let size = self.args.size.unwrap_or((self.set.size[0], self.set.size[1]));
         a = a.with_inner_size(PhysicalSize::new(size.0, size.1));
-        if let Some(p) = self.set.place && self.args.size.is_none() { a = a.with_position(PhysicalPosition::new(p[0], p[1])); }
+        if fresh { if let Some((o, z)) = screen { a = a.with_position(PhysicalPosition::new(o.x + (z.width.saturating_sub(size.0) / 2) as i32, o.y + (z.height.saturating_sub(size.1) / 3) as i32)); } }
+        else if let Some(p) = self.set.place && self.args.size.is_none() { a = a.with_position(PhysicalPosition::new(p[0], p[1])); }
         let w = Arc::new(el.create_window(a).map_err(|e| e.to_string())?);
         self.monitors = w.available_monitors().enumerate().map(|(i, m)| m.name().unwrap_or_else(|| { let i = i + 1; say!("Ekran {i}", "Screen {i}") })).collect();
         if self.set.monitor.is_empty() && let Some(m) = w.current_monitor().and_then(|m| m.name()) { self.set.monitor = m; self.monitor = self.set.monitor.clone(); }
@@ -716,6 +721,14 @@ impl App {
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11];
     }
 }
+/// Four fifths of a screen, never wider than a film and with room for the title and the taskbar.
+fn first_size(screen: (u32, u32)) -> (u32, u32) {
+    let (w, h) = (screen.0 as f32, screen.1 as f32);
+    let tall = (h * 0.8).min(h - 110.0).max(360.0);
+    let wide = (w * 0.8).min(tall * 16.0 / 9.0).max(640.0);
+    // Phone-shaped screens get a window that is not a tower.
+    (wide.round() as u32, tall.min(wide * 0.75).round() as u32)
+}
 fn list(v: &[f32], n: usize) -> String { v.iter().map(|v| format!("{:.2}", v / n.max(1) as f32)).collect::<Vec<_>>().join("/") }
 /// Megabytes in use by this process.
 #[cfg(windows)]
@@ -777,6 +790,14 @@ impl ApplicationHandler for App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_first_window_fits_every_screen() {
+        for (screen, want) in [((1920, 1080), (1536, 864)), ((3840, 2160), (3072, 1728)), ((1366, 768), (1092, 614)), ((3440, 1440), (2048, 1152)), ((1080, 1920), (864, 648)), ((1024, 768), (819, 614))] {
+            let s = super::first_size(screen);
+            assert_eq!(s, want, "on a screen of {screen:?}");
+            assert!(s.0 <= screen.0 && s.1 + 100 <= screen.1, "{s:?} does not fit {screen:?}");
+        }
+    }
     /// The world behind the title is an ordinary save; a change of the format must not leave the game without it.
     #[test]
     fn the_world_behind_the_title_opens() {
