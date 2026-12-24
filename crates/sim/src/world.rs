@@ -132,6 +132,9 @@ pub struct World {
     /// When a power that is held down last showed its sign.
     #[serde(skip)]
     pub signed: Option<u64>,
+    /// When the land was last given another shape by hand.
+    #[serde(skip)]
+    pub shaped: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -141,7 +144,7 @@ pub struct Plague { pub since: u64, pub dead: u32, pub deadly: f32, pub catch: f
 #[cfg(feature = "laps")]
 pub mod laps {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "- think", "- act", "- crowding", "- routes", "", ""];
+    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "rivers", "- think", "- act", "- crowding", "- routes", ""];
     pub static T: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
     pub fn add(i: usize, t: std::time::Instant) { T[i].fetch_add(t.elapsed().as_nanos() as u64, Relaxed); }
     pub fn take() -> [f64; 16] { std::array::from_fn(|i| T[i].swap(0, Relaxed) as f64 / 1e6) }
@@ -159,7 +162,7 @@ impl World {
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
             burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],
-            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, map, cfg,
+            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, shaped: 0, map, cfg,
         };
         w.land = label_land(&w.map);
         w.stock_beasts();
@@ -198,6 +201,7 @@ impl World {
         lap!(1, self.sky_step());
         lap!(2, self.hazard_step());
         lap!(3, self.element_step());
+        lap!(10, self.river_step());
         lap!(4, self.ecology_step());
         lap!(5, self.people_step());
         lap!(6, self.beast_step());
@@ -250,7 +254,7 @@ impl World {
     pub fn route(&mut self, from: Vec2, to: usize, sail: bool, far: bool) -> Option<Vec<u32>> {
         let a = self.map.cell(from);
         if !sail && self.land[a] != 0 && self.land[to] != 0 && self.land[a] != self.land[to] { return None; }
-        lap!(13, self.pather.find(&self.map, a, to, if sail { Way::Sail } else { Way::Foot }, if far { 90_000 } else { 2600 }))
+        lap!(14, self.pather.find(&self.map, a, to, if sail { Way::Sail } else { Way::Foot }, if far { 90_000 } else { 2600 }))
     }
     /// Path between two towns, remembered for a few years because caravans reuse it.
     pub fn town_route(&mut self, a: Id, b: Id, sail: bool) -> Option<Vec<u32>> {
@@ -439,18 +443,12 @@ impl World {
         for i in 1..bed.len() { bed[i] = bed[i].min(bed[i - 1]); }
         let base: BTreeMap<usize, f32> = path.iter().map(|&c| c as usize).zip(bed).collect();
         let before: Vec<usize> = path.iter().flat_map(|&c| self.map.disc(self.map.center(c as usize), 6.0)).map(|x| x.0).collect();
-        crate::worldgen::carve(&mut self.map, &path, |_| flow, |c| base[&c]);
+        crate::worldgen::carve(&mut self.map, &path, 0, |_| flow, |c| base[&c]);
         self.map.rivers.push(River { path, flow });
         let mut cells = before;
         cells.sort_unstable();
         cells.dedup();
-        for &c in &cells {
-            self.map.classify(c);
-            if self.map.is_water(c) { self.clear_cell(c); self.break_building_at(c); }
-            else { self.map.moist[c] = self.map.moist[c].max(150); self.map.fert[c] = self.map.fert[c].saturating_add(25); }
-            self.map.mark(c, 0xff);
-        }
-        self.land_stale = true;
+        self.wetted(&cells);
         true
     }
 
@@ -493,10 +491,17 @@ impl World {
         let (lo, hi) = self.map.disc(p, kind.half() + 0.2).iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(c, _)| (lo.min(self.map.height[c]), hi.max(self.map.height[c])));
         hi - lo
     }
-    /// A house whose ground has slipped or been pushed up from below gives way.
+    /// Whether boats can reach a landing stage: deep water beside it, neither far below nor above it, and no cliff.
+    pub fn moors(&self, p: Vec2) -> bool {
+        let h = self.map.height[self.map.cell(p)];
+        let cliff = self.map.disc(p, 1.3).iter().any(|&(c, _)| self.map.height[c] > h + 1.3);
+        !cliff && self.map.disc(p, 2.4).iter().any(|&(c, _)| self.map.water[c] > NO_WATER && self.map.depth(c) > 0.25 && (-0.7..1.2).contains(&(h - self.map.water[c])))
+    }
+    /// A house whose ground has slipped or been pushed up from below gives way, and so does a landing stage left high and dry.
     pub(crate) fn undermine(&mut self, id: Id, amount: f32) {
         let Some(b) = self.buildings.get(id) else { return };
-        if matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) || self.relief(b.kind, b.pos) < 1.9 { return; }
+        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Wall | Kind::Tower | Kind::Gate | Kind::Mine => true, k => self.relief(k, b.pos) < 1.9 };
+        if stands { return; }
         let was = self.peril.replace(Peril::Quake);
         self.damage(id, amount);
         self.peril = was;

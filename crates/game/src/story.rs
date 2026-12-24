@@ -192,6 +192,7 @@ pub fn tell(e: &Entry) -> (Icon, String) {
         Fact::Contact { a, b, friendly } => (if *friendly { Icon::Handshake } else { Icon::Discord }, if *friendly { say!("{a} i {b} spotykają się po raz pierwszy i wymieniają dary.", "{a} and {b} meet for the first time and exchange gifts.") } else { say!("{a} i {b} spotykają się po raz pierwszy. Rozstają się w gniewie.", "{a} and {b} meet for the first time and part in anger.") }),
         Fact::Idea { state, tech: k, from } => { let k = lower(tech(*k)); match from { None => (Icon::Skill, say!("{state} jako pierwsze państwo świata poznaje nową rzecz: {k}.", "{state} is the first in the world to discover {k}.")), Some(from) => (Icon::Skill, say!("{state} uczy się od sąsiadów. Co: {k}. Od kogo: {from}.", "{state} learns {k} from {from}.")) } }
         Fact::Mauled { town, bear } => if *bear { (Icon::Pack, say!("Niedźwiedź zabija kogoś z osady {town}.", "A bear kills someone from {town}.")) } else { (Icon::Pack, say!("Wilki zabijają kogoś z osady {town}.", "Wolves kill someone from {town}.")) },
+        Fact::RiverTurned { near: n, lake } => { let n = near(n); (Icon::Spring, if *lake { say!("Rzeka spiętrza się w jezioro i szuka nowego koryta. Najbliższa osada: {n}.", "A river backs up into a lake and seeks a new bed near {n}.") } else { say!("Rzeka zmienia koryto. Najbliższa osada: {n}.", "A river changes its course near {n}.") }) }
         Fact::Havoc { peril: p, near: n, dead, ruins } => { let (name, i) = peril(*p); let (name, n, r) = (upper(name), near(n), count(*ruins as u64, ["budynek", "budynki", "budynków"], ["building", "buildings"])); (i, say!("{name}. Najbliższa osada: {n}. W gruzach: {r}.", "{name} near {n}. In ruins: {r}.") + &toll(*dead)) }
     }
 }
@@ -201,7 +202,7 @@ pub fn mood(f: &Fact) -> Col {
     match f {
         Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } | Fact::Contact { friendly: false, .. } => RUST,
         Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. } => rgb(0xe08a4a),
-        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } => SEA,
+        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } => SEA,
         Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } => MOSS,
         Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
@@ -211,7 +212,7 @@ pub fn mood(f: &Fact) -> Col {
 pub fn shelf(f: &Fact) -> u8 {
     match f {
         Fact::War { .. } | Fact::Peace { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::TownFreed { .. } => 0,
-        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } => 1,
+        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } | Fact::RiverTurned { .. } => 1,
         _ => 2,
     }
 }

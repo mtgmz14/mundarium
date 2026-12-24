@@ -213,7 +213,9 @@ impl World {
         self.house_people(id, &folk);
         if now - self.towns[id].claimed > YEAR * 2 { self.claim(id); }
         self.plan_fields(id, known);
-        // Houses do not stand on a slope that was not there when they were built.
+        // A landing stage without water is no use to anyone, and houses do not stand on a slope that was not there when they were built.
+        let stages: Vec<Id> = self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Dock)).collect();
+        for b in stages { self.undermine(b, 0.36); }
         if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36); }
         self.plan_building(id, known, &ready, rooms);
         self.lay_roads(id, known);
@@ -514,7 +516,7 @@ impl World {
             if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
             lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
         }
-        kind == Kind::Dock && wet > 0 || hi - lo < 1.5
+        if kind == Kind::Dock { wet > 0 && self.moors(p) } else { hi - lo < 1.5 }
     }
     /// Finds a place for a building following the habits of the people.
     pub fn find_site(&mut self, id: Id, kind: Kind) -> Option<(Vec2, f32)> {

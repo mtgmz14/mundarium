@@ -28,7 +28,7 @@ impl World {
                 if step(p, &mut self.map, next as usize) { think.push(slot); }
             } else if now >= p.until { think.push(slot); }
         }
-        crate::lap!(10, for s in think { if let Some(id) = self.people.id_at(s) { self.think(id); } });
+        crate::lap!(11, for s in think { if let Some(id) = self.people.id_at(s) { self.think(id); } });
         for s in care { if let Some(id) = self.people.id_at(s) { self.care(id); } }
     }
 

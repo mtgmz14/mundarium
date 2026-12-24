@@ -14,6 +14,7 @@ pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, P
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Fate { Age, Hunger, Illness, Battle, Wound, Peril(Peril), Beast, Birth, /** Of a short illness or an accident, long before old age. */ Sudden }
 
+/// Saves hold the number of a fact, so new ones go to the end.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Fact {
     /// The first people of a kind appear.
@@ -57,6 +58,8 @@ pub enum Fact {
     Mauled { town: String, bear: bool },
     /// A calamity that also brought houses down.
     Havoc { peril: Peril, near: String, dead: u32, ruins: u32 },
+    /// A river has to look for another way, or rises behind what blocks it.
+    RiverTurned { near: String, lake: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

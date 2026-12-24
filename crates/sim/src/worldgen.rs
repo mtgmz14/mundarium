@@ -3,6 +3,7 @@ use crate::map::*;
 use crate::util::*;
 use glam::{Vec2, vec2};
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::collections::BinaryHeap;
 
 /// Orders heights inside a binary heap without floating point comparisons.
@@ -374,22 +375,25 @@ fn rivers(map: &mut Map) {
         else { for &p in &path[..path.len() - 1] { taken[p as usize] = false; } }
     }
     let base = std::mem::take(&mut fill);
-    for r in &paths { carve(map, &r.path, |c| acc[c], |c| base[c]); }
+    for r in &paths { carve(map, &r.path, 0, |c| acc[c], |c| base[c]); }
     map.rivers = paths;
 }
 
-/// Digs a bed along `path` and fills it with water that never runs uphill.
-pub fn carve(map: &mut Map, path: &[u32], flow: impl Fn(usize) -> f32, base: impl Fn(usize) -> f32) {
+/// Half the width of a river at the `i`th cell of its course: it begins as a trickle and takes twenty steps to find its width.
+pub fn girth(flow: f32, i: usize) -> f32 { lerp(0.50, (0.62 + flow.sqrt() * 0.034).min(2.4), smooth(0.0, 20.0, i as f32 + 1.0)) }
+/// Digs a bed along `path`, from its cell number `skip` on, and fills it with water that never runs uphill.
+pub fn carve(map: &mut Map, path: &[u32], skip: usize, flow: impl Fn(usize) -> f32, base: impl Fn(usize) -> f32) {
     let mut level = f32::MAX;
-    for i in 0..path.len() {
+    // Banks belong to the nearest stretch of the river: a torrent must not be undermined by what flows further down.
+    let mut banks: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+    for i in skip..path.len() {
         let c = path[i] as usize;
         level = level.min(base(c) - 0.16);
         if map.water[c] == 0.0 { break; }
+        // What leaves a lake is no higher than the lake.
+        if map.water[c] > NO_WATER && map.flow[c] == [0, 0] { level = level.min(map.water[c]); }
         level = level.max(0.02);
-        let f = flow(c).sqrt();
-        // A river begins as a trickle and takes twenty steps to find its width.
-        let start = smooth(0.0, 20.0, i as f32 + 1.0);
-        let (rad, deep) = (lerp(0.50, (0.62 + f * 0.034).min(2.4), start), lerp(0.05, (0.32 + f * 0.014).min(1.3), start));
+        let (rad, deep) = (girth(flow(c), i), lerp(0.05, (0.32 + flow(c).sqrt() * 0.014).min(1.3), smooth(0.0, 20.0, i as f32 + 1.0)));
         let a = map.center(path[i.saturating_sub(2)] as usize);
         let b = map.center(path[(i + 2).min(path.len() - 1)] as usize);
         let dir = (b - a).normalize_or_zero();
@@ -405,13 +409,18 @@ pub fn carve(map: &mut Map, path: &[u32], flow: impl Fn(usize) -> f32, base: imp
                 map.height[k] = map.height[k].min(level - deep * (1.0 - 0.6 * (d / rad) * (d / rad)));
                 map.water[k] = if map.water[k] > NO_WATER { map.water[k].min(level) } else { level };
                 map.flow[k] = [(dir.x * 100.0) as i8, (dir.y * 100.0) as i8];
-            } else if map.water[k] <= NO_WATER {
-                // Banks: never below the water, and gentle where a flood plain would form.
-                let bank = level + 0.10 + (d - rad) * 0.16;
-                let cur = map.height[k];
-                map.height[k] = if cur < bank { cur.max(level + 0.08) } else { lerp(bank, cur, smooth(0.0, 3.0, d - rad)) };
+            } else {
+                let near = banks.entry(k).or_insert((d - rad, level));
+                if d - rad < near.0 { *near = (d - rad, level); }
             }
         }
+    }
+    for (k, (d, level)) in banks {
+        if map.water[k] > NO_WATER { continue; }
+        // Never below the water, and gentle where a flood plain would form.
+        let bank = level + 0.10 + d * 0.16;
+        let cur = map.height[k];
+        map.height[k] = if cur < bank { cur.max(level + 0.08) } else { lerp(bank, cur, smooth(0.0, 3.0, d)) };
     }
 }
 

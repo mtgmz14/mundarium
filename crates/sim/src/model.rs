@@ -345,7 +345,7 @@ pub enum Sky { Rain, Storm, Snow, Ash }
 pub struct Cloud { pub kind: Sky, pub pos: Vec2, pub vel: Vec2, pub r: f32, pub power: f32, pub age: u32, pub life: u32, pub divine: bool }
 
 /// Calamities that act over many ticks.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Hazard {
     Tornado { pos: Vec2, vel: Vec2, r: f32, age: u32, life: u32, fire: f32, dead: Toll },
     Quake { pos: Vec2, axis: Vec2, power: f32, age: u32, dead: Toll, sea: bool },
@@ -356,6 +356,15 @@ pub enum Hazard {
     Wave { pos: Vec2, front: f32, reach: f32, power: f32, dead: Toll },
     Beam { pos: Vec2, to: Vec2, age: u32, dead: Toll },
     Fallout { pos: Vec2, vel: Vec2, r: f32, age: u32, power: f32 },
+}
+impl Hazard {
+    /// Where it is, or where it strikes.
+    pub fn pos(&self) -> Vec2 {
+        match self {
+            Hazard::Beam { to, .. } => *to,
+            Hazard::Tornado { pos, .. } | Hazard::Quake { pos, .. } | Hazard::Volcano { pos, .. } | Hazard::Meteor { pos, .. } | Hazard::Bomb { pos, .. } | Hazard::Blast { pos, .. } | Hazard::Wave { pos, .. } | Hazard::Fallout { pos, .. } => *pos,
+        }
+    }
 }
 
 /// Momentary happenings for the eye and the ear. Never affects the simulation and is not saved.

@@ -77,6 +77,41 @@ fn worlds_of_the_first_format_still_open() {
     assert!(!w.people.is_empty());
 }
 
+/// Saves hold the numbers of things, not their names. Whatever is new may only stand at the end of its list, or old worlds
+/// would open with other things in them.
+#[test]
+fn stored_names_keep_their_numbers() {
+    use mundarium_sim::{chronicle::*, culture::*, model::*};
+    fn names<T: serde::de::DeserializeOwned + std::fmt::Debug>() -> String {
+        let one = |n: u8| { let mut b = [0u8; 96]; b[0] = n; postcard::from_bytes::<T>(&b).ok() };
+        (0..100).map_while(one).map(|v| { let s = format!("{v:?}"); s[..s.find([' ', '(']).unwrap_or(s.len())].to_string() }).collect::<Vec<_>>().join(" ")
+    }
+    let list = [
+        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned"),
+        ("cause", names::<Cause>(), "Border Raid Forest Hunger Conquest Betrayal Liberation Revenge Ore Discord Slain Alliance"),
+        ("peril", names::<Peril>(), "Fire Flood Tsunami Storm Tornado Quake Volcano Meteor Plague Famine Bomb Atom Beam Gas Radiation Frost War"),
+        ("fate", names::<Fate>(), "Age Hunger Illness Battle Wound Peril Beast Birth Sudden"),
+        ("culture", names::<Culture>(), "Halmar Tazgar Yrven Skarn"),
+        ("rule", names::<Rule>(), "Dynasty Horde Council Guild"),
+        ("tech", names::<Tech>(), "Farming Herding Pottery Carpentry Healing Bronze Wheel Writing Sailing Masonry Iron Rotation Mills Law Medicine Powder Printing Banking Bastions Navigation Steam Factories Fertiliser Vaccines Railways"),
+        ("biome", names::<Biome>(), "Deep Sea Lake River Beach Meadow Steppe Savanna Desert Forest Taiga Jungle Swamp Tundra Rock Snow Ash"),
+        ("tree", names::<Tree>(), "None Oak Birch Pine Palm Jungle Acacia Cactus Willow Dead"),
+        ("ore", names::<Ore>(), "None Copper Iron Coal Gold Star"),
+        ("shape", names::<Shape>(), "Continent Twins Archipelago InnerSea Highlands"),
+        ("job", names::<Job>(), "None Farmer Forager Hunter Fisher Herder Woodcutter Miner Builder Smith Artisan Trader Scholar Healer Soldier Leader"),
+        ("act", names::<Act>(), "Stand Walk Run Carry Chop Dig Hammer Hoe Fish Talk Pray Fight Shoot Sail Fall Graze Lie"),
+        ("good", names::<Good>(), "Food Wood Stone Ore Tools Wares"),
+        ("plan", names::<Plan>(), "None Stroll Sleep Work Haul Fight Flee Party Join Trade Meet Pray Douse"),
+        ("life", names::<Life>(), "Born Married Child Moved Founded Crowned Fought Slew Survived Widowed Genius Healed"),
+        ("beast", names::<Beast>(), "Deer Bison Goat Boar Wolf Bear Sheep Cattle Horse"),
+        ("kind", names::<Kind>(), "Hall House Granary Smithy Craft Market Barracks Shrine School Dock Mine Mill Tower Wall Gate Factory Monument"),
+        ("pact", names::<Pact>(), "None Truce Trade Ally"),
+        ("errand", names::<Errand>(), "Conquer Raid Defend Settle Move Refuge Home Scout"),
+        ("sky", names::<Sky>(), "Rain Storm Snow Ash"),
+        ("hazard", names::<Hazard>(), "Tornado Quake Volcano Meteor Bomb Blast Wave Beam Fallout"),
+    ];
+    for (what, now, before) in list { assert!(now.starts_with(before), "{what}: {now}"); }
+}
 #[test]
 fn damaged_and_foreign_files_are_refused() {
     let w = World::new(cfg(1, 128));

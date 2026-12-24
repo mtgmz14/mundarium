@@ -72,7 +72,8 @@ impl World {
             if matches!(self.map.biome(c), Biome::Steppe | Biome::Meadow | Biome::Savanna | Biome::Beach) { let dir = self.wind.normalize_or(Vec2::X); self.start_tornado(p, dir, 0.6); }
         }
         if self.rng.chance(0.022 * k) { let (_, p) = spot(self); let (a, power) = (self.rng.f() * std::f32::consts::TAU, self.rng.range(0.35, 1.0)); self.start_quake(p, vec2(m::cos(a), m::sin(a)), power); }
-        if self.rng.chance(0.0030 * k) { let (_, p) = spot(self); let r = self.rng.range(2.4, 4.6); self.hazards.push(Hazard::Meteor { pos: p, r, fuse: 40 }); }
+        // A thing seen once in a hundred years should not be lost in the middle of the sea.
+        if self.rng.chance(0.0030 * k) { let (mut c, mut p) = spot(self); for _ in 0..5 { if self.map.is_water(c) { (c, p) = spot(self); } } let r = self.rng.range(2.4, 4.6); self.hazards.push(Hazard::Meteor { pos: p, r, fuse: 40 }); }
         if self.rng.chance(0.0034 * k) { let (c, p) = spot(self); if self.map.height[c] > 6.0 || (self.map.biome(c).water() && self.map.height[c] > -5.0) { self.start_volcano(p, 0.75); } }
         if self.wet > 0.35 && self.rng.chance(0.06 * k) {
             // Days of rain over a river valley.
@@ -175,8 +176,9 @@ impl World {
             self.resettle_water(&moved);
         }
         if t % 5 == 0 && ring > 0.05 {
-            let hit: Vec<(Id, f32, u8)> = self.buildings.iter().map(|(i, b)| (i, b.pos.distance(pos) / r, b.epoch)).filter(|x| x.1 < 1.0).collect();
-            for (b, d, e) in hit { if self.rng.chance(0.75) { let k = self.rng.range(0.2, 1.6); self.damage(b, 0.062 * power * ring * (1.0 - d * d) * SHAKY[e as usize & 7] * k); } }
+            // Some houses are built worse than others, and it shows now.
+            let hit: Vec<(Id, f32, f32)> = self.buildings.iter().map(|(i, b)| (i, b.pos.distance(pos) / r, SHAKY[b.epoch as usize & 7] * (0.35 + 1.2 * (b.seed & 255) as f32 / 255.0))).filter(|x| x.1 < 1.0).collect();
+            for (b, d, weak) in hit { if self.rng.chance(0.75) { let k = self.rng.range(0.2, 1.6); self.damage(b, 0.098 * power * ring * (1.0 - d * d) * weak * k); } }
             // Steep slopes let go.
             let mut moved = vec![];
             for _ in 0..(r * 2.0) as usize {
@@ -277,6 +279,8 @@ impl World {
             if self.map.crop[c] != 0 { self.unplough(c); }
             let h = self.map.height[c] + dh;
             self.set_height(c, h);
+            // A river that ran here is gone in an instant.
+            if self.map.flow[c] != [0, 0] && self.map.water[c] > NO_WATER { self.map.water[c] = NO_WATER; self.map.flow[c] = [0; 2]; self.after_water(c); }
             self.map.tree[c] = 0; self.map.grass[c] = 0; self.map.road[c] = 0; self.map.wear[c] = 0;
             if !self.map.is_water(c) { self.map.scorch[c] = 255; self.map.fert[c] = (self.map.fert[c] as f32 * smooth(0.6, 1.5, x)) as u8; if x < 1.0 { self.map.biome[c] = Biome::Ash as u8; } }
             self.map.mark(c, 0xff);

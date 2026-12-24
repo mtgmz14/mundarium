@@ -216,7 +216,7 @@ impl Ground {
         for j in cy * FINE..=((cy + CHUNK) * FINE).min(self.fh - 1) { for i in cx * FINE..=((cx + CHUNK) * FINE).min(self.fw - 1) {
             let (ix, iy) = ((i as i32 + 1) / 2 - 1, (j as i32 + 1) / 2 - 1);
             let (wx, wy) = (&AT[i & 1], &AT[j & 1]);
-            let (mut s, mut rocky, mut run) = (0.0, 0.0, 0.0);
+            let (mut s, mut rocky, mut run, mut pool) = (0.0, 0.0, 0.0, 0.0);
             let (mut ls, mut ln, mut fx, mut fy, mut top, mut low) = (0.0, 0.0, 0.0, 0.0, -1e9f32, 1e9f32);
             for (b, wy) in wy.iter().enumerate() { for (a, wx) in wx.iter().enumerate() {
                 let k = wx * wy;
@@ -224,7 +224,7 @@ impl Ground {
                 let c = idx(ix + a as i32 - 1, iy + b as i32 - 1);
                 s += k * self.map.height[c];
                 rocky += k * self.mats[0][c][3] as f32;
-                if self.map.water[c] > NO_WATER && self.map.flow[c] != [0, 0] { run += k; }
+                if self.map.water[c] > NO_WATER { pool += k; if self.map.flow[c] != [0, 0] { run += k; } }
                 if self.level[c] > NO_WATER { ls += k * self.level[c]; ln += k; top = top.max(self.level[c]); low = low.min(self.level[c]); fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
             } }
             // Bare rock is broken up into crags and ledges.
@@ -239,7 +239,12 @@ impl Ground {
             if run > 0.22 { s = lerp(s, s.min(ls / ln - 0.20), smooth(0.22, 0.46, run)); }
             let o = j * self.fw + i;
             self.fine[o] = s;
-            self.wet[o] = if ln > 0.02 { let l = ls / ln; let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0; [l, (l - s).max(DRY), fx * speed, fy * speed] } else { [s - 4.0, DRY, 0.0, 0.0] };
+            self.wet[o] = if ln > 0.02 {
+                // Behind the crest of a bank the land may lie lower than the lake. No water gets there.
+                let l = if pool < 0.02 { (ls / ln).min(s - 0.05) } else { ls / ln };
+                let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0;
+                [l, (l - s).max(DRY), fx * speed, fy * speed]
+            } else { [s - 4.0, DRY, 0.0, 0.0] };
         } }
     }
     fn slopes(&mut self, cx: usize, cy: usize) {

@@ -219,6 +219,7 @@ impl World {
     }
 
     fn shape(&mut self, power: Power, pos: Vec2, r: f32) {
+        self.shaped = self.tick;
         let disc = self.map.disc(pos, r);
         let mean = disc.iter().map(|&(c, _)| self.map.height[c]).sum::<f32>() / disc.len().max(1) as f32;
         let mut moved = Vec::with_capacity(disc.len());
