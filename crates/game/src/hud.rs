@@ -890,7 +890,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
     let most = jobs.first().map_or(1, |j| j.1) as f32;
     for (j, n) in jobs.iter().take(6) {
         let r = c.row(u.u(20.0));
-        u.write(r, Face::Text, 13.0, rgb(0xd0c7b3), Align::Left, story::trade(Job::ALL[*j]));
+        u.write(r, Face::Text, 13.0, rgb(0xd0c7b3), Align::Left, story::trade(Job::ALL[*j], d.culture));
         let b = rect(r.x + u.u(122.0), r.y + u.u(7.5), (r.w - u.u(162.0)) * *n as f32 / most, u.u(5.0));
         u.p.fill(b, u.u(2.5), alpha(BRASS, 0.85));
         u.write(r, Face::Bold, 12.5, IVORY, Align::Right, &n.to_string());

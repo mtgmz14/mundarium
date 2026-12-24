@@ -1,6 +1,6 @@
 //! Whole worlds left to themselves: do people really live, trade, quarrel and differ from each other?
 use glam::Vec2;
-use mundarium_sim::{culture::*, map::*, model::*, world::*};
+use mundarium_sim::{culture::*, map::*, model::*, util::{Id, m}, world::*};
 
 fn world(seed: u64, size: u16, tribes: [u8; 4]) -> World { World::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, tribes, disasters: 0, ..Default::default() }) }
 fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.clear(); } }
@@ -115,4 +115,67 @@ fn the_lost_find_a_home() {
     let left: Vec<_> = lost.iter().filter_map(|&p| w.people.get(p)).filter(|p| p.party.none()).collect();
     let back = left.iter().filter(|p| w.towns.get(p.town).is_some_and(|t| t.pos.distance(p.pos) < t.radius + 20.0)).count();
     assert!(left.len() >= 3 && back * 10 >= left.len() * 7, "{back} of {} are at home", left.len());
+}
+
+/// Places between two neighbouring pieces of a town's wall where anybody could walk in: dry and without a house.
+fn breaches(w: &World, town: Id) -> (usize, usize) {
+    let t = &w.towns[town];
+    let mut ring: Vec<_> = t.buildings.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate)).map(|b| { let d = b.pos - t.pos; (m::atan2(d.y, d.x), b.pos, b.kind.half()) }).collect();
+    ring.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let open = (0..ring.len()).filter(|&i| {
+        let ((_, a, ra), (_, b, rb)) = (ring[i], ring[(i + 1) % ring.len()]);
+        let c = w.map.cell((a + b) * 0.5);
+        a.distance(b) - ra - rb > 0.9 && w.map.depth(c) < 0.05 && w.map.occ[c] == 0
+    }).count();
+    (open, ring.len())
+}
+/// Walls close around a town, and what a war or a disaster has torn down is put up again.
+#[test]
+fn walls_close_and_are_mended() {
+    let mut w = world(16, 256, [2, 0, 0, 6]);
+    run(&mut w, 110);
+    let walled: Vec<Id> = w.towns.iter().filter(|(_, t)| t.walled && t.ring.is_empty()).map(|x| x.0).collect();
+    let (open, parts) = walled.iter().map(|&t| breaches(&w, t)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    println!("{} walled towns, {parts} pieces, {open} breaches", walled.len());
+    assert!(walled.len() >= 2 && open * 25 < parts, "{open} breaches in {parts} pieces of {} walls", walled.len());
+    // Five pieces next to each other fall.
+    let town = walled.iter().copied().max_by_key(|&t| breaches(&w, t).1).unwrap();
+    let t = &w.towns[town];
+    let gate = t.buildings.iter().copied().filter(|&b| w.buildings[b].kind == Kind::Wall).max_by(|&a, &b| w.buildings[a].pos.x.total_cmp(&w.buildings[b].pos.x)).unwrap();
+    let at = w.buildings[gate].pos;
+    let mut near: Vec<Id> = t.buildings.iter().copied().filter(|&b| matches!(w.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate)).collect();
+    near.sort_by(|&a, &b| w.buildings[a].pos.distance(at).total_cmp(&w.buildings[b].pos.distance(at)));
+    let there = |w: &World| w.towns[town].buildings.iter().filter(|&&b| matches!(w.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate) && w.buildings[b].pos.distance(at) < 5.0).count();
+    let before = there(&w);
+    for &b in &near[..5] { w.remove_building(b); }
+    let torn = there(&w);
+    w.towns[town].stock[Good::Stone as usize] = 300.0;
+    run(&mut w, 8);
+    println!("pieces there: {before} before, {torn} torn down to, {} after eight years, {:?} in all", there(&w), breaches(&w, town));
+    assert!(torn + 5 == before && there(&w) + 1 >= before, "{before} -> {torn} -> {}", there(&w));
+}
+
+/// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
+#[test]
+fn grain_is_sown_and_brought_in() {
+    let mut w = world(16, 256, [6, 0, 0, 0]);
+    run(&mut w, 60);
+    while w.tick % YEAR != 0 { w.tick(); w.fx.clear(); }
+    let mut before: Vec<f32> = vec![0.0; w.fields.slots() + 400];
+    let (mut fields, mut brought, mut lost) = (0, 0, 0);
+    for t in 0..YEAR * 4 {
+        if t % YEAR == 0 { fields += w.fields.iter().count(); }
+        w.tick();
+        w.fx.clear();
+        for (id, f) in w.fields.iter() {
+            let Some(old) = before.get_mut(id.slot()) else { continue };
+            if *old - f.grown > 0.2 { if w.season() > 0.94 { lost += 1; } else { brought += 1; } }
+            *old = f.grown;
+        }
+    }
+    println!("{fields} fields in four years, {brought} harvests, {lost} lost to the frost");
+    assert!(fields > 100 && brought * 10 > fields * 6 && lost * 3 < fields, "{brought} harvests and {lost} lost of {fields}");
+    let tilled: std::collections::BTreeSet<u32> = w.fields.iter().flat_map(|(_, f)| f.cells.iter().copied()).collect();
+    let furrows = w.map.crop.iter().filter(|&&c| c != 0).count();
+    assert!(furrows <= tilled.len(), "{furrows} cells look like fields, only {} are", tilled.len());
 }

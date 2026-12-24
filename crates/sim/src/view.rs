@@ -34,7 +34,9 @@ pub enum Focus { #[default] None, Person(Id), Town(Id), State(Id), Building(Id),
 pub struct Kin { pub id: Id, pub name: String, pub alive: bool }
 #[derive(Clone, Debug)]
 pub struct PersonDetail {
-    pub id: Id, pub name: String, pub family: String, pub female: bool, pub culture: Culture, pub age: f32, pub job: Job, pub plan: Plan, pub act: Act, pub town: Option<(Id, String)>, pub state: Option<(Id, String, u8, u16)>, pub traits: u16, pub hp: f32,
+    pub id: Id, pub name: String, pub family: String, pub female: bool, pub culture: Culture, pub age: f32, pub job: Job, pub plan: Plan, pub act: Act,
+    /// What the work is while `plan` is `Work`: 0 field, 1 gathering, 2 hunt, 3 fishing, 4 herd, 5 wood, 6 rock, 7 building site, 8 workshop, 9 guard.
+    pub task: u8, pub town: Option<(Id, String)>, pub state: Option<(Id, String, u8, u16)>, pub traits: u16, pub hp: f32,
     pub hunger: f32, pub mood: f32, pub tired: f32, pub sick: bool, pub dose: f32, pub spouse: Option<Kin>, pub parents: Vec<Kin>, pub kids: Vec<Kin>, pub born_kids: u8, pub story: Vec<(u32, Life)>, pub kills: u16, pub renown: u16, pub leader: bool, pub favourite: bool, pub load: Option<(Good, f32)>, pub errand: Option<Errand>, pub seed: u32,
 }
 #[derive(Clone, Debug)]
@@ -142,7 +144,7 @@ impl World {
                 let t = self.towns.get(p.town);
                 let s = t.and_then(|t| self.states.get(t.state).map(|s| (t.state, s)));
                 Detail::Person(Box::new(PersonDetail {
-                    id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
+                    id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, task: p.stage & 0x3f, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
                     tired: p.tired, sick: p.sick > 0, dose: p.dose, spouse: self.kin(p.spouse), parents: [p.mother, p.father].into_iter().filter_map(|k| self.kin(k)).collect(), kids: p.kids.iter().filter_map(|&k| self.kin(k)).collect(), born_kids: p.born_kids, story: p.story.clone(), kills: p.kills, renown: p.renown, leader: s.is_some_and(|(_, s)| s.leader == id),
                     favourite: p.favourite, load: p.load, errand: self.parties.get(p.party).map(|q| q.errand), seed: p.seed,
                 }))

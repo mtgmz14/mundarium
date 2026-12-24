@@ -177,6 +177,10 @@ impl World {
     /// Puts back what saves leave out.
     pub fn after_load(&mut self) {
         self.map.after_load();
+        // Up to the second beta a field that had been given up left its furrows behind for ever.
+        let mut tilled = vec![false; self.map.len()];
+        for (_, f) in self.fields.iter() { for &c in &f.cells { tilled[c as usize] = true; } }
+        for (crop, tilled) in self.map.crop.iter_mut().zip(tilled) { if !tilled { *crop = 0; } }
         self.index();
     }
 
@@ -532,8 +536,11 @@ impl World {
         let owner = self.map.owner[c];
         self.map.crop[c] = 0;
         self.map.mark(c, DIRTY_GROUND);
-        let Some(t) = self.towns.at(owner as usize) else { return };
-        for f in t.fields.clone() { if let Some(f) = self.fields.get_mut(f) && let Some(i) = f.cells.iter().position(|&x| x as usize == c) { f.cells.swap_remove(i); return; } }
+        let lose = |fields: &mut Pool<Field>, f: Id| fields.get_mut(f).is_some_and(|f| f.cells.iter().position(|&x| x as usize == c).map(|i| f.cells.swap_remove(i)).is_some());
+        if self.towns.at(owner as usize).is_some_and(|t| t.fields.iter().any(|&f| lose(&mut self.fields, f))) { return; }
+        // The land may have passed to another town since it was ploughed.
+        let all: Vec<Id> = self.fields.iter().map(|x| x.0).collect();
+        for f in all { if lose(&mut self.fields, f) { return; } }
     }
     /// Spot in front of the entrance.
     pub fn door(&self, id: Id) -> Option<Vec2> {

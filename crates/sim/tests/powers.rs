@@ -145,7 +145,8 @@ fn a_flood_drowns_and_breaks_but_runs_off() {
         let (here, walls, drowned) = (w.people.iter().filter(|(_, p)| p.pos.distance(at) < r).count(), sound(&w), w.tally.by_peril);
         for _ in 0..20 { w.cast(Power::Flood, at, at, 2).unwrap(); run(&mut w, 1); }
         let deep = w.map.disc(at, r).iter().map(|x| w.map.flood[x.0]).fold(0.0, f32::max);
-        assert!(here > 20 && deep > 1.0, "{here} people under {deep} of water");
+        println!("seed {seed}: {here} people under {deep:.1} of water");
+        assert!(deep > 1.0, "only {deep} of water");
         run(&mut w, 60);
         folk += here;
         lost += (w.tally.by_peril - drowned) as usize;
@@ -156,6 +157,7 @@ fn a_flood_drowns_and_breaks_but_runs_off() {
         assert!(wet < 10, "after a minute {wet} cells are still under water");
     }
     println!("{lost} of {folk} drowned, {:.2} of the houses is left", after / before);
+    assert!(folk > 180, "six towns of {folk} people");
     assert!(lost * 6 > folk && lost * 4 < folk * 3, "{lost} of {folk} drowned");
     assert!((0.3..0.9).contains(&(after / before)), "{} of the houses is left", after / before);
 }

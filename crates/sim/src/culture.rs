@@ -147,7 +147,7 @@ impl Known {
     pub fn drop(&mut self, t: Tech) { self.0 &= !(1 << t as u32); }
     pub fn count(self, epoch: u8) -> usize { TECHS.iter().filter(|i| i.epoch == epoch && self.has(i.tech)).count() }
     /// How much more a field gives than in the first age.
-    pub fn farm(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.25 } else { 0.0 } + if self.has(Tech::Rotation) { 0.22 } else { 0.0 } + if self.has(Tech::Iron) { 0.12 } else { 0.0 } + if self.has(Tech::Steam) { 0.30 } else { 0.0 } + if self.has(Tech::Fertiliser) { 0.75 } else { 0.0 } }
+    pub fn farm(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.25 } else { 0.0 } + if self.has(Tech::Rotation) { 0.22 } else { 0.0 } + if self.has(Tech::Iron) { 0.12 } else { 0.0 } + if self.has(Tech::Steam) { 0.55 } else { 0.0 } + if self.has(Tech::Fertiliser) { 1.25 } else { 0.0 } }
     /// How much more a forest feeds those who tend it instead of ploughing: the same discoveries that help fields, used under trees.
     pub fn garden(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.12 } else { 0.0 } + if self.has(Tech::Rotation) { 0.18 } else { 0.0 } + if self.has(Tech::Fertiliser) { 0.35 } else { 0.0 } }
     /// An age begins once most of the previous one is understood.

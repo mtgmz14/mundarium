@@ -21,6 +21,12 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - Every blessing and curse has a look and a sound of its own. / Każda łaska i klątwa ma własny wygląd i dźwięk.
 - Menus fit into small windows, and very large windows get sharp ground everywhere. / Menu mieści się w małych oknach, a
   bardzo duże okna mają wszędzie ostrą ziemię.
+- Fields are sown and harvested every year, worn-out land turns back into grass, and later ages need fewer hands for food. /
+  Pola są co roku obsiewane i zbierane, wyjałowiona ziemia wraca do trawy, a późniejsze epoki potrzebują mniej rąk do
+  wyżywienia miasta.
+- Town walls close around the town and are mended after a war. / Mury otaczają całe miasto i są łatane po wojnie.
+- Animals have their own outlines and coats of different colours. / Zwierzęta mają własne sylwetki i różną sierść.
+- The card of a person says what they are really doing. / Karta osoby mówi, co ona naprawdę robi.
 
 ## 0.9.0-beta.2
 

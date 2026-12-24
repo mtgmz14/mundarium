@@ -255,7 +255,7 @@ impl Director {
             for _ in 0..14 {
                 let p = &f.people[r.below(f.people.len())];
                 let tell_ = match p.job { Job::Leader => 8.0, Job::Trader => 6.0, Job::Soldier => 4.0, Job::Smith | Job::Hunter | Job::Fisher | Job::Miner => 4.0, _ => 1.0 } + if p.load > 0 { 1.5 } else { 0.0 } + if p.flags & pf::FAVOURITE != 0 { 9.0 } else { 0.0 } + match p.plan { Plan::Work | Plan::Haul | Plan::Trade | Plan::Meet => 4.0, Plan::Sleep | Plan::None => -6.0, _ => 0.0 };
-                all.push(Shot { subject: Subject::Person(p.id), key: key(7, p.id.0 as u64), at: p.pos, dist: 11.0 + r.f() * 3.0, turn: swing(r, 0.035), time: 16.0, weight: 10.0 + tell_ + r.f() * 9.0 - f.night * 11.0, caption: Caption { icon: Icon::Person, title: story::culture(p.culture).into(), text: { let (j, a) = (story::job(p.job, p.flags & pf::FEMALE != 0), years(p.age as u64)); format!("{j}, {a}") }, arms: None, place: p.pos }, slow: true, wide: 0, ..still.clone() });
+                all.push(Shot { subject: Subject::Person(p.id), key: key(7, p.id.0 as u64), at: p.pos, dist: 11.0 + r.f() * 3.0, turn: swing(r, 0.035), time: 16.0, weight: 10.0 + tell_ + r.f() * 9.0 - f.night * 11.0, caption: Caption { icon: Icon::Person, title: story::culture(p.culture).into(), text: { let (j, a) = (story::job(p.job, p.flags & pf::FEMALE != 0, p.culture), years(p.age as u64)); format!("{j}, {a}") }, arms: None, place: p.pos }, slow: true, wide: 0, ..still.clone() });
             }
         }
         if !f.beasts.is_empty() {
@@ -299,7 +299,7 @@ pub fn world_line(s: &Stage, f: &Frame) -> Caption {
 }
 /// Who this is and the most telling thing about the life so far.
 pub fn portrait(d: &PersonDetail, at: Vec2) -> Caption {
-    let who = if d.leader { story::ruler(d.culture, d.female) } else { story::job(d.job, d.female) };
+    let who = if d.leader { story::ruler(d.culture, d.female) } else { story::job(d.job, d.female, d.culture) };
     let mut l = vec![format!("{who}, {}", years(d.age as u64)), story::doing(d).to_string()];
     let past = d.story.iter().rev().find(|x| matches!(x.1, Life::Survived(_) | Life::Founded | Life::Genius | Life::Widowed | Life::Slew | Life::Fought | Life::Crowned));
     if let Some((y, e)) = past { l.push(format!("{} ({})", story::life(*e, d.female), story::year(1 + y).to_lowercase())); }

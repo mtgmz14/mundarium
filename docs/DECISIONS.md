@@ -273,3 +273,34 @@ zabrania. Teraz uzdrowienie wspina się spiralą wokół każdego człowieka, ur
 spada gwiazdą i rozlatuje się iskrami do domów, a z pojednaniem wzlatuje stado gołębi. Klątwy są ich odbiciem: z waśnią
 zlatują się kruki i między sąsiadami skaczą czerwone iskry, jałowa ziemia pęka i pyli, a zaraza pełznie nisko między domami
 razem z muchami. Do tego osobne dźwięki: krakanie, bzyczenie, deszcz ziaren i łopot skrzydeł.
+
+## D58. Zwierzęta mają sylwetkę i różną sierść
+Krytyk wziął jelenia za dinozaura: tułów, szyja i głowa były prostymi klockami. Teraz szyja zwęża się ku długiej głowie, są
+kopyta, grzywy, ogony, poroża i brody, a każdy gatunek ma własne proporcje. Sierść dostaje jeden z kilku kolorów według
+numeru zwierzęcia, więc stado nie jest zbiorem kopii. Kolor idzie tą samą drogą co kolor chorągwi, dlatego karta graficzna,
+procesor i małe obrazki z daleka pokazują to samo zwierzę.
+
+## D59. Mur zamyka się albo kończy wieżą
+Mury powstawały po kawałku i omijały zajęte miejsca, więc stały jako luźne odcinki, a wojny wybijały w nich dziury na zawsze.
+Teraz mur szuka miejsca obok domu, odcinek kończy się wieżą, przy wodzie albo pod skałą, a strzępy krótsze niż cztery części
+nie powstają. Miasto z zapasem kamienia łata wyrwy. W świecie krytyka z 285 roku liczba suchych wyrw spadła przez 40 lat z 39
+do 23, choć toczyły się wojny. Pilnuje tego test `walls_close_and_are_mended`.
+
+## D60. Zboże, ziemia i ręce do pracy
+Krytyk zauważył, że w epoce pary ponad połowa stolicy to zbieracze, a towarów prawie nie ma. Pomiar pokazał przyczyny:
+
+- Z pól zbierano 18–39 % plonów. Rok gry trwa minutę, a dojście na pole zabiera jego dużą część, więc rolnik nie zdążał i
+  zasiać, i zebrać. Teraz kto zebrał zboże, od razu sieje oziminę, siewca idzie od pola do pola, a w żniwa pomagają
+  zbieracze. Zbierane jest 55–96 % pól.
+- Pole porzucone przez osadę zostawało na zawsze oznaczone jako uprawne. W stolicy 437 komórek „uprawnych” należało do pięciu
+  pól, a nowych nie było gdzie założyć. Ziemia wraca teraz do trawy, także w starszych zapisach.
+- Rada osady liczyła plon od rolnika, a nie od ziemi, i przeceniała go kilkukrotnie.
+- Para i nawozy podnoszą plony mocniej, osady późnych epok sięgają po ziemię dalej, a Tazgarzy w późnych epokach orzą step.
+- Wyrobów zużywa się tyle, ile jest, zamiast stałej liczby większej niż produkcja, więc zapasy rosną z epoką.
+
+Po 25 latach w świecie krytyka zbieracze to 39 % dorosłych w wielkich miastach Tazgarów (było 69 %), 14–17 % u Halmarów i
+4–14 % u Skarnów. Yrveni zostają przy lesie, bo to ich sposób życia: gra nazywa ich ogrodnikami lasu.
+
+## D61. Bezdomni śpią pod dachem
+Kto nie miał domu, kładł się na środku rynku, także w dzień, i wyglądał jak ofiara zarazy. Teraz dostaje stały kąt u innych, w
+sali albo w koszarach. Na ziemi śpi tylko nowy obóz. Pod gołym niebem leży 0,1 % ludzi zamiast 2,7 %.

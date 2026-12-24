@@ -155,7 +155,7 @@ impl World {
         let food = smooth(0.02, 0.45, store) * (1.0 - t.hunger);
         let room = self.free_rooms(town);
         let roof = if room > 0 { 1.0 } else { 0.35 };
-        let modern = [1.0, 1.0, 0.95, 0.86, 0.66][known.epoch() as usize];
+        let modern = [1.0, 1.0, 0.95, 0.80, 0.58][known.epoch() as usize];
         let settled = if self.map.rad[self.map.cell(p.pos)] > 40 { 0.15 } else { 1.0 };
         let chance = 0.40 * p.culture.traits().fertility * food * roof * modern * settled * smooth(44.0, 34.0, age) * (0.6 + p.mood * 0.6) * if blessed { 1.7 } else { 1.0 };
         if !self.rng.chance(chance * dt) { return; }
@@ -218,8 +218,7 @@ impl World {
             Plan::None | Plan::Party | Plan::Fight => self.choose(id),
             Plan::Sleep if p.stage == 0 => {
                 let long = 70 + self.rng.below(60) as u64 + (self.night() * 90.0) as u64;
-                let home = p.home;
-                let has = self.buildings.get(home).is_some_and(|b| b.ready());
+                let has = self.buildings.get(p.goal).is_some_and(|b| b.ready());
                 self.wait(id, long, Act::Lie);
                 let p = &mut self.people[id];
                 p.stage = 1;
@@ -313,8 +312,12 @@ impl World {
         if pos.distance(tpos) > radius + 45.0 || p.plan == Plan::None && p.stage > 2 { self.head_home(id); return; }
         if p.load.is_some() { self.haul(id); return; }
         if tired > lerp(1.0, 0.5, night) {
-            if self.buildings.get(home).is_some_and(|b| b.ready()) { self.go_to_building(id, home, Plan::Sleep, 0); }
-            else { let c = self.dry(tpos + self.in_disc_of(id, 3.0), tpos); self.go(id, c, Plan::Sleep, 0); }
+            let bed = if self.buildings.get(home).is_some_and(|b| b.ready()) { Some(home) } else { self.lodging(town, id) };
+            if bed.is_none_or(|b| !self.go_to_building(id, b, Plan::Sleep, 0)) {
+                let c = self.dry(tpos + self.in_disc_of(id, 3.0), tpos);
+                self.people[id].goal = Id::NONE;
+                self.go(id, c, Plan::Sleep, 0);
+            }
             return;
         }
         if age < 14.0 {
@@ -342,6 +345,11 @@ impl World {
         let q = tpos + self.in_disc(radius * 0.6);
         let c = self.dry(q, tpos);
         self.go(id, c, Plan::Stroll, 0);
+    }
+    /// Whoever has no house of their own finds a bed with others, always under the same roof. Only a new camp sleeps on the ground.
+    fn lodging(&self, town: Id, who: Id) -> Option<Id> {
+        let roofs: Vec<Id> = self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && matches!(b.kind, Kind::House | Kind::Hall | Kind::Shrine | Kind::Barracks))).collect();
+        if roofs.is_empty() { None } else { Some(roofs[who.slot() % roofs.len()]) }
     }
     fn in_disc_of(&self, id: Id, r: f32) -> Vec2 { let a = (id.0 % 628) as f32 * 0.01; vec2(m::cos(a), m::sin(a)) * r }
     /// The cell under `p` if one can stand there, otherwise the fallback.
@@ -373,29 +381,14 @@ impl World {
     fn find_work(&mut self, id: Id, job: Job, pos: Vec2, town: Id, tpos: Vec2, radius: f32) -> bool {
         match job {
             Job::Farmer => {
-                let season = self.season();
-                let now = self.tick;
-                let mut best = None;
-                for &f in &self.towns[town].fields {
-                    let Some(fd) = self.fields.get(f) else { continue };
-                    if fd.worked > now || fd.cells.is_empty() { continue; }
-                    let ripe = fd.sown && fd.grown > 0.92 || fd.sown && fd.grown > 0.3 && season > 0.66;
-                    let sow = !fd.sown && season < 0.34;
-                    if !(ripe || sow) { continue; }
-                    let d = fd.pos.distance(pos) - if ripe { 30.0 } else { 0.0 };
-                    if best.is_none_or(|(_, b)| d < b) { best = Some((f, d)); }
-                }
-                if let Some((f, _)) = best {
-                    self.fields[f].worked = now + 160;
-                    let c = { let fd = &self.fields[f]; fd.cells[self.rng.below(fd.cells.len())] as usize };
-                    self.people[id].goal = f;
-                    return self.go(id, c, Plan::Work, 0);
-                }
+                if let Some(f) = self.field_to_work(town, pos, true) { return self.go_to_field(id, f); }
                 // Out of season farmers gather, build and fell wood like everyone else.
                 let other = match self.rng.below(6) { 0 | 1 => Job::Woodcutter, 2 => Job::Builder, _ => Job::Forager };
                 self.find_work(id, other, pos, town, tpos, radius)
             }
             Job::Forager => {
+                // Grain does not wait: when it stands ripe, whoever gathers for a living brings in the harvest first.
+                if let Some(f) = self.field_to_work(town, pos, false) { return self.go_to_field(id, f); }
                 let mut best = (0.0, 0usize);
                 let yrven = self.towns[town].culture == Culture::Yrven;
                 for _ in 0..16 {
@@ -480,6 +473,22 @@ impl World {
         }
     }
     /// Wild food a single trip would bring from this cell.
+    /// The nearest field that waits for hands: ripe grain first, then, for those who sow, land that lies bare in spring or autumn.
+    fn field_to_work(&self, town: Id, pos: Vec2, sow: bool) -> Option<Id> {
+        let (season, now) = (self.season(), self.tick);
+        // What the first frosts have caught will not grow any more and is saved as it stands.
+        let ripe = |f: &Field| f.sown && (f.grown > 0.92 || f.grown > 0.3 && season > 0.5 && (season > 0.80 || self.celsius_now(f.cells[0] as usize) < 3.5));
+        let far = |f: &Field| f.pos.distance(pos) - if ripe(f) { 30.0 } else { 0.0 };
+        self.towns[town].fields.iter().filter_map(|&i| self.fields.get(i).map(|f| (i, f)))
+            .filter(|(_, f)| f.worked <= now && !f.cells.is_empty() && (ripe(f) || sow && !f.sown && !(0.36..0.60).contains(&season) && season < 0.90))
+            .min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|x| x.0)
+    }
+    fn go_to_field(&mut self, id: Id, field: Id) -> bool {
+        self.fields[field].worked = self.tick + 160;
+        let c = { let f = &self.fields[field]; f.cells[self.rng.below(f.cells.len())] as usize };
+        self.people[id].goal = field;
+        self.go(id, c, Plan::Work, 0)
+    }
     pub fn forage(&self, c: usize) -> f32 {
         if self.map.occ[c] != 0 || self.map.crop[c] != 0 || self.map.fire[c] != 0 || self.map.rad[c] > 50 || self.map.depth(c) > 0.3 { return 0.0; }
         let base = match self.map.biome(c) { Biome::Forest => 22.0, Biome::Jungle => 23.0, Biome::Swamp => 16.0, Biome::Taiga => 17.0, Biome::Meadow => 16.0, Biome::Savanna => 14.0, Biome::Steppe => 10.5, Biome::Beach => 9.0, Biome::Tundra => 7.0, Biome::Desert => 3.0, _ => 2.0 };
@@ -526,14 +535,15 @@ impl World {
                 let rest = if known.has(Tech::Rotation) { 1 } else { 2 };
                 if let Some(f) = self.fields.get_mut(goal) {
                     f.worked = self.tick + 30;
-                    if !f.sown && season < 0.42 { f.sown = true; f.grown = 0.04; }
+                    if !f.sown && !(0.44..0.55).contains(&season) { f.sown = true; f.grown = 0.04; }
                     else if f.sown && f.grown > 0.25 {
                         let mut sum = 0.0;
                         // Whoever lives among rocks carries soil up to the terraces by the basket.
                         let least = if culture == Culture::Skarn { 0.46 } else { 0.0 };
                         for &c in &f.cells { let c = c as usize; sum += 0.35 + (self.map.fert[c] as f32 / 255.0).max(least) * 0.95; self.map.fert[c] = self.map.fert[c].saturating_sub(rest); }
                         load = Some((Good::Food, sum * 4.5 * f.grown.min(1.05) * better));
-                        f.sown = false; f.grown = 0.0; f.idle = 0;
+                        // The same hands put the winter seed into the ground; it sleeps under the snow until spring.
+                        f.sown = season > 0.5; f.grown = if f.sown { 0.04 } else { 0.0 }; f.idle = 0;
                     }
                 }
                 self.paint_field(goal);
@@ -561,7 +571,7 @@ impl World {
                     }
                 }
             }
-            3 => { let best = 23.0 + if known.has(Tech::Sailing) { 4.0 } else { 0.0 } + if known.has(Tech::Navigation) { 6.0 } else { 0.0 }; load = Some((Good::Food, best * self.rng.range(0.6, 1.3))); self.fx.push(Fx::Splash(pos, 0.3)); }
+            3 => { let best = 23.0 + if known.has(Tech::Sailing) { 4.0 } else { 0.0 } + if known.has(Tech::Navigation) { 6.0 } else { 0.0 } + if known.has(Tech::Steam) { 12.0 } else { 0.0 }; load = Some((Good::Food, best * self.rng.range(0.6, 1.3))); self.fx.push(Fx::Splash(pos, 0.3)); }
             4 => { let t = &mut self.towns[town]; let n = t.milk.min(if culture == Culture::Skarn { 29.0 } else { 23.0 }); t.milk -= n; if n > 1.0 { load = Some((Good::Food, n)); if n > 15.0 { t.stock[Good::Wares as usize] += 0.12; } } }
             5 => {
                 let t = self.map.tree[cell];
@@ -606,7 +616,10 @@ impl World {
             8 => self.craft(id, town, state, known),
             _ => {}
         }
-        if load.is_some_and(|l| l.1 > 0.01) { self.people[id].load = load; self.haul(id); } else { self.done(id); }
+        if load.is_some_and(|l| l.1 > 0.01) { self.people[id].load = load; self.haul(id); return; }
+        // A sower goes on to the next bare field while there is strength left.
+        if kind == 0 && self.people[id].tired < 1.1 && let Some(f) = self.field_to_work(town, pos, true) && self.go_to_field(id, f) { return; }
+        self.done(id);
     }
 
     fn craft(&mut self, id: Id, town: Id, state: Id, known: Known) {
@@ -616,7 +629,7 @@ impl World {
         let k = if factory { 2.6 } else { 1.0 };
         match self.people[id].job {
             Job::Smith => { let t = &mut self.towns[town]; if t.stock[Good::Ore as usize] >= 1.2 * k { t.stock[Good::Ore as usize] -= 1.2 * k; t.stock[Good::Tools as usize] += 1.0 * k * skarn * clever; self.people[id].purse += 0.5 * skarn; } }
-            Job::Artisan => { let t = &mut self.towns[town]; if t.stock[Good::Wood as usize] >= 0.4 * k { t.stock[Good::Wood as usize] -= 0.4 * k; t.stock[Good::Wares as usize] += 1.1 * k * clever; self.people[id].purse += 0.4; } }
+            Job::Artisan => { let t = &mut self.towns[town]; if t.stock[Good::Wood as usize] >= 0.4 * k { t.stock[Good::Wood as usize] -= 0.4 * k; t.stock[Good::Wares as usize] += 1.1 * k * clever * (1.0 + 0.2 * known.epoch() as f32); self.people[id].purse += 0.4; } }
             Job::Scholar => {
                 let inspired = if self.towns[town].inspired > self.tick { 2.5 } else { 1.0 };
                 if let Some(s) = self.states.get_mut(state) { s.study += 1.0 * clever * inspired * if known.has(Tech::Printing) { 1.5 } else { 1.0 }; }
