@@ -175,6 +175,20 @@ fn a_rebel_town_leaves_and_an_empty_state_disappears() {
     assert!(w.states.iter().all(|(_, x)| x.relations.iter().all(|r| r.with != s)));
 }
 #[test]
+fn a_coup_that_costs_the_ruler_their_life_leaves_the_town_in_order() {
+    let mut w = World::new(cfg(14, 192));
+    run(&mut w, 600 * 9);
+    // Capitals on the edge of revolt for years: rulers are overthrown, some of them killed.
+    let caps: Vec<_> = w.states.iter().map(|(_, s)| s.capital).collect();
+    let before = w.tally.revolts;
+    for _ in 0..400 {
+        for &c in &caps { if let Some(t) = w.towns.get_mut(c) { t.unrest = 1.2; t.mood = 0.0; } }
+        run(&mut w, 30);
+    }
+    assert!(w.tally.revolts > before, "nobody was overthrown");
+    for (id, t) in w.towns.iter() { for &p in &t.people { assert_eq!(w.people[p].town, id); } }
+}
+#[test]
 fn every_power_runs_without_breaking_the_world() {
     let mut w = World::new(cfg(13, 192));
     run(&mut w, 600 * 10);

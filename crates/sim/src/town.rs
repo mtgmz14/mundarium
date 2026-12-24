@@ -200,6 +200,9 @@ impl World {
         let foreign = 1.0 - own as f32 / pop;
         self.stir(id, mood / pop, foreign, weary);
         if !self.towns.has(id) { return; }
+        // Unrest may have cost lives.
+        let folk = self.towns[id].people.clone();
+        if folk.is_empty() { return; }
 
         self.allocate(id, &folk, known, &ready);
         self.house_people(id, &folk);
