@@ -154,6 +154,17 @@ impl Map {
         lerp(lerp(self.height[c], self.height[c + 1], u), lerp(self.height[c + self.w], self.height[c + self.w + 1], u), v)
     }
     #[inline] pub fn is_water(&self, c: usize) -> bool { self.water[c] > self.height[c] }
+    /// Whether a place is on a road, or on the way across the corner between two cells of a road that touch only there:
+    /// bridges run from corner to corner as well.
+    pub fn on_road(&self, p: Vec2) -> bool {
+        let c = self.cell(p);
+        if self.road[c] != 0 { return true; }
+        let (x, y) = self.xy(c);
+        let (u, v) = (p.x - x as f32 - 0.5, p.y - y as f32 - 0.5);
+        if u.abs() + v.abs() < 0.45 { return false; }
+        let road = |dx: i32, dy: i32| self.idx(x + dx, y + dy).is_some_and(|n| self.road[n] != 0);
+        road(if u > 0.0 { 1 } else { -1 }, 0) && road(0, if v > 0.0 { 1 } else { -1 })
+    }
     /// Standing plus flood water above the ground.
     #[inline] pub fn depth(&self, c: usize) -> f32 { (self.water[c] - self.height[c]).max(0.0) + self.flood[c] }
     /// Elevation of whatever a boat or a foot would rest on.

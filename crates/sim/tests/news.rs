@@ -28,19 +28,20 @@ fn strangers_meet_and_remember_each_other() {
 /// Share of the sick who die, with and without what later ages know.
 fn deadly(known: bool) -> f32 {
     let (mut ill, mut dead) = (0, 0);
-    for seed in [5, 7] {
+    for seed in [5, 7, 9, 11, 13, 15, 17, 19] {
         let mut w = world(seed, 192);
         run(&mut w, YEAR * 16);
         if known { let all: Vec<Id> = w.states.iter().map(|x| x.0).collect(); for s in all { for t in Tech::ALL { w.states[s].known.add(t); } } }
         let (_, p) = biggest(&w);
         w.cast(Power::Plague, p, p, 1).unwrap();
-        let before = w.tally.by_illness;
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..YEAR * 3 / 5 { run(&mut w, 5); seen.extend(w.people.iter().filter(|(_, p)| p.sick > 0).map(|x| x.0)); }
+        // Only those whom this plague has taken: people also die suddenly, or old.
+        let (mut seen, mut taken) = (std::collections::BTreeSet::new(), 0);
+        for _ in 0..YEAR * 3 { run(&mut w, 1); seen.extend(w.people.iter().filter(|(_, p)| p.sick > 0).map(|x| x.0)); taken = w.plague.as_ref().map_or(taken, |p| taken.max(p.dead)); }
         ill += seen.len();
-        dead += w.tally.by_illness - before;
+        dead += taken;
     }
-    assert!(ill > 20, "only {ill} fell ill");
+    println!("{ill} fell ill, {dead} died");
+    assert!(ill > 60, "only {ill} fell ill");
     dead as f32 / ill as f32
 }
 #[test]

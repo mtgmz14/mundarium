@@ -219,6 +219,7 @@ impl World {
         if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36); }
         self.plan_building(id, known, &ready, rooms);
         self.lay_roads(id, known);
+        self.lay_planks(id);
         self.modernise(id);
         self.let_go(id, rooms, pop as i32);
         if self.wander(id, years) { return; }
@@ -670,6 +671,41 @@ impl World {
         if known.has(Tech::Wheel) && t.roadwork.is_empty() && t.culture != Culture::Yrven && t.people.len() > 40 && self.rng.chance(0.02) {
             let friends: Vec<Id> = t.near.iter().copied().filter(|&n| self.towns.get(n).is_some_and(|u| u.state == t.state)).take(3).collect();
             if let Some(&o) = friends.get(self.rng.below(friends.len().max(1))) && let Some(p) = self.road_plan(id, o) { self.towns[id].roadwork = p.into_iter().rev().map(|c| (c, level.min(2))).collect(); }
+        }
+    }
+    /// A footbridge where most people of the town wade through a stream.
+    fn lay_planks(&mut self, id: Id) {
+        let (map, t) = (&mut self.map, &mut self.towns[id]);
+        let Some(stuff) = [Good::Wood, Good::Stone].into_iter().find(|&g| t.stock[g as usize] > 30.0) else { return };
+        if t.people.len() < 16 { return; }
+        let near = map.disc(t.pos, t.radius + 5.0);
+        let Some(c) = near.iter().map(|x| x.0).filter(|&c| map.wear[c] > 30 && map.road[c] == 0 && map.is_water(c) && map.depth(c) > 0.12).max_by_key(|&c| (map.wear[c], std::cmp::Reverse(c))) else { return };
+        let (x, y) = map.xy(c);
+        let mut best: Option<(f32, Vec<usize>)> = None;
+        for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+            let (mut way, mut banks) = (vec![c], 0);
+            for side in [1, -1] {
+                for k in 1..=5 {
+                    let Some(n) = map.idx(x + dx * k * side, y + dy * k * side) else { break };
+                    if map.depth(n) > 0.12 { if map.depth(n) > 1.9 { break; } way.push(n); continue; }
+                    // The planks may end at the edge of a field, but they do not cover it.
+                    if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 { banks += 1; if map.crop[n] == 0 { way.push(n); } }
+                    break;
+                }
+            }
+            let long = way.len() as f32 * if dx != 0 && dy != 0 { 1.414 } else { 1.0 };
+            if banks == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) { best = Some((long, way)); }
+        }
+        // One bridge over a river serves everybody around, and a brook has one every few steps. Side by side they would grow
+        // together into squares of planks.
+        let gap = map.disc(map.center(c), 6.0).iter().filter(|x| map.road[x.0] != 0 && map.depth(x.0) > SHALLOW).map(|x| x.1).fold(f32::MAX, f32::min);
+        let room = |way: &[usize]| gap > [0.0, 2.3, 3.3, 5.9][way.iter().filter(|&&n| map.depth(n) > 0.12).count().min(3)];
+        let way = match best { Some((long, way)) if room(&way) => { t.stock[stuff as usize] -= long * 1.2; way } _ => { map.wear[c] = 0; return } };
+        for n in way {
+            map.road[n] = map.road[n].max(1);
+            map.wear[n] = map.wear[n].max(150);
+            map.tree[n] = 0;
+            map.mark(n, DIRTY_GROUND | DIRTY_TREES);
         }
     }
     /// Cells for a road to another town. Rivers up to four cells wide are bridged where they are not too deep for piles.

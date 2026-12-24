@@ -247,3 +247,12 @@ mają teraz różną jakość, a straty rosną z siłą: w roku 130 to 8, 34 i 6
 ## D53. Numery w zapisach są przypięte testem
 Zapis trzyma numery wariantów, a nie nazwy. Nowy wpis kroniki wstawiony w środek listy zepsułby cicho starsze zapisy. Test
 `stored_names_keep_their_numbers` pozwala dopisywać tylko na końcu.
+
+## D54. Kładki tam, gdzie ludzie brodzą
+Krytyk zauważył ludzi chodzących rzeką. Szukanie drogi liczy teraz brodzenie drożej, a osada sama kładzie kładkę w miejscu, w
+którym najwięcej osób moczy nogi. Potrzebuje na to zapasu drewna albo kamienia, a kładki trzymają odstęp, bo bez niego po
+kilkudziesięciu latach zrastały się w place z desek. W trzech światach krytyka w wodzie jest 0,5–1,2 % ludzi na dworze zamiast
+około 2 %, a większość z nich to rybacy.
+
+Kto zostanie daleko od domu, po rozbitej armii albo odcięty wodą, wraca do swojej osady. Wcześniej kilkanaście osób potrafiło
+stać w strumieniu latami. Pilnują tego testy `towns_bridge_their_streams` i `the_lost_find_a_home`.

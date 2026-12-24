@@ -9,6 +9,8 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - People, animals and armies stay people, animals and armies from afar. / Ludzie, zwierzęta i wojska z daleka zostają sobą.
 - Rivers follow the land: blocked ones rise into lakes, cut ones find a new bed. / Rzeki trzymają się terenu: zagrodzone
   tworzą jeziora, przecięte szukają nowego koryta.
+- Towns lay footbridges where people wade, and those left behind far away walk home. / Osady kładą kładki tam, gdzie ludzie
+  brodzą, a pozostawieni daleko wracają do domu.
 - The first century has more to tell: scouts, first contacts, inventions, wild beasts. / Pierwszy wiek ma więcej do
   opowiedzenia: zwiadowcy, pierwsze spotkania, wynalazki, dzikie zwierzęta.
 - Plagues kill until medicine is known, and strong earthquakes do more harm than weak ones. / Zarazy zabijają, dopóki nie

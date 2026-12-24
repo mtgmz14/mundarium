@@ -1,4 +1,5 @@
 //! Whole worlds left to themselves: do people really live, trade, quarrel and differ from each other?
+use glam::Vec2;
 use mundarium_sim::{culture::*, map::*, model::*, world::*};
 
 fn world(seed: u64, size: u16, tribes: [u8; 4]) -> World { World::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, tribes, disasters: 0, ..Default::default() }) }
@@ -76,4 +77,42 @@ fn nights_take_a_fifth_of_the_time() {
     let share = dark as f32 / 12_000.0;
     assert!((0.12..0.28).contains(&share), "dark for {share} of the time");
     assert!((5..=7).contains(&days), "{days} days in twenty minutes");
+}
+/// Towns lie on rivers, and still people keep their feet dry: planks are laid where many wade.
+#[test]
+fn towns_bridge_their_streams() {
+    let mut w = world(16, 256, [3; 4]);
+    run(&mut w, 90);
+    let (mut out, mut wet) = (0, 0);
+    for _ in 0..60 {
+        for _ in 0..20 { w.tick(); w.fx.clear(); }
+        for (_, p) in w.people.iter() {
+            if p.inside || matches!(p.act, Act::Sail | Act::Fish) { continue; }
+            let c = w.map.cell(p.pos);
+            out += 1;
+            wet += (w.map.depth(c) > 0.2 && w.map.flood[c] < 0.05 && !w.map.on_road(p.pos)) as usize;
+        }
+    }
+    let planks = (0..w.map.len()).filter(|&c| w.map.road[c] != 0 && w.map.is_water(c) && w.map.depth(c) > 0.15).count();
+    println!("{planks} cells of bridges, {wet} of {out} in the water ({:.2} %)", 100.0 * wet as f32 / out as f32);
+    assert!(planks > 20, "only {planks} cells of bridges");
+    assert!(wet * 80 < out, "{wet} of {out} stand or walk in the water");
+}
+/// Soldiers of a scattered army and people cut off by water do not stand where they are until they die.
+#[test]
+fn the_lost_find_a_home() {
+    let mut w = world(16, 256, [3; 4]);
+    run(&mut w, 20);
+    // As far from home as the same land reaches, dry, and nobody else's.
+    let (town, home) = w.towns.iter().max_by_key(|(_, t)| t.people.len()).map(|(i, t)| (i, t.pos)).unwrap();
+    let start = w.map.cell(home);
+    let far = (0..w.map.len()).filter(|&c| w.land[c] == w.land[start] && w.land[c] != 0 && w.map.depth(c) < 0.02 && w.map.owner[c] == 0).map(|c| w.map.center(c)).max_by(|a, b| a.distance(home).total_cmp(&b.distance(home))).unwrap();
+    let lost: Vec<_> = w.towns[town].people.iter().copied().filter(|&p| (16.0..40.0).contains(&w.people[p].age(w.tick)) && w.people[p].party.none()).take(8).collect();
+    for (i, &p) in lost.iter().enumerate() { let q = &mut w.people[p]; q.pos = far + Vec2::splat(i as f32 * 0.1); q.path.clear(); q.plan = Plan::None; q.inside = false; }
+    println!("{} people, {:.0} from home", lost.len(), far.distance(home));
+    assert!(lost.len() >= 5 && far.distance(home) > 70.0);
+    run(&mut w, 4);
+    let left: Vec<_> = lost.iter().filter_map(|&p| w.people.get(p)).filter(|p| p.party.none()).collect();
+    let back = left.iter().filter(|p| w.towns.get(p.town).is_some_and(|t| t.pos.distance(p.pos) < t.radius + 20.0)).count();
+    assert!(left.len() >= 3 && back * 10 >= left.len() * 7, "{back} of {} are at home", left.len());
 }

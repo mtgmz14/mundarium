@@ -136,21 +136,28 @@ fn a_planted_wood_grows_and_spreads() {
 }
 #[test]
 fn a_flood_drowns_and_breaks_but_runs_off() {
-    let (mut w, _, at) = settled(3, 45);
-    let r = Power::Flood.radius(2);
-    let near = |w: &World| w.people.iter().filter(|(_, p)| p.pos.distance(at) < r).count();
-    let sound = |w: &World| w.buildings.iter().filter(|(_, b)| b.pos.distance(at) < r * 1.5).map(|(_, b)| b.hp.max(0.0)).sum::<f32>();
-    let (folk, all, walls) = (near(&w), w.people.len(), sound(&w));
-    for _ in 0..20 { w.cast(Power::Flood, at, at, 2).unwrap(); run(&mut w, 1); }
-    let deep = w.map.disc(at, r).iter().map(|x| w.map.flood[x.0]).fold(0.0, f32::max);
-    assert!(folk > 20 && deep > 1.0, "{folk} people under {deep} of water");
-    run(&mut w, 60);
-    let (lost, left) = (all.saturating_sub(w.people.len()), sound(&w) / walls);
-    assert!(lost >= 5 && lost <= folk, "{lost} of {folk} drowned");
-    assert!((0.3..0.9).contains(&left), "{left} of the houses is left");
-    run(&mut w, 540);
-    let wet = w.map.flood.iter().filter(|&&d| d > 0.0).count();
-    assert!(wet < 10, "after a minute {wet} cells are still under water");
+    // How many are caught depends on whether the town lies by the river or up a slope: six towns tell more than one.
+    let (mut folk, mut lost, mut before, mut after) = (0, 0, 0.0, 0.0);
+    for seed in 3..9 {
+        let (mut w, _, at) = settled(seed, 45);
+        let r = Power::Flood.radius(2);
+        let sound = |w: &World| w.buildings.iter().filter(|(_, b)| b.pos.distance(at) < r * 1.5).map(|(_, b)| b.hp.max(0.0)).sum::<f32>();
+        let (here, walls, drowned) = (w.people.iter().filter(|(_, p)| p.pos.distance(at) < r).count(), sound(&w), w.tally.by_peril);
+        for _ in 0..20 { w.cast(Power::Flood, at, at, 2).unwrap(); run(&mut w, 1); }
+        let deep = w.map.disc(at, r).iter().map(|x| w.map.flood[x.0]).fold(0.0, f32::max);
+        assert!(here > 20 && deep > 1.0, "{here} people under {deep} of water");
+        run(&mut w, 60);
+        folk += here;
+        lost += (w.tally.by_peril - drowned) as usize;
+        before += walls;
+        after += sound(&w);
+        run(&mut w, 540);
+        let wet = w.map.flood.iter().filter(|&&d| d > 0.0).count();
+        assert!(wet < 10, "after a minute {wet} cells are still under water");
+    }
+    println!("{lost} of {folk} drowned, {:.2} of the houses is left", after / before);
+    assert!(lost * 6 > folk && lost * 4 < folk * 3, "{lost} of {folk} drowned");
+    assert!((0.3..0.9).contains(&(after / before)), "{} of the houses is left", after / before);
 }
 
 #[test]

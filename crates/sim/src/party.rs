@@ -147,7 +147,7 @@ impl World {
             return;
         }
         let here = self.map.cell(me.pos);
-        let deep = self.map.depth(here) > FORD && self.map.road[here] == 0;
+        let deep = self.map.depth(here) > FORD && !self.map.on_road(me.pos);
         let culture = self.states.get(me.state).map_or(Culture::Halmar, |s| s.culture);
         let v = if deep { 0.20 } else { 0.112 * culture.traits().walk * match self.map.road[here] { 0 => if self.map.tree[here] != 0 { 0.85 } else { 0.95 }, 1 => 1.1, 2 => 1.25, _ => 1.5 } * if armed(me.errand) || me.errand == Errand::Home { 1.12 } else { 0.95 } };
         let aim = self.map.center(next);
@@ -197,7 +197,7 @@ impl World {
             let p = from + k * v.min(l);
             if !self.map.inside(p) { continue; }
             let i = self.map.cell(p);
-            if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > FORD + 0.5 && self.map.road[i] == 0 && self.map.depth(here) <= FORD + 0.5) { continue; }
+            if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > FORD + 0.5 && self.map.depth(here) <= FORD + 0.5 && !self.map.on_road(p)) { continue; }
             let q = &mut self.people[id];
             q.pos = p; q.dir = q.dir.lerp(k, 0.4).normalize_or(k); q.act = act;
             return;

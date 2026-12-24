@@ -201,7 +201,7 @@ impl Ground {
         let lush = match b { Biome::Jungle => 0.95, Biome::Swamp => 0.62, Biome::Forest => 0.80, Biome::Meadow => 0.72, Biome::Taiga => 0.52, Biome::Tundra => 0.22, Biome::Savanna => 0.12, Biome::Steppe => 0.20, _ => 0.15 } * 0.72 + wet * 0.30;
         let mud = match b { Biome::Swamp => 0.75, Biome::River | Biome::Lake => 0.55, _ => 0.0 };
         let q = |v: f32| (sat(v) * 255.0) as u8;
-        let mats = [[m.grass[c], q(lush), q(sand), q(rock)], [q(wood), q(mud), q((m.celsius(c) + 40.0) / 80.0), m.scorch[c]], [q(smooth(40.0, 215.0, m.wear[c] as f32)), m.crop[c], m.rad[c], if b == Biome::Ash { 200 } else { 0 }]];
+        let mats = [[m.grass[c], q(lush), q(sand), q(rock)], [q(wood), q(mud), q((m.celsius(c) + 40.0) / 80.0), m.scorch[c]], [if m.is_water(c) { 0 } else { q(smooth(40.0, 215.0, m.wear[c] as f32)) }, m.crop[c], m.rad[c], if b == Biome::Ash { 200 } else { 0 }]];
         let cell = [m.plot[c], (m.owner[c] & 255) as u8, m.ore[c], self.cell[c][3]];
         let new = self.cell[c] != cell || (0..3).any(|i| self.mats[i][c] != mats[i]);
         for i in 0..3 { self.mats[i][c] = mats[i]; }
@@ -351,7 +351,7 @@ impl Ground {
         let (l, d) = self.water(p);
         if d <= 0.0 { return g; }
         let c = self.map.cell(p);
-        if self.map.road[c] > 0 && self.map.depth(c) > SHALLOW { l + 0.24 } else if d < 0.35 { g } else { l }
+        if self.map.depth(c) > SHALLOW && self.map.on_road(p) { l + 0.24 } else if d < 0.35 { g } else { l }
     }
     /// Where a boat rests, also below a bridge.
     pub fn afloat(&self, p: Vec2) -> f32 { let (l, d) = self.water(p); if d > 0.0 { l } else { self.height(p) } }
@@ -361,7 +361,7 @@ impl Ground {
         let (l, d) = self.water(p);
         if d <= 0.0 { return (g, false); }
         let c = self.map.cell(p);
-        if self.map.road[c] > 0 && self.map.depth(c) > 0.35 { return (l + 0.24, false); }
+        if self.map.depth(c) > SHALLOW && self.map.on_road(p) { return (l + 0.24, false); }
         (g.max(l - draught), d > draught)
     }
     pub fn normal(&self, p: Vec2) -> Vec3 { let e = 0.45; vec3(self.height(p - vec2(e, 0.0)) - self.height(p + vec2(e, 0.0)), 2.0 * e, self.height(p - vec2(0.0, e)) - self.height(p + vec2(0.0, e))).normalize() }

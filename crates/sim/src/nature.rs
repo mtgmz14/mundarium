@@ -401,7 +401,13 @@ impl World {
                 self.map.rad[c] = self.map.rad[c].saturating_sub(k as u8);
                 dirty |= DIRTY_GROUND;
             }
-            if self.map.is_water(c) { if dirty != 0 { self.map.mark(c, dirty); } continue; }
+            if self.map.is_water(c) {
+                if dirty != 0 { self.map.mark(c, dirty); }
+                // Fords are forgotten when nobody wades there any more.
+                let wear = self.map.wear[c];
+                if wear > 0 && self.map.road[c] == 0 { self.map.wear[c] = wear.saturating_sub(self.rng.round(0.6 + wear as f32 * 0.045) as u8); }
+                continue;
+            }
             let wear = self.map.wear[c];
             if wear > 0 {
                 let k = self.rng.round(0.6 + wear as f32 * 0.045) as u8;

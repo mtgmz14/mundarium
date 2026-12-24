@@ -6,8 +6,8 @@ use std::collections::BinaryHeap;
 const BLOCKED: f32 = f32::INFINITY;
 /// Water shallower than this can be waded through.
 pub const FORD: f32 = 0.6;
-/// A road through deeper water than this needs a bridge.
-pub const SHALLOW: f32 = 0.35;
+/// A road through deeper water than this needs a bridge: further up than the knee nobody wades every day.
+pub const SHALLOW: f32 = 0.15;
 
 /// What a search knows about a cell; small enough that a neighbour costs one look into memory.
 #[derive(Clone, Copy, Default)]
@@ -37,7 +37,7 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.
-        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 3.4 + deep * 7.0 }; }
+        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 6.0 + deep * 12.0 }; }
         k += match map.biome(c) { Biome::Swamp => 0.9, Biome::Snow => 0.7, Biome::Rock => 0.6, Biome::Desert | Biome::Beach => 0.2, _ => 0.0 };
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;

@@ -31,7 +31,6 @@ ludów jeszcze nieocenione; w jednym świecie Yrven mieli 68 % mieszkańców w r
 
 ## Znane problemy
 - Bez karty graficznej w oknie 4K jest 34–48 kl./s, w 1080p około 58–60.
-- Dwie równoległe drogi przez rzekę dają dwa mosty obok siebie.
 
 ## Lokalne środowisko (nie trafia do repo)
 - `.tools/xvfb.sh :91 1920x1080` uruchamia wirtualny ekran do testów okna, `.tools/xorg.sh :92` i `two.sh` dwa monitory z
