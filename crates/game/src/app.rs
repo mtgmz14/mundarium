@@ -488,7 +488,7 @@ impl App {
         let snap = match (&self.picture, self.keep) { (Some((_, ui)), _) => Some(*ui), (None, Some(_)) if world => Some(false), _ => None };
         // The same picture again would only warm the room.
         let print = self.fingerprint();
-        if print == self.drawn && snap.is_none() && !new_veil && !self.stale { return Ok(false); }
+        if print == self.drawn && snap.is_none() && new_veil.is_none() && !self.stale { return Ok(false); }
         self.drawn = print; self.stale = false;
         let aim = 1000.0 / self.wanted_fps().clamp(20.0, 60.0);
         let c = self.canvas.as_mut().unwrap();

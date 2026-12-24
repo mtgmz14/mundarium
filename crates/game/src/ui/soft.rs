@@ -70,6 +70,7 @@ fn span(row: &mut [u32], c: u32, a: f32) {
 /// One colour through a mask.
 fn stencil(row: &mut [u32], mask: &[u8], c: u32, a: f32) {
     assert_eq!(row.len(), mask.len());
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
     let mut i = 0;
     #[cfg(target_arch = "x86_64")]
     unsafe {

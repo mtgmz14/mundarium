@@ -11,6 +11,7 @@ use crate::pool::{Pool, Split};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::CHUNK;
 use mundarium_sim::util::{lerp, smooth};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Pictures kept in memory; each takes about 400 kB.
@@ -59,8 +60,9 @@ pub struct Land {
     /// When the light last changed, and where the eye was when its shadows were laid.
     turned: Instant,
     eye: (Vec2, f32),
-    /// Something laid over the land has changed and has to be shown.
+    /// Something laid over the land has changed and has to be shown; the second is set while the player waits for it.
     asked: bool,
+    pub hasty: bool,
     /// Lowest and highest point of every chunk, and how far the land departs from nets with squares of 1, 2, 4... fine steps.
     bounds: Vec<[f32; 2]>,
     /// Fingerprint of the shape of every chunk, and chunks that moved while the next shadows were being laid.
@@ -71,7 +73,7 @@ pub struct Land {
     form: Vec<(u8, f32)>,
     /// Sharpness of the picture that covers every block of 4x4 cells.
     pub cover: Vec<u8>,
-    pub over: Option<Vec<[u8; 4]>>,
+    over: Option<Arc<Vec<[u8; 4]>>>,
     pub sea: Sea,
     pub mist: Vec3,
     /// How ripples come out with nearness, see `Turf::far`.
@@ -88,7 +90,7 @@ fn stream(x: f32) -> f32 { x - x.floor() }
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), asked: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) { for s in &mut self.slots { s.full = false; s.lit_id = 0; s.next_id = 0; } self.index.clear(); self.now = None; self.next = None; self.past = None; self.bounds.clear(); }
@@ -96,8 +98,15 @@ impl Land {
     pub fn blank(&self, g: &Ground) -> bool { self.now.is_none() || (0..2).any(|lv| (0..g.map.h.div_ceil(span(lv))).any(|tz| (0..Self::cols(g, lv)).any(|tx| self.ready(g, lv, tx, tz).is_none()))) }
     fn cols(g: &Ground, lv: usize) -> usize { g.map.w.div_ceil(span(lv)) }
 
-    /// Lays another map over the land.
-    pub fn veil(&mut self, o: &[[u8; 4]]) { self.over = Some(o.to_vec()); self.asked = true; }
+    /// Lays a map over the land; `other` when it shows something else than the one before.
+    pub fn veil(&mut self, o: &[[u8; 4]], other: bool) {
+        if self.over.as_ref().is_some_and(|v| v[..] == *o) { return; }
+        self.over = Some(Arc::new(o.to_vec()));
+        self.asked = true;
+        if other { self.drop_next(); }
+    }
+    /// Gives up the light that is being prepared: something else is wanted by now.
+    fn drop_next(&mut self) { self.hasty = true; if let Some(n) = self.next.take() { self.past.get_or_insert(n); } }
     /// Notes which pictures no longer agree with the land.
     pub fn soil(&mut self, g: &mut Ground) {
         let chunks = g.cols() * g.rows();
@@ -333,7 +342,7 @@ impl Land {
         self.moved.clear();
         // Large tables of the moment gone by are used again.
         let (wide, near) = old.map(|m| (m.light.wide, m.light.near)).unwrap_or_default();
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.steady().to_vec(), dark: env.night > 0.02 || scene.steady().iter().any(|l| l[0] > 0.02), wide, near, over };
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.steady().to_vec(), dark: env.night > 0.02 || scene.steady().iter().any(|l| l[0] > 0.02), wide, near, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
         // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
         let half = (dist * 0.62).clamp(14.0, 128.0);
@@ -352,6 +361,8 @@ impl Land {
         (self.stats.painted, self.stats.lit, self.stats.turned) = (0, 0, false);
         let mut desks = vec![];
         let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], both: false, ms: 0.0 };
+        if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
+        if self.now.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.hasty = true; }
         if self.next.is_none() && self.due(env, focus, dist, over) { let old = self.past.take(); let m = self.moment(old, g, scene, env, view, focus, dist, over); self.next = Some(m); }
         if self.next.as_ref().is_some_and(|n| n.ready) && !self.moved.is_empty() {
             let n = self.next.as_mut().unwrap();
@@ -367,6 +378,7 @@ impl Land {
                 self.past = std::mem::replace(&mut self.now, self.next.take());
                 self.turned = Instant::now();
                 self.stats.turned = true;
+                if self.now.as_ref().is_some_and(|n| n.light.over == over) && !self.asked { self.hasty = false; }
             }
         }
         let (ready, id) = self.next.as_ref().map_or((false, 0), |n| (n.ready, n.light.id));
@@ -423,7 +435,6 @@ impl Land {
     /// `next` must point to the moment in the shop. Pieces of one plan may run side by side, each at most once.
     pub unsafe fn work(&self, d: &mut Desk, shop: &Shop, next: &Split<Moment_>, most: f32) {
         let t = Instant::now();
-        let over = self.over.as_deref();
         match d.job {
             // The sharp table needs the finished wide one, so they are never worked on at the same time.
             Job::Wide => unsafe { next.at(0).0.light.wide.advance(shop.g, shop.casters, None, most) },
@@ -433,10 +444,10 @@ impl Land {
                 let painter = Painter { g: shop.g, art: shop.art, pal: &shop.pal };
                 if d.rect[2] > d.rect[0] { painter.paint(d.lv, d.tx, d.tz, d.rect, &mut d.paint); }
                 let r = if d.both { d.rect } else { [0, 0, LAND, LAND] };
-                light(shop.g, shop.art, &d.paint, now, over, d.lv, d.tx, d.tz, r, &mut d.lit);
-                if !d.next.is_empty() { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, over, d.lv, d.tx, d.tz, d.rect, &mut d.next); }
+                light(shop.g, shop.art, &d.paint, now, d.lv, d.tx, d.tz, r, &mut d.lit);
+                if !d.next.is_empty() { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, d.lv, d.tx, d.tz, d.rect, &mut d.next); }
             }
-            Job::Relight => { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, over, d.lv, d.tx, d.tz, [0, 0, LAND, LAND], &mut d.next); }
+            Job::Relight => { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, d.lv, d.tx, d.tz, [0, 0, LAND, LAND], &mut d.next); }
         }
         d.ms = t.elapsed().as_secs_f32() * 1000.0;
     }

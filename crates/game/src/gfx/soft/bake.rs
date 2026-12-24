@@ -9,6 +9,7 @@ use super::simd::*;
 use glam::{Vec2, vec2};
 use mundarium_sim::map::*;
 use mundarium_sim::util::{hash01, smooth};
+use std::sync::Arc;
 
 /// 1, 2, 4, up to 128 texels per cell.
 pub const LEVELS: usize = 8;
@@ -28,7 +29,7 @@ pub struct Paint {
 }
 
 /// Everything the light depends on at one moment.
-pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, pub near: Shade, pub over: f32 }
+pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, pub near: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
 
 type C3 = [F4; 3];
 #[inline(always)] fn c3(v: [f32; 4]) -> C3 { [F4::all(v[0]), F4::all(v[1]), F4::all(v[2])] }
@@ -413,9 +414,9 @@ impl Painter<'_> {
     }
 }
 
-/// Lights a painted picture. `over` is a map of colours, one per cell, laid over the land.
+/// Lights a painted picture.
 #[allow(clippy::too_many_arguments)]
-pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, over: Option<&[[u8; 4]]>, lv: usize, tx: usize, tz: usize, r: [usize; 4], out: &mut Vec<u32>) {
+pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, tz: usize, r: [usize; 4], out: &mut Vec<u32>) {
     out.resize(LAND * LAND, 0);
     let step = 1.0 / texels(lv);
     let (ox, oz) = ((tx * span(lv)) as f32, (tz * span(lv)) as f32);
@@ -432,7 +433,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, over: Option<&[[u8; 4]
     let (sx, sy, sz) = (F4::all(e.sun.x), F4::all(e.sun.y), F4::all(e.sun.z));
     let (w, h) = (g.map.w, g.map.h);
     let lampy = l.dark && { let (x0, z0) = ((ox as usize).saturating_sub(1), (oz as usize).saturating_sub(1)); let (x1, z1) = ((ox as usize + span(lv) + 2).min(w), (oz as usize + span(lv) + 2).min(h)); (z0..z1).any(|z| l.lamps[z * w + x0..z * w + x1].iter().any(|c| c[0] > 0.004)) };
-    let tint = over.map(|o| Still::new(o, w, h));
+    let tint = l.map.as_deref().filter(|_| l.over > 0.0).map(|o| Still::new(o, w, h));
     let veil = one(glam::Vec3::splat(0.25) + e.sky * 0.9 + e.sun_col * 0.22);
     let mut row = Row::new();
     let mut shade = [0.0f32; ROW];

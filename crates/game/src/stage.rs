@@ -13,7 +13,35 @@ use mundarium_sim::world::WorldCfg;
 /// Maps that can be laid over the land.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Layer { #[default] None, Realms, Fertility, Warmth, Wet, Ore, Radiation }
-impl Layer { pub const ALL: [Layer; 7] = [Layer::None, Layer::Realms, Layer::Fertility, Layer::Warmth, Layer::Wet, Layer::Ore, Layer::Radiation]; }
+impl Layer {
+    pub const ALL: [Layer; 7] = [Layer::None, Layer::Realms, Layer::Fertility, Layer::Warmth, Layer::Wet, Layer::Ore, Layer::Radiation];
+    /// Colours from the least to the most, for maps that show an amount.
+    pub fn scale(self) -> &'static [[f32; 3]] {
+        match self {
+            Layer::Fertility => &[[120.0, 70.0, 40.0], [200.0, 170.0, 80.0], [70.0, 170.0, 60.0]],
+            Layer::Warmth => &[[70.0, 110.0, 220.0], [120.0, 200.0, 220.0], [140.0, 190.0, 90.0], [235.0, 190.0, 70.0], [210.0, 60.0, 40.0]],
+            Layer::Wet => &[[205.0, 170.0, 110.0], [130.0, 180.0, 150.0], [30.0, 90.0, 190.0]],
+            Layer::Radiation => &[[120.0, 160.0, 40.0], [220.0, 230.0, 40.0], [255.0, 90.0, 30.0]],
+            _ => &[],
+        }
+    }
+}
+/// Colour of an amount from 0 to 1.
+pub fn ramp(v: f32, k: &[[f32; 3]]) -> [u8; 3] {
+    let x = v.clamp(0.0, 1.0) * (k.len() - 1) as f32;
+    let i = (x as usize).min(k.len() - 2);
+    std::array::from_fn(|j| (lerp(k[i][j], k[i + 1][j], x - i as f32)) as u8)
+}
+pub fn ore_colour(o: Ore) -> [u8; 3] { match o { Ore::None => [24, 22, 22], Ore::Copper => [235, 125, 70], Ore::Iron => [190, 90, 80], Ore::Coal => [150, 150, 165], Ore::Gold => [255, 215, 70], Ore::Star => [130, 220, 255] } }
+/// Colours of a state on the map: for its land and for its border. White and black banners become grey, or they would pass
+/// for snow and for night.
+fn realm_colours(h: u8) -> ([u8; 3], [u8; 3]) {
+    let k = hue(h).map(|v| v as f32);
+    let light = k[0] * 0.3 + k[1] * 0.59 + k[2] * 0.11;
+    let land = if light > 190.0 { k.map(|v| v * 0.80) } else if light < 60.0 { k.map(|v| v * 0.8 + 52.0) } else { k };
+    let edge = if light > 110.0 { land.map(|v| v * 0.45) } else { land.map(|v| v * 0.6 + 96.0) };
+    (land.map(|v| v as u8), edge.map(|v| v as u8))
+}
 
 pub struct Stage {
     pub lib: Library,
@@ -36,6 +64,8 @@ pub struct Stage {
     pub fresh: u32,
     pub layer: Layer,
     pub veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_on: f32,
+    /// There is radiation somewhere in the world.
+    pub tainted: bool,
     pub env: Env,
     /// The view in points of the window, and the same view in points of the drawn picture.
     pub view: View,
@@ -93,7 +123,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -207,35 +237,40 @@ impl Stage {
     }
 
     // Maps over the land
-    /// Repaints the chosen map now and then. Returns true when `veil` holds new colours.
-    pub fn lay(&mut self, dt: f32) -> bool {
-        let to = if self.layer == Layer::None { 0.0 } else { 0.72 };
+    /// How strongly the map covers the land in the end.
+    pub fn veil_goal(&self) -> f32 { if self.layer == Layer::None { 0.0 } else { 0.72 } }
+    /// Repaints the chosen map now and then. When `veil` holds new colours, says whether it is another map than before.
+    pub fn lay(&mut self, dt: f32) -> Option<bool> {
+        let to = self.veil_goal();
         self.veil_on += (to - self.veil_on) * (1.0 - (-dt * 7.0).exp());
         if (self.veil_on - to).abs() < 0.004 { self.veil_on = to; }
-        if self.layer == Layer::None { self.veil_for = Layer::None; return false; }
+        if self.layer == Layer::None { self.veil_for = Layer::None; return None; }
         self.veil_age += dt;
-        if self.veil_for == self.layer && self.veil_age < 1.6 { return false; }
+        if self.veil_for == self.layer && self.veil_age < 1.6 { return None; }
+        let Some(p) = &self.parcel else { return None };
+        let other = self.veil_for != self.layer;
         self.veil_for = self.layer; self.veil_age = 0.0;
-        let Some(p) = &self.parcel else { return false };
         let m = &self.ground.map;
         let f = &p.frame;
         let mut hues = vec![255u8; 4096];
         for t in &f.towns { if t.id.slot() < hues.len() { hues[t.id.slot()] = t.hue; } }
         let realm = |c: usize| hues.get(m.owner[c] as usize).copied().filter(|_| m.owner[c] != 0).unwrap_or(255);
-        let ramp = |v: f32, k: &[[f32; 3]]| -> [u8; 3] { let x = v.clamp(0.0, 1.0) * (k.len() - 1) as f32; let i = (x as usize).min(k.len() - 2); std::array::from_fn(|j| (lerp(k[i][j], k[i + 1][j], x - i as f32)) as u8) };
+        let realms: Vec<([u8; 3], [u8; 3])> = (0..=255).map(|h| realm_colours(h)).collect();
+        let scale = self.layer.scale();
+        self.tainted = m.rad.iter().any(|&v| v >= 3);
         self.veil = (0..m.len()).map(|c| {
             let wet = m.is_water(c);
             match self.layer {
                 Layer::None => [0; 4],
-                Layer::Realms => { let h = realm(c); if h == 255 { return [40, 38, 36, if wet { 0 } else { 70 }]; } let k = hue(h); let edge = m.neighbors8(c).any(|n| realm(n) != h); [k[0], k[1], k[2], if edge { 255 } else { 130 }] }
-                Layer::Fertility => { if wet { return [0; 4]; } let k = ramp(m.fert[c] as f32 / 220.0, &[[120.0, 70.0, 40.0], [200.0, 170.0, 80.0], [70.0, 170.0, 60.0]]); [k[0], k[1], k[2], 215] }
-                Layer::Warmth => { let k = ramp((m.celsius(c) + 14.0) / 48.0, &[[70.0, 110.0, 220.0], [120.0, 200.0, 220.0], [140.0, 190.0, 90.0], [235.0, 190.0, 70.0], [210.0, 60.0, 40.0]]); [k[0], k[1], k[2], 205] }
-                Layer::Wet => { if wet { return [0; 4]; } let k = ramp(m.moist[c] as f32 / 230.0, &[[205.0, 170.0, 110.0], [130.0, 180.0, 150.0], [30.0, 90.0, 190.0]]); [k[0], k[1], k[2], 215] }
-                Layer::Ore => { let o = Ore::from_u8(m.ore[c]); let k: [u8; 3] = match o { Ore::None => return [24, 22, 22, if wet { 60 } else { 150 }], Ore::Copper => [235, 125, 70], Ore::Iron => [190, 90, 80], Ore::Coal => [150, 150, 165], Ore::Gold => [255, 215, 70], Ore::Star => [130, 220, 255] }; [k[0], k[1], k[2], 255] }
-                Layer::Radiation => { let v = m.rad[c]; if v < 3 { return [20, 20, 22, if wet { 50 } else { 130 }]; } let k = ramp(v as f32 / 200.0, &[[120.0, 160.0, 40.0], [220.0, 230.0, 40.0], [255.0, 90.0, 30.0]]); [k[0], k[1], k[2], 235] }
+                Layer::Realms => { let h = realm(c); if h == 255 { return [34, 32, 30, if wet { 0 } else { 120 }]; } let edge = m.neighbors8(c).any(|n| realm(n) != h && !m.is_water(n)); let k = if edge { realms[h as usize].1 } else { realms[h as usize].0 }; [k[0], k[1], k[2], if edge { 255 } else { 205 }] }
+                Layer::Fertility => { if wet { return [0; 4]; } let k = ramp(m.fert[c] as f32 / 220.0, scale); [k[0], k[1], k[2], 215] }
+                Layer::Warmth => { let k = ramp((m.celsius(c) + 14.0) / 48.0, scale); [k[0], k[1], k[2], if wet { 60 } else { 205 }] }
+                Layer::Wet => { if wet { return [0; 4]; } let k = ramp(m.moist[c] as f32 / 230.0, scale); [k[0], k[1], k[2], 215] }
+                Layer::Ore => { let o = Ore::from_u8(m.ore[c]); let k = ore_colour(o); [k[0], k[1], k[2], if o != Ore::None { 255 } else if wet { 60 } else { 150 }] }
+                Layer::Radiation => { let v = m.rad[c]; if v < 3 { return [20, 20, 22, if wet { 50 } else { 130 }]; } let k = ramp(v as f32 / 200.0, scale); [k[0], k[1], k[2], 235] }
             }
         }).collect();
-        true
+        Some(other)
     }
 
     // Finding things

@@ -70,8 +70,9 @@ impl Soft {
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); }
-    pub fn sync(&mut self, g: &mut Ground, over: Option<&[[u8; 4]]>) {
-        if let Some(o) = over { self.land.veil(o); }
+    /// Takes over what has changed on the land. `over` is a map to be laid over it and whether it shows something new.
+    pub fn sync(&mut self, g: &mut Ground, over: Option<(&[[u8; 4]], bool)>) {
+        if let Some((o, other)) = over { self.land.veil(o, other); }
         if !g.stale.is_empty() { self.stand.stale = true; }
         self.land.soil(g);
     }
@@ -105,7 +106,8 @@ impl Soft {
         let missing = self.land.stats.missing;
         let (fresh, blurred) = (missing > 60, missing > 5);
         self.owed = (self.owed + if blurred { 9.0 } else { 5.0 }).min(30.0);
-        let spare = if aim <= 0.0 { 1e6 } else if fresh { 26.0 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
+        // Somebody who has just laid a map over the land is waiting for it.
+        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh { 26.0 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
         let mut seedlings = if spare > 0.0 { self.grove.plan(&calm, view, spare * 0.35) } else { vec![] };
         let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
         let mut next = shop.moment();

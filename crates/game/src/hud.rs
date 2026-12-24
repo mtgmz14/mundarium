@@ -2,7 +2,7 @@
 use crate::director::Caption;
 use crate::gfx::scene::hue;
 use crate::keys::Action;
-use crate::stage::{Layer, Stage};
+use crate::stage::{Layer, Stage, ore_colour, ramp};
 use crate::store::Settings;
 use crate::story::{self, GROUPS, count, epoch, folk, number, realm, say, t, years};
 use crate::ui::*;
@@ -52,7 +52,11 @@ pub struct Hud {
     pub lesson: Option<u32>,
     pub hidden: bool,
     /// The map shown over the land, and the one asked for by the menu of maps.
-    pub layer_now: Layer, pub want_layer: Option<Layer>, layers_open: bool,
+    pub layer_now: Layer, layer_last: Layer, pub want_layer: Option<Layer>, layers_open: bool,
+}
+
+fn layer_name(l: Layer) -> &'static str {
+    match l { Layer::None => t("Bez mapy", "No map layer"), Layer::Realms => t("Państwa", "Realms"), Layer::Fertility => t("Żyzność", "Fertility"), Layer::Warmth => t("Ciepło", "Warmth"), Layer::Wet => t("Wilgoć", "Moisture"), Layer::Ore => t("Złoża", "Ore"), Layer::Radiation => t("Skażenie", "Radiation") }
 }
 
 /// Coat of arms in the colours of a state.
@@ -94,7 +98,7 @@ impl Hud {
             let slide = (1.0 - awake) * u.u(24.0);
             self.plaque(u, s, -slide, &mut w);
             self.controls(u, n, -slide, &mut w);
-            if !watching { self.tray(u, slide); self.panel(u, s, n, &mut w); if self.page != Page::Chronicle { self.toasts(u, &mut w); } self.card(u, s, n, &mut w); self.lesson(u, n); }
+            if !watching { self.legend(u, s); self.tray(u, slide); self.panel(u, s, n, &mut w); if self.page != Page::Chronicle { self.toasts(u, &mut w); } self.card(u, s, n, &mut w); self.lesson(u, n); }
             u.p.fade = 1.0;
         }
         w
@@ -279,7 +283,7 @@ impl Hud {
         if watching {
             if u.icon_button(id("skip", 0), q.left(b), Icon::Right, false, t("Pokaż coś innego", "Show something else"), "") { w.push(Wish::Skip); }
         } else {
-            let names = [t("Bez mapy", "No map layer"), t("Państwa", "Realms"), t("Żyzność", "Fertility"), t("Ciepło", "Warmth"), t("Wilgoć", "Moisture"), t("Złoża", "Ore"), t("Skażenie", "Radiation")];
+            let names = Layer::ALL.map(layer_name);
             let c = q.left(b);
             let at = Layer::ALL.iter().position(|l| *l == self.layer_now).unwrap_or(0);
             let k = key(n, Action::Layers);
@@ -308,6 +312,58 @@ impl Hud {
     }
 
     // Bottom: the tray of powers
+    /// What the colours of the map over the land mean.
+    fn legend(&mut self, u: &mut Ui, s: &Stage) {
+        let show = u.ease(id("legend", 0), (self.layer_now != Layer::None) as u8 as f32, 10.0);
+        if self.layer_now != Layer::None { self.layer_last = self.layer_now; }
+        if show <= 0.0 { return; }
+        let l = self.layer_last;
+        let name = layer_name(l);
+        let (few, many) = match l {
+            Layer::Fertility => (t("jałowa", "barren"), t("żyzna", "rich")), Layer::Warmth => (t("mróz", "frost"), t("upał", "heat")),
+            Layer::Wet => (t("sucho", "dry"), t("mokro", "wet")), Layer::Radiation => (t("słabe", "weak"), t("zabójcze", "deadly")), _ => ("", ""),
+        };
+        let ores: Vec<(String, [u8; 3])> = if l == Layer::Ore { Ore::ALL[1..].iter().map(|o| (story::ore(*o).to_string(), ore_colour(*o))).collect() } else { vec![] };
+        // Without any poison in the world the map would only look broken.
+        let note = match l { Layer::Realms => t("każde państwo ma swój kolor", "every realm has its colour"), Layer::Radiation if !s.tainted => t("nigdzie nie ma skażenia", "there is none in the world"), _ => "" };
+        let bar = if note.is_empty() && ores.is_empty() { u.u(132.0) } else { 0.0 };
+        let (tn, gap, box_) = (u.text_width(Face::Bold, 13.5, name), u.u(10.0), u.u(10.0));
+        let (fw, mw, nw) = (u.text_width(Face::Text, 12.5, few), u.text_width(Face::Text, 12.5, many), u.text_width(Face::Text, 12.5, note));
+        let ow: f32 = ores.iter().map(|o| box_ + u.u(6.0) + u.text_width(Face::Text, 12.5, &o.0) + gap * 1.4).sum();
+        let inner = tn + gap * 1.6 + if bar > 0.0 { fw + gap + bar + gap + mw } else if !ores.is_empty() { ow - gap * 1.4 } else { nw };
+        let b = u.u(28.0);
+        let w = u.u(16.0) + inner + gap + b + u.u(6.0);
+        let h = u.u(38.0);
+        // Between the plaque and the buttons when there is room, one row lower when there is not.
+        let (from, to) = (u.u(300.0), u.size.x - u.u(480.0));
+        let r = if to - from >= w { rect(((from + to - w) * 0.5).round(), u.u(17.0) - (1.0 - show) * u.u(12.0), w, h) } else { rect(((u.size.x - w) * 0.5).round(), u.u(66.0) - (1.0 - show) * u.u(12.0), w, h) };
+        let was = u.p.fade;
+        u.p.fade = was * show;
+        u.block(r);
+        u.sheet(r, 0.92);
+        let mut x = r.x + u.u(16.0);
+        u.write(rect(x, r.y, tn, r.h), Face::Bold, 13.5, IVORY, Align::Left, name);
+        x += tn + gap * 1.6;
+        if bar > 0.0 {
+            u.write(rect(x, r.y, fw, r.h), Face::Text, 12.5, MUTED, Align::Left, few);
+            x += fw + gap;
+            let (n, bh) = (44, u.u(9.0));
+            for i in 0..n { let c = ramp((i as f32 + 0.5) / n as f32, l.scale()); let (a, e) = ((x + bar * i as f32 / n as f32).round(), (x + bar * (i + 1) as f32 / n as f32).round()); u.p.fill(rect(a, (r.mid().y - bh * 0.5).round(), e - a, bh), 0.0, [c[0], c[1], c[2], 255]); }
+            x += bar + gap;
+            u.write(rect(x, r.y, mw, r.h), Face::Text, 12.5, MUTED, Align::Left, many);
+        } else if ores.is_empty() {
+            u.write(rect(x, r.y, nw, r.h), Face::Text, 12.5, MUTED, Align::Left, note);
+        }
+        for (text, c) in &ores {
+            u.p.fill(rect(x, r.mid().y - box_ * 0.5, box_, box_), u.u(2.0), [c[0], c[1], c[2], 255]);
+            let tw = u.text_width(Face::Text, 12.5, text);
+            u.write(rect(x + box_ + u.u(6.0), r.y, tw, r.h), Face::Text, 12.5, rgb(0xd9d0bc), Align::Left, text);
+            x += box_ + u.u(6.0) + tw + gap * 1.4;
+        }
+        if u.icon_button(id("legend off", 0), rect(r.right() - b - u.u(6.0), r.y + (h - b) * 0.5, b, b), Icon::Close, false, t("Zdejmij mapę", "Take the map off"), "") { self.want_layer = Some(Layer::None); }
+        u.p.fade = was;
+    }
+
     fn tray(&mut self, u: &mut Ui, dy: f32) {
         let k = u.k;
         let (tab, b, pad) = (vec2(u.u(98.0), u.u(38.0)), u.u(52.0), u.u(6.0));
