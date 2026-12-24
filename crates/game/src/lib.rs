@@ -11,6 +11,7 @@ pub mod link;
 pub mod menu;
 pub mod pool;
 pub mod script;
+pub mod sound;
 pub mod stage;
 pub mod store;
 pub mod story;

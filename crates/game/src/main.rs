@@ -21,6 +21,8 @@ fn main() {
             "--cpu" => o.renderer = Some(Renderer::Processor),
             "--gpu" => o.renderer = Some(Renderer::Card),
             "--play" => o.play = true,
+            "--wav" => o.wav = Some(value().into()),
+            "--mute" => o.mute = true,
             "--observe" => { o.play = true; o.observe = true; }
             "--version" => { println!("Mundarium {}", env!("CARGO_PKG_VERSION")); return; }
             "--help" | "-h" => { println!("{HELP}"); return; }
@@ -38,6 +40,8 @@ const HELP: &str = "Mundarium, a living diorama of a world
   --cpu / --gpu     draw with the processor or the graphics card
   --size WxH        size of the window
   --data DIR        keep settings and saves in this folder
+  --mute            open no sound device
+  --wav FILE        record the sound of the game into a file instead of playing it
   --log FILE        write frame times and memory use every ten seconds
   --script FILE     play commands from a file, or from standard input with -
   --blind           run without a window

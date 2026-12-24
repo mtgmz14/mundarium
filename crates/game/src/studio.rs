@@ -27,6 +27,8 @@ pub fn world() -> World {
 
 pub fn run() {
     if std::env::args().any(|a| a == "--icons") { return icons(); }
+    if let Some(f) = arg("--hear") { if let Err(e) = crate::sound::look::hear(f.as_ref(), arg("--out").unwrap_or("sound.png".into()).as_ref()) { eprintln!("{e}"); } return; }
+    if let Some(d) = arg("--sounds") { if let Err(e) = crate::sound::look::all(std::path::Path::new(&d), num("--secs", 180.0)) { eprintln!("{e}"); } return; }
     let mut w = world();
     let (sw, sh): (u32, u32) = (num("--w", 1600), num("--h", 900));
     let lib = Library::new();

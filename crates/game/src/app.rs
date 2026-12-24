@@ -7,6 +7,7 @@ use crate::keys::Action;
 use crate::link::{Cmd, Link, Note, SaveJob};
 use crate::menu::{Facts, Menu, Order, Screen, world_name};
 use crate::script::Script;
+use crate::sound::{self, Sound, Touch};
 use crate::stage::{Layer, Stage};
 use crate::store::{Mode, Renderer, Settings, Store, now};
 use crate::story::{self, say, t};
@@ -31,7 +32,7 @@ use winit::window::{Fullscreen, ResizeDirection, Window, WindowId, WindowLevel};
 static DEMO: &[u8] = include_bytes!("../assets/demo.mun");
 
 #[derive(Clone, Debug, Default)]
-pub struct Args { pub data: Option<PathBuf>, pub load: Option<PathBuf>, pub script: Option<String>, pub size: Option<(u32, u32)>, /** No window; pictures stay in memory. */ pub blind: bool, pub renderer: Option<Renderer>, pub threads: usize, pub log: Option<PathBuf>, pub play: bool, pub observe: bool }
+pub struct Args { pub data: Option<PathBuf>, pub load: Option<PathBuf>, pub script: Option<String>, pub size: Option<(u32, u32)>, /** No window; pictures stay in memory. */ pub blind: bool, pub renderer: Option<Renderer>, pub threads: usize, pub log: Option<PathBuf>, pub play: bool, pub observe: bool, pub mute: bool, /** Records the sound into a file instead of playing it. */ pub wav: Option<PathBuf> }
 
 #[derive(Clone, Copy)]
 struct Drag { button: usize, from: Vec2, last: Vec2, moved: bool }
@@ -46,7 +47,7 @@ pub struct App {
     stage: Stage,
     canvas: Option<Canvas>,
     window: Option<Arc<Window>>,
-    ui: Ui, hud: Hud, menu: Menu, director: Director,
+    ui: Ui, hud: Hud, menu: Menu, director: Director, sound: Sound,
     playing: bool, observer: bool,
     paused: bool, speed: usize, sent: f32,
     following: bool,
@@ -101,8 +102,10 @@ impl App {
         if !playing { menu.open(Screen::Title, &store); }
         match &go { Some(p) => link.send(Cmd::Load(p.clone())), None => link.send(Cmd::Open(DEMO)) }
         let log = Log { file: args.log.as_ref().map(std::fs::File::create).transpose().map_err(|e| e.to_string())?, ..Default::default() };
+        let seed = crate::store::now() as u32;
+        let sound = match &args.wav { Some(p) => Sound::record(seed, p).map_err(|e| e.to_string())?, None if args.mute || args.blind => Sound::none(), None => Sound::start(seed) };
         let now = Instant::now();
-        Ok(App {
+        Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
@@ -349,6 +352,9 @@ impl App {
     fn cast(&mut self, p: Power, at: Option<Vec2>) {
         let Some(pos) = at.or_else(|| self.stage.under(self.ui.input.mouse)) else { return };
         self.link.send(Cmd::Cast { power: p, pos, to: pos, size: self.hud.size });
+        // The hand is heard at once; everything greater has a sound of its own when it happens.
+        use Power::*;
+        match p { Raise | Lower | Smooth | Barren => self.sound.touch(Touch::Earth), Halmar | Tazgar | Yrven | Skarn | Forest | Herd | Pack => self.sound.touch(Touch::Life), Rain | Storm | Tornado => self.sound.touch(Touch::Rain), Fire => self.sound.touch(Touch::Fire), _ => {} }
         self.learn(2);
     }
     /// Keys that move the camera while they are held.
@@ -546,6 +552,8 @@ impl App {
         self.log.laps[0] += begin.elapsed().as_secs_f32() * 1000.0;
         let new = if self.hidden && self.keep.is_none() { false } else { self.draw(dt)? };
         self.ui.input.next_frame();
+        let silent = self.hidden || self.set.idle_mute && !self.focused;
+        self.sound.turn(&self.stage, &self.set, sound::Now { paused: self.paused || (self.playing && self.menu.top().is_some()), silent, ticks: &self.ui.ticks }, dt);
         self.ui.ticks.clear();
         let work = begin.elapsed().as_secs_f32() * 1000.0;
         if new { self.adapt(work, dt); }
@@ -623,7 +631,7 @@ impl App {
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
             "name" => { self.name = c[1..].join(" "); self.stage.cfg.name = self.name.clone(); }
             "set" => { let text = format!("{} = {}", word(1), c[2..].join(" ")); if let (Ok(toml::Value::Table(mut a)), Ok(b)) = (toml::Value::try_from(&self.set), text.parse::<toml::Table>()) { a.extend(b); match toml::Value::Table(a).try_into::<Settings>() { Ok(s) => { self.set = s; story::set_lang(self.set.language()); } Err(e) => println!("bad setting: {e}") } } }
-            "say" => { let f = self.stage.frame(); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} work {:.1} ms sharpness {:.2} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
+            "say" => { let f = self.stage.frame(); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
             "quit" => self.leave(),
             other => println!("unknown command: {other}"),
         }
