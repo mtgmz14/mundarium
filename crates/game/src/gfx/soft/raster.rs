@@ -5,6 +5,8 @@ use super::simd::F4;
 /// Size of a tile. Rows are a little longer than the visible part, so that four pixels can be written at once.
 pub const TW: usize = 256;
 pub const TH: usize = 120;
+/// Height of the tiles of a coarse picture. There are few of them, and small ones are easier to share out evenly.
+pub const TL: usize = 60;
 pub const PITCH: usize = TW + 8;
 
 pub struct Tile { pub col: Vec<u32>, pub dep: Vec<f32>, /** First and last pixel of every row touched by surfaces that need smooth edges. */ pub marks: Vec<(u16, u16)>, pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
@@ -467,8 +469,14 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
     }
 }
 
-/// Picture with transparency, already scaled close to its final size.
-pub struct Stamp<'a> { pub tex: &'a [u32], pub w: usize, pub h: usize }
+/// Picture with transparency, already scaled close to its final size, and the first and the last visible point of every row.
+pub struct Stamp<'a> { pub tex: &'a [u32], pub w: usize, pub h: usize, pub rim: &'a [(u16, u16)] }
+/// First and last point of every row of a picture that is worth drawing.
+pub fn rims(tex: &[u32], w: usize) -> Vec<(u16, u16)> {
+    tex.chunks_exact(w).map(|r| match r.iter().position(|c| c >> 24 >= FAINT) { Some(a) => (a as u16, r.iter().rposition(|c| c >> 24 >= FAINT).unwrap() as u16), None => (u16::MAX, 0) }).collect()
+}
+/// Points more transparent than this are left out.
+const FAINT: u32 = 10;
 /// Where a picture stands: corners on the screen, inverse distance at the bottom and its growth per row upwards, how far
 /// the top bends in the wind, and light (256 leaves the picture as it is).
 #[derive(Clone, Copy)]
@@ -480,27 +488,72 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
     // A picture that is too small, because the right one is still being painted, must not show its squares.
     if dv < 0.72 { return stamp_smooth(t, p, s, du, dv); }
     let us = (du * 65536.0) as i32;
-    let tall = 1.0 / (p.y1 - p.y0);
+    let (tall, wide) = (1.0 / (p.y1 - p.y0), 1.0 / du);
     for y in iy0..iy1 {
         let k = (p.y1 - y as f32 - 0.5) * tall;
-        let shift = p.bend * k * k;
-        let (ix0, ix1) = (((p.x0 + shift - 0.5).ceil() as i32).max(t.x), ((p.x1 + shift - 0.5).ceil() as i32).min(t.x + t.w));
-        if ix0 >= ix1 { continue; }
+        let left = p.x0 + p.bend * k * k;
         let v = (((y as f32 + 0.5 - p.y0) * dv) as usize).min(s.h - 1);
+        let (a, b) = s.rim[v];
+        if a > b { continue; }
+        let (ix0, ix1) = (((left + a as f32 * wide - 0.5).ceil() as i32).max(t.x), ((left + (b as f32 + 1.0) * wide - 0.5).ceil() as i32).min(t.x + t.w));
+        if ix0 >= ix1 { continue; }
         let line = &s.tex[v * s.w..(v + 1) * s.w];
-        let mut u = ((ix0 as f32 + 0.5 - p.x0 - shift) * du * 65536.0) as i32;
+        let u = ((ix0 as f32 + 0.5 - left) * du * 65536.0) as i32;
         let z = p.z + (p.y1 - y as f32 - 0.5) * p.up;
         let o = (y - t.y) as usize * PITCH + (ix0 - t.x) as usize;
         let n = (ix1 - ix0) as usize;
-        for (c, d) in t.col[o..o + n].iter_mut().zip(&mut t.dep[o..o + n]) {
-            let k = line[((u >> 16) as usize).min(s.w - 1)];
-            u += us;
-            let a = k >> 24;
-            if a < 10 || z <= *d { continue; }
-            let ch = |sh: u32, i: usize| { let v = ((k >> sh & 255) * p.tint[i] as u32 >> 8).min(255); if a > 247 { v } else { let b = *c >> sh & 255; (v * a + b * (255 - a) + 127) / 255 } };
-            *c = ch(16, 0) << 16 | ch(8, 1) << 8 | ch(0, 2);
-            if a > 127 { *d = z; }
+        leaves(&mut t.col[o..o + n], &mut t.dep[o..o + n], line, (u, us), z, p.tint);
+    }
+}
+/// One row of a tree. `u` holds the first place in `line` and the step, both in 1/65536 of a point.
+fn leaves(col: &mut [u32], dep: &mut [f32], line: &[u32], (mut u, us): (i32, i32), z: f32, tint: [u16; 3]) {
+    let last = line.len() as i32 - 1;
+    let n = col.len();
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
+    let mut i = 0;
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        assert!(dep.len() == n && last >= 0);
+        let (zero, z4, faint) = (_mm_setzero_si128(), _mm_set1_ps(z), _mm_set1_epi32(FAINT as i32 - 1));
+        let light = _mm_set_epi16(0, (tint[0] << 4) as i16, (tint[1] << 4) as i16, (tint[2] << 4) as i16, 0, (tint[0] << 4) as i16, (tint[1] << 4) as i16, (tint[2] << 4) as i16);
+        let (full, most) = (_mm_set1_epi16(256), _mm_set1_epi16(255));
+        while i + 4 <= n {
+            let at = |k: i32| *line.get_unchecked((u + us * k >> 16).clamp(0, last) as usize) as i32;
+            let c = _mm_set_epi32(at(3), at(2), at(1), at(0));
+            u += us * 4;
+            let old = _mm_loadu_ps(dep.as_ptr().add(i));
+            let a = _mm_srli_epi32::<24>(c);
+            let show = _mm_and_si128(_mm_castps_si128(_mm_cmpgt_ps(z4, old)), _mm_cmpgt_epi32(a, faint));
+            if _mm_movemask_epi8(show) != 0 {
+                let d = _mm_loadu_si128(col.as_ptr().add(i) as *const _);
+                // Nearly solid points count as solid.
+                let a = _mm_add_epi32(a, _mm_srli_epi32::<7>(a));
+                let a = _mm_blendv_epi8(a, _mm_set1_epi32(256), _mm_cmpgt_epi32(a, _mm_set1_epi32(248)));
+                let a = _mm_or_si128(a, _mm_slli_epi32::<16>(a));
+                let go = |c: __m128i, d: __m128i, a: __m128i| {
+                    let lit = _mm_min_epi16(_mm_mulhi_epu16(_mm_slli_epi16::<4>(c), light), most);
+                    _mm_srli_epi16::<8>(_mm_add_epi16(_mm_mullo_epi16(lit, a), _mm_mullo_epi16(d, _mm_sub_epi16(full, a))))
+                };
+                let o = _mm_packus_epi16(go(_mm_unpacklo_epi8(c, zero), _mm_unpacklo_epi8(d, zero), _mm_unpacklo_epi32(a, a)), go(_mm_unpackhi_epi8(c, zero), _mm_unpackhi_epi8(d, zero), _mm_unpackhi_epi32(a, a)));
+                _mm_storeu_si128(col.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(d, _mm_and_si128(o, _mm_set1_epi32(0xffffff)), show));
+                // Half transparent points hide nothing that comes later; the highest bit tells more than half.
+                let solid = _mm_and_si128(_mm_srai_epi32::<31>(c), show);
+                _mm_storeu_ps(dep.as_mut_ptr().add(i), _mm_blendv_ps(old, z4, _mm_castsi128_ps(solid)));
+            }
+            i += 4;
         }
+    }
+    for (c, d) in col[i..].iter_mut().zip(&mut dep[i..]) {
+        let k = line[(u >> 16).clamp(0, last) as usize];
+        u += us;
+        let a = k >> 24;
+        if a < FAINT || z <= *d { continue; }
+        let a = a + (a >> 7);
+        let a = if a > 248 { 256 } else { a };
+        let ch = |sh: u32, i: usize| { let v = ((k >> sh & 255) * tint[i] as u32 >> 8).min(255); (v * a + (*c >> sh & 255) * (256 - a)) >> 8 };
+        *c = ch(16, 0) << 16 | ch(8, 1) << 8 | ch(0, 2);
+        if a > 128 { *d = z; }
     }
 }
 
@@ -508,39 +561,113 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
 /// feet, inverse distance there and how it grows per row up the body and down the ground, light, colour of the clothes.
 #[derive(Clone, Copy)]
 pub struct Feet { pub x: f32, pub y: f32, pub f: f32, pub foot: f32, pub z: f32, pub up: f32, pub down: f32, pub tint: [u16; 3], pub cloth: [u16; 3] }
+/// Something to draw on row by row, with the distances of what is there already.
+pub trait Floor {
+    /// Left, upper, right and lower end.
+    fn ends(&self) -> [i32; 4];
+    /// `n` points of row `y` from `x` on: colours, distances and, if anything floats above them, how much of them it hides.
+    fn row(&mut self, x: i32, y: i32, n: usize) -> (&mut [u32], &mut [f32], Option<&[u8]>);
+}
+impl Floor for Tile {
+    fn ends(&self) -> [i32; 4] { [self.x, self.y, self.x + self.w, self.y + self.h] }
+    #[inline]
+    fn row(&mut self, x: i32, y: i32, n: usize) -> (&mut [u32], &mut [f32], Option<&[u8]>) { let o = (y - self.y) as usize * PITCH + (x - self.x) as usize; (&mut self.col[o..o + n], &mut self.dep[o..o + n], None) }
+}
+/// No picture of a figure is as wide as this.
+pub const WIDE: usize = 256;
+/// Picture of a figure. Every point has blue, green, red, cover and the share of dyed cloth, all multiplied by the cover.
+#[derive(Default)]
+pub struct Cutout { pub w: usize, pub h: usize, body: Vec<[u8; 8]>, /** First and last point of every row that shows anything. */ rim: Vec<(u16, u16)> }
+impl Cutout {
+    pub fn new(w: usize, h: usize, body: Vec<[u8; 8]>) -> Cutout {
+        assert!(w < WIDE && body.len() == w * h);
+        let rim = body.chunks_exact(w).map(|r| match r.iter().position(|p| *p != [0; 8]) { Some(a) => (a as u16, r.iter().rposition(|p| *p != [0; 8]).unwrap() as u16), None => (u16::MAX, 0) }).collect();
+        Cutout { w, h, body, rim }
+    }
+}
 /// Puts a figure on the screen, blending its points so that it glides instead of jumping from pixel to pixel.
-pub fn figure(t: &mut Tile, p: &Feet, w: usize, h: usize, body: &[u64], cloth: &[u32]) {
+pub fn figure(t: &mut impl Floor, p: &Feet, s: &Cutout) {
+    let (w, h) = (s.w, s.h);
     if w < 2 || h < 2 { return; }
     let k = 1.0 / p.f;
-    let (y0, y1) = (((p.y - 0.5).ceil() as i32).max(t.y), ((p.y + h as f32 * p.f - 0.5).ceil() as i32).min(t.y + t.h));
-    let (x0, x1) = (((p.x - 0.5).ceil() as i32).max(t.x), ((p.x + w as f32 * p.f - 0.5).ceil() as i32).min(t.x + t.w));
-    if x0 >= x1 { return; }
+    let [left, top, right, low] = t.ends();
+    let (y0, y1) = (((p.y - 0.5).ceil() as i32).max(top), ((p.y + h as f32 * p.f - 0.5).ceil() as i32).min(low));
     let (du, last) = ((k * 65536.0) as i32, ((w - 1) << 16) as i32 - 1);
+    // Only what has been written is read below.
+    let mut line = [const { std::mem::MaybeUninit::<[u16; 8]>::uninit() }; WIDE];
     for y in y0..y1 {
         let at = y as f32 + 0.5;
         let v = ((at - p.y) * k - 0.5).clamp(0.0, (h - 1) as f32 - 0.001);
-        let (iv, fv) = (v as usize * w, (v.fract() * 8.0) as u64);
+        let (iv, fv) = (v as usize, (v.fract() * 8.0) as u8);
+        let (a, b) = (s.rim[iv], s.rim[iv + 1]);
+        let (l, r) = (a.0.min(b.0), a.1.max(b.1));
+        if l > r { continue; }
+        let x0 = ((p.x + (l as f32 - 0.5) * p.f - 0.5).ceil() as i32).max(left);
+        let x1 = ((p.x + (r as f32 + 1.5) * p.f - 0.5).ceil() as i32).min(right);
+        if x0 >= x1 { continue; }
+        // One row of points between two of the picture.
+        let (from, to) = ((l as usize).saturating_sub(2), (r as usize + 4).min(w));
+        between(&s.body[iv * w + from..iv * w + to], &s.body[(iv + 1) * w + from..(iv + 1) * w + to], fv, &mut line[from..to]);
+        let line = unsafe { &*(line.as_ptr() as *const [[u16; 8]; WIDE]) };
         let z = p.z + if at < p.foot { (p.foot - at) * p.up } else { (at - p.foot) * p.down };
-        let (a, b) = (&body[iv..iv + w], &body[iv + w..iv + 2 * w]);
-        let (ca, cb) = (&cloth[iv..iv + w], &cloth[iv + w..iv + 2 * w]);
-        let mut u = (((x0 as f32 + 0.5 - p.x) * k - 0.5) * 65536.0) as i32;
-        let o = (y - t.y) as usize * PITCH + (x0 - t.x) as usize;
-        let n = (x1 - x0) as usize;
-        for (c, d) in t.col[o..o + n].iter_mut().zip(&mut t.dep[o..o + n]) {
+        let u = (((x0 as f32 + 0.5 - p.x) * k - 0.5) * 65536.0) as i32;
+        let (col, dep, veil) = t.row(x0, y, (x1 - x0) as usize);
+        dress(col, dep, veil, line, [u, du, last], z, p);
+    }
+}
+/// Weighs two rows of points in eighths.
+#[inline]
+fn between(a: &[[u8; 8]], b: &[[u8; 8]], f: u8, out: &mut [std::mem::MaybeUninit<[u16; 8]>]) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let k = _mm_set1_epi16(i16::from_le_bytes([8 - f, f]));
+        for ((a, b), o) in a.iter().zip(b).zip(out) { _mm_storeu_si128(o.as_mut_ptr() as *mut _, _mm_maddubs_epi16(_mm_unpacklo_epi8(_mm_loadl_epi64(a.as_ptr() as *const _), _mm_loadl_epi64(b.as_ptr() as *const _)), k)); }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    for ((a, b), o) in a.iter().zip(b).zip(out) { o.write(std::array::from_fn(|i| a[i] as u16 * (8 - f) as u16 + b[i] as u16 * f as u16)); }
+}
+/// One row of a figure in the colours of its owner. `at` holds the first place in `line`, the step and the last place.
+#[cfg(target_arch = "x86_64")]
+fn dress(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, line: &[[u16; 8]; WIDE], at: [i32; 3], z: f32, p: &Feet) {
+    use std::arch::x86_64::*;
+    const EIGHTHS: [[u16; 8]; 9] = { let mut o = [[0; 8]; 9]; let mut i = 0; while i < 9 { o[i] = [i as u16; 8]; i += 1; } o };
+    let [mut u, du, last] = at;
+    unsafe {
+        let get = |a: &[u16; 8]| _mm_loadu_si128(a.as_ptr() as *const _);
+        let four = |c: [u16; 3]| _mm_set_epi16(0, 0, 0, 0, 0, (c[0] << 2) as i16, (c[1] << 2) as i16, (c[2] << 2) as i16);
+        let (tint, cloth, all) = (four(p.tint), four(p.cloth), _mm_set1_epi16(16384));
+        for (i, (c, d)) in col.iter_mut().zip(dep).enumerate() {
             let q = u.clamp(0, last);
             u += du;
             if z <= *d { continue; }
-            let (i, fu) = ((q >> 16) as usize, (q >> 13 & 7) as u64);
-            // Four numbers at once: none of them outgrows its sixteen bits.
-            let s = (a[i] * (8 - fu) + a[i + 1] * fu) * (8 - fv) + (b[i] * (8 - fu) + b[i + 1] * fu) * fv;
-            let cover = (s >> 54) as u32;
-            if cover < 5 { continue; }
-            let (fu, fv) = (fu as u32, fv as u32);
-            let m = ((ca[i] * (8 - fu) + ca[i + 1] * fu) * (8 - fv) + (cb[i] * (8 - fu) + cb[i + 1] * fu) * fv) >> 6;
-            let ch = |from: u32, to: u32, i: usize| { let v = (((s >> from) as u32 & 0xffff) >> 6) * p.tint[i] as u32 + m * p.cloth[i] as u32; ((v >> 8) + (*c >> to & 255) * (255 - cover) / 255).min(255) << to };
-            *c = ch(0, 16, 0) | ch(16, 8, 1) | ch(32, 0, 2);
-            if cover > 140 { *d = z; }
+            let (k, f) = ((q >> 16) as usize & (WIDE - 1), (q >> 13 & 7) as usize);
+            let mut s = _mm_add_epi16(_mm_mullo_epi16(get(&line[k]), get(&EIGHTHS[8 - f])), _mm_mullo_epi16(get(&line[(k + 1) & (WIDE - 1)]), get(&EIGHTHS[f])));
+            if let Some(v) = veil { s = _mm_mulhi_epu16(s, _mm_set1_epi16(((255 - v[i]) as u16 * 257) as i16)); }
+            let cover = _mm_shufflelo_epi16::<0xff>(s);
+            let keep = _mm_sub_epi16(all, _mm_add_epi16(cover, _mm_srli_epi16::<8>(cover)));
+            let old = _mm_mulhi_epu16(_mm_slli_epi16::<2>(_mm_cvtepu8_epi16(_mm_cvtsi32_si128(*c as i32))), keep);
+            let dyed = _mm_mulhi_epu16(_mm_shufflelo_epi16::<0>(_mm_unpackhi_epi64(s, s)), cloth);
+            let o = _mm_add_epi16(_mm_add_epi16(_mm_mulhi_epu16(s, tint), dyed), old);
+            *c = _mm_cvtsi128_si32(_mm_packus_epi16(o, o)) as u32 & 0xffffff;
+            if _mm_extract_epi16::<3>(s) > 140 * 64 { *d = z; }
         }
+    }
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn dress(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, line: &[[u16; 8]; WIDE], at: [i32; 3], z: f32, p: &Feet) {
+    let [mut u, du, last] = at;
+    for (i, (c, d)) in col.iter_mut().zip(dep).enumerate() {
+        let q = u.clamp(0, last);
+        u += du;
+        if z <= *d { continue; }
+        let (k, f) = ((q >> 16) as usize, (q >> 13 & 7) as u32);
+        let thin = veil.map_or(256, |v| 256 - v[i] as u32);
+        let s: [u32; 5] = std::array::from_fn(|j| (line[k][j] as u32 * (8 - f) + line[k + 1][j] as u32 * f) * thin >> 8);
+        let keep = 16384 - (s[3] + (s[3] >> 8));
+        let ch = |j: usize, sh: u32| ((s[j] * p.tint[2 - j] as u32 >> 14) + (s[4] * p.cloth[2 - j] as u32 >> 14) + ((*c >> sh & 255) * keep >> 14)).min(255) << sh;
+        *c = ch(0, 0) | ch(1, 8) | ch(2, 16);
+        if s[3] > 140 * 64 { *d = z; }
     }
 }
 
@@ -598,7 +725,7 @@ impl Sheet {
 /// Soft particle on a parallelogram given by its corners. `col` in display values 0..255, `a` opacity, `add` 1 for light,
 /// `soft` how many units of inverse distance it takes to sink into something solid.
 #[derive(Clone, Copy)]
-pub struct Puff { pub q: [P; 4], pub pic: usize, pub col: [f32; 3], pub a: f32, pub add: f32, pub soft: f32 }
+pub struct Puff { pub q: [P; 4], pub pic: usize, pub col: [f32; 3], pub a: f32, pub add: f32, pub soft: f32, /** It floats above everything alive: the top byte adds up how much it hides. */ pub veil: bool }
 pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let q = &p.q;
     let tri = [q[0], q[1], q[3]];
@@ -621,7 +748,7 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
     let (iy0, iy1) = (((y0 - 0.5).ceil() as i32).max(t.y), ((y1 - 0.5).ceil() as i32).min(t.y + t.h));
     let bounds = [((cx + 0.6) * 65536.0) as i32, ((cx + cell - 0.6) * 65536.0) as i32, ((cy + 0.6) * 65536.0) as i32, ((cy + cell - 0.6) * 65536.0) as i32];
-    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, col: p.col.map(|c| (c.min(1020.0) * 16.0) as i16), a: (p.a * 256.0) as i32, keep: ((1.0 - p.add) * 256.0) as i32, soft: 256.0 / p.soft.max(1e-9) };
+    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, col: p.col.map(|c| (c.min(1020.0) * 16.0) as i16), veil: p.veil && p.add < 0.5, a: (p.a * 256.0) as i32, keep: ((1.0 - p.add) * 256.0) as i32, soft: 256.0 / p.soft.max(1e-9) };
     let tex = &sheet.levels[lv];
     for y in iy0..iy1 {
         let yc = y as f32 + 0.5;
@@ -639,7 +766,7 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
         unsafe { waft(&mut t.col[o..o + n + 3], &t.dep[o..o + n + 3], n, at, &how, tex); }
     }
 }
-struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, col: [i16; 3], a: i32, keep: i32, soft: f32 }
+struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, veil: bool, col: [i16; 3], a: i32, keep: i32, soft: f32 }
 /// # Safety
 /// Both rows must have `n + 3` elements and `bounds` must lie within the picture.
 #[cfg(target_arch = "x86_64")]
@@ -654,12 +781,15 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
         let [u0, u1, v0, v1] = h.bounds.map(|b| _mm_set1_epi32(b));
         let (soft, full) = (_mm_set1_ps(h.soft), _mm_set1_ps(256.0));
         let (ka, keep) = (_mm_set1_epi32(h.a), _mm_set1_epi32(h.keep));
-        let col = _mm_set_epi16(0, h.col[0], h.col[1], h.col[2], 0, h.col[0], h.col[1], h.col[2]);
+        let col = _mm_set_epi16(255 * 16, h.col[0], h.col[1], h.col[2], 255 * 16, h.col[0], h.col[1], h.col[2]);
         let (zero, one) = (_mm_setzero_si128(), _mm_set1_epi32(256));
         let (m63, k64) = (_mm_set1_epi32(63), _mm_set1_epi32(64));
         let pitch = _mm_set1_epi32(h.side as i32);
         // Each pixel takes its own opacity: the four of them lie packed in the first eight bytes.
-        let (s0, s1) = (_mm_set_epi8(-1, -1, 3, 2, 3, 2, 3, 2, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 7, 6, 7, 6, 7, 6, -1, -1, 5, 4, 5, 4, 5, 4));
+        let (s0, s1) = (_mm_set_epi8(3, 2, 3, 2, 3, 2, 3, 2, 1, 0, 1, 0, 1, 0, 1, 0), _mm_set_epi8(7, 6, 7, 6, 7, 6, 7, 6, 5, 4, 5, 4, 5, 4, 5, 4));
+        // The top byte stays as it is, or gathers opacity.
+        let own = if h.veil { _mm_setzero_si128() } else { _mm_set_epi16(-1, 0, 0, 0, -1, 0, 0, 0) };
+        let whole = _mm_and_si128(own, _mm_set1_epi16(256));
         let tp = tex.as_ptr();
         let mut i = 0;
         while i < n {
@@ -689,7 +819,7 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
                     let fl = _mm_srli_epi32::<4>(_mm_mullo_epi32(fa, mix(lu)));
                     let (fl, fb) = (_mm_packs_epi32(fl, fl), _mm_packs_epi32(fb, fb));
                     let old = _mm_loadu_si128(cr.as_ptr().add(i) as *const _);
-                    let part = |c: __m128i, sh: __m128i| _mm_add_epi16(_mm_srli_epi16::<8>(_mm_mullo_epi16(c, _mm_shuffle_epi8(fb, sh))), _mm_mulhi_epi16(col, _mm_shuffle_epi8(fl, sh)));
+                    let part = |c: __m128i, sh: __m128i| _mm_add_epi16(_mm_srli_epi16::<8>(_mm_mullo_epi16(c, _mm_or_si128(_mm_andnot_si128(own, _mm_shuffle_epi8(fb, sh)), whole))), _mm_mulhi_epi16(col, _mm_andnot_si128(own, _mm_shuffle_epi8(fl, sh))));
                     let new = _mm_packus_epi16(part(_mm_unpacklo_epi8(old, zero), s0), part(_mm_unpackhi_epi8(old, zero), s1));
                     _mm_storeu_si128(cr.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(old, new, seen));
                 }
@@ -718,7 +848,7 @@ fn waft_plain(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex:
             if fa > 0 {
                 let (fb, fl) = (256 - ((fa * h.keep) >> 8), (fa * mix(4)) >> 4);
                 let ch = |sh: u32, k: i16| ((((*c >> sh & 255) as i32 * fb) >> 8) + ((k as i32 * fl) >> 16)).clamp(0, 255) as u32;
-                *c = ch(16, h.col[0]) << 16 | ch(8, h.col[1]) << 8 | ch(0, h.col[2]);
+                *c = if h.veil { ch(24, 255 * 16) << 24 } else { *c & 0xff000000 } | ch(16, h.col[0]) << 16 | ch(8, h.col[1]) << 8 | ch(0, h.col[2]);
             }
         }
         u += h.du; v += h.dv; z += h.dz;
@@ -759,16 +889,16 @@ mod tests {
             let (side, cell) = (noise::SHEET >> lv, (noise::CELL >> lv) as f32);
             let (cx, cy) = (rng.below(4) as f32 * cell - 0.5, rng.below(4) as f32 * cell - 0.5);
             let bounds = [cx + 0.6, cx + cell - 0.6, cy + 0.6, cy + cell - 0.6].map(|v| (v * 65536.0) as i32);
-            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, col: std::array::from_fn(|_| (rng.range(0.0, 1020.0) * 16.0) as i16), a: rng.below(257) as i32, keep: rng.below(257) as i32, soft: 256.0 / 0.004 };
+            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, veil: round % 2 == 0, col: std::array::from_fn(|_| (rng.range(0.0, 1020.0) * 16.0) as i16), a: rng.below(257) as i32, keep: rng.below(257) as i32, soft: 256.0 / 0.004 };
             let n = 1 + rng.below(40);
             let at = [(cx + rng.f() * cell) * 65536.0, (cy + rng.f() * cell) * 65536.0, 0.02];
-            let old: Vec<u32> = (0..n + 3).map(|_| rng.below(1 << 24) as u32).collect();
+            let old: Vec<u32> = (0..n + 3).map(|_| (rng.below(1 << 24) | rng.below(256) << 24) as u32).collect();
             let deep: Vec<f32> = (0..n + 3).map(|_| rng.range(0.012, 0.022)).collect();
             let (mut fast, mut plain) = (old.clone(), old.clone());
             unsafe { waft(&mut fast, &deep, n, at, &h, &sheet.levels[lv]); }
             waft_plain(&mut plain, &deep, n, at, &h, &sheet.levels[lv]);
             assert_eq!(fast[n..], old[n..], "the row ends where it should");
-            for i in 0..n { for c in 0..3 {
+            for i in 0..n { for c in 0..4 {
                 let (f, p) = ((fast[i] >> (c * 8) & 255) as i32, (plain[i] >> (c * 8) & 255) as i32);
                 assert!((f - p).abs() <= 3, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
             } }

@@ -659,7 +659,7 @@ impl Hud {
     /// The small window: a picture with one line and, under the mouse, a few buttons.
     fn mini(&mut self, u: &mut Ui, s: &Stage, n: &mut Now, w: &mut Vec<Wish>) {
         let hover = u.ease(id("mini hover", 0), (u.input.inside && n.quiet < 2.5) as u8 as f32, 12.0);
-        if let (Some(c), Some(f)) = (n.observer, s.frame()) {
+        if let (true, Some(f)) = (n.watching || n.observer.is_some(), s.frame()) {
             let h = u.u(46.0);
             u.p.grade(rect(0.0, u.size.y - h * 1.5, u.size.x, h * 1.5), 0.0, [0, 0, 0, 0], [0, 0, 0, 190]);
             let year = story::year(1 + (f.tick / YEAR) as u32);
@@ -667,12 +667,14 @@ impl Hud {
             let x = u.u(10.0);
             let room = u.size.x - x * 2.0;
             let mut tx = x;
+            if let Some(c) = n.observer {
             if let Some((h2, e)) = c.arms { arms(u, rect(x, u.size.y - u.u(35.0), u.u(24.0), u.u(24.0)), h2, e); } else { u.p.icon(c.icon, rect(x, u.size.y - u.u(34.0), u.u(22.0), u.u(22.0)), IVORY, GOLD); }
             tx += u.u(32.0);
             let title = u.p.fit(Face::Bold, 13.5 * u.k, room - u.u(40.0) - yw, &c.title);
             u.write(rect(tx, u.size.y - u.u(38.0), room, u.u(17.0)), Face::Bold, 13.5, IVORY, Align::Left, &title);
             let text = u.p.fit(Face::Text, 11.5 * u.k, room - u.u(32.0), &c.text);
             u.write(rect(tx, u.size.y - u.u(22.0), room, u.u(15.0)), Face::Text, 11.5, rgb(0xcfc7b4), Align::Left, &text);
+            }
             u.write(rect(x, u.size.y - u.u(38.0), room, u.u(17.0)), Face::Text, 11.5, rgb(0xcfc7b4), Align::Right, &year);
         }
         if hover > 0.0 {
@@ -696,9 +698,9 @@ impl Hud {
 /// The observer's line at the bottom of the picture.
 fn caption(u: &mut Ui, c: &Caption, show: f32, left: f32) {
     let h = u.u(150.0);
-    u.p.grade(rect(0.0, u.size.y - h, u.size.x, h), 0.0, [0, 0, 0, 0], [0, 0, 0, (150.0 * show) as u8]);
     let mark = id(&c.title, 77);
-    let come = u.appear(mark, 1.0, 3.5) * smooth(0.0, 0.8, left).max(0.25);
+    let come = u.appear(mark, 1.0, 3.5) * smooth(0.0, 0.8, left);
+    u.p.grade(rect(0.0, u.size.y - h, u.size.x, h), 0.0, [0, 0, 0, 0], [0, 0, 0, (150.0 * show * come) as u8]);
     let was = u.p.fade;
     u.p.fade = was * show * come;
     let x = u.u(30.0) + (1.0 - come) * u.u(14.0);

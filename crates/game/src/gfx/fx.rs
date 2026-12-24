@@ -108,14 +108,14 @@ impl Fx {
     /// Places with loud and bright things right now, for the observer's camera.
     pub fn busy(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ { self.live.iter().filter_map(|l| match l.what { Event::Impact(p, r) | Event::Flash(p, r) | Event::Atom(p, r) => Some((p, r)), _ => None }) }
 
-    pub fn draw(&self, scene: &mut Scene, s: &Shot) {
+    /// Adds sprites and things to `part`, short-lived lights to `glows` and the shade of clouds to `cloud`.
+    pub fn draw(&self, part: &mut Part, glows: &mut Vec<(Vec2, f32, Vec3)>, cloud: &mut Vec<u8>, s: &Shot) {
         let e = s.env;
         let amb = e.sun_col * (0.40 * (1.0 - e.gloom * 0.3)) + e.sky * 0.95;
-        let mut sprites = std::mem::take(&mut scene.sprites);
-        scene.glows.clear();
-        scene.cloud.clear();
-        scene.cloud.resize(SHADE * SHADE, 0);
-        let mut b = Brush { out: &mut sprites, view: s.view, g: s.ground, amb, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows: &mut scene.glows, shade: &mut scene.cloud, things: vec![] };
+        glows.clear();
+        cloud.clear();
+        cloud.resize(SHADE * SHADE, 0);
+        let mut b = Brush { out: &mut part.sprites, view: s.view, g: s.ground, amb, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows, shade: cloud, things: vec![] };
         self.sky(&mut b, s);
         for c in &s.frame.clouds { weather(&mut b, s, c); }
         fires(&mut b, s);
@@ -127,9 +127,7 @@ impl Fx {
         for l in &self.live { event(&mut b, s, l, self.clock - l.t0); }
         ambient(&mut b, s);
         let things = std::mem::take(&mut b.things);
-        for (m, k) in things { scene.lists[s.lib.misc(m)].push(k); }
-        scene.sprites = sprites;
-        scene.drawn.sprites = scene.sprites.len();
+        for (m, k) in things { part.lists[s.lib.misc(m)].push(k); }
     }
 
     /// Fair weather clouds: slow, sparse, they fade away for a viewer who comes down to the villages.

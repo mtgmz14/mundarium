@@ -253,7 +253,7 @@ impl Gpu {
             l.solids = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: cast_slice(&s), usage: wgpu::BufferUsages::VERTEX });
         }
         g.fresh();
-        if scene.light_new && scene.light.len() == (w * h) as usize { let d: Vec<[u16; 4]> = scene.light.iter().map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect(); put(&l.light, 0, 0, w, h, 8, cast_slice(&d)); scene.light_new = false; }
+        if scene.lamps.new && scene.lamps.light.len() == (w * h) as usize { let d: Vec<[u16; 4]> = scene.lamps.light.iter().map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect(); put(&l.light, 0, 0, w, h, 8, cast_slice(&d)); scene.lamps.new = false; }
         if let Some(o) = overlay { put(&l.over, 0, 0, w, h, 4, cast_slice(o)); }
         if scene.cloud.len() == (CLOUD * CLOUD) as usize { put(&self.cloud, 0, 0, CLOUD, CLOUD, 1, &scene.cloud); }
     }

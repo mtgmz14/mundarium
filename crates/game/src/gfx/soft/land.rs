@@ -5,8 +5,10 @@ use super::super::ground::*;
 use super::super::scene::Scene;
 use super::art::*;
 use super::bake::*;
+use super::finish::{corner, fade};
 use super::raster::*;
 use super::shade::Shade;
+use super::simd::F4;
 use crate::pool::{Pool, Split};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::CHUNK;
@@ -404,7 +406,7 @@ impl Land {
         // Large tables of the moment gone by are used again.
         let (wide, near) = old.map(|m| (m.light.wide, m.light.near)).unwrap_or_default();
         let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.steady().to_vec(), dark: env.night > 0.02 || scene.steady().iter().any(|l| l[0] > 0.02), wide, near, map: self.over.clone(), over };
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
         // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
         let half = (dist * 0.62).clamp(14.0, 128.0);
@@ -564,7 +566,7 @@ impl Land {
         nodes_.resize(total, Knot::default());
         let Some(now) = self.now.as_ref().map(|n| &n.light) else { return };
         let (s1, k1) = glow(env);
-        let lamps_now = env.night > 0.02 || now.dark || scene.light.iter().step_by(7).any(|l| l[0] > 0.02);
+        let lamps_now = env.night > 0.02 || now.dark || scene.lamps.light.iter().step_by(7).any(|l| l[0] > 0.02);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
         let cloudy = scene.cloud.len() == 128 * 128 && scene.cloud.iter().any(|c| *c > 3);
         let cloud = |p: Vec2| -> f32 {
@@ -575,8 +577,13 @@ impl Land {
             let c = &scene.cloud;
             1.0 - 0.62 / 255.0 * lerp(lerp(c[o] as f32, c[o + 1] as f32, x.fract()), lerp(c[o + 128] as f32, c[o + 129] as f32, x.fract()), y.fract())
         };
-        let curve = |v: f32| { let t = (v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP); let i = (t as usize).min(TONE - 1); lerp(art.curve[i], art.curve[i + 1], (t - i as f32).min(1.0)) };
-        let light = &scene.light;
+        // How three colours of light look on the screen.
+        let curve = |v: Vec3| -> [f32; 3] {
+            let t = (F4::new(v.x, v.y, v.z, 0.0).max(F4::all(0.0)) * F4::all(0.18)).sqrt() * F4::all(TONE as f32 / TONE_TOP);
+            let t = t.arr();
+            std::array::from_fn(|k| { let i = (t[k] as usize).min(TONE - 1); lerp(art.curve[i], art.curve[i + 1], (t[k] - i as f32).min(1.0)) })
+        };
+        let light = &scene.lamps.light;
         let whole = light.len() == g.map.w * g.map.h;
         let nodes = Split::new(&mut nodes_);
         let items = Split::new(&mut items_);
@@ -594,6 +601,9 @@ impl Land {
             let (px, pz) = ((shown.tx * span(shown.lv)) as f32, (shown.tz * span(shown.lv)) as f32);
             let out = unsafe { nodes.range(it.first, (n + 1) * (n + 1)) };
             let mut bb = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+            let part = |v: Vec3| curve(v).map(|v| 1.0 / v.max(0.004));
+            // Without lamps the light of the picture is the same everywhere.
+            let was = part(s0 + k0);
             for j in 0..=n { for i in 0..=n {
                 let (fx, fz) = (it.x * FINE + i * step, it.z * FINE + j * step);
                 let (x, z) = (fx as f32 / FINE as f32, fz as f32 / FINE as f32);
@@ -605,13 +615,17 @@ impl Land {
                 let (sx, sy) = ((c.x * w * 0.5 + 0.5) * view.size.x, (0.5 - c.y * w * 0.5) * view.size.y);
                 bb = [bb[0].min(sx as i32 - 1), bb[1].min(sy as i32 - 1), bb[2].max(sx as i32 + 1), bb[3].max(sy as i32 + 1)];
                 let over = cloud(vec2(x, z));
-                let (mut a, mut b) = (s0 + k0, s1 * over + k1);
-                if lamps_now { a += Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z)); if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); } }
-                let far = 1.0 - (-c.w * fog.0 * 0.0011).exp();
-                let m = (far + fog.1 * (-p.y.max(0.0) * 0.55).exp()).clamp(0.0, 0.85);
-                let dim = super::finish::corner(sx / view.size.x, sy / view.size.y);
-                let gain = |i: usize| (curve(b[i]) / curve(a[i]).max(0.004)).min(7.0) * (1.0 - m) * dim * GAIN;
-                *o = Knot { a: [sx, w, (x - px) * tpc, (z - pz) * tpc], b: [gain(2), gain(1), gain(0), m * dim * GAIN], y: sy };
+                let mut b = s1 * over + k1;
+                let mut was = was;
+                if lamps_now {
+                    was = part(s0 + k0 + Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z)));
+                    if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); }
+                }
+                let m = ((1.0 - fade(c.w * fog.0 * 0.0011)) + fog.1 * fade(p.y.max(0.0) * 0.55)).clamp(0.0, 0.85);
+                let dim = corner(sx / view.size.x, sy / view.size.y) * GAIN;
+                let b = curve(b);
+                let gain = |i: usize| (b[i] * was[i]).min(7.0) * (1.0 - m) * dim;
+                *o = Knot { a: [sx, w, (x - px) * tpc, (z - pz) * tpc], b: [gain(2), gain(1), gain(0), m * dim], y: sy };
             } }
             it.bbox = bb;
         });

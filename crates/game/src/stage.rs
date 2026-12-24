@@ -1,6 +1,6 @@
 //! The world as the window sees it: the newest picture from the simulation, the camera and everything drawn between
 //! two pictures.
-use crate::gfx::{cam::*, env::Env, fx::Fx, ground::Ground, scene::*};
+use crate::gfx::{cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain};
 use crate::link::{BEAT, Link, Parcel};
 use glam::{Vec2, vec2, vec3};
 use mundarium_sim::chronicle::Entry;
@@ -74,6 +74,8 @@ pub struct Stage {
     pub ahead: Ahead,
     /// Light and season that the ground shows, if it does not follow the time at once.
     pub laid: Option<Env>,
+    /// Somebody the picture is about, and how far the trees around have stepped aside for them, `0..1`.
+    pub glade: Option<(Vec2, f32)>,
     /// The camera of the last picture and its movement: across, along, nearer (as a logarithm) and round, all per second.
     trail: Camera, motion: [f32; 4],
 }
@@ -102,6 +104,8 @@ impl Flight {
     }
     /// The view at the end, and how much of the way is still to go.
     fn goal(&self) -> (Camera, f32) { (self.b, 1.0 - (self.t / self.time).clamp(0.0, 1.0)) }
+    /// Part of the way still to go.
+    pub fn left(&self) -> f32 { self.goal().1 }
     /// Bends the flight towards a goal that moves.
     pub fn follow(&mut self, p: Vec2) { let k = 1.0 - (self.t / self.time).clamp(0.0, 1.0); self.b.at = self.b.at.lerp(p, 0.08 * k.max(0.15)); }
     fn at(&self) -> Camera {
@@ -131,7 +135,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -203,8 +207,10 @@ impl Stage {
         let old = std::mem::replace(&mut self.trail, *c);
         if dt > 1e-4 { let v = [(c.at.x - old.at.x) / dt, (c.at.y - old.at.y) / dt, (c.dist / old.dist).ln() / dt, (c.yaw - old.yaw) / dt]; for (m, v) in self.motion.iter_mut().zip(v) { *m += (v - *m) * k; } }
     }
-    pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) {
-        let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt: 0.0, ..self.cam };
+    pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) { self.fly_over(at, dist, yaw, 0.0, pace); }
+    /// The same, looking down more steeply at the end.
+    pub fn fly_over(&mut self, at: Vec2, dist: f32, yaw: f32, tilt: f32, pace: f32) {
+        let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt, ..self.cam };
         // The shorter way round.
         b.yaw = self.cam.yaw + ((yaw - self.cam.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI);
         b.settle(&self.ground, 0.0);
@@ -230,11 +236,11 @@ impl Stage {
     pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
 
     /// Light, air and the final position of the camera for this picture.
-    pub fn look(&mut self, size: Vec2, inner: Vec2, shake: bool) {
+    pub fn look(&mut self, size: Vec2, inner: Vec2, grain: Grain, shake: bool) {
         let mut cam = self.cam;
         if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
         self.view = cam.view(size);
-        self.drawn = cam.view(inner);
+        self.drawn = if grain.n > 1 { self.view.every(grain.n, grain.at) } else { cam.view(inner) };
         // What will be seen next: the end of a flight, or else the way things are moving now, with a rim around the picture.
         self.ahead = match self.flight.as_ref().map(Flight::goal) {
             Some((goal, left)) => Ahead { view: goal.view(inner), at: goal.at, dist: goal.dist, soon: left < 0.7 },
@@ -251,12 +257,23 @@ impl Stage {
         let gloom = (f.gloom + Fx::overcast(&f.clouds, cam.at, cam.dist)).min(0.8);
         self.env = Env::new(self.clock, day, f.season, f.heat, f.warm, gloom, f.wind, self.fx.drift, self.fx.flash);
     }
-    pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32) {
+    /// Trees slowly make room for whoever the picture is about, and close the gap again when nobody is.
+    pub fn clear_view(&mut self, of: Option<Vec2>, dt: f32) {
+        let k = 1.0 - (-dt * 2.2).exp();
+        self.glade = match (self.glade, of) {
+            (Some((p, a)), Some(q)) if p.distance(q) < 3.0 => Some((q, a + (1.0 - a) * k)),
+            // The old gap closes before another one opens.
+            (Some((p, a)), _) if a > 0.03 => Some((p, a * (1.0 - k * 1.6).max(0.0))),
+            (_, Some(q)) => Some((q, 0.0)),
+            _ => None,
+        };
+    }
+    pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32, pool: Option<&crate::pool::Pool>) {
         self.scene.clear(&self.lib);
         let Some(p) = &self.parcel else { return };
         let soil = self.laid.map_or(self.env, |l| Env { season: l.season, heat: l.heat, ..self.env });
-        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
-        self.scene.build(&shot, &self.fx);
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo, glade: self.glade };
+        self.scene.build(&shot, &self.fx, pool);
     }
 
     // Maps over the land

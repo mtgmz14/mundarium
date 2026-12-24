@@ -16,7 +16,7 @@ pub const LOOKS: usize = 6;
 const SNOWS: usize = 3;
 const KINDS: usize = 10;
 
-pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, made: Made }
+pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, made: Made }
 #[derive(Clone, Copy)]
 struct Made { sun: Vec3, pub light: Vec3, autumn: f32, bare: f32, fwd: Vec3, at: u64 }
 
@@ -98,7 +98,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, seed: f32, two: f32, made: Made) -> Image {
-    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], made }; }
+    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], made }; }
     let ss = if ppu > 100.0 { 1 } else { 2 };
     let k = ppu * ss as f32;
     let (s, c) = yaw.sin_cos();
@@ -209,5 +209,5 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         for j in 0..ss { for i in 0..ss { let o = (y * ss + j) * sw + x * ss + i; if dep[o] > -1e8 { n += 1; for c in 0..3 { s[c] += col[o][c] as u32; } } } }
         if n > 0 { tex[y * w + x] = (n * 255 / (ss * ss) as u32) << 24 | (s[0] / n) << 16 | (s[1] / n) << 8 | s[2] / n; }
     } }
-    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, tex, made }
+    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, rim: super::raster::rims(&tex, w), tex, made }
 }

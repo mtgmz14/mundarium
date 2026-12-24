@@ -24,9 +24,9 @@ impl Table {
         self.stage.cam = self.stage.want;
         self.stage.move_camera(0.016);
         let inner = self.canvas.inner();
-        self.stage.look(vec2(480.0, 270.0), vec2(inner.0 as f32, inner.1 as f32), true);
+        self.stage.look(vec2(480.0, 270.0), vec2(inner.0 as f32, inner.1 as f32), self.canvas.grain(), true);
         let veil = self.stage.lay(0.016);
-        self.stage.compose(Focus::None, 0.6, self.canvas.halo());
+        self.stage.compose(Focus::None, 0.6, self.canvas.halo(), self.canvas.pool());
         self.canvas.sync(&mut self.stage, veil);
         self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).unwrap();
         true

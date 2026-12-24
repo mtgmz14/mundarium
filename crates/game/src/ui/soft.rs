@@ -5,23 +5,150 @@ use crate::pool::{Pool, Split};
 /// Rows painted in one go.
 pub const BAND: usize = 40;
 
+/// Parts of the interface that have not changed for a while, kept painted. Most of it stays the same for many pictures.
+#[derive(Default)]
+pub struct Layers { bands: Vec<Layer>, size: (usize, usize), round: (u32, u32) }
+#[derive(Default)]
+struct Layer { /** What lay on the band in the last picture. */ last: Vec<Quad>, /** The lowest quads, and the topmost ones. */ low: Coat, top: Coat }
+impl Layer {
+    /// Compares the band with the last picture; tells which coats have to be painted.
+    fn check(&mut self, b: usize, now: &[Quad]) -> (bool, bool) {
+        let n = now.len();
+        let top = now.iter().rev().zip(self.last.iter().rev()).take_while(|(a, b)| a == b).count();
+        let low = if top == n { n } else { now.iter().zip(&self.last).take_while(|(a, b)| a == b).count() };
+        if top < n || self.last.len() != n { self.last.clear(); self.last.extend_from_slice(now); }
+        // Not all bands at once.
+        let calm = 8 + b % 8;
+        let new = self.top.check(top, calm);
+        // What the upper coat holds is not needed in the lower one.
+        (self.low.check(low.min(n - self.top.have), calm), new)
+    }
+}
+/// Quads lying one upon the other that have not changed for a while.
+#[derive(Default)]
+struct Coat {
+    /// How many of them are painted here.
+    have: usize,
+    /// How many have stayed the same over the last `age` pictures.
+    same: usize, age: usize,
+    /// Colours over black; the top byte tells how much of the background shines through.
+    px: Vec<u32>,
+    /// Row, first point and number of points of every stretch, and whether it hides everything.
+    runs: Vec<(u32, u32, u32, bool)>,
+}
+impl Coat {
+    /// `same` quads are as they were in the last picture. Tells whether to paint the coat because nothing has changed for
+    /// `calm` pictures.
+    fn check(&mut self, same: usize, calm: usize) -> bool {
+        if same < self.have { self.have = 0; self.age = 0; }
+        self.same = if self.age == 0 { same } else { self.same.min(same) };
+        self.age += 1;
+        if self.age < calm { return false; }
+        self.age = 0;
+        if self.same <= self.have { return false; }
+        self.have = self.same;
+        true
+    }
+    /// Takes over what was painted once on black and once on white.
+    fn fill(&mut self, dark: &[u32], light: &[u32], w: usize) {
+        self.px.clear(); self.runs.clear();
+        for (y, (d, l)) in dark.chunks_exact(w).zip(light.chunks_exact(w)).enumerate() {
+            let mut x = 0;
+            while x < w {
+                if d[x] == 0 && l[x] & 0xffffff == 0xffffff { x += 1; continue; }
+                let from = x;
+                // A stretch goes on over small holes, and a solid one ends where it can be seen through.
+                let solid = d[x..].iter().zip(&l[x..]).take(24).filter(|(a, b)| a == b).count() == 24;
+                let mut end = x + 1;
+                while x < w {
+                    let (void, full) = (d[x] == 0 && l[x] & 0xffffff == 0xffffff, d[x] == l[x]);
+                    if solid && !full || !solid && void && x - end >= 8 || !solid && full && d[x..].iter().zip(&l[x..]).take(24).filter(|(a, b)| a == b).count() == 24 { break; }
+                    x += 1;
+                    if !void { end = x; }
+                }
+                self.runs.push((y as u32, from as u32, (end - from) as u32, solid));
+                self.px.extend(d[from..end].iter().zip(&l[from..end]).map(|(d, l)| d & 0xffffff | ((l >> 8 & 255).saturating_sub(d >> 8 & 255)) << 24));
+            }
+        }
+    }
+    fn lay(&self, rows: &mut [u32], w: usize) {
+        if self.have == 0 { return; }
+        let mut o = 0;
+        for &(y, x, n, solid) in &self.runs {
+            let (n, at) = (n as usize, y as usize * w + x as usize);
+            let (to, px) = (&mut rows[at..at + n], &self.px[o..o + n]);
+            if solid { to.copy_from_slice(px); } else { glaze(to, px); }
+            o += n;
+        }
+    }
+}
+/// Lays colours that are partly transparent over others: the top byte tells how much of what lies below stays.
+fn glaze(row: &mut [u32], px: &[u32]) {
+    let n = row.len().min(px.len());
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
+    let mut i = 0;
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let (zero, half, rgb) = (_mm_setzero_si128(), _mm_set1_epi16(128), _mm_set1_epi32(0xffffff));
+        while i + 4 <= n {
+            let (d, p) = (_mm_loadu_si128(row.as_ptr().add(i) as *const _), _mm_loadu_si128(px.as_ptr().add(i) as *const _));
+            let go = |d: __m128i, p: __m128i| { let v = _mm_add_epi16(_mm_mullo_epi16(d, _mm_shufflehi_epi16::<0xff>(_mm_shufflelo_epi16::<0xff>(p))), half); _mm_srli_epi16::<8>(_mm_add_epi16(v, _mm_srli_epi16::<8>(v))) };
+            let v = _mm_packus_epi16(go(_mm_unpacklo_epi8(d, zero), _mm_unpacklo_epi8(p, zero)), go(_mm_unpackhi_epi8(d, zero), _mm_unpackhi_epi8(p, zero)));
+            _mm_storeu_si128(row.as_mut_ptr().add(i) as *mut _, _mm_and_si128(_mm_adds_epu8(v, p), rgb));
+            i += 4;
+        }
+    }
+    for (d, p) in row[i..n].iter_mut().zip(&px[i..n]) {
+        let k = p >> 24;
+        let ch = |s: u32| { let v = (*d >> s & 255) * k + 128; ((v + (v >> 8) >> 8) + (p >> s & 255)).min(255) << s };
+        *d = ch(16) | ch(8) | ch(0);
+    }
+}
+
 /// The interface sorted into horizontal bands, each of which can be painted by any thread.
-pub struct Bands<'a> { list: &'a [Quad], masks: &'a Atlas, images: &'a Atlas, bins: Vec<Vec<u32>>, w: usize, h: usize }
+pub struct Bands<'a> { list: &'a [Quad], masks: &'a Atlas, images: &'a Atlas, bins: Vec<Vec<u32>>, w: usize, h: usize, layers: Option<Split<Layer>> }
 impl<'a> Bands<'a> {
-    pub fn new(list: &'a [Quad], masks: &'a Atlas, images: &'a Atlas, w: usize, h: usize) -> Bands<'a> {
+    /// With `layers` from the picture before, only what has changed is painted anew.
+    pub fn new(list: &'a [Quad], masks: &'a Atlas, images: &'a Atlas, w: usize, h: usize, layers: Option<&'a mut Layers>) -> Bands<'a> {
         let mut bins: Vec<Vec<u32>> = vec![vec![]; h.div_ceil(BAND)];
         for (i, q) in list.iter().enumerate() {
             let (y0, y1) = ((q.rect[1] - 1.0).max(q.clip[1]).max(0.0), (q.rect[3] + 1.0).min(q.clip[3]).min(h as f32));
             if y1 <= y0 { continue; }
             for b in &mut bins[y0 as usize / BAND..=((y1.ceil() as usize).max(1) - 1).min(h - 1) / BAND] { b.push(i as u32); }
         }
-        Bands { list, masks, images, bins, w, h }
+        let layers = layers.map(|l| {
+            // Letters thrown away may have made room for others, so nothing is known about the old ones.
+            if l.size != (w, h) || l.round != (masks.round, images.round) { l.bands.clear(); l.size = (w, h); l.round = (masks.round, images.round); }
+            l.bands.resize_with(bins.len(), Layer::default);
+            Split::new(&mut l.bands)
+        });
+        Bands { list, masks, images, bins, w, h, layers }
     }
-    /// Paints one band; `rows` holds its pixels.
+    /// Paints one band; `rows` holds its pixels. Every band may be asked for once.
     pub fn band(&self, b: usize, rows: &mut [u32]) {
+        thread_local! { static ROOM: std::cell::RefCell<(Vec<Quad>, Vec<u32>, Vec<u32>)> = const { std::cell::RefCell::new((vec![], vec![], vec![])) }; }
+        let bin = &self.bins[b];
+        let Some(layers) = &self.layers else { return self.quads(b, bin, rows) };
+        ROOM.with_borrow_mut(|(now, dark, light)| {
+            now.clear(); now.extend(bin.iter().map(|i| self.list[*i as usize]));
+            let layer = unsafe { layers.at(b) };
+            let new = layer.check(b, now);
+            let (below, above) = (layer.low.have, bin.len() - layer.top.have);
+            for (coat, new, part) in [(&mut layer.low, new.0, &bin[..below]), (&mut layer.top, new.1, &bin[above..])] {
+                if !new { continue; }
+                for (p, c) in [(&mut *dark, 0), (&mut *light, 0xffffff)] { p.clear(); p.resize(rows.len(), c); self.quads(b, part, p); }
+                coat.fill(dark, light, self.w);
+            }
+            layer.low.lay(rows, self.w);
+            self.quads(b, &bin[below..above], rows);
+            layer.top.lay(rows, self.w);
+        });
+    }
+    fn quads(&self, b: usize, which: &[u32], rows: &mut [u32]) {
         let (w, h) = (self.w, self.h);
         let top = b * BAND;
-        for &i in &self.bins[b] {
+        for &i in which {
             let q = &self.list[i as usize];
             let y0 = (q.rect[1].floor() - 1.0).max(q.clip[1].round()).max((b * BAND) as f32) as usize;
             let y1 = (q.rect[3].ceil() + 1.0).min(q.clip[3].round()).min(((b + 1) * BAND) as f32).min(h as f32).max(0.0) as usize;
@@ -32,13 +159,16 @@ impl<'a> Bands<'a> {
         }
     }
 }
-pub fn paint(list: &[Quad], masks: &Atlas, images: &Atlas, out: &mut [u32], w: usize, h: usize, pool: &Pool) {
-    if list.is_empty() || w == 0 || h == 0 { return; }
-    let bands = Bands::new(list, masks, images, w, h);
-    let rows = Split::new(out);
-    // Every band belongs to one worker, so rows are never shared.
-    pool.run(bands.bins.len(), |_, b| bands.band(b, unsafe { rows.range(b * BAND * w, (h - b * BAND).min(BAND) * w) }));
+impl Bands<'_> {
+    /// Paints all bands over a finished picture.
+    pub fn all(&self, out: &mut [u32], pool: &Pool) {
+        if self.list.is_empty() || self.w == 0 || self.h == 0 { return; }
+        let rows = Split::new(out);
+        // Every band belongs to one worker, so rows are never shared.
+        pool.run(self.bins.len(), |_, b| self.band(b, unsafe { rows.range(b * BAND * self.w, (self.h - b * BAND).min(BAND) * self.w) }));
+    }
 }
+pub fn paint(list: &[Quad], masks: &Atlas, images: &Atlas, out: &mut [u32], w: usize, h: usize, pool: &Pool) { Bands::new(list, masks, images, w, h, None).all(out, pool); }
 
 #[inline] fn mix(d: u32, c: u32, a: u32) -> u32 {
     let i = 256 - a;
@@ -219,6 +349,29 @@ mod tests {
                 for s in [0, 8, 16] { assert!(((p >> s & 255) as i32 - (plain >> s & 255) as i32).abs() <= 3, "{i} {a}: {p:06x} {plain:06x}"); }
             }
         }
+    }
+    /// What has been kept looks like what is painted anew, and changes are seen at once.
+    #[test]
+    fn layers_keep_the_picture() {
+        let quad = |kind: f32, rect: [f32; 4], col: [u8; 4], par: [f32; 2], uv: [f32; 4]| Quad { rect, uv, col, col2: [col[0] / 2, col[1], col[2], col[3]], par, kind, pad: 0.0, clip: [0.0, 0.0, 200.0, 130.0] };
+        let mut atlas = Atlas::new(16, 1);
+        for (i, p) in atlas.px.iter_mut().enumerate() { *p = (i * 53 % 256) as u8; }
+        let mut list = vec![quad(kind::FILL, [3.0, 5.0, 60.0, 90.0], [30, 160, 90, 130], [6.0, 0.0], [0.0; 4]), quad(kind::SHADOW, [20.0, 10.0, 190.0, 120.0], [0, 0, 0, 120], [4.0, 20.0], [0.0; 4]), quad(kind::FILL, [40.0, 30.0, 170.0, 100.0], [20, 22, 28, 255], [8.0, 0.0], [0.0; 4]), quad(kind::FILL, [60.0, 40.0, 120.0, 90.0], [220, 180, 60, 90], [3.0, 0.0], [0.0; 4]), quad(kind::MASK, [70.0, 50.0, 84.0, 64.0], [250, 250, 240, 255], [0.0; 2], [1.0, 1.0, 15.0, 15.0]), quad(kind::ARC, [150.0, 20.0, 190.0, 60.0], [250, 200, 90, 230], [14.0, 2.0], [170.0, 40.0, 0.1, 0.6])];
+        let pool = Pool::new(2);
+        let mut layers = Layers::default();
+        let mut kept = 0;
+        for turn in 0..80u32 {
+            // A box in the middle moves all the time, or the lowest one, and the arc on top now and then.
+            if turn < 60 { list[3].rect[0] = 60.0 + (turn % 7) as f32; } else { list[0].rect[0] = 3.0 + (turn % 7) as f32; }
+            if turn == 40 { list[5].uv[3] = 0.8; }
+            let back: Vec<u32> = (0..200 * 130u32).map(|i| (i + turn).wrapping_mul(0x9e3779b9) >> 8).collect();
+            let (mut a, mut b) = (back.clone(), back);
+            paint(&list, &atlas, &atlas, &mut a, 200, 130, &pool);
+            Bands::new(&list, &atlas, &atlas, 200, 130, Some(&mut layers)).all(&mut b, &pool);
+            for (i, (a, b)) in a.iter().zip(&b).enumerate() { for s in [0, 8, 16] { assert!(((a >> s & 255) as i32 - (b >> s & 255) as i32).abs() <= 5, "{turn} {} {}: {a:06x} {b:06x}", i % 200, i / 200); } }
+            kept += layers.bands.iter().map(|l| l.low.have + l.top.have).sum::<usize>();
+        }
+        assert!(kept > 600, "{kept}");
     }
     /// Shadows leave out what the box above them hides, and rims are drawn on all four sides.
     #[test]

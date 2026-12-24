@@ -3,7 +3,7 @@
 use super::super::mesh::{Mesh, bone, mat};
 use super::super::scene::Library;
 use super::art::*;
-use super::raster::{P, spans};
+use super::raster::{Cutout, P, spans};
 use super::things::pose;
 use glam::{Mat3A, Vec3, Vec3A, vec3, vec3a};
 use mundarium_sim::model::Act;
@@ -11,7 +11,7 @@ use mundarium_sim::util::smooth;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Points per unit of the painted sizes.
-const SIZES: [f32; 5] = [8.0, 11.0, 15.0, 20.0, 27.0];
+const SIZES: [f32; 7] = [8.0, 11.0, 15.0, 20.0, 27.0, 38.0, 53.0];
 /// Directions, counted from the right-hand side of the picture.
 const TURNS: usize = 8;
 /// Standing, a step with either leg, tool up, tool down (animals: grazing), lying.
@@ -20,9 +20,7 @@ const POSES: usize = 6;
 pub const WHITE: f32 = 2.0;
 const FINE: usize = 4;
 
-/// `body` holds four numbers of sixteen bits: red, green, blue, cover, all multiplied by the cover. `cloth` is what will
-/// take the colour of the clothes.
-pub struct Picture { pub w: usize, pub h: usize, /** Place of the feet. */ pub foot: (f32, f32), pub ppu: f32, pub body: Vec<u64>, pub cloth: Vec<u32>, /** Whether the clothes are dyed, and their colour before that; banners otherwise. */ pub dyed: bool, pub own: Vec3A, pitch: f32, at: u64 }
+pub struct Picture { pub cut: Cutout, /** Place of the feet. */ pub foot: (f32, f32), pub ppu: f32, /** Whether the clothes are dyed, and their colour before that; banners otherwise. */ pub dyed: bool, pub own: Vec3A, pitch: f32, at: u64 }
 pub struct Crowd { pub pictures: Vec<Option<Picture>>, wanted: Vec<AtomicU8>, frame: u64 }
 /// A picture on its way.
 pub struct Sketch { key: usize, pitch: f32, at: u64, picture: Option<Picture> }
@@ -98,7 +96,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One figure, sixteen samples to a point, lit softly from above and from the left.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: u8, dyed: u8, ppu: f32, at: u64) -> Picture {
-    let blank = Picture { w: 1, h: 1, foot: (0.0, 0.0), ppu, body: vec![0], cloth: vec![0], dyed: false, own: Vec3A::ONE, pitch, at };
+    let blank = Picture { cut: Cutout::default(), foot: (0.0, 0.0), ppu, dyed: false, own: Vec3A::ONE, pitch, at };
     if m.index.is_empty() { return blank; }
     let k = ppu * FINE as f32;
     let (sp, cp) = pitch.sin_cos();
@@ -132,6 +130,7 @@ fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: 
     // One empty point all round lets the edges be blended.
     let (ox, oy) = ((x0 / f - 1.0).floor() * f, (y0 / f - 1.0).floor() * f);
     let (w, h) = (((x1 - ox) / f + 1.0).ceil() as usize + 1, ((y1 - oy) / f + 1.0).ceil() as usize + 1);
+    if w >= super::raster::WIDE { return blank; }
     let (sw, sh) = (w * FINE, h * FINE);
     let mut dep = vec![f32::MIN; sw * sh];
     let mut col = vec![([0u8; 3], 0u8); sw * sh];
@@ -162,7 +161,7 @@ fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: 
             for x in xa..xb { let o = y as usize * sw + x as usize; if z > dep[o] { dep[o] = z; col[o] = c; } z += zx; }
         });
     }
-    let (mut body, mut cloth) = (vec![0u64; w * h], vec![0u32; w * h]);
+    let mut body = vec![[0u8; 8]; w * h];
     let all = (FINE * FINE) as u32;
     for y in 0..h { for x in 0..w {
         let (mut s, mut c, mut n) = ([0u32; 3], 0u32, 0u32);
@@ -170,10 +169,9 @@ fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: 
         let (gx, gz) = ((((x as f32 + 0.5) * f + ox) / k - mx) / wx, (((y as f32 + 0.5) * f + oy) / k / sp - mz) / wz);
         let shade = 0.46 * smooth(1.0, 0.30, (gx * gx + gz * gz).sqrt()) * (1.0 - n as f32 / all as f32);
         let a = n * 255 / all + (shade * 255.0) as u32;
-        body[y * w + x] = (s[0] / all) as u64 | ((s[1] / all) as u64) << 16 | ((s[2] / all) as u64) << 32 | (a.min(255) as u64) << 48;
-        cloth[y * w + x] = c / all;
+        body[y * w + x] = [(s[2] / all) as u8, (s[1] / all) as u8, (s[0] / all) as u8, a.min(255) as u8, (c / all) as u8, 0, 0, 0];
     } }
     let dress: Vec<Vec3A> = m.verts.iter().filter(|v| v.color[3] == mat::CLOTH && dyed == mat::CLOTH).map(|v| vec3a(lin(v.color[0]), lin(v.color[1]), lin(v.color[2]))).collect();
     let own = if dress.is_empty() { Vec3A::ONE } else { dress.iter().sum::<Vec3A>() / dress.len() as f32 };
-    Picture { w, h, foot: (-ox / f, -oy / f), ppu, body, cloth, dyed: dyed == mat::CLOTH, own, pitch, at }
+    Picture { cut: Cutout::new(w, h, body), foot: (-ox / f, -oy / f), ppu, dyed: dyed == mat::CLOTH, own, pitch, at }
 }

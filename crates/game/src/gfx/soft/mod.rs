@@ -5,6 +5,7 @@ pub mod bake;
 pub mod crowd;
 pub mod grove;
 pub mod land;
+pub mod loom;
 pub mod raster;
 pub mod shade;
 pub mod simd;
@@ -15,7 +16,7 @@ mod stand;
 use super::cam::{Ahead, View};
 use super::env::Env;
 use super::ground::Ground;
-use super::scene::{Library, Scene, Sort, Sprite};
+use super::scene::{Library, Misc, Scene, Sort, Sprite};
 use crate::pool::{Pool, Split};
 use art::*;
 use crowd::Crowd;
@@ -32,15 +33,23 @@ pub struct Soft {
     models: Vec<Model>,
     sorts: Vec<Sort>,
     casts: Vec<Cast>,
+    /// Which meshes move by themselves.
+    alive: Vec<bool>,
+    tints: Tints,
     pub land: Land,
     grove: Grove,
     crowd: Crowd,
     stand: stand::Stand,
     outs: Vec<Out>,
+    /// Whatever moves by itself, in points of the window, when the rest is woven.
+    actors: Vec<Out>,
     tiles: Vec<Tile>,
+    /// Time spent on every tile of the last picture.
+    weight: Vec<f32>,
     puffs: Vec<Puff>,
     puff_bins: Vec<Vec<u32>>,
     pub smooth_edges: bool,
+    pub loom: loom::Loom,
     pub times: Times,
     /// Milliseconds of processor time that work in the background still has to get.
     owed: f32,
@@ -69,12 +78,15 @@ impl Soft {
                 _ => Cast::None,
             }
         }).collect();
+        let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb].map(|m| lib.misc(m));
+        let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
+        let actors = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
+        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, alive, tints: Tints::new(), loom: loom::Loom::default(), land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, actors, weight: vec![], tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
     }
     /// Another world is coming.
-    pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); }
+    pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); self.loom.forget(); }
     /// Takes over what has changed on the land. `over` is a map to be laid over it and whether it shows something new.
     pub fn sync(&mut self, g: &mut Ground, over: Option<(&[[u8; 4]], bool)>) {
         if let Some((o, other)) = over { self.land.veil(o, other); }
@@ -83,10 +95,11 @@ impl Soft {
     }
 
     pub fn pool(&self) -> &Pool { &self.pool }
-    /// Draws one picture into `frame`. `aim` is the time a frame should take, in milliseconds (0: as long as it needs);
+    /// Draws one picture into `frame`, or only a coarse one if `whole` is how the entire window sees the world: then
+    /// [`Soft::weave`] has to follow. `aim` is the time a frame should take, in milliseconds (0: as long as it needs);
     /// `veil` the strength of the map laid over the land, `ahead` what will be seen next.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, frame: &mut [u32], size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, ahead: Option<&Ahead>, zoom: f32, aim: f32, veil: f32) {
+    pub fn draw(&mut self, frame: &mut [u32], size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, whole: Option<&View>, ahead: Option<&Ahead>, zoom: f32, aim: f32, veil: f32) {
         let t0 = std::time::Instant::now();
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         let (w, h) = (size.0 as usize, size.1 as usize);
@@ -129,8 +142,10 @@ impl Soft {
 
         // Things are shared out in small portions, so that no core waits long for another.
         let t = std::time::Instant::now();
-        let grid = Grid::new(w, h);
+        let grid = Grid::new(w, h, if whole.is_some() { TL } else { TH });
         for o in &mut self.outs { o.clear(grid.tiles()); }
+        let wide = whole.map(|v| Grid::new(v.size.x as usize, v.size.y as usize, finish::BAND));
+        if let Some(g) = &wide { for o in &mut self.actors { o.clear(g.tiles()); } }
         let mut jobs: Vec<(usize, usize, usize)> = vec![];
         for (i, l) in scene.lists.iter().enumerate() {
             if l.is_empty() { continue; }
@@ -139,17 +154,22 @@ impl Soft {
         }
         let foggy = self.art.show(env.fog);
         let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: leafy.autumn(), bare: leafy.bare(), clock: env.time };
+        // Without a limit of time nothing may be a little out of date.
+        self.tints.turn(aim > 0.0);
+        let tints = &self.tints;
+        let sun_whole = whole.map(|v| Sun { view: v, ..sun });
         let clouds = &scene.cloud;
         let size_ = vec2(g.map.w as f32, g.map.h as f32);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
         let cloud = |x: f32, z: f32| -> f32 { if clouds.len() != 128 * 128 { return 1.0; } let q = (vec2(x, z) + reach) / size_ * 128.0; 1.0 - 0.62 / 255.0 * clouds[(q.y.clamp(0.0, 127.0) as usize) * 128 + q.x.clamp(0.0, 127.0) as usize] as f32 };
-        let lamps = &scene.light;
+        let lamps = &scene.lamps.light;
         let lamp = |x: f32, z: f32| -> Vec3A { if lamps.len() != g.map.w * g.map.h { Vec3A::ZERO } else { Vec3A::from_array(bake::lamp_at(lamps, g.map.w, g.map.h, x, z)) } };
         let curve = |v: f32| { let t = (v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP); self.art.curve[(t as usize).min(TONE)] };
-        let (land, grove, models, crowd) = (&self.land, &self.grove, &self.models, &self.crowd);
+        let (land, grove, models, crowd, alive) = (&self.land, &self.grove, &self.models, &self.crowd, &self.alive);
         let bw = g.map.w / 4;
         let bh = g.map.h / 4;
         let outs = Split::new(&mut self.outs);
+        let actors = Split::new(&mut self.actors);
         let aside = vec3(env.sun.x, 0.0, env.sun.z).normalize_or(Vec3::X);
         pool_run(&self.pool, jobs.len(), |id, j| {
             let out = unsafe { outs.at(id) };
@@ -176,7 +196,7 @@ impl Soft {
                         if sx < -tall * 1.5 || sy < -tall || sx > view.size.x + tall * 1.5 || sy > view.size.y + tall * 2.5 { continue; }
                         let var = if var == 3 { k.anim[2] % 3 } else { var } as usize;
                         let look = var + if k.extra[1] & 1 == 1 { 3 } else { 0 };
-                        let Some(i) = grove.find(kind as usize, look, tall, k.tint[3] as f32 / 255.0) else { continue };
+                        let Some(i) = grove.find(kind as usize, look, tall * view.fine, k.tint[3] as f32 / 255.0) else { continue };
                         let im = grove.images[i].as_ref().unwrap();
                         let f = tall / im.ppu;
                         let (x0, y0) = (sx - im.foot.0 * f, sy - im.foot.1 * f);
@@ -202,9 +222,14 @@ impl Soft {
                         let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else { 0.0 };
                         let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
                         let spot = Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) };
-                        let small = s == Sort::PersonFar || s == Sort::Person && px < 24.0;
-                        if small || s == Sort::Beast && px < 20.0 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot, &grid, out) { sun.speck(model, k, spot, &grid, if small { 0.17 } else { 0.30 }, out); } }
-                        else { sun.place(model, k, spot, &grid, px, out); }
+                        // What moves by itself is drawn point by point, the rest is woven.
+                        let (sun, grid, out, px) = match (&sun_whole, &wide) { (Some(s), Some(g)) if alive[mesh] => (s, g, unsafe { actors.at(id) }, px * view.fine), _ => (&sun, &grid, &mut *out, px) };
+                        let small = s == Sort::PersonFar || s == Sort::Person && px < NEAR;
+                        if small || s == Sort::Beast && px < NEAR * 0.85 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot, grid, out) { sun.speck(model, k, spot, grid, if small { 0.17 } else { 0.30 }, out); } }
+                        else if let (Some(s), Some(g), false) = (&sun_whole, &wide, alive[mesh]) {
+                            sun.place(model, k, spot, grid, px, Parts::Still, Some(tints), out);
+                            if model.lively { s.place(model, k, spot, g, px * view.fine, Parts::Moving, Some(tints), unsafe { actors.at(id) }); }
+                        } else { sun.place(model, k, spot, grid, px, Parts::All, (!alive[mesh]).then_some(tints), out); }
                     }
                 }
             }
@@ -215,7 +240,7 @@ impl Soft {
         self.times.late = self.outs.iter().map(|o| o.late.len()).sum();
 
         let t = std::time::Instant::now();
-        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid);
+        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid, whole.map(|_| g));
         self.times.puffs = ms(t);
 
         // Put everything together, tile by tile.
@@ -224,13 +249,22 @@ impl Soft {
         let (outs, land, art, grove, crowd, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.crowd, &self.puffs, &self.puff_bins);
         let tiles = Split::new(&mut self.tiles);
         let frame = Split::new(frame);
-        let edges = self.smooth_edges;
+        // Things at rest get their smooth edges from weaving.
+        let edges = self.smooth_edges && whole.is_none();
+        let deep = Split::new(&mut self.loom.deep);
         let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let planted = desks.len() + seedlings.len();
         let chores = planted + sketches.len();
         let (desk, moment, seedling, sketch, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), Split::new(&mut sketches), &shop);
         let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
         let clock = Split::new(&mut clocks);
+        // The tiles that took longest in the last picture go first, for the same reason.
+        if self.weight.len() != grid.tiles() { self.weight = vec![0.0; grid.tiles()]; }
+        let mut order: Vec<u32> = (0..grid.tiles() as u32).collect();
+        order.sort_by(|a, b| self.weight[*b as usize].total_cmp(&self.weight[*a as usize]));
+        let weight = Split::new(&mut self.weight);
+        // Two pixels around a tile are drawn as well where edges are smoothed across the seam.
+        let (tall, rim) = (grid.tall, if whole.is_some() { 0 } else { 2 });
         self.pool.run(chores + grid.tiles(), |id, j| {
             let t = unsafe { tiles.at(id) };
             let spent = unsafe { clock.at(id) };
@@ -239,32 +273,28 @@ impl Soft {
             if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, patience) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
             if j < planted { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
             if j < chores { unsafe { sketch.at(j - planted) }.draw(lib, art); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            let j = j - chores;
+            let j = order[j - chores] as usize;
+            let start = last;
             let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - last).as_secs_f32() * 1000.0; last = n; };
-            let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * TH as i32);
-            let (cw, ch) = ((TW as i32).min(grid.w - cx), (TH as i32).min(grid.h - cy));
-            // Two pixels around the tile are drawn as well, for smoothing across the seam.
-            t.start(cx - 2, cy - 2, cw + 4, ch + 4, back);
+            let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * tall);
+            let (cw, ch) = ((TW as i32).min(grid.w - cx), tall.min(grid.h - cy));
+            t.start(cx - rim, cy - rim, cw + 2 * rim, ch + 2 * rim, back);
             for o in outs { for &i in &o.bins[j] { paint(t, &o.tris[i as usize], art); } }
             mark(0);
             land.draw(t);
             mark(1);
-            let n: usize = outs.iter().map(|o| o.late_bins[j].len()).sum();
-            if n > 0 {
-                let mut late: Vec<(f32, u32, u32)> = Vec::with_capacity(n);
-                for (w, o) in outs.iter().enumerate() { late.extend(o.late_bins[j].iter().map(|l| (l.0, w as u32, l.1))); }
-                late.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-                for (_, w, i) in late { match &outs[w as usize].late[i as usize] {
-                    Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
-                    Late::Figure { put, picture } => { let p = crowd.pictures[*picture as usize].as_ref().unwrap(); figure(t, put, p.w, p.h, &p.body, &p.cloth); }
-                    Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h }); }
-                } }
-            }
+            small(t, outs, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
+                Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
+                Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h, rim: &im.rim }); }
+            });
             mark(2);
             for &i in &puff_bins[j] { puff(t, &puffs[i as usize], &art.sheet); }
             mark(3);
-            finish::done(t, cx as usize, cy as usize, cw as usize, ch as usize, w, edges, &frame);
+            if whole.is_some() { finish::keep(t, cx as usize, cy as usize, cw as usize, ch as usize, w, &frame, &deep); }
+            else { finish::done(t, cx as usize, cy as usize, cw as usize, ch as usize, w, edges, &frame); }
             mark(4);
+            *unsafe { weight.at(j) } = start.elapsed().as_secs_f32();
         });
         self.times.parts = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
         self.owed = (self.owed - self.times.parts[5]).max(-20.0);
@@ -274,6 +304,48 @@ impl Soft {
         self.times.raster = ms(t);
         self.times.all = ms(t0);
         if aim > 0.0 { self.pace += ((self.times.all / 16.7).clamp(1.0, 6.0) - self.pace) * 0.2; }
+    }
+    /// Turns the coarse picture drawn into `loom.low` and the ones before it into one as fine as the window.
+    pub fn weave(&mut self, view: &View, out: &mut [u32], then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
+        let Soft { loom, pool, tiles, actors, crowd, art, smooth_edges, .. } = self;
+        let (w, edges) = (view.size.x as usize, *smooth_edges);
+        let grid = Grid::new(w, view.size.y as usize, finish::BAND);
+        let (tiles, actors, crowd, art) = (Split::new(tiles), &*actors, &*crowd, &*art);
+        loom.weave(view, out, pool, &|id, b, rows, under| {
+            for j in 0..grid.cols as usize {
+                let bin = b * grid.cols as usize + j;
+                let late: usize = actors.iter().map(|o| o.late_bins[bin].len()).sum();
+                let solid = actors.iter().any(|o| !o.bins[bin].is_empty());
+                if late == 0 && !solid { continue; }
+                let (cx, cy) = (j * TW, b * finish::BAND);
+                let cw = TW.min(w - cx);
+                fn one(t: &mut impl Floor, l: &Late, crowd: &crowd::Crowd) {
+                    match l {
+                        Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                        Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
+                        Late::Stamp { .. } => {}
+                    }
+                }
+                // Small figures alone go straight onto the picture, from the farthest to the nearest.
+                if !solid { small(&mut loom::Ledge::new(rows, w, (cx, cx + cw), cy, under), actors, bin, late, |t, l| one(t, l, crowd)); continue; }
+                let mut p = finish::Patches::default();
+                let (ox, oy) = (cx as f32, cy as f32);
+                for o in actors {
+                    for &i in &o.bins[bin] { let q = &o.tris[i as usize].p; p.touch(q[0].x.min(q[1].x).min(q[2].x) - ox, q[0].y.min(q[1].y).min(q[2].y) - oy, q[0].x.max(q[1].x).max(q[2].x) - ox, q[0].y.max(q[1].y).max(q[2].y) - oy); }
+                    for &(_, i) in &o.late_bins[bin] { match &o.late[i as usize] {
+                        Late::Dot { x0, y0, x1, y1, .. } => p.touch(x0 - ox, y0 - oy, x1 - ox, y1 - oy),
+                        Late::Figure { put, picture } => { let c = &crowd.pictures[*picture as usize].as_ref().unwrap().cut; p.touch(put.x - ox, put.y - oy, put.x + c.w as f32 * put.f - ox, put.y + c.h as f32 * put.f - oy); }
+                        Late::Stamp { .. } => {}
+                    } }
+                }
+                let t = unsafe { tiles.at(id) };
+                let hidden = finish::lay_out(t, rows, w, (cx, cy), cw, under, &p);
+                for o in actors { for &i in &o.bins[bin] { paint(t, &o.tris[i as usize], art); } }
+                small(t, actors, bin, late, |t, l| one(t, l, crowd));
+                finish::take_in(t, rows, w, (cx, cy), cw, edges, hidden.then_some(under), &p);
+            }
+            then(b, rows);
+        });
     }
     /// The light of now in the season that the ground shows.
     fn leafy(&self, calm: &Env) -> Env { self.land.lit_for().map_or(*calm, |l| Env { season: l.season, heat: l.heat, ..*calm }) }
@@ -315,7 +387,18 @@ impl Soft {
         }
     }
 }
-fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid) {
+/// People drawn as small pictures become bodies with moving limbs from this many points of the window per unit on.
+const NEAR: f32 = 53.0;
+/// Draws the late things of one tile, the farthest first.
+fn small<T>(t: &mut T, outs: &[Out], bin: usize, n: usize, f: impl Fn(&mut T, &Late)) {
+    if n == 0 { return; }
+    let mut late: Vec<(f32, u32, u32)> = Vec::with_capacity(n);
+    for (w, o) in outs.iter().enumerate() { late.extend(o.late_bins[bin].iter().map(|l| (l.0, w as u32, l.1))); }
+    late.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, w, i) in late { f(t, &outs[w as usize].late[i as usize]); }
+}
+/// `land` is given when it matters what floats high above the ground.
+fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid, land: Option<&Ground>) {
     puffs.clear();
     puff_bins.resize_with(grid.tiles(), Vec::new);
     for b in &mut *puff_bins { b.clear(); }
@@ -341,7 +424,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
-        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft });
+        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft, veil: land.is_some_and(|g| at.y > g.height(vec2(at.x, at.z)) + 0.7) });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }

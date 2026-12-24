@@ -1,6 +1,7 @@
 //! Last touches on every tile: smooth edges, and off to the picture that goes to the window.
 use super::art::blend;
 pub use crate::ui::soft::BAND;
+use super::loom::{Line, Under};
 use super::raster::*;
 use crate::pool::Split;
 use mundarium_sim::util::smooth;
@@ -9,9 +10,13 @@ use mundarium_sim::util::smooth;
 #[inline(always)]
 pub fn corner(x: f32, y: f32) -> f32 {
     let (x, y) = (x - 0.5, (y - 0.5) * 0.85);
-    // The other renderer darkens light; this is the same step seen through the film curve.
-    (1.0 - 0.42 * smooth(0.18, 0.62, (x * x + y * y) * 1.6)).powf(0.52)
+    // The other renderer darkens light; this is the same step seen through the film curve, (1 - t) to the power of 0.52.
+    let t = 0.42 * smooth(0.18, 0.62, (x * x + y * y) * 1.6);
+    1.0 - t * (0.52 + t * (0.1248 + t * (0.0616 + t * 0.048)))
 }
+/// `exp(-x)` for positive numbers, good enough for mist.
+#[inline(always)]
+pub fn fade(x: f32) -> f32 { let mut v = (1.0 - x * (1.0 / 256.0)).max(0.0); for _ in 0..8 { v *= v; } v }
 
 /// Copies the inner part of a tile to the frame.
 pub fn done(t: &Tile, cx: usize, cy: usize, cw: usize, ch: usize, width: usize, edges: bool, frame: &Split<u32>) {
@@ -34,8 +39,96 @@ pub fn done(t: &Tile, cx: usize, cy: usize, cw: usize, ch: usize, width: usize, 
     }
 }
 
+/// Copies a coarse tile, which has no rim, together with its distances.
+#[allow(clippy::too_many_arguments)]
+pub fn keep(t: &Tile, cx: usize, cy: usize, cw: usize, ch: usize, width: usize, frame: &Split<u32>, deep: &Split<f32>) {
+    for y in 0..ch {
+        let src = y * PITCH;
+        let o = (cy + y) * width + cx;
+        unsafe { frame.range(o, cw) }.copy_from_slice(&t.col[src..src + cw]);
+        unsafe { deep.range(o, cw) }.copy_from_slice(&t.dep[src..src + cw]);
+    }
+}
+/// The parts of a piece of a band that matter: squares of 16 × 8 points, one bit for each.
+#[derive(Default)]
+pub struct Patches([u32; BAND / 8]);
+impl Patches {
+    /// Marks everything between two corners, given in points from the corner of the piece, with some room around them.
+    #[inline]
+    pub fn touch(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let (a, b) = ((x0 as i32 - 3) >> 4, (x1 as i32 + 4) >> 4);
+        let (c, d) = ((y0 as i32 - 3) >> 3, (y1 as i32 + 4) >> 3);
+        if b < 0 || a > 15 { return; }
+        let m = (0xffffu32 >> (15 - b.min(15))) & (0xffffu32 << a.max(0));
+        for r in c.max(0)..=d.min(BAND as i32 / 8 - 1) { self.0[r as usize] |= m; }
+    }
+    /// Marked stretches of a row, in points; the row may lie a little outside.
+    fn row(&self, y: i32) -> u32 { self.0[(y >> 3).clamp(0, BAND as i32 / 8 - 1) as usize] }
+    fn runs(mut m: u32, mut f: impl FnMut(i32, i32)) { while m != 0 { let a = m.trailing_zeros(); let n = (m >> a).trailing_ones(); f((a * 16) as i32, ((a + n) * 16) as i32); m &= !(((1u32 << n) - 1) << a); } }
+}
+/// Turns the marked parts of a piece of a woven band into a tile on which living things can be put. Tells whether something
+/// floats above it.
+pub fn lay_out(t: &mut Tile, rows: &[u32], w: usize, (cx, cy): (usize, usize), cw: usize, u: &Under, p: &Patches) -> bool {
+    let n = rows.len() / w;
+    (t.x, t.y, t.w, t.h) = (cx as i32 - 2, cy as i32 - 2, cw as i32 + 4, n as i32 + 4);
+    t.marks.fill((u16::MAX, 0));
+    let mut buf = Line::default();
+    let mut hidden = false;
+    for y in -2..n as i32 + 2 {
+        let row = &rows[y.clamp(0, n as i32 - 1) as usize * w..][..w];
+        Patches::runs(p.row(y - 2) | p.row(y + 2), |a, b| {
+            let (a, b) = (a - 2, (b + 2).min(cw as i32 + 2));
+            if a >= b { return; }
+            let o = ((y + 2) as usize * PITCH) + (a + 2) as usize;
+            let (from, to) = ((cx as i32 + a).max(0), (cx as i32 + b).min(w as i32));
+            let col = &mut t.col[o..o + (b - a) as usize];
+            // Beyond the window the picture goes on as it ends.
+            let lead = (from - cx as i32 - a) as usize;
+            col[..lead].fill(row[0]);
+            col[lead..lead + (to - from) as usize].copy_from_slice(&row[from as usize..to as usize]);
+            col[lead + (to - from) as usize..].fill(row[w - 1]);
+            let (deep, veil) = u.line(cx as i32 + a, cy as i32 + y, (b - a) as usize, &mut buf);
+            hidden |= veil.is_some();
+            t.dep[o..o + (b - a) as usize].copy_from_slice(deep);
+        });
+    }
+    hidden
+}
+/// Brings such a tile back, with smooth edges around things and behind whatever floats above them.
+#[allow(clippy::too_many_arguments)]
+pub fn take_in(t: &Tile, rows: &mut [u32], w: usize, (cx, cy): (usize, usize), cw: usize, edges: bool, veil: Option<&Under>, p: &Patches) {
+    let n = rows.len() / w;
+    let mut buf = Line::default();
+    for y in 0..n {
+        let src = (y + 2) * PITCH + 2;
+        let out = &mut rows[y * w + cx..y * w + cx + cw];
+        // Things reach from here to there in this row and its neighbours.
+        let (mut l, mut r) = (u16::MAX, 0);
+        for k in &t.marks[y + 1..y + 4] { l = l.min(k.0); r = r.max(k.1); }
+        Patches::runs(p.row(y as i32), |a, b| {
+            let (a, b) = (a as usize, (b as usize).min(cw));
+            if a >= b { return; }
+            if let Some(u) = veil && let (_, Some(v)) = u.line((cx + a) as i32, (cy + y) as i32, b - a, &mut buf) {
+                for ((o, s), v) in out[a..b].iter_mut().zip(&t.col[src + a..src + b]).zip(v) { let c = s & 0xffffff; if c != *o { *o = over(c, *o, *v as u32 + (*v >> 7) as u32); } }
+                return;
+            }
+            for (o, s) in out[a..b].iter_mut().zip(&t.col[src + a..src + b]) { *o = s & 0xffffff; }
+            if !edges || l > r { return; }
+            let (mut x, end) = ((l as usize).saturating_sub(3).max(a) & !3, (r as usize + 2).min(b));
+            while x < end {
+                let mut e = rough(&t.col, src + x);
+                if end - x < 4 { e &= (1 << (end - x)) - 1; }
+                while e != 0 { let i = x + e.trailing_zeros() as usize; e &= e - 1; out[i] = ease(&t.col, src + i); }
+                x += 4;
+            }
+        });
+    }
+}
+/// `b` laid over `a` with a strength of up to 256.
+fn over(a: u32, b: u32, k: u32) -> u32 { (((a & 0xff00ff) * (256 - k) + (b & 0xff00ff) * k) >> 8 & 0xff00ff) | (((a & 0xff00) * (256 - k) + (b & 0xff00) * k) >> 8 & 0xff00) }
+
 #[cfg(target_arch = "x86_64")]
-fn copy(out: &mut [u32], src: &[u32]) {
+pub(super) fn copy(out: &mut [u32], src: &[u32]) {
     use std::arch::x86_64::*;
     let n = out.len().min(src.len());
     // The picture will not be read again soon, so it goes past the cache.
@@ -46,7 +139,7 @@ fn copy(out: &mut [u32], src: &[u32]) {
     for i in m..n { out[i] = src[i] & 0xffffff; }
 }
 #[cfg(not(target_arch = "x86_64"))]
-fn copy(out: &mut [u32], src: &[u32]) { for (o, s) in out.iter_mut().zip(src) { *o = s & 0xffffff; } }
+pub(super) fn copy(out: &mut [u32], src: &[u32]) { for (o, s) in out.iter_mut().zip(src) { *o = s & 0xffffff; } }
 
 /// Which of four pixels in a row lie where two surfaces meet. The top byte tells surfaces apart; the ground and pictures
 /// of trees have none and are smooth by themselves. Green stands for brightness.
@@ -228,5 +321,8 @@ mod tests {
         assert_eq!(frame[63], 0xffffff);
     }
     #[test]
-    fn corners_are_darker() { assert!(corner(0.5, 0.5) == 1.0 && corner(0.0, 0.0) < 0.85 && corner(0.0, 0.0) > 0.5 && corner(0.02, 0.5) > 0.9); }
+    fn corners_are_darker() {
+        for i in 0..200 { let x = i as f32 / 199.0; let q = (x - 0.5) * (x - 0.5); let k = (1.0f32 - 0.42 * smooth(0.18, 0.62, (q + q * 0.7225) * 1.6)).powf(0.52); assert!((corner(x, x) - k).abs() < 0.002, "{x} {} {k}", corner(x, x)); assert!((fade(x * 5.0) - (-x * 5.0).exp()).abs() < 0.005); }
+        assert!(corner(0.5, 0.5) == 1.0 && corner(0.0, 0.0) < 0.85 && corner(0.0, 0.0) > 0.5 && corner(0.02, 0.5) > 0.9);
+    }
 }

@@ -5,6 +5,7 @@ use super::ground::Ground;
 use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
+use crate::pool::Pool;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::{Culture, EPOCHS};
@@ -14,6 +15,7 @@ use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
 use mundarium_sim::util::{hash01, sat, smooth};
 use mundarium_sim::view::*;
+use std::sync::Mutex;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -143,21 +145,31 @@ pub struct Scene {
     bridges: Vec<Vec<(Misc, Inst)>>,
     /// What can be seen of every chunk: anything at all, and figures as small as people.
     open: Vec<u8>,
-    /// Glow of lamps, fires and lava on the ground, one texel per cell.
-    pub light: Vec<[f32; 3]>,
-    /// The same without flashes, when there are any.
-    still: Vec<[f32; 3]>,
-    light_at: f32,
-    /// Something shines in `light`.
-    lit: bool,
-    pub light_new: bool,
-    /// Short-lived lights: place, reach and colour. Filled by the effects.
-    pub glows: Vec<(Vec2, f32, Vec3)>,
-    glowed: bool,
+    pub lamps: Lamps,
     /// Shade thrown by clouds over the whole map, `fx::SHADE` texels wide.
     pub cloud: Vec<u8>,
     pub drawn: Stats,
+    /// Room for everybody who helps to put the scene together.
+    parts: [Part; 3],
 }
+/// Light on the ground.
+#[derive(Default)]
+pub struct Lamps {
+    /// Glow of lamps, fires and lava, one texel per cell.
+    pub light: Vec<[f32; 3]>,
+    /// The same without flashes, when there are any.
+    still: Vec<[f32; 3]>,
+    at: f32,
+    /// Something shines in `light`.
+    lit: bool,
+    pub new: bool,
+    /// Short-lived lights: place, reach and colour. Filled by the effects.
+    pub glows: Vec<(Vec2, f32, Vec3)>,
+    glowed: bool,
+}
+/// What one of several workers adds to the scene.
+#[derive(Default)]
+pub struct Part { /** Instances per mesh of the library. */ pub lists: Vec<Vec<Inst>>, pub sprites: Vec<Sprite>, pub drawn: Stats }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Stats { pub people: usize, pub trees: usize, pub buildings: usize, pub beasts: usize, pub sprites: usize }
 
@@ -170,6 +182,8 @@ pub struct Shot<'a> {
     pub focus: Focus, pub zoom: f32, pub detail: f32,
     /// Season that the ground shows. It may lag behind the time by a moment, and what stands on the ground has to agree with it.
     pub soil: &'a Env,
+    /// Trees shrink where they would hide this place from the eye; the second number tells how much.
+    pub glade: Option<(Vec2, f32)>,
     /// Strength of painted halos around lights; the renderer with real bloom needs less of them.
     pub halo: f32,
 }
@@ -177,19 +191,33 @@ pub struct Shot<'a> {
 impl Scene {
     pub fn clear(&mut self, lib: &Library) { self.lists.resize_with(lib.meshes.len(), Vec::new); for l in &mut self.lists { l.clear(); } self.sprites.clear(); self.drawn = Stats::default(); }
 
-    pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx) {
+    /// Puts together everything that can be seen. With a `pool` several threads share the work.
+    pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx, pool: Option<&Pool>) {
         self.survey(s);
-        self.nature(s);
-        self.houses(s);
-        self.people(s);
-        self.beasts(s);
-        self.parties(s);
-        fx.draw(self, s);
-        self.lights(s);
+        let Scene { lists, sprites, trees, bridges, open, lamps, cloud, drawn, parts } = self;
+        for p in parts.iter_mut() { p.lists.resize_with(s.lib.meshes.len(), Vec::new); p.sprites.clear(); p.drawn = Stats::default(); }
+        // The first part has most of the things, so they stay where it puts them.
+        std::mem::swap(lists, &mut parts[0].lists);
+        std::mem::swap(sprites, &mut parts[0].sprites);
+        let [a, b, c] = parts;
+        let (a, b, c) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new(&mut *b), Mutex::new((&mut *c, lamps, cloud)));
+        let open = &open[..];
+        let job = |k: usize| match k {
+            0 => { let (fx_part, lamps, cloud) = &mut *c.lock().unwrap(); fx.draw(fx_part, &mut lamps.glows, cloud, s); lamps.paint(s); }
+            1 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
+            _ => { let part = &mut *b.lock().unwrap(); part.people(s, open); part.beasts(s, open); part.parties(s); }
+        };
+        if let Some(pool) = pool { pool.run(3, |_, k| job(k)); } else { for k in 0..3 { job(k); } }
+        std::mem::swap(lists, &mut self.parts[0].lists);
+        std::mem::swap(sprites, &mut self.parts[0].sprites);
+        *drawn = self.parts[0].drawn;
+        for p in &mut self.parts[1..] {
+            for (all, l) in lists.iter_mut().zip(&mut p.lists) { if !l.is_empty() { all.append(l); } }
+            sprites.append(&mut p.sprites);
+            for (a, b) in [(&mut drawn.people, p.drawn.people), (&mut drawn.trees, p.drawn.trees), (&mut drawn.buildings, p.drawn.buildings), (&mut drawn.beasts, p.drawn.beasts)] { *a += b; }
+        }
+        drawn.sprites = sprites.len();
     }
-
-    /// Lamps and fires that stay long enough to be painted into remembered pictures.
-    pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
 
     /// Most of a large world lies outside the picture. Whole chunks are ruled out first, everything in them after that
     /// without another look.
@@ -200,43 +228,54 @@ impl Scene {
         self.open.extend((0..g.stamp.len()).map(|i| {
             let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
             let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
-            v.sees(mid, 24.0) as u8 | ((v.px(mid) > 2.2) as u8) << 1
+            v.sees(mid, 24.0) as u8 | ((v.wide_px(mid) > 2.2) as u8) << 1
         }));
     }
-    fn nature(&mut self, s: &Shot) {
+}
+
+type Trees = Vec<(u32, Vec<(u8, u8, Inst)>)>;
+type Bridges = Vec<Vec<(Misc, Inst)>>;
+impl Part {
+    fn nature(&mut self, s: &Shot, trees: &mut Trees, bridges: &mut Bridges) {
         let (g, v) = (s.ground, s.view);
         let cols = g.cols();
-        self.trees.resize_with(g.stamp.len(), || (u32::MAX, vec![]));
-        self.bridges.resize_with(g.stamp.len(), Vec::new);
+        trees.resize_with(g.stamp.len(), || (u32::MAX, vec![]));
+        bridges.resize_with(g.stamp.len(), Vec::new);
         let far_px = 21.0;
+        let glade = s.glade.map(|(p, k)| (p, (vec2(v.eye.x, v.eye.z) - p).normalize_or_zero(), k));
         for i in 0..g.stamp.len() {
-            if self.trees[i].0 != g.stamp[i] { self.plant(i, g); self.trees[i].0 = g.stamp[i]; }
+            if trees[i].0 != g.stamp[i] { Self::plant(i, g, &mut trees[i].1, &mut bridges[i]); trees[i].0 = g.stamp[i]; }
             let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
             let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
             if !v.sees(mid, 14.0) { continue; }
             let px = v.px(mid);
-            if !self.trees[i].1.is_empty() {
+            if !trees[i].1.is_empty() {
                 let warm = g.map.celsius(g.map.cell(vec2(cx, cy)));
                 let snow = (s.soil.snow(warm) * 255.0) as u8;
                 let fall = (s.soil.autumn() * 255.0) as u8;
                 let far = px < far_px;
-                for (t, var, inst) in &self.trees[i].1 {
+                for (t, var, inst) in &trees[i].1 {
                     let mut k = *inst;
                     k.tint[3] = snow; k.extra[2] = fall; k.extra[3] = far as u8 * 255;
+                    if let Some((p, d, strong)) = glade && let o = vec2(k.pos[0], k.pos[2]) - p && o.length_squared() < 40.0 {
+                        // Along the line of sight, from a little behind the place to well in front of it.
+                        let u = o.dot(d);
+                        let off = (o - d * u.clamp(-0.4, 3.4)).length();
+                        k.scale *= 1.0 - strong * 0.82 * smooth(2.3, 1.0, off);
+                    }
                     self.lists[s.lib.tree(*t, *var as usize, far)].push(k);
                 }
-                self.drawn.trees += self.trees[i].1.len();
+                self.drawn.trees += trees[i].1.len();
             }
-            for (m, b) in &self.bridges[i] { self.lists[s.lib.misc(*m)].push(*b); }
+            for (m, b) in &bridges[i] { self.lists[s.lib.misc(*m)].push(*b); }
             if px > 46.0 && s.detail > 0.0 { self.litter(s, i, cols); }
         }
     }
-    fn plant(&mut self, i: usize, g: &Ground) {
+    fn plant(i: usize, g: &Ground, list: &mut Vec<(u8, u8, Inst)>, bridges: &mut Vec<(Misc, Inst)>) {
         let cols = g.cols();
         let (cx, cy) = (i % cols * CHUNK, i / cols * CHUNK);
-        let list = &mut self.trees[i].1;
         list.clear();
-        self.bridges[i].clear();
+        bridges.clear();
         for y in cy..(cy + CHUNK).min(g.map.h) { for x in cx..(cx + CHUNK).min(g.map.w) {
             let c = y * g.map.w + x;
             let t = g.map.tree[c];
@@ -252,7 +291,7 @@ impl Scene {
                 let wet = |c: usize| g.map.depth(c) > SHALLOW;
                 let near = |dx: i32, dy: i32| g.map.idx(x as i32 + dx, y as i32 + dy).filter(|&n| g.map.road[n] > 0);
                 let high = |c: usize| g.level[c].max(g.map.water[c]) + 0.16;
-                let mut put = |m: Misc, dx: f32, dy: f32, y0: f32| self.bridges[i].push((m, Inst { pos: [x as f32 + 0.5 + dx * 0.5, y0, y as f32 + 0.5 + dy * 0.5], scale: 1.0, rot: if m == Misc::Pier { [1.0, 0.0] } else { let l = dx.hypot(dy); [dx / l, dy / l] }, cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] }));
+                let mut put = |m: Misc, dx: f32, dy: f32, y0: f32| bridges.push((m, Inst { pos: [x as f32 + 0.5 + dx * 0.5, y0, y as f32 + 0.5 + dy * 0.5], scale: 1.0, rot: if m == Misc::Pier { [1.0, 0.0] } else { let l = dx.hypot(dy); [dx / l, dy / l] }, cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] }));
                 if wet(c) {
                     put(Misc::Pier, 0.0, 0.0, high(c));
                     // Where the road on the bank has long been overgrown, the bridge still reaches it.
@@ -298,14 +337,14 @@ impl Scene {
         } }
     }
 
-    fn houses(&mut self, s: &Shot) {
-        let open = std::mem::take(&mut self.open);
+    fn houses(&mut self, s: &Shot, open: &[u8]) {
         for b in &s.frame.buildings {
             if open[s.ground.chunk_at(b.pos)] & 1 == 0 { continue; }
             let y = s.ground.height(b.pos);
             let p = vec3(b.pos.x, y, b.pos.y);
             if !s.view.sees(p, 3.2) { continue; }
-            let px = s.view.px(p);
+            // What is drawn point by point over several pictures shows a little more than one of them alone.
+            let px = s.view.px(p) * s.view.fine.sqrt();
             let far = px < 8.5 && b.done >= 1.0;
             let id = if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) };
             let h = s.lib.meshes[id].height;
@@ -330,18 +369,16 @@ impl Scene {
             }
             self.drawn.buildings += 1;
         }
-        self.open = open;
     }
 
-    fn people(&mut self, s: &Shot) {
+    fn people(&mut self, s: &Shot, open: &[u8]) {
         let clock = s.clock;
-        let open = std::mem::take(&mut self.open);
         for p in &s.frame.people {
             if p.flags & pf::AFLOAT != 0 || open[s.ground.chunk_at(p.pos)] != 3 { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
             let mut at = vec3(q.x, s.ground.surface(q), q.y);
             if !s.view.sees(at, 1.0) { continue; }
-            let px = s.view.px(at);
+            let px = s.view.wide_px(at);
             if px < 3.2 { continue; }
             // Figures shrink more slowly than the land, so that a crowd stays readable from above.
             let grow = (7.5 / (px * 0.42)).clamp(1.0, 2.1) * smooth(3.2, 4.6, px);
@@ -380,17 +417,15 @@ impl Scene {
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
-        self.open = open;
     }
 
-    fn beasts(&mut self, s: &Shot) {
-        let open = std::mem::take(&mut self.open);
+    fn beasts(&mut self, s: &Shot, open: &[u8]) {
         for b in &s.frame.beasts {
             if open[s.ground.chunk_at(b.pos)] != 3 { continue; }
             let q = b.prev.lerp(b.pos, s.alpha);
             let mut at = vec3(q.x, s.ground.surface(q), q.y);
             if !s.view.sees(at, 1.0) { continue; }
-            let px = s.view.px(at);
+            let px = s.view.wide_px(at);
             if px < 4.0 { continue; }
             let grow = (6.5 / (px * 0.5)).clamp(1.0, 1.9) * smooth(4.0, 5.5, px);
             let swims;
@@ -404,14 +439,13 @@ impl Scene {
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }
-        self.open = open;
     }
 
     fn parties(&mut self, s: &Shot) {
         for p in &s.frame.parties {
             let at = s.ground.place(p.pos);
             if !s.view.sees(at, 6.0) { continue; }
-            let px = s.view.px(at);
+            let px = s.view.wide_px(at);
             let k = hue(p.hue);
             let d = p.dir.normalize_or(Vec2::X);
             let side = vec2(-d.y, d.x);
@@ -428,19 +462,24 @@ impl Scene {
         }
     }
 
+}
+
+impl Lamps {
+    /// Lamps and fires that stay long enough to be painted into remembered pictures.
+    pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
     /// Paints the glow of windows, fires and molten rock into the light map. A few times per second is enough.
-    fn lights(&mut self, s: &Shot) {
+    fn paint(&mut self, s: &Shot) {
         let (w, h) = (s.ground.map.w, s.ground.map.h);
-        self.light_new = false;
+        self.new = false;
         let quick = !self.glows.is_empty() || self.glowed;
         self.glowed = !self.glows.is_empty();
-        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < if quick { 0.03 } else { 0.14 } { return; }
+        if self.light.len() == w * h && (s.env.time - self.at).abs() < if quick { 0.03 } else { 0.14 } { return; }
         // By day, with nothing on fire, there is nothing to paint.
         let shines = quick || s.env.night > 0.02 || !s.frame.fires.is_empty() || !s.frame.lava.is_empty();
         if self.light.len() == w * h && !shines && !self.lit { return; }
         self.lit = shines;
-        self.light_at = s.env.time;
-        self.light_new = true;
+        self.at = s.env.time;
+        self.new = true;
         self.light.clear();
         self.light.resize(w * h, [0.0; 3]);
         let light = &mut self.light;

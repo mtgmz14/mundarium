@@ -77,7 +77,7 @@ pub struct App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 2], rest: f32, tris: usize }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], weave: [f32; 5], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 2], rest: f32, tris: usize }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -440,6 +440,7 @@ impl App {
         // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
         if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0); }
+        else { let of = if self.following { self.stage.place(self.hud.focus) } else { None }; self.stage.clear_view(of, dt); }
         if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
         if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); }
@@ -467,7 +468,8 @@ impl App {
         let craft = self.craft();
         if let Some(c) = &mut self.canvas { c.set(craft); }
         let inner = self.canvas.as_ref().unwrap().inner();
-        self.stage.look(vec2(w, h), vec2(inner.0 as f32, inner.1 as f32), self.set.shake);
+        let grain = self.canvas.as_ref().unwrap().grain();
+        self.stage.look(vec2(w, h), vec2(inner.0 as f32, inner.1 as f32), grain, self.set.shake);
         self.ui.start(vec2(w, h), k, dt);
         let world = self.stage.parcel.is_some();
         if self.playing && world && (!self.hud.hidden || self.observer) {
@@ -500,7 +502,7 @@ impl App {
         let aim = if self.curtain >= 1.0 { 0.0 } else { 1000.0 / self.wanted_fps().clamp(20.0, 60.0) };
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
-        if world { self.stage.compose(focus, craft.detail(), c.halo()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
+        if world { self.stage.compose(focus, craft.detail(), c.halo(), c.pool()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
         if let Err(e) = c.draw(&self.stage, world, &mut self.ui.p, aim, snap) {
             // The card is gone or refuses: the processor takes over.
             if self.canvas.as_ref().is_some_and(|c| c.card()) { self.set.renderer = Renderer::Processor; self.open_canvas()?; self.hud.say(say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}"), Icon::Warn); } else { return Err(e); }
@@ -509,6 +511,7 @@ impl App {
         mark(&mut self.log, 4);
         self.stage.laid = c.laid();
         for i in 0..4 { self.log.draw[i] += c.laps[i]; }
+        if let Some(w) = c.weaving() { for (a, b) in self.log.weave.iter_mut().zip(w) { *a += b; } }
         if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } self.log.tris += t.tris; }
         if let Some(shot) = c.shot() { self.take(shot); mark(&mut self.log, 5); }
         Ok(true)
@@ -719,9 +722,9 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={} weaving={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
         l.done = done; l.rest = rest; l.flaws = flaws; l.tris = 0;
-        l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11];
+        l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
     }
 }
 /// Four fifths of a screen, never wider than a film and with room for the title and the taskbar.

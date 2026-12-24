@@ -1,6 +1,6 @@
 //! The eye above the table: a long lens looking down at an angle that flattens as it comes closer.
 use super::ground::Ground;
-use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec3, vec4};
 use mundarium_sim::util::{lerp, smooth};
 
 pub const FOV: f32 = 0.52;
@@ -17,7 +17,8 @@ pub struct Camera {
     pub rise: f32,
     pub size: Vec2,
 }
-pub struct View { pub vp: Mat4, pub inv: Mat4, pub eye: Vec3, pub fwd: Vec3, pub right: Vec3, pub up: Vec3, pub size: Vec2, pub near: f32, pub far: f32, pub scale: f32, pub planes: [Vec4; 6] }
+#[derive(Clone, Copy)]
+pub struct View { /** Points of the window for one drawn point, in a row or in a column. */ pub fine: f32, pub vp: Mat4, pub inv: Mat4, pub eye: Vec3, pub fwd: Vec3, pub right: Vec3, pub up: Vec3, pub size: Vec2, pub near: f32, pub far: f32, pub scale: f32, pub planes: [Vec4; 6] }
 
 /// A view that will be needed in a moment, so that the ground can be painted before the eye gets there.
 pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool }
@@ -52,10 +53,7 @@ impl Camera {
         let up = right.cross(fwd);
         let (near, far) = ((self.dist * 0.045).clamp(0.5, 40.0), self.dist * 2.6 + 160.0);
         let vp = persp(FOV * rim, screen.x / screen.y, near, far) * look(eye, fwd, Vec3::Y);
-        let m = vp.transpose();
-        let (r0, r1, r2, r3) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis);
-        let planes = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2].map(|p| p / p.truncate().length());
-        View { vp, inv: vp.inverse(), eye, fwd, right, up, size: screen, near, far, scale: screen.y / (2.0 * (FOV * 0.5).tan()), planes }
+        View { fine: 1.0, vp, inv: vp.inverse(), eye, fwd, right, up, size: screen, near, far, scale: screen.y / (2.0 * (FOV * 0.5).tan()), planes: planes(&vp) }
     }
     /// Keeps the point of interest on the map and the eye above the mountains.
     pub fn settle(&mut self, g: &Ground, dt: f32) {
@@ -90,7 +88,26 @@ impl Camera {
         worst
     }
 }
+/// The six sides of what a view sees, facing in.
+fn planes(vp: &Mat4) -> [Vec4; 6] {
+    let m = vp.transpose();
+    let (r0, r1, r2, r3) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis);
+    [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2].map(|p| p / p.truncate().length())
+}
 impl View {
+    /// The same picture with only every `n`th point of every `n`th row, starting from the point `at`. Drawn again from all
+    /// other starts, it gives every point of the full picture.
+    pub fn every(&self, n: usize, at: (usize, usize)) -> View {
+        let k = n as f32;
+        let size = (self.size / k).ceil();
+        let part = self.size / (size * k);
+        let off = (0.5 - (vec2(at.0 as f32, at.1 as f32) + 0.5) / k) / size * 2.0;
+        let bend = Mat4::from_cols(vec4(part.x, 0.0, 0.0, 0.0), vec4(0.0, part.y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(part.x + off.x - 1.0, 1.0 - part.y - off.y, 0.0, 1.0));
+        let vp = bend * self.vp;
+        View { fine: k, vp, inv: vp.inverse(), size, scale: self.scale / k, planes: planes(&vp), ..*self }
+    }
+    /// Size in pixels of the window of one unit at a point.
+    pub fn wide_px(&self, p: Vec3) -> f32 { self.px(p) * self.fine }
     /// Pixel position and distance along the view direction.
     pub fn project(&self, p: Vec3) -> Option<(Vec2, f32)> {
         let q = self.vp * p.extend(1.0);
