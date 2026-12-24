@@ -93,7 +93,13 @@ impl Land {
         Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
-    pub fn reset(&mut self) { for s in &mut self.slots { s.full = false; s.lit_id = 0; s.next_id = 0; } self.index.clear(); self.now = None; self.next = None; self.past = None; self.bounds.clear(); }
+    pub fn reset(&mut self) {
+        for s in &mut self.slots { s.full = false; s.lit_id = 0; s.next_id = 0; s.dirty = None; }
+        // Places of the old world may not exist in the new one.
+        (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
+        (self.now, self.next, self.past, self.over) = (None, None, None, None);
+        (self.asked, self.hasty) = (false, false);
+    }
     /// The coarse pictures, which stand in for all others, are not there yet.
     pub fn blank(&self, g: &Ground) -> bool { self.now.is_none() || (0..2).any(|lv| (0..g.map.h.div_ceil(span(lv))).any(|tz| (0..Self::cols(g, lv)).any(|tx| self.ready(g, lv, tx, tz).is_none()))) }
     fn cols(g: &Ground, lv: usize) -> usize { g.map.w.div_ceil(span(lv)) }

@@ -916,6 +916,8 @@ dependencies = [
  "jpeg-encoder",
  "mundarium-sim",
  "png",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

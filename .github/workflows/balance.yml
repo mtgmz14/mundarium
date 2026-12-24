@@ -1,0 +1,51 @@
+name: balance
+
+# Many long histories without graphics, side by side on several machines. The world is deterministic, so the numbers are the
+# same as on any other computer.
+on:
+  workflow_dispatch:
+    inputs:
+      from: { type: number, default: 101, description: "First seed" }
+      years: { type: number, default: 400, description: "Years to simulate" }
+      size: { type: number, default: 384, description: "Side of the map in cells" }
+
+permissions:
+  contents: read
+
+jobs:
+  worlds:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc -V
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p mundarium-lab
+      - run: |
+          FIRST=$(( ${{ inputs.from }} + ${{ matrix.part }} * 4 ))
+          target/release/mundarium-lab batch --from $FIRST --to $((FIRST + 3)) --years ${{ inputs.years }} --size ${{ inputs.size }} --jobs 4 --rows part-${{ matrix.part }}.rows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rows-${{ matrix.part }}
+          path: part-*.rows
+          if-no-files-found: error
+
+  report:
+    needs: worlds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc -V
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          path: parts
+          merge-multiple: true
+      - run: cargo build --release --locked -p mundarium-lab
+      - run: mkdir report && target/release/mundarium-lab gather --dir parts --save report/worlds.txt --table report/table.md --chart report/people.svg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: report

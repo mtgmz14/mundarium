@@ -71,8 +71,9 @@ fn main() {
         "run" => run::one(),
         "fires" => run::fires(),
         "batch" => run::batch(),
+        "gather" => run::gather(),
         "time" => run::time_use(),
         "jpeg" => jpeg::run(),
-        _ => eprintln!("usage: mundarium-lab maps|map|biomes|run|batch|fires|time|jpeg [--seed N] [--size N] [--years N] [--out file.png]"),
+        _ => eprintln!("usage: mundarium-lab maps|map|biomes|run|batch|gather|fires|time|jpeg [--seed N] [--size N] [--years N] [--out file.png]"),
     }
 }
