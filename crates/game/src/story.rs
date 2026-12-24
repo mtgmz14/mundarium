@@ -134,7 +134,7 @@ pub fn peril(p: Peril) -> (&'static str, Icon) {
     match p {
         Peril::Fire => (t("pożar", "fire"), Icon::Fire), Peril::Flood => (t("powódź", "flood"), Icon::Flood), Peril::Tsunami => (t("fala tsunami", "tsunami"), Icon::Flood), Peril::Storm => (t("burza", "storm"), Icon::Storm), Peril::Tornado => (t("tornado", "tornado"), Icon::Tornado), Peril::Quake => (t("trzęsienie ziemi", "earthquake"), Icon::Quake),
         Peril::Volcano => (t("wybuch wulkanu", "volcanic eruption"), Icon::Volcano), Peril::Meteor => (t("upadek meteorytu", "meteorite impact"), Icon::Meteor), Peril::Plague => (t("zaraza", "plague"), Icon::Plague), Peril::Famine => (t("głód", "famine"), Icon::Food), Peril::Bomb => (t("bombardowanie", "bombing"), Icon::Bomb), Peril::Atom => (t("wybuch atomowy", "atomic blast"), Icon::Atom),
-        Peril::Beam => (t("słoneczna lanca", "sun lance"), Icon::Lance), Peril::Gas => (t("czarna mgła", "black mist"), Icon::Mist), Peril::Radiation => (t("skażenie", "radiation"), Icon::Radiation), Peril::Frost => (t("mróz", "frost"), Icon::Snow),
+        Peril::Beam => (t("słoneczna lanca", "sun lance"), Icon::Lance), Peril::Gas => (t("czarna mgła", "black mist"), Icon::Mist), Peril::Radiation => (t("skażenie", "radiation"), Icon::Radiation), Peril::Frost => (t("mróz", "frost"), Icon::Snow), Peril::War => (t("wojna", "war"), Icon::Swords),
     }
 }
 pub fn cause(c: Cause) -> &'static str { match c { Cause::Border => t("spór o ziemię", "disputed land"), Cause::Raid => t("najazdy", "raids"), Cause::Forest => t("wycięty święty las", "a felled sacred grove"), Cause::Hunger => t("głód", "hunger"), Cause::Conquest => t("dawny podbój", "an old conquest"), Cause::Betrayal => t("zdrada", "betrayal"), Cause::Liberation => t("rodacy pod obcą władzą", "kin under foreign rule"), Cause::Revenge => t("zemsta", "revenge"), Cause::Ore => t("złoża rudy", "ore deposits"), Cause::Discord => t("zasiana niezgoda", "sown discord"), Cause::Slain => t("zabici rodacy", "slain kin"), Cause::Alliance => t("obrona sojusznika", "defence of an ally") } }
@@ -160,7 +160,7 @@ pub fn tell(e: &Entry) -> (Icon, String) {
         Fact::TownLost { town, peril: Some(p) } => (Icon::Ruin, { let p = peril(*p).0; say!("Osada {town} przestaje istnieć. Przyczyna: {p}.", "The settlement of {town} is no more. Cause: {p}.") }),
         Fact::TownLost { town, peril: None } => (Icon::Ruin, say!("Osada {town} pustoszeje.", "The settlement of {town} stands empty.")),
         Fact::TownTaken { town, by, from } => (Icon::Swords, say!("{by} zdobywa osadę {town}. Dotąd rządziło tu państwo {from}.", "{by} captures {town} from {from}.")),
-        Fact::TownSacked { town, by } => (Icon::Fire, say!("{by} pali osadę {town} do gołej ziemi.", "{by} burns {town} to the ground.")),
+        Fact::TownSacked { town, by } => (Icon::Fire, say!("{by} łupi osadę {town} i zostawia ją w ogniu.", "{by} plunders {town} and leaves it burning.")),
         Fact::TownFreed { town, state, from } => (Icon::Banner, say!("Osada {town} wraca do swoich i przyłącza się do państwa {state}. Kończy się władza państwa {from}.", "{town} returns to its kin in {state}. The rule of {from} is over.")),
         Fact::StateFell { state, years: y } => (Icon::Ruin, { let y = years((*y).max(1) as u64); say!("Upada państwo {state}. Przetrwało {y}.", "{state} falls after {y}.") }),
         Fact::Epoch { state, epoch: k, first: true } => (Icon::Star, { let k = epoch_into(*k); say!("{state} jako pierwsze państwo świata wkracza w {k}.", "{state} is the first in the world to enter the {k}.") }),

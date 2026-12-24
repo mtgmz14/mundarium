@@ -90,6 +90,8 @@ impl Stage {
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
+    /// Has it only just happened? The chronicle of a loaded world comes all at once, but it is no news.
+    pub fn just_now(&self, e: &Entry) -> bool { self.frame().is_some_and(|f| f.tick.saturating_sub(e.tick) < 150) }
     pub fn year(&self) -> u32 { (self.tick() / YEAR) as u32 }
 
     /// Moves between pictures and takes the next one when the last has been reached. Returns true when one came.

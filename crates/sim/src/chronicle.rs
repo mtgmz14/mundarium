@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum Cause { Border, Raid, Forest, Hunger, Conquest, Betrayal, Liberation, Revenge, Ore, Discord, Slain, Alliance }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, Plague, Famine, Bomb, Atom, Beam, Gas, Radiation, Frost }
+pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, Plague, Famine, Bomb, Atom, Beam, Gas, Radiation, Frost, War }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Fate { Age, Hunger, Illness, Battle, Wound, Peril(Peril), Beast, Birth }

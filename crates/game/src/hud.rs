@@ -73,7 +73,7 @@ impl Hud {
     /// The new entries of the chronicle, shown for a moment at the edge.
     pub fn feed(&mut self, s: &Stage) {
         if self.news > s.news.len() { self.news = s.news.len(); }
-        for e in &s.news[self.news..] { if e.weight >= 3 { self.toasts.push_back(Toast { entry: e.clone(), age: 0.0 }); } }
+        for e in &s.news[self.news..] { if e.weight >= 3 && s.just_now(e) { self.toasts.push_back(Toast { entry: e.clone(), age: 0.0 }); } }
         while self.toasts.len() > 4 { self.toasts.pop_front(); }
         self.news = s.news.len();
     }

@@ -477,7 +477,7 @@ impl World {
             self.tally.sacked += 1;
             self.note(pos, if was_capital || pop > 90 { 4 } else { 3 }, by, Fact::TownSacked { town: name, by: nb });
             if let Some(s) = self.states.get_mut(from) { s.weariness = (s.weariness + 0.2).min(1.0); }
-            if self.towns.has(town) && self.towns[town].people.len() > 12 { self.exodus(town, crate::chronicle::Peril::Famine, 0.2); }
+            if self.towns.has(town) && self.towns[town].people.len() > 12 { self.exodus(town, crate::chronicle::Peril::War, 0.2); }
             self.go_home(party);
             return;
         }

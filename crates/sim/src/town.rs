@@ -778,7 +778,7 @@ impl World {
         let rad = near.iter().map(|x| self.map.rad[x.0] as f32).sum::<f32>() / near.len() as f32;
         let wet = near.iter().filter(|x| self.map.depth(x.0) > 0.4).count() as f32 / near.len() as f32;
         let ash = self.map.biome[c] == Biome::Ash as u8;
-        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (Peril::Volcano, 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::Storm), 0.30) } else if starving && self.rng.chance(0.10) { (Peril::Famine, 0.30) } else { return };
+        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (Peril::Volcano, 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::War), 0.30) } else if starving && self.rng.chance(0.10) { (Peril::Famine, 0.30) } else { return };
         if !self.rng.chance(0.4) { return; }
         self.exodus(id, peril, share);
     }

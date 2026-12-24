@@ -280,6 +280,51 @@ impl Brush<'_> {
             if t < land && i % 2 == 0 { let w = vec3(a.cos() * v, up - g * u, a.sin() * v) * 0.10; self.streak(at - w, at, size * 0.8, vec3(0.32, 0.28, 0.24) * self.amb, 0.35, false); }
         }
     }
+    /// What a blow does to open water: a column that shoots up and falls back, drops all around, then steam over white rings.
+    fn fountain(&mut self, p: Vec3, r: f32, t: f32, life: f32, seed: i32) {
+        let foam = vec3(0.90, 0.95, 1.0);
+        let g = 5.2;
+        // The crown leans outwards, the column stands in the middle.
+        for i in 0..42 {
+            let e = h(seed, i, 536);
+            let core = i % 3 == 0;
+            let a = i as f32 * 2.399 + seed as f32;
+            let up = r.sqrt() * if core { 5.0 + 2.4 * e } else { 2.3 + 1.5 * e };
+            let end = 2.0 * up / g;
+            if t > end + 0.5 { continue; }
+            let u = t.min(end);
+            let out = r * if core { 0.10 + 0.16 * e } else { 0.42 + (0.26 + 0.22 * e) * u };
+            let y = (up * u - 0.5 * g * u * u).max(0.0);
+            let q = p + vec3(a.cos() * out, y, a.sin() * out);
+            let size = r * (0.17 + 0.13 * e) * (1.0 + 0.55 * u);
+            self.puff(q, size, foam * (0.80 + 0.20 * e), 0.88 * smooth(0.0, 0.10, t) * smooth(end + 0.5, end * 0.55, t), i, t * (e - 0.5) * 1.6);
+            // Water below the head of each jet, so that the column does not fly off the sea.
+            if core { for m in 1..5 { let f = m as f32 / 5.0; self.puff(p + vec3(a.cos() * out * f, y * f, a.sin() * out * f), size * (1.15 - 0.3 * f), foam * 0.82, 0.72 * smooth(end, end * 0.45, t), i * 5 + m, t * 0.5); } }
+        }
+        for i in 0..70 {
+            let (a, e) = (h(seed, i, 537) * TAU, h(seed, i, 538));
+            let (v, up) = (r.sqrt() * (0.8 + 2.6 * e), r.sqrt() * (3.0 + 4.0 * h(seed, i, 539)));
+            if t > 2.0 * up / g { continue; }
+            let at = |t: f32| p + vec3(a.cos() * v * t, up * t - 0.5 * g * t * t, a.sin() * v * t);
+            self.streak(at((t - 0.07).max(0.0)), at(t), 0.05, foam * self.amb, 0.75, false);
+        }
+        // Rings run outwards; what has been stirred up stays white for a while.
+        let c = vec2(p.x, p.z);
+        for m in 0..3 { let f = t - m as f32 * 0.45; if f > 0.0 { self.ring(c, r * (0.7 + 1.5 * f), 0.22 + 0.16 * f, 0.05, foam * self.amb, 0.50 * smooth(3.4, 0.2, f), false); } }
+        for i in 0..22 {
+            let e = h(seed, i, 540);
+            let a = i as f32 * 2.399;
+            let q = c + vec2(a.cos(), a.sin()) * r * (1.0 + 0.9 * (1.0 - (-t).exp())) * ((i as f32 + 0.5) / 22.0).sqrt();
+            if !self.g.map.inside(q) || !self.wet(q) { continue; }
+            self.put(Sprite::new(vec3(q.x, self.g.water(q).0 + 0.05, q.y), r * (0.30 + 0.25 * e), foam * self.amb, 0.50 * smooth(0.2, 0.9, t) * smooth(life, life * 0.4, t), if i % 2 == 0 { Pic::Mist } else { Pic::Cloud2 }).flat().spin(e * 6.0 + t * 0.1));
+        }
+        // Steam: what fell was hot.
+        let k = smooth(0.7, 2.0, t) * smooth(life, life * 0.35, t);
+        if k > 0.0 { for i in 0..13 {
+            let f = i as f32 / 13.0; let e = h(seed, i, 547); let a = i as f32 * 2.399; let w = r * (0.3 + 0.6 * f);
+            self.puff(p + vec3(a.cos() * w * 0.6 + self.wind.x * t * f * 0.8, r * 0.25 + f * r * 2.2 * (1.0 - (-t * 0.5).exp()), a.sin() * w * 0.6 + self.wind.y * t * f * 0.8), r * (0.36 + 0.42 * f), Vec3::splat(0.80 + 0.12 * e), 0.40 * k, i, t * 0.12 * (e - 0.5));
+        } }
+    }
     fn sparks(&mut self, p: Vec3, r: f32, t: f32, life: f32, n: i32, seed: i32, col: Vec3) {
         for i in 0..n {
             let end = life * (0.45 + 0.55 * h(seed, i, 541));
@@ -690,30 +735,49 @@ fn volcano(b: &mut Brush, s: &Shot, p: Vec2, age: u32, r: f32, peak: f32, erupt:
     let f = (b.t * 0.7).floor() as i32;
     if h(f, 4, 638) < 0.35 && (b.t * 0.7).fract() < 0.16 { let o = vec3(h(f, 5, 639) - 0.5, 0.0, h(f, 6, 640) - 0.5) * 4.0; bolt(b, top + o + Vec3::Y * 11.0, top + o * 0.6 + Vec3::Y * 4.5, f, 0.8); }
 }
+/// A wave that runs over the sea: a wall of water with an unbroken crest of foam, and froth on its back.
 fn wave(b: &mut Brush, p: Vec2, front: f32, reach: f32, power: f32) {
     let k = sat(1.0 - front / reach);
-    let crest = (0.35 + power * 0.42) * k.powf(0.6);
-    if crest < 0.05 { return; }
-    let n = (front * 2.3).clamp(24.0, 170.0) as i32;
-    let sea = vec3(0.13, 0.33, 0.37);
+    let crest = (0.40 + power * 0.46) * k.powf(0.6);
+    if crest < 0.05 || front < 0.5 { return; }
+    let px = b.view.px(b.g.place(p));
+    // Close by the pieces are short enough to follow every bay, from afar there is no need for so many.
+    let step = (9.0 / px.max(0.5)).clamp(0.55, 2.4).max(front * TAU / 420.0);
+    let n = (front * TAU / step).ceil().max(16.0) as i32;
+    let step = front * TAU / n as f32;
+    let (sea, foam) = (vec3(0.10, 0.27, 0.32) * b.amb, vec3(0.93, 0.97, 1.0) * b.amb);
     for i in 0..n {
         let a = i as f32 / n as f32 * TAU;
         let d = vec2(a.cos(), a.sin());
-        let q = p + d * front;
+        // The pattern belongs to the place on the circle, not to the number of the piece.
+        let u = a * 9.0;
+        let swell = 1.0 + 0.16 * (u * 1.0 + 0.7).sin() + 0.10 * (u * 2.7 + b.t * 0.9).sin();
+        let q = p + d * (front + 0.22 * (u * 1.9 + b.t * 0.7).sin());
         if !b.g.map.inside(q) || !b.wet(q) { continue; }
         let y = b.g.water(q).0;
         let at = vec3(q.x, y, q.y);
         if !b.view.sees(at, 3.0) { continue; }
-        let step = front * TAU / n as f32;
         let along = vec3(-d.y, 0.0, d.x);
         let e = h(i, 0, 641);
-        let hgt = crest * (0.85 + 0.3 * e);
-        let sz = hgt * 0.62;
-        b.put(Sprite::new(at + Vec3::Y * hgt * 0.42, sz, sea * b.amb, 0.88, Pic::Mist).along(along, (step * 1.25 / sz).max(1.0)));
-        b.put(Sprite::new(at + Vec3::Y * hgt * 0.92, hgt * 0.30, vec3(0.93, 0.97, 1.0) * b.amb, 0.88, Pic::Cloud).spin(b.t * 1.5 + e * 6.0));
-        let back = p + d * (front - 0.9 - hgt);
-        if b.g.map.inside(back) && b.wet(back) { b.put(Sprite::new(vec3(back.x, b.g.water(back).0 + 0.05, back.y), step * 0.7 + 0.5, vec3(0.86, 0.93, 0.95) * b.amb, 0.34, Pic::Mist).flat().spin(e * 6.0)); }
-        if i % 2 == 0 { let f = (b.t * 1.4 + e).fract(); b.puff(at + vec3(-d.x * f * 0.6, hgt * (0.9 + 0.5 * f), -d.y * f * 0.6), hgt * (0.2 + 0.35 * f), vec3(0.92, 0.96, 1.0), 0.5 * (1.0 - f), i, f); }
+        let hgt = crest * swell;
+        let line = |size: f32| (step * 1.05 / size).max(1.0);
+        // The wall, then the light that shines through its top, then the foam.
+        let sz = hgt * 0.80;
+        b.put(Sprite::new(at + Vec3::Y * hgt * 0.40, sz, sea, 0.90, Pic::Mist).along(along, line(sz)));
+        let sz = hgt * 0.42;
+        b.put(Sprite::new(at + Vec3::Y * hgt * 0.80, sz, vec3(0.30, 0.66, 0.66) * b.amb, 0.62, Pic::Mist).along(along, line(sz)));
+        let sz = (hgt * (0.26 + 0.10 * e)).max(1.3 / px);
+        b.put(Sprite::new(at + Vec3::Y * hgt * 1.02, sz, foam, 0.80, Pic::Mist).along(along, line(sz)));
+        b.put(Sprite::new(at + Vec3::Y * hgt * (0.90 + 0.12 * e) - vec3(d.x, 0.0, d.y) * hgt * 0.12, hgt * (0.24 + 0.18 * e), foam, 0.62, if i % 2 == 0 { Pic::Cloud } else { Pic::Cloud2 }).spin(e * 6.0 + b.t * (e - 0.5)));
+        // Froth left behind, in streaks that thin out.
+        for m in 0..3 {
+            let g = h(i, m, 642);
+            let back = p + d * (front - hgt * 0.7 - (0.5 + m as f32 * 1.15 + g * 0.9) * (1.0 + step * 0.25));
+            if !b.g.map.inside(back) || !b.wet(back) { continue; }
+            b.put(Sprite::new(vec3(back.x, b.g.water(back).0 + 0.04, back.y), (step * 0.75 + 0.35) * (0.8 + 0.6 * g), foam, (0.42 - 0.13 * m as f32) * (0.45 + 0.75 * h(i, m, 643)) * k.sqrt(), if (i + m) % 2 == 0 { Pic::Mist } else { Pic::Cloud2 }).flat().spin(g * 6.0));
+        }
+        // Spray torn off the crest.
+        if px > 5.0 || i % 2 == 0 { let f = (b.t * (1.1 + 0.6 * e) + e * 7.0).fract(); b.puff(at + vec3(d.x * f * 0.9, hgt * (1.0 + 0.7 * f * (1.4 - f)), d.y * f * 0.9), hgt * (0.12 + 0.30 * f), vec3(0.92, 0.96, 1.0), 0.42 * (1.0 - f), i, f); }
     }
 }
 fn beam(b: &mut Brush, from: Vec2, to: Vec2, age: f32) {
@@ -829,6 +893,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             // What is left of the tail in the sky.
             if t < 3.5 { let k = smooth(3.5, 0.3, t); for i in 0..18 { let g = i as f32 / 18.0; b.puff(at + FALL * (2.0 + g * 26.0) + vec3(b.wind.x, 0.0, b.wind.y) * t * 0.5, r * (0.45 + 0.6 * g) * (1.0 + t * 0.22), Vec3::splat(0.40), 0.42 * k * (1.0 - g), i, t * 0.1); } }
             if t < 0.5 { b.put(Sprite::new(at + Vec3::Y * r * 0.4, r * 5.0 * (1.0 - t * 1.4), vec3(12.0, 10.0, 8.0), (1.0 - t / 0.5).powi(2), Pic::Glow).light()); }
+            if b.wet(p) { b.fireball(at + Vec3::Y * 0.2, r * 0.60, t, 1.3, 9, seed); b.fountain(at, r, t, l.life, seed); return; }
             b.fireball(at + Vec3::Y * 0.2, r * 0.95, t, 4.2, 14, seed);
             b.debris(at, r * 1.15, t, 30, seed);
             b.sparks(at + Vec3::Y * 0.4, r * 1.6, t, 1.4, 30, seed, vec3(8.0, 4.4, 1.2));
@@ -842,6 +907,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             let at = b.land(p);
             let q = r * 0.30;
             if t < 0.35 { b.put(Sprite::new(at + Vec3::Y * q * 0.5, q * 5.5 * (1.0 - t), vec3(12.0, 10.0, 7.0), (1.0 - t / 0.35).powi(2), Pic::Glow).light()); }
+            if b.wet(p) { b.fireball(at + Vec3::Y * 0.1, q * 0.65, t, 1.1, 8, seed); b.fountain(at, q, t, l.life, seed); return; }
             b.fireball(at + Vec3::Y * 0.1, q, t, 3.4, 13, seed);
             b.debris(at, q * 1.1, t, 20, seed);
             b.sparks(at + Vec3::Y * 0.3, q * 2.0, t, 1.0, 24, seed, vec3(8.0, 4.0, 1.0));

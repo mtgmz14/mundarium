@@ -22,11 +22,13 @@ pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Co
 struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8 }
 
 struct Fresh { entry: Entry, born: f32, shown: bool }
+/// What was shown and when; the sign of the caption tells the kind of picture.
+struct Seen { key: u64, sign: Icon, at: Vec2, when: f32 }
 
 pub struct Director {
     shot: Option<Shot>,
     fresh: Vec<Fresh>,
-    recent: VecDeque<(u64, f32)>,
+    recent: VecDeque<Seen>,
     clock: f32,
     think: f32,
     last_world: f32, last_wide: u8,
@@ -56,11 +58,11 @@ impl Director {
         self.clock += dt;
         // News may have been cut from the front of the list.
         if self.news > s.news.len() { self.news = s.news.len(); }
-        for e in &s.news[self.news..] { if e.weight >= 2 && moving { self.fresh.push(Fresh { entry: e.clone(), born: self.clock, shown: false }); } }
+        for e in &s.news[self.news..] { if e.weight >= 2 && moving && s.just_now(e) { self.fresh.push(Fresh { entry: e.clone(), born: self.clock, shown: false }); } }
         self.news = s.news.len();
         let now = self.clock;
         self.fresh.retain(|f| now - f.born < 40.0 && !f.shown);
-        self.recent.retain(|r| now - r.1 < 420.0);
+        self.recent.retain(|r| now - r.when < 420.0);
 
         self.lead(s, dt);
         self.think -= dt;
@@ -77,7 +79,7 @@ impl Director {
     }
 
     fn cut_to(&mut self, s: &mut Stage, k: Shot) {
-        self.recent.push_back((k.key, self.clock));
+        self.recent.push_back(Seen { key: k.key, sign: k.caption.icon, at: k.at, when: self.clock });
         if k.subject == Subject::World { self.last_world = self.clock; }
         self.last_wide = k.wide;
         // Whatever happened here has now been seen.
@@ -209,7 +211,13 @@ impl Director {
         let since = self.clock - self.last_world;
         all.push(Shot { subject: Subject::World, key: key(9, 0), at: s.cam.size * 0.5, dist: big * (1.5 + r.f() * 0.5), turn: swing(r, 0.012), time: 13.0, weight: 2.0 + (since / 9.0).min(26.0), pace: 0.8, caption: world_line(s, f), wide: 2, ..still.clone() });
         for k in &mut all {
-            k.weight -= self.recent.iter().filter(|x| x.0 == k.key).map(|x| 46.0 * (-(self.clock - x.1) / 150.0).exp()).sum::<f32>();
+            // Even a war gets dull when nothing else is shown, and so does one corner of the world.
+            for x in &self.recent {
+                let ago = self.clock - x.when;
+                if x.key == k.key { k.weight -= 46.0 * (-ago / 150.0).exp(); }
+                if x.sign == k.caption.icon { k.weight -= 22.0 * (-ago / 110.0).exp(); }
+                if k.subject != Subject::World && x.at.distance(k.at) < 24.0 { k.weight -= 7.0 * (-ago / 90.0).exp(); }
+            }
             // Near and far pictures should take turns.
             if k.wide == self.last_wide && k.weight < 30.0 { k.weight -= 5.0; }
         }
