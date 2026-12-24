@@ -66,3 +66,14 @@ fn the_four_peoples_live_differently() {
     assert!(y.woods > h.woods * 1.5 && y.woods > t.woods, "Yrven live among trees: {} {} {} {}", h.woods, t.woods, y.woods, s.woods);
     assert!(s.height > h.height && s.height > t.height && s.miners > h.miners, "Skarn dig in the hills: {} {} {} {}, miners {} {} {} {}", h.height, t.height, y.height, s.height, h.miners, t.miners, y.miners, s.miners);
 }
+
+/// Nights are short: the world is meant to be looked at.
+#[test]
+fn nights_take_a_fifth_of_the_time() {
+    let mut w = World::new(WorldCfg { map: MapCfg { seed: 3, size: 96, ..Default::default() }, ..Default::default() });
+    let (mut dark, mut days, mut last) = (0, 0, w.day);
+    for _ in 0..12_000 { w.tick(); dark += (w.night() > 0.5) as i32; days += (w.day < last) as i32; last = w.day; }
+    let share = dark as f32 / 12_000.0;
+    assert!((0.12..0.28).contains(&share), "dark for {share} of the time");
+    assert!((5..=7).contains(&days), "{days} days in twenty minutes");
+}

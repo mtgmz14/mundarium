@@ -184,7 +184,10 @@ impl World {
 
     pub fn tick(&mut self) {
         self.tick += 1;
-        self.day = (self.day + 1.0 / (DAY_SECONDS * TICKS_PER_SEC * self.pace)).fract();
+        // A night passes three times as fast as a day: it takes about a fifth of the time.
+        let sun = -m::cos(self.day * std::f32::consts::TAU);
+        let haste = 0.72 + 1.38 * smooth(0.0, -0.3, sun);
+        self.day = (self.day + haste / (DAY_SECONDS * TICKS_PER_SEC * self.pace)).fract();
         lap!(0, self.index());
         lap!(1, self.sky_step());
         lap!(2, self.hazard_step());

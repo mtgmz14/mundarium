@@ -270,7 +270,7 @@ impl Sun<'_> {
             let ao = m.ao[i];
             let h = ny * 0.5 + 0.5;
             let sun = sun_ * (spot.sun[0] + (spot.sun[1] - spot.sun[0]) * (p.y.min(cut) * rise).clamp(0.0, 1.0));
-            let light = sun * nn.dot(*sl).max(0.0) + (low + (sky - low) * h) * ao + bounce * ((1.0 - ny * 0.6) * ao) + spot.lamps * (0.55 + 0.45 * ao);
+            let light = sun * nn.dot(*sl).max(0.0) + (low + (sky - low) * h) * ao + bounce * ((1.0 - ny * 0.6) * ao) + spot.lamps * ((0.55 + 0.45 * ao) * (1.0 - 0.72 * smooth(0.05, 0.75, ny)));
             let mut v = col * light + col * glow[mt];
             if mt == mat::WINDOW as usize && on > 0.0 { let h = hash01((m.pos[i].z * 3.0).floor() as i32, (m.pos[i].y * 3.0).floor() as i32, k.anim[2] as u32); v += vec3a(2.6, 1.35, 0.48) * (on * if h > 0.28 { 0.75 + h * 0.5 } else { 0.2 }); }
             if mt == mat::METAL as usize { v += (sky * 0.18 + sun * 0.10) * (col + 0.3); }

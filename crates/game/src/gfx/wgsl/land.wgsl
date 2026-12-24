@@ -141,7 +141,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let nx = t.r * 2.0 - 1.0; let nz = t.g * 2.0 - 1.0;
   let n0 = normalize(vec3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.02)), nz));
   let s = soil(p, in.pos.y, n0, t.b);
-  var c = lit(s.col, s.n, in.pos, t.b) + s.glow;
+  var c = lit(s.col, s.n, in.pos, t.b, 1.0) + s.glow;
   let v = normalize(g.eye.xyz - in.pos);
   let h = normalize(v + g.sun.xyz);
   c += g.sun_col.rgb * pow(max(dot(s.n, h), 0.0), 26.0) * s.gloss * 0.10;

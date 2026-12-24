@@ -83,6 +83,14 @@ impl Settings {
 
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
+/// The folder where programs of this system keep the things of their users.
+fn usual_place() -> Option<PathBuf> {
+    let var = |n: &str| std::env::var_os(n).map(PathBuf::from).filter(|p| p.is_absolute());
+    if cfg!(windows) { var("APPDATA").map(|d| d.join("Mundarium")) }
+    else if cfg!(target_os = "macos") { var("HOME").map(|d| d.join("Library/Application Support/Mundarium")) }
+    else { var("XDG_DATA_HOME").or_else(|| var("HOME").map(|d| d.join(".local/share"))).map(|d| d.join("mundarium")) }
+}
+
 pub struct Store { pub root: PathBuf }
 #[derive(Clone, Debug)]
 pub struct Entry { pub path: PathBuf, pub head: Result<Header, String>, pub bytes: u64 }
@@ -91,7 +99,7 @@ impl Store {
     /// The folder given on the command line, next to a portable copy, or the usual place of the system.
     pub fn open(given: Option<PathBuf>) -> Store {
         let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).filter(|d| d.join("portable.txt").exists()).map(|d| d.join("data"));
-        let root = given.or(beside).or_else(|| directories::ProjectDirs::from("", "", "Mundarium").map(|d| d.data_dir().to_path_buf())).unwrap_or_else(|| PathBuf::from("mundarium-data"));
+        let root = given.or(beside).or_else(usual_place).unwrap_or_else(|| PathBuf::from("mundarium-data"));
         let _ = std::fs::create_dir_all(root.join("saves"));
         Store { root }
     }
@@ -110,6 +118,12 @@ impl Store {
     pub fn remove(&self, p: &Path) { if p.starts_with(&self.root) { let _ = std::fs::remove_file(p); } }
     /// Name for a new file of this world.
     pub fn save_path(&self, name: &str, stamp: u64) -> PathBuf { self.root.join("saves").join(format!("{}-{stamp}.mun", slug(name))) }
+    /// Where saving again puts a world that was opened from `path`: nowhere yet for automatic saves, which take turns, and
+    /// for files from elsewhere, which would be missing on the list of worlds.
+    pub fn own(&self, path: &std::path::Path) -> Option<PathBuf> {
+        let inside = path.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| self.root.join("saves").canonicalize().is_ok_and(|s| s == d));
+        (inside && !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("auto-"))).then(|| path.to_path_buf())
+    }
     /// Automatic saves take turns in three places, so that the last one is never the only one.
     pub fn auto_path(&self, name: &str) -> PathBuf {
         let at = |i: usize| self.root.join("saves").join(format!("auto-{}-{i}.mun", slug(name)));
@@ -147,6 +161,15 @@ mod tests {
         assert_eq!((w.quality, w.volume), (3, 0.0));
         std::fs::write(s.root.join("settings.toml"), "][").unwrap();
         assert_eq!(s.load(), Settings::default().sane());
+        std::fs::remove_dir_all(&s.root).unwrap();
+    }
+    #[test]
+    fn worlds_from_elsewhere_get_a_place_of_their_own() {
+        let s = temp("c");
+        let (mine, auto, other) = (s.save_path("Świat", 5), s.auto_path("Świat"), s.root.join("other.mun"));
+        for p in [&mine, &auto, &other] { std::fs::write(p, "x").unwrap(); }
+        assert_eq!(s.own(&mine), Some(mine.clone()));
+        assert_eq!((s.own(&auto), s.own(&other), s.own(std::path::Path::new("nowhere/x.mun"))), (None, None, None));
         std::fs::remove_dir_all(&s.root).unwrap();
     }
     #[test]

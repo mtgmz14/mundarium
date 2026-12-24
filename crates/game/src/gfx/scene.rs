@@ -431,6 +431,8 @@ impl Scene {
                 splat(light, b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
             }
         }
+        // Many small lamps together do not make a floodlight.
+        if night > 0.02 { for l in light.iter_mut() { for v in l { *v = *v * 1.12 / (1.0 + *v * 0.62); } } }
         for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(light, p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
         for &(c, l) in &s.frame.lava { splat(light, s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
         for p in &s.frame.parties { if night > 0.1 && !p.afloat { splat(light, p.pos, 4.2, vec3(1.0, 0.55, 0.22) * 0.7 * night); } }

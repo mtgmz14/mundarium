@@ -105,9 +105,10 @@ impl App {
         let seed = crate::store::now() as u32;
         let sound = match &args.wav { Some(p) => Sound::record(seed, p).map_err(|e| e.to_string())?, None if args.mute || args.blind => Sound::none(), None => Sound::start(seed) };
         let now = Instant::now();
+        let file = args.load.as_ref().and_then(|p| store.own(p));
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
-            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file: args.load.clone(), name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
+            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
@@ -211,7 +212,7 @@ impl App {
         match o {
             Order::Resume | Order::Tour => { self.menu.stack.clear(); if !self.playing { self.playing = true; self.watch(matches!(o, Order::Tour)); self.since_auto = 0.0; } self.idle = 0.0; }
             Order::Start(c) => { self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c)); }
-            Order::Load(p) => { self.menu.stack.clear(); self.playing = true; self.file = Some(p.clone()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("auto-"))); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
+            Order::Load(p) => { self.menu.stack.clear(); self.playing = true; self.file = self.store.own(&p); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
             Order::Save => { self.keep = Some(Keep::Manual); self.menu.stack.clear(); }
             Order::ToTitle => { self.keep = Some(Keep::Auto); self.playing = false; self.menu.stack = vec![Screen::Title]; self.newest = Some((self.name.clone(), self.stage.year())); self.hud.reset(&self.stage); self.observer = false; self.paused = false; }
             Order::Quit => self.leave(),
@@ -667,7 +668,7 @@ impl App {
                 // Values are written as in the settings file; a word on its own needs no quotes.
                 let value = c[2..].join(" ");
                 let table = format!("{} = {value}", word(1)).parse::<toml::Table>().or_else(|_| format!("{} = {value:?}", word(1)).parse::<toml::Table>());
-                let set = toml::Value::try_from(&self.set).ok().and_then(|v| match v { toml::Value::Table(t) => Some(t), _ => None }).zip(table.ok()).filter(|(all, new)| new.keys().all(|k| all.contains_key(k) || k == "monitor" || k == "place" || k == "mini_place"));
+                let set = toml::Value::try_from(&self.set).ok().and_then(|v| match v { toml::Value::Table(t) => Some(t), _ => None }).zip(table.ok()).filter(|(all, new)| new.keys().all(|k| all.contains_key(k) || ["lang", "monitor", "place", "mini_place"].contains(&k.as_str())));
                 match set.map(|(mut all, new)| { all.extend(new); toml::Value::Table(all).try_into::<Settings>() }) { Some(Ok(v)) => { self.set = v; story::set_lang(self.set.language()); } _ => println!("cannot set {} to {value}", word(1)) }
             }
             "say" => { let f = self.stage.frame(); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.work, self.craft().sharpness, self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
