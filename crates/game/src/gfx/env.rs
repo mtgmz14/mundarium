@@ -33,6 +33,8 @@ impl Env {
         let fl = Vec3::splat(flash);
         Env { time, day, season, heat, warm, gloom, wind, drift, sun: dir, sun_col: col + fl * 1.4, sky: sky + fl * vec3(0.7, 0.78, 1.0), low: low + fl * 0.3, fog, haze: 0.10 + gloom * 0.5, night, clouds: 0.36, flash }
     }
+    /// The same hour without lightning and explosions: what is painted to last must not remember a flash.
+    pub fn calm(&self) -> Env { if self.flash <= 0.0 { *self } else { Env::new(self.time, self.day, self.season, self.heat, self.warm, self.gloom, self.wind, self.drift, 0.0) } }
     /// Orthographic view from the light, fitted around a sphere.
     pub fn light_view(&self, centre: Vec3, r: f32, texels: f32) -> Mat4 {
         let up = if self.sun.y > 0.99 { Vec3::X } else { Vec3::Y };

@@ -33,6 +33,7 @@ pub struct Ground {
     pub road: Vec<[u8; 2]>,
     pub stamp: Vec<u32>,
     pub stale: Vec<u32>,
+    lava: Vec<(u32, u8)>,
     clock: u32,
 }
 
@@ -52,7 +53,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], stamp: vec![0; chunks], stale: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -114,7 +115,7 @@ impl Ground {
         self.mats[0][c] = [m.grass[c], q(lush), q(sand), q(rock)];
         self.mats[1][c] = [q(wood), q(mud), q((m.celsius(c) + 40.0) / 80.0), m.scorch[c]];
         self.mats[2][c] = [q(smooth(40.0, 215.0, m.wear[c] as f32)), m.crop[c], m.rad[c], if b == Biome::Ash { 200 } else { 0 }];
-        self.cell[c] = [m.plot[c], (m.owner[c] & 255) as u8, m.ore[c], 0];
+        self.cell[c] = [m.plot[c], (m.owner[c] & 255) as u8, m.ore[c], self.cell[c][3]];
     }
 
     /// Smooth surface and water over one chunk.
@@ -206,6 +207,24 @@ impl Ground {
     }
     /// Elevation of the surface as it is drawn up close: two triangles per fine square.
     #[inline]
+    /// Marks where rock is molten. Only pieces that look different afterwards are painted again.
+    pub fn molten(&mut self, list: &[(u32, f32)]) {
+        let shade = |v: f32| ((v.min(1.0) * 12.0).ceil() * 21.0) as u8;
+        let mut now: Vec<(u32, u8)> = list.iter().filter(|l| l.1 > 0.01).map(|l| (l.0, shade(l.1))).collect();
+        now.sort_unstable();
+        if now == self.lava { return; }
+        let cols = self.cols();
+        let change = |g: &mut Ground, c: u32, v: u8| {
+            let k = &mut g.cell[c as usize][3];
+            if *k != v { *k = v; let (x, y) = (c as usize % g.map.w, c as usize / g.map.w); g.stale.push((y / CHUNK * cols + x / CHUNK) as u32); }
+        };
+        let old = std::mem::take(&mut self.lava);
+        for &(c, _) in &old { if now.binary_search_by_key(&c, |n| n.0).is_err() { change(self, c, 0); } }
+        for &(c, v) in &now { change(self, c, v); }
+        self.stale.sort_unstable();
+        self.stale.dedup();
+        self.lava = now;
+    }
     pub fn height(&self, p: Vec2) -> f32 {
         let (x, y, fx, fy) = self.quad(p);
         let o = y * self.fw + x;

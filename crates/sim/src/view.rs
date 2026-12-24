@@ -196,7 +196,9 @@ impl Map {
             o.shape.push([self.height[c], wet]);
             o.flow.push(self.flow[c]);
             o.owner.push(self.owner[c]);
-            o.bytes.push([self.biome[c], self.temp[c], self.moist[c], self.fert[c], self.grass[c], self.tree[c], self.tree_size[c], self.ore[c] * (self.ore_left[c] > 0) as u8, self.wear[c], self.road[c], self.scorch[c], self.rad[c], self.crop[c], self.plot[c]]);
+            // A road under flood water is out of sight; only real rivers get bridges.
+            let road = if self.flood[c] > 0.03 && self.water[c] - self.height[c] < 0.2 { 0 } else { self.road[c] };
+            o.bytes.push([self.biome[c], self.temp[c], self.moist[c], self.fert[c], self.grass[c], self.tree[c], self.tree_size[c], self.ore[c] * (self.ore_left[c] > 0) as u8, self.wear[c], road, self.scorch[c], self.rad[c], self.crop[c], self.plot[c]]);
         } }
         o
     }

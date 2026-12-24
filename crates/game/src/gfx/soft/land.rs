@@ -50,6 +50,9 @@ pub struct Land {
     next_id: u32,
     /// Lowest and highest point of every chunk, and how far the land departs from nets with squares of 1, 2, 4... fine steps.
     bounds: Vec<[f32; 2]>,
+    /// Fingerprint of the shape of every chunk, and chunks that moved while the next shadows were being laid.
+    prints: Vec<u64>,
+    moved: Vec<u32>,
     rough: Vec<[f32; TOPE + 1]>,
     /// Net of every chunk: squares of `1 << e` fine steps, and how far it has moved on from the net twice as coarse.
     form: Vec<(u8, f32)>,
@@ -70,7 +73,7 @@ fn stream(x: f32) -> f32 { x - x.floor() }
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], frame: 0, now: None, next: None, next_id: 1, bounds: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], frame: 0, now: None, next: None, next_id: 1, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) { for s in &mut self.slots { s.full = false; s.lit_id = 0; s.next_id = 0; } self.index.clear(); self.now = None; self.next = None; self.bounds.clear(); }
@@ -85,6 +88,7 @@ impl Land {
             self.index = (0..LEVELS).map(|lv| vec![NONE; Self::cols(g, lv) * g.map.h.div_ceil(span(lv))]).collect();
             for s in &mut self.slots { s.full = false; }
             self.bounds = vec![[0.0; 2]; chunks];
+            self.prints = vec![0; chunks];
             self.rough = vec![[0.0; TOPE + 1]; chunks];
             self.form = vec![(0, 1.0); chunks];
             self.cover = vec![0; (g.map.w / 4) * (g.map.h / 4)];
@@ -93,7 +97,12 @@ impl Land {
         for i in std::mem::take(&mut g.stale) {
             let i = i as usize;
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
-            self.measure(g, i, cx, cz);
+            if self.measure(g, i, cx, cz) {
+                // Shadows laid before the land moved would leave it in the dark.
+                if let Some(m) = &mut self.now { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
+                if let Some(m) = &mut self.next { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
+                self.moved.push(i as u32);
+            }
             for lv in 0..LEVELS {
                 let (s, t) = (span(lv), texels(lv));
                 let (x0, z0, x1, z1) = (cx as f32 - 2.0, cz as f32 - 2.0, (cx + CHUNK) as f32 + 2.0, (cz + CHUNK) as f32 + 2.0);
@@ -113,11 +122,14 @@ impl Land {
     }
     #[inline(always)]
     fn face(g: &Ground, i: usize, j: usize) -> f32 { let o = j.min(g.fh - 1) * g.fw + i.min(g.fw - 1); g.fine[o] + g.wet[o][1].max(0.0) }
-    fn measure(&mut self, g: &Ground, k: usize, cx: usize, cz: usize) {
+    /// Returns true if the shape has changed.
+    fn measure(&mut self, g: &Ground, k: usize, cx: usize, cz: usize) -> bool {
         let mut f = [[0.0f32; SIDE + 1]; SIDE + 1];
         let (mut lo, mut hi) = (1e9f32, -1e9f32);
         for (j, row) in f.iter_mut().enumerate() { for (i, v) in row.iter_mut().enumerate() { *v = Self::face(g, cx * FINE + i, cz * FINE + j); lo = lo.min(*v); hi = hi.max(*v); } }
         self.bounds[k] = [lo, hi];
+        let print = f.iter().flatten().fold(1u64, |h, v| (h.rotate_left(7) ^ v.to_bits() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let moved = std::mem::replace(&mut self.prints[k], print) != print;
         for (e, out) in self.rough[k].iter_mut().enumerate() {
             let q = 1usize << e;
             let mut worst = 0.0f32;
@@ -129,6 +141,7 @@ impl Land {
             } }
             *out = worst;
         }
+        moved
     }
 
     // ---- shape of the net --------------------------------------------------------------------------------------
@@ -272,9 +285,10 @@ impl Land {
     #[allow(clippy::too_many_arguments)]
     fn moment(&mut self, old: Option<Moment>, g: &Ground, scene: &Scene, env: &Env, view: &View, focus: Vec2, dist: f32, over: f32) -> Moment {
         self.next_id += 1;
+        self.moved.clear();
         // Large tables of the moment gone by are used again.
         let (wide, near) = old.map(|m| (m.light.wide, m.light.near)).unwrap_or_default();
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.light.clone(), dark: env.night > 0.02 || scene.light.iter().any(|l| l[0] > 0.02), wide, near, over };
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.steady().to_vec(), dark: env.night > 0.02 || scene.steady().iter().any(|l| l[0] > 0.02), wide, near, over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
         // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
         let half = (dist * 0.62).clamp(14.0, 128.0);
@@ -292,6 +306,12 @@ impl Land {
         let mut desks = vec![];
         let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], both: false, ms: 0.0 };
         if self.next.is_none() { let m = self.moment(None, g, scene, env, view, focus, dist, over); self.next = Some(m); }
+        if self.next.as_ref().unwrap().ready && !self.moved.is_empty() {
+            let n = self.next.as_mut().unwrap();
+            self.moved.sort_unstable();
+            self.moved.dedup();
+            for i in std::mem::take(&mut self.moved) { let (x, z) = (i as usize % g.cols() * CHUNK, i as usize / g.cols() * CHUNK); n.light.wide.mend(g, x, z, CHUNK); n.light.near.mend(g, x, z, CHUNK); }
+        }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
         if self.next.as_ref().unwrap().ready {

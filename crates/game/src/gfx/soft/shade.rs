@@ -3,7 +3,17 @@
 use super::super::ground::{FINE, Ground};
 use super::raster::{P, spans};
 use glam::{Vec2, Vec3, vec2, vec3};
-use mundarium_sim::util::smooth;
+use mundarium_sim::util::{hash01, smooth};
+
+/// Blotches of foliage, 0..1.
+fn leafy(x: f32, y: f32) -> f32 {
+    let (ix, iy) = (x.floor(), y.floor());
+    let (fx, fy) = (x - ix, y - iy);
+    let (u, v) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let h = |a: i32, b: i32| hash01(ix as i32 + a, iy as i32 + b, 77);
+    let (l, r) = (h(0, 0) + (h(1, 0) - h(0, 0)) * u, h(0, 1) + (h(1, 1) - h(0, 1)) * u);
+    l + (r - l) * v
+}
 
 #[derive(Default)]
 pub struct Shade {
@@ -63,6 +73,21 @@ impl Shade {
             }
         }
     }
+    /// The land has moved since the table was made: open ground stays open, whether it has sunk or risen.
+    pub fn mend(&mut self, g: &Ground, x: usize, z: usize, side: usize) {
+        if !self.done() || self.w < 2 { return; }
+        let (u, v) = if self.swap { (z, x) } else { (x, z) };
+        let lim = |v: f32, n: usize| (v.max(0.0) as usize).min(n);
+        let (x0, x1) = (lim((u as f32 - self.at.x) * self.res, self.w), lim((u as f32 + side as f32 - self.at.x) * self.res + 1.0, self.w));
+        let (y0, y1) = (lim((v as f32 - self.at.y) * self.res, self.h), lim((v as f32 + side as f32 - self.at.y) * self.res + 1.0, self.h));
+        for j in y0..y1 { for i in x0..x1 {
+            let o = j * self.w + i;
+            if self.s[o] > self.top[o] + 0.02 { continue; }
+            let (a, b) = (self.at.x + i as f32 / self.res, self.at.y + j as f32 / self.res);
+            let y = g.height(if self.swap { vec2(b, a) } else { vec2(a, b) });
+            (self.s[o], self.top[o]) = (y, y);
+        } }
+    }
     fn to(&self, p: Vec3) -> P { let (u, v) = if self.swap { (p.z, p.x) } else { (p.x, p.z) }; P { x: (u - self.at.x) * self.res + 0.5, y: (v - self.at.y) * self.res + 0.5, z: p.y } }
     pub fn covers(&self, p: Vec2, r: f32) -> bool { let q = self.to(vec3(p.x, 0.0, p.y)); let r = r * self.res; q.x > -r && q.y > -r && q.x < self.w as f32 + r && q.y < self.h as f32 + r }
     /// A solid triangle seen from above.
@@ -87,6 +112,9 @@ impl Shade {
         for y in y0..=y1 { for x in x0..=x1 {
             let (dx, dy) = (x as f32 + 0.5 - c.x, y as f32 + 0.5 - c.y);
             let d = (dx * dx + dy * dy) / (r * r);
+            // Leaves let some of the light through, most of all at the edge.
+            let ragged = if self.res > 6.0 { leafy((self.at.x + x as f32 / self.res) * 5.0, (self.at.y + y as f32 / self.res) * 5.0) } else { 0.45 };
+            let d = d * (0.72 + 0.62 * ragged);
             if d < 1.0 { let k = (1.0 - d).sqrt(); let f = k + ((1.0 - d.sqrt()) - k) * sharp; let o = &mut self.top[y * self.w + x]; *o = o.max(p.y + tall * (0.30 + 0.70 * f)); }
         } }
     }

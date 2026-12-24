@@ -426,7 +426,8 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
         let w = _mm_max_epi32(w, _mm_setzero_si128());
         let (p0, p1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
         let white = _mm_set_epi16(0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6, 0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6);
-        let mix = |c: __m128i, p: __m128i| { let c = _mm_max_epi16(_mm_add_epi16(c, _mm_shuffle_epi8(d, p)), _mm_setzero_si128()); _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(white, c), _mm_shuffle_epi8(w, p))) };
+        // More than white would not fit into sixteen bits later on.
+        let mix = |c: __m128i, p: __m128i| { let c = _mm_min_epi16(_mm_max_epi16(_mm_add_epi16(c, _mm_shuffle_epi8(d, p)), _mm_setzero_si128()), _mm_set1_epi16(16383)); _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(white, c), _mm_shuffle_epi8(w, p))) };
         (mix(c0, p0), mix(c1, p1))
     }
 }
@@ -495,48 +496,148 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
     }
 }
 
-/// Soft particle. `col` in display values 0..255, `a` opacity, `add` 1 for light.
-pub fn puff(t: &mut Tile, q: [P; 4], pic: usize, col: [f32; 3], a: f32, add: f32, sheet: &[u8]) {
-    const HALF: usize = noise::CELL / 2;
-    let (cx, cy) = ((pic % 4 * HALF) as f32, (pic / 4 * HALF) as f32);
-    let uv = [[0.6, HALF as f32 - 0.6], [HALF as f32 - 0.6, HALF as f32 - 0.6], [HALF as f32 - 0.6, 0.6], [0.6, 0.6]];
-    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
-    let (tx, ty) = (t.x, t.y);
-    let keep = 1.0 - add;
-    let side = noise::SHEET / 2;
-    for tri in [[0usize, 1, 2], [0, 2, 3]] {
-        let p = tri.map(|i| q[i]);
-        let ar = area(&p);
-        if ar.abs() < 1e-6 { continue; }
-        let inv = 1.0 / ar;
-        let (zx, zy) = slope(&p, [p[0].z, p[1].z, p[2].z], inv);
-        let (ux, uy) = slope(&p, tri.map(|i| uv[i][0]), inv);
-        let (vx, vy) = slope(&p, tri.map(|i| uv[i][1]), inv);
-        let (col_, dep) = (&mut t.col[..], &t.dep[..]);
-        let (us, vs) = ((ux * 65536.0) as i32, (vx * 65536.0) as i32);
-        let ka = (a * 256.0) as i32;
-        let kb = (a * keep * 256.0) as i32;
-        let c8 = col.map(|v| v.min(1020.0) as i32);
-        spans(p, clip, |y, x0, x1| {
-            let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
-            let n = (x1 - x0) as usize;
-            let (dx, dy) = (x0 as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
-            let mut z = p[0].z + dx * zx + dy * zy;
-            let mut u = ((uv[tri[0]][0] + dx * ux + dy * uy + cx) * 65536.0) as i32;
-            let mut v = ((uv[tri[0]][1] + dx * vx + dy * vy + cy) * 65536.0) as i32;
-            for (c, d) in col_[o..o + n].iter_mut().zip(&dep[o..o + n]) {
-                if z > *d {
-                    let i = ((v >> 16) as usize & (side - 1)) * side + ((u >> 16) as usize & (side - 1));
-                    let (lum, al) = (sheet[i * 2] as i32, sheet[i * 2 + 1] as i32);
-                    if al > 2 {
-                        let (fa, fb) = ((al * ka) >> 8, 256 - ((al * kb) >> 8).min(256));
-                        let ch = |sh: u32, k: i32| { let b = (*c >> sh & 255) as i32; ((((k * lum) >> 8) * fa + b * fb) >> 8).min(255) as u32 };
-                        *c = ch(16, c8[0]) << 16 | ch(8, c8[1]) << 8 | ch(0, c8[2]);
-                    }
-                }
-                z += zx; u = u.wrapping_add(us); v = v.wrapping_add(vs);
+/// Pictures of particles in three sizes. Every texel is kept together with its neighbours to the right and below: four
+/// opacities in the low half, four brightnesses in the high half. One look into memory is then enough for a smooth sample.
+pub struct Sheet { pub levels: [Vec<u64>; 3] }
+impl Sheet {
+    pub fn new(full: &[[u8; 4]]) -> Sheet {
+        let mut base: Vec<[u8; 2]> = full.iter().map(|p| [p[3], p[0]]).collect();
+        let mut side = noise::SHEET;
+        let levels = std::array::from_fn(|i| {
+            if i > 0 {
+                let half = side / 2;
+                base = (0..half * half).map(|k| { let (x, y) = (k % half * 2, k / half * 2); let q = [base[y * side + x], base[y * side + x + 1], base[(y + 1) * side + x], base[(y + 1) * side + x + 1]]; let a: u32 = q.iter().map(|p| p[0] as u32).sum(); let l: u32 = q.iter().map(|p| p[1] as u32 * (p[0] as u32 + 1)).sum(); [(a / 4) as u8, (l / (a + 4)) as u8] }).collect();
+                side = half;
             }
+            (0..side * side).map(|k| { let (x, y) = (k % side, k / side); let q = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| base[(y + dy).min(side - 1) * side + (x + dx).min(side - 1)]); u64::from_le_bytes([q[0][0], q[1][0], q[2][0], q[3][0], q[0][1], q[1][1], q[2][1], q[3][1]]) }).collect()
         });
+        Sheet { levels }
+    }
+}
+
+/// Soft particle on a parallelogram given by its corners. `col` in display values 0..255, `a` opacity, `add` 1 for light,
+/// `soft` how many units of inverse distance it takes to sink into something solid.
+#[derive(Clone, Copy)]
+pub struct Puff { pub q: [P; 4], pub pic: usize, pub col: [f32; 3], pub a: f32, pub add: f32, pub soft: f32 }
+pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
+    let q = &p.q;
+    let tri = [q[0], q[1], q[3]];
+    let ar = area(&tri);
+    if ar.abs() < 0.02 { return; }
+    let inv = 1.0 / ar;
+    let grad = |v: [f32; 3]| { let (d1, d2) = (v[1] - v[0], v[2] - v[0]); ((d1 * (tri[2].y - tri[0].y) - d2 * (tri[1].y - tri[0].y)) * inv, (d2 * (tri[1].x - tri[0].x) - d1 * (tri[2].x - tri[0].x)) * inv) };
+    let (zx, zy) = grad([tri[0].z, tri[1].z, tri[2].z]);
+    // Texels per pixel along the finer side decide which size of the picture is used.
+    let (ex, ey) = ((q[1].x - q[0].x).hypot(q[1].y - q[0].y), (q[3].x - q[0].x).hypot(q[3].y - q[0].y));
+    let size = ex.max(ey);
+    let lv = if size > 84.0 { 0 } else if size > 40.0 { 1 } else { 2 };
+    let cell = (noise::CELL >> lv) as f32;
+    let side = noise::SHEET >> lv;
+    // Pictures stand upright: the first corner is the lower left one.
+    let (lo, hi) = (0.75, cell - 0.75);
+    let (ux, uy) = grad([lo, hi, lo]);
+    let (vx, vy) = grad([hi, hi, lo]);
+    let (cx, cy) = ((p.pic % 4) as f32 * cell - 0.5, (p.pic / 4) as f32 * cell - 0.5);
+    let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
+    let (iy0, iy1) = (((y0 - 0.5).ceil() as i32).max(t.y), ((y1 - 0.5).ceil() as i32).min(t.y + t.h));
+    let bounds = [((cx + 0.6) * 65536.0) as i32, ((cx + cell - 0.6) * 65536.0) as i32, ((cy + 0.6) * 65536.0) as i32, ((cy + cell - 0.6) * 65536.0) as i32];
+    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, col: p.col.map(|c| (c.min(1020.0) * 16.0) as i16), a: (p.a * 256.0) as i32, keep: ((1.0 - p.add) * 256.0) as i32, soft: 256.0 / p.soft.max(1e-9) };
+    let tex = &sheet.levels[lv];
+    for y in iy0..iy1 {
+        let yc = y as f32 + 0.5;
+        let (mut l, mut r) = (f32::MAX, f32::MIN);
+        for k in 0..4 {
+            let (a, b) = (q[k], q[(k + 1) & 3]);
+            if (a.y <= yc) != (b.y <= yc) { let x = a.x + (yc - a.y) * (b.x - a.x) / (b.y - a.y); l = l.min(x); r = r.max(x); }
+        }
+        let (x0, x1) = (((l - 0.5).ceil().max(t.x as f32) as i32), ((r - 0.5).ceil().min((t.x + t.w) as f32) as i32));
+        if x0 >= x1 { continue; }
+        let o = (y - t.y) as usize * PITCH + (x0 - t.x) as usize;
+        let n = (x1 - x0) as usize;
+        let (dx, dy) = (x0 as f32 + 0.5 - q[0].x, yc - q[0].y);
+        let at = [(lo + dx * ux + dy * uy + cx) * 65536.0, (hi + dx * vx + dy * vy + cy) * 65536.0, q[0].z + dx * zx + dy * zy];
+        unsafe { waft(&mut t.col[o..o + n + 3], &t.dep[o..o + n + 3], n, at, &how, tex); }
+    }
+}
+struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, col: [i16; 3], a: i32, keep: i32, soft: f32 }
+/// # Safety
+/// Both rows must have `n + 3` elements and `bounds` must lie within the picture.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let steps = _mm_set_ps(3.0, 2.0, 1.0, 0.0);
+        let (mut u, mut v) = (_mm_cvtps_epi32(_mm_add_ps(_mm_set1_ps(at[0]), _mm_mul_ps(_mm_set1_ps(h.du), steps))), _mm_cvtps_epi32(_mm_add_ps(_mm_set1_ps(at[1]), _mm_mul_ps(_mm_set1_ps(h.dv), steps))));
+        let (du, dv) = (_mm_set1_epi32((h.du * 4.0) as i32), _mm_set1_epi32((h.dv * 4.0) as i32));
+        let (mut z, dz) = (_mm_add_ps(_mm_set1_ps(at[2]), _mm_mul_ps(_mm_set1_ps(h.dz), steps)), _mm_set1_ps(h.dz * 4.0));
+        let [u0, u1, v0, v1] = h.bounds.map(|b| _mm_set1_epi32(b));
+        let (soft, full) = (_mm_set1_ps(h.soft), _mm_set1_ps(256.0));
+        let (ka, keep) = (_mm_set1_epi32(h.a), _mm_set1_epi32(h.keep));
+        let col = _mm_set_epi16(0, h.col[0], h.col[1], h.col[2], 0, h.col[0], h.col[1], h.col[2]);
+        let (zero, one) = (_mm_setzero_si128(), _mm_set1_epi32(256));
+        let (m63, k64) = (_mm_set1_epi32(63), _mm_set1_epi32(64));
+        let pitch = _mm_set1_epi32(h.side as i32);
+        let (s0, s1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
+        let tp = tex.as_ptr();
+        let mut i = 0;
+        while i < n {
+            let dp = dr.as_ptr().add(i);
+            let depth = _mm_mul_ps(_mm_sub_ps(z, _mm_loadu_ps(dp)), soft);
+            let mut near = _mm_cmpgt_ps(depth, _mm_setzero_ps());
+            let left = n - i;
+            if left < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(left as i32), _mm_set_epi32(3, 2, 1, 0)))); }
+            if _mm_movemask_ps(near) != 0 {
+                let (su, sv) = (_mm_min_epi32(_mm_max_epi32(u, u0), u1), _mm_min_epi32(_mm_max_epi32(v, v0), v1));
+                let o = _mm_add_epi32(_mm_mullo_epi32(_mm_srli_epi32::<16>(sv), pitch), _mm_srli_epi32::<16>(su));
+                let (a, b) = (_mm_cvtsi128_si64(o) as u64, _mm_extract_epi64::<1>(o) as u64);
+                let two = |i: u64| _mm_unpacklo_epi64(_mm_loadl_epi64(tp.add((i & 0xffffffff) as usize) as *const _), _mm_loadl_epi64(tp.add((i >> 32) as usize) as *const _));
+                let (p, q) = (_mm_castsi128_ps(two(a)), _mm_castsi128_ps(two(b)));
+                let (al, lu) = (_mm_castps_si128(_mm_shuffle_ps::<0b10_00_10_00>(p, q)), _mm_castps_si128(_mm_shuffle_ps::<0b11_01_11_01>(p, q)));
+                let (fx, fy) = (_mm_and_si128(_mm_srli_epi32::<10>(su), m63), _mm_and_si128(_mm_srli_epi32::<10>(sv), m63));
+                let wx = _mm_or_si128(_mm_sub_epi32(k64, fx), _mm_slli_epi32::<8>(fx));
+                let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
+                let wy = _mm_or_si128(_mm_sub_epi32(k64, fy), _mm_slli_epi32::<16>(fy));
+                let mix = |t: __m128i| _mm_srli_epi32::<12>(_mm_madd_epi16(_mm_maddubs_epi16(t, wx), wy));
+                let sunk = _mm_cvttps_epi32(_mm_and_ps(_mm_min_ps(_mm_max_ps(depth, _mm_setzero_ps()), full), near));
+                // Opacity in 1/256, with the part that has sunk into solid things taken away.
+                let fa = _mm_srli_epi32::<8>(_mm_mullo_epi16(_mm_srli_epi32::<8>(_mm_mullo_epi32(mix(al), ka)), sunk));
+                let seen = _mm_cmpgt_epi32(fa, zero);
+                if _mm_movemask_epi8(seen) != 0 {
+                    let fb = _mm_sub_epi32(one, _mm_srli_epi32::<8>(_mm_mullo_epi32(fa, keep)));
+                    let fl = _mm_srli_epi32::<4>(_mm_mullo_epi32(fa, mix(lu)));
+                    let (fl, fb) = (_mm_packs_epi32(fl, fl), _mm_packs_epi32(fb, fb));
+                    let old = _mm_loadu_si128(cr.as_ptr().add(i) as *const _);
+                    let part = |c: __m128i, sh: __m128i| _mm_add_epi16(_mm_srli_epi16::<8>(_mm_mullo_epi16(c, _mm_shuffle_epi8(fb, sh))), _mm_mulhi_epi16(col, _mm_shuffle_epi8(fl, sh)));
+                    let new = _mm_packus_epi16(part(_mm_unpacklo_epi8(old, zero), s0), part(_mm_unpackhi_epi8(old, zero), s1));
+                    _mm_storeu_si128(cr.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(old, new, seen));
+                }
+            }
+            u = _mm_add_epi32(u, du); v = _mm_add_epi32(v, dv); z = _mm_add_ps(z, dz);
+            i += 4;
+        }
+    }
+}
+/// # Safety
+/// None needed here; the signature follows the fast version.
+#[cfg(not(target_arch = "x86_64"))]
+unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) {
+    let [mut u, mut v, mut z] = at;
+    for (c, d) in cr[..n].iter_mut().zip(dr) {
+        let depth = (z - d) * h.soft;
+        if depth > 0.0 {
+            let (su, sv) = ((u as i32).clamp(h.bounds[0], h.bounds[1]), (v as i32).clamp(h.bounds[2], h.bounds[3]));
+            let t = tex[(sv >> 16) as usize * h.side + (su >> 16) as usize].to_le_bytes().map(|b| b as i32);
+            let (fx, fy) = (su >> 10 & 63, sv >> 10 & 63);
+            let mix = |o: usize| ((t[o] * (64 - fx) + t[o + 1] * fx) * (64 - fy) + (t[o + 2] * (64 - fx) + t[o + 3] * fx) * fy) >> 12;
+            let fa = ((mix(0) * h.a) >> 8) * depth.min(256.0) as i32 >> 8;
+            if fa > 0 {
+                let (fb, fl) = (256 - ((fa * h.keep) >> 8), (fa * mix(4)) >> 4);
+                let ch = |sh: u32, k: i16| ((((*c >> sh & 255) as i32 * fb) >> 8) + ((k as i32 * fl) >> 16)).clamp(0, 255) as u32;
+                *c = ch(16, h.col[0]) << 16 | ch(8, h.col[1]) << 8 | ch(0, h.col[2]);
+            }
+        }
+        u += h.du; v += h.dv; z += h.dz;
     }
 }
 

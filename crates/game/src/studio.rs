@@ -1,6 +1,6 @@
 //! Pictures without a window: grows a world (or loads one), places the camera and saves what it sees.
 //! `mundarium studio --seed 3 --years 80 --views "far;town:0,60;at:120,200,30" --out dir`
-use crate::gfx::{cam::Camera, env::Env, gpu::*, ground::Ground, scene::*, soft::Soft};
+use crate::gfx::{cam::Camera, env::Env, fx::Fx, gpu::*, ground::Ground, scene::*, soft::Soft};
 use glam::{Vec2, vec2};
 use mundarium_sim::{map::*, model::*, power::Power, save, view::*, world::*};
 
@@ -40,7 +40,12 @@ pub fn run() {
     let mut ground = Ground::new(w.map.w, w.map.h);
     let mut frame = Frame::default();
     let mut scene = Scene::default();
+    let mut fx = Fx::new(w.tick as f32 * 0.1, w.wind * w.tick as f32);
+    let halo = if soft.is_some() { 1.0 } else { 0.45 };
     let out = arg("--out").unwrap_or(".".into());
+    // --grid N puts all views into one picture, N in a row.
+    let grid: usize = num("--grid", 0);
+    let mut cells: Vec<Vec<u8>> = vec![];
     for (i, v) in arg("--views").unwrap_or("far".into()).split(';').enumerate() {
         let size = vec2(w.map.w as f32, w.map.h as f32);
         let mut cam = Camera::new(size);
@@ -50,7 +55,7 @@ pub fn run() {
             "town" => { let t = towns.get(n[0] as usize).copied().unwrap_or((0, size * 0.5)); cam.at = t.1; cam.dist = n[1]; cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             "at" => { cam.at = vec2(n[0], n[1]); cam.dist = n[2]; cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0); }
             // power:index,size,ticks,distance uses a power next to the largest town
-            "power" => { let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); let _ = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8); for _ in 0..n[2] as u32 { w.tick(); } cam.at = t; cam.dist = n[3]; }
+            "power" => { if std::env::args().any(|a| a == "--fresh") { w = world(); w.frame(Focus::None, 0, &mut frame); if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); } if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; } } let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); fx.clear(); if let Err(e) = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8) { println!("refused: {e:?}"); } fx.feed(&std::mem::take(&mut w.fx)); let p = Power::ALL[n[0] as usize]; for i in 0..n[2] as u32 { if p.brush() && i < 25 { let _ = w.cast(p, t, t, n[1] as u8); } w.tick(); fx.step(0.1, w.wind); fx.feed(&std::mem::take(&mut w.fx)); } cam.at = t; cam.dist = n[3]; }
             // sheet:epoch shows every building of an age, people and animals on a bare plain
             "sheet" => { sheet(&lib, gpu.as_mut().expect("sheets need the other renderer"), n[0] as u8, &format!("{out}/{i:02}.png"), (sw, sh), n.get(1).copied().unwrap_or(0.0)); continue; }
             _ => {}
@@ -58,20 +63,22 @@ pub fn run() {
         w.frame(Focus::None, 0, &mut frame);
         ground.update(&frame.chunks);
         frame.chunks.clear();
+        ground.molten(&frame.lava);
         for _ in 0..60 { cam.settle(&ground, 0.2); }
         let time = w.tick as f32 * 0.1;
-        let env = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, frame.wind * time * 10.0, 0.0);
+        let gloom = (frame.gloom + Fx::overcast(&frame.clouds, cam.at, cam.dist)).min(0.8);
+        let env = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
         let view = cam.view(vec2(sw as f32, sh as f32));
         scene.clear(&lib);
         let t = std::time::Instant::now();
-        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail });
+        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo }, &fx);
         let t1 = t.elapsed();
         let px: Vec<u8> = if let Some(r) = &mut soft {
             // Pictures of the ground arrive bit by bit; wait for the last one.
             let mut n = 0;
-            loop { r.sync(&mut ground, None); r.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, Dressing::default()); n += 1; if (r.land.stats.missing == 0 && n > 4) || n > 200 { break; } }
+            loop { r.sync(&mut ground, None); r.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, Dressing::default()); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
-            if let Some(n) = arg("--bench").and_then(|n| n.parse::<usize>().ok()) { bench(r, &mut ground, &mut scene, &frame, &lib, cam, (sw, sh), time, n); }
+            if let Some(n) = arg("--bench").and_then(|n| n.parse::<usize>().ok()) { bench(r, &mut ground, &mut scene, &mut fx, &frame, &lib, cam, (sw, sh), time, n); }
             r.frame.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect()
         } else {
             let gpu = gpu.as_mut().unwrap();
@@ -80,26 +87,34 @@ pub fn run() {
             gpu.pixels()
         };
         println!("{i} {v}: scene {:.1} ms, all {:.0} ms, {:?}", t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
-        save_png(&format!("{out}/{i:02}.png"), sw, sh, &px);
+        if grid > 0 { cells.push(px); } else { save_png(&format!("{out}/{i:02}.png"), sw, sh, &px); }
         frame.fx.clear(); frame.news.clear();
+    }
+    if !cells.is_empty() {
+        let (w, h) = (sw as usize, sh as usize);
+        let rows = cells.len().div_ceil(grid);
+        let mut all = vec![0u8; w * grid * h * rows * 4];
+        for (i, c) in cells.iter().enumerate() { for y in 0..h { let o = ((i / grid * h + y) * w * grid + i % grid * w) * 4; all[o..o + w * 4].copy_from_slice(&c[y * w * 4..(y + 1) * w * 4]); } }
+        save_png(&format!("{out}/grid.png"), (w * grid) as u32, (h * rows) as u32, &all);
     }
 }
 
 /// Time per frame while the camera glides, the clock runs and people walk.
 #[allow(clippy::too_many_arguments)]
-fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, frame: &Frame, lib: &Library, mut cam: Camera, size: (u32, u32), time: f32, n: usize) {
+fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, frame: &Frame, lib: &Library, mut cam: Camera, size: (u32, u32), time: f32, n: usize) {
     let mut all = vec![];
     let mut sum = [0.0f32; 17];
     for i in 0..n {
         let t = time + i as f32 / 60.0;
-        let env = Env::new(t, frame.day + i as f32 / 60.0 / 200.0, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, frame.wind * t * 10.0, 0.0);
+        let env = Env::new(t, frame.day + i as f32 / 60.0 / 200.0, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, fx.drift, fx.flash);
         cam.at += vec2(0.7, 0.45) * cam.dist / 60.0 * 0.05;
         cam.yaw += 0.0005;
         cam.settle(ground, 1.0 / 60.0);
         let view = cam.view(vec2(size.0 as f32, size.1 as f32));
         let t0 = std::time::Instant::now();
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6 });
+        scene.build(&Shot { frame, ground, lib, env: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0 }, fx);
+        fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);
         r.draw(size, ground, scene, lib, &env, &view, cam.zoom(), 16.6, Dressing::default());

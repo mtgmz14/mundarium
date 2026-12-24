@@ -38,7 +38,7 @@ pub struct Sprite {
     /// direction for stretched sprites, length factor
     pub dir: [f32; 3], pub long: f32,
     pub spin: f32, pub pic: f32,
-    /// 0 faces the viewer, 1 lies on the ground, 2 stretched along `dir`
+    /// 0 faces the viewer, 1 lies on the ground, 2 stretched along `dir`, 3 stretched and lying on the ground
     pub mode: f32,
     /// 1 adds light, 0 covers
     pub add: f32,
@@ -48,6 +48,15 @@ impl Sprite {
     pub fn spin(mut self, s: f32) -> Self { self.spin = s; self }
     pub fn light(mut self) -> Self { self.add = 1.0; self }
     pub fn flat(mut self) -> Self { self.mode = 1.0; self }
+    /// Shadow of a small upright thing: `tall` units high, `size` wide, thrown away from the sun.
+    pub fn shadow(at: Vec3, sun: Vec3, size: f32, tall: f32, a: f32) -> Sprite {
+        let flat = vec3(-sun.x, 0.0, -sun.z);
+        let l = flat.length().max(0.02);
+        let len = (tall * l / sun.y.max(0.22)).min(tall * 3.0) + size;
+        let mut s = Sprite::new(at + flat / l * (len * 0.5 - size * 0.35) + Vec3::Y * 0.035, size, Vec3::ZERO, a, Pic::Shadow).along(flat / l, len * 0.5 / size);
+        s.mode = 3.0;
+        s
+    }
     pub fn along(mut self, d: Vec3, long: f32) -> Self { self.dir = d.to_array(); self.long = long; self.mode = 2.0; self }
 }
 
@@ -121,9 +130,14 @@ pub struct Scene {
     bridges: Vec<Vec<Inst>>,
     /// Glow of lamps, fires and lava on the ground, one texel per cell.
     pub light: Vec<[f32; 3]>,
+    /// The same without flashes, when there are any.
+    still: Vec<[f32; 3]>,
     light_at: f32,
     pub light_new: bool,
-    /// Shade thrown by clouds over the whole map, `gpu::CLOUD` texels wide.
+    /// Short-lived lights: place, reach and colour. Filled by the effects.
+    pub glows: Vec<(Vec2, f32, Vec3)>,
+    glowed: bool,
+    /// Shade thrown by clouds over the whole map, `fx::SHADE` texels wide.
     pub cloud: Vec<u8>,
     pub drawn: Stats,
 }
@@ -137,19 +151,25 @@ pub struct Shot<'a> {
     /// Clock for movement of bodies; stands still in pause.
     pub clock: f32,
     pub focus: Focus, pub zoom: f32, pub detail: f32,
+    /// Strength of painted halos around lights; the renderer with real bloom needs less of them.
+    pub halo: f32,
 }
 
 impl Scene {
     pub fn clear(&mut self, lib: &Library) { self.lists.resize_with(lib.meshes.len(), Vec::new); for l in &mut self.lists { l.clear(); } self.sprites.clear(); self.drawn = Stats::default(); }
 
-    pub fn build(&mut self, s: &Shot) {
+    pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx) {
         self.nature(s);
         self.houses(s);
         self.people(s);
         self.beasts(s);
         self.parties(s);
+        fx.draw(self, s);
         self.lights(s);
     }
+
+    /// Lamps and fires that stay long enough to be painted into remembered pictures.
+    pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
 
     fn nature(&mut self, s: &Shot) {
         let (g, v) = (s.ground, s.view);
@@ -255,6 +275,12 @@ impl Scene {
             let deck = if b.kind == Kind::Dock { s.ground.water(b.pos).0.max(y) } else { y };
             self.lists[id].push(Inst { pos: [p.x, deck - 0.02, p.z], scale, rot: [b.angle.cos(), b.angle.sin()], cut, phase: s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 70.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
             if b.done < 1.0 && px > 12.0 && !matches!(b.kind, Kind::Wall | Kind::Gate | Kind::Monument) { let r = b.kind.half(); let id = s.lib.misc(Misc::Scaffold); self.lists[id].push(Inst { pos: [p.x, y, p.z], scale: r, rot: [b.angle.cos(), b.angle.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
+            if b.lit && s.halo > 0.6 && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary) {
+                let late = hash01(b.seed as i32, 3, 8);
+                let on = smooth(late * 0.5, late * 0.5 + 0.12, s.env.night);
+                let d = vec2(b.angle.cos(), b.angle.sin()) * b.kind.half() * 0.8;
+                self.sprites.push(Sprite::new(p + vec3(d.x, 0.45, d.y), b.kind.half() * 1.15, lamp_of(b) * 1.5, 0.30 * on * s.halo, Pic::Glow).light());
+            }
             self.drawn.buildings += 1;
         }
     }
@@ -299,7 +325,8 @@ impl Scene {
             self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, 0] });
             if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             // Soft contact shadow keeps small figures on the ground.
-            if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55))); }
+            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
     }
@@ -316,7 +343,8 @@ impl Scene {
             let (act, rate) = match b.act { Act::Run if moving => (Act::Run, 15.0), Act::Walk if moving => (Act::Walk, 8.0), Act::Graze => (Act::Graze, 1.2), Act::Fight => (Act::Run, 12.0), _ => (Act::Stand, 1.0) };
             let d = b.dir.normalize_or(Vec2::X);
             self.lists[s.lib.beast(b.kind)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: [255, 255, 255, 0], anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
-            if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55))); }
+            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }
     }
@@ -346,15 +374,18 @@ impl Scene {
     fn lights(&mut self, s: &Shot) {
         let (w, h) = (s.ground.map.w, s.ground.map.h);
         self.light_new = false;
-        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < 0.11 { return; }
+        let quick = !self.glows.is_empty() || self.glowed;
+        self.glowed = !self.glows.is_empty();
+        if self.light.len() == w * h && (s.env.time - self.light_at).abs() < if quick { 0.03 } else { 0.11 } { return; }
         self.light_at = s.env.time;
         self.light_new = true;
         self.light.clear();
         self.light.resize(w * h, [0.0; 3]);
-        let mut splat = |p: Vec2, r: f32, k: Vec3| {
+        let light = &mut self.light;
+        let splat = |light: &mut Vec<[f32; 3]>, p: Vec2, r: f32, k: Vec3| {
             let (x0, x1) = ((p.x - r).max(0.0) as usize, ((p.x + r) as usize).min(w - 1));
             let (y0, y1) = ((p.y - r).max(0.0) as usize, ((p.y + r) as usize).min(h - 1));
-            for y in y0..=y1 { for x in x0..=x1 { let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(p) / r; if d < 1.0 { let f = (1.0 - d * d).powi(2); let l = &mut self.light[y * w + x]; l[0] += k.x * f; l[1] += k.y * f; l[2] += k.z * f; } } }
+            for y in y0..=y1 { for x in x0..=x1 { let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(p) / r; if d < 1.0 { let f = (1.0 - d * d).powi(2); let l = &mut light[y * w + x]; l[0] += k.x * f; l[1] += k.y * f; l[2] += k.z * f; } } }
         };
         let night = s.env.night;
         let t = s.env.time;
@@ -365,17 +396,18 @@ impl Scene {
                 let late = hash01(b.seed as i32, 3, 8);
                 let on = smooth(late * 0.5, late * 0.5 + 0.12, night);
                 let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
-                let col = if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) };
+                let col = lamp_of(b);
                 let d = vec2(b.angle.cos(), b.angle.sin());
-                splat(b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
+                splat(light, b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
             }
         }
-        for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
-        for &(c, l) in &s.frame.lava { splat(s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
-        for p in &s.frame.parties { if night > 0.1 && !p.afloat { splat(p.pos, 4.2, vec3(1.0, 0.55, 0.22) * 0.7 * night); } }
-        for z in &s.frame.hazards {
-            match z { Hazard::Meteor { pos, r, fuse } => splat(*pos, 10.0 + r * 3.0, vec3(1.0, 0.6, 0.3) * 1.6 * smooth(30.0, 0.0, *fuse as f32)), Hazard::Beam { pos, to, age, .. } => { let l = pos.distance(*to).max(0.1); let q = pos.lerp(*to, sat((*age as f32 - 14.0) * World::LANCE / l)); splat(q, 13.0, vec3(1.0, 0.92, 0.70) * 3.0); } Hazard::Volcano { pos, erupt, .. } if *erupt > 0 => splat(*pos, 16.0, vec3(1.0, 0.35, 0.1) * 0.9), _ => {} }
-        }
+        for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(light, p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
+        for &(c, l) in &s.frame.lava { splat(light, s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
+        for p in &s.frame.parties { if night > 0.1 && !p.afloat { splat(light, p.pos, 4.2, vec3(1.0, 0.55, 0.22) * 0.7 * night); } }
+        self.still.clear();
+        if !self.glows.is_empty() { self.still.extend_from_slice(light); }
+        for &(p, r, k) in &self.glows { splat(light, p, r, k); }
     }
 }
-use mundarium_sim::world::World;
+/// Colour of the lamps people burn: resin, tallow, mushrooms or electricity.
+fn lamp_of(b: &BuildingView) -> Vec3 { if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) } }

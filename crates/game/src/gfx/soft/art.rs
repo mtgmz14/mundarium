@@ -54,8 +54,7 @@ pub struct Art {
     /// Pattern pictures with half, quarter and eighth sizes; 128 leaves the colour as it is.
     pub cloth: Vec<Vec<Vec<u8>>>,
     pub ripple: Vec<i8>,
-    /// Particle sheet at half size: brightness and opacity.
-    pub sheet: Vec<u8>,
+    pub sheet: super::raster::Sheet,
     /// Display value for the square root of light, as bytes and as numbers.
     pub tone: Vec<u8>,
     pub curve: Vec<f32>,
@@ -105,9 +104,7 @@ impl Art {
         let wave = noise::wave();
         let half = noise::NOISE / 128;
         let ripple = (0..128 * 128).map(|i| { let w = wave[(i / 128 * half) * noise::NOISE + i % 128 * half]; (((w[0] as f32 - 127.5) * 0.75 + (w[1] as f32 - 127.5) * 0.45) * 0.55).clamp(-60.0, 60.0) as i8 }).collect();
-        let full = noise::sheet();
-        let s = noise::SHEET / 2;
-        let sheet = (0..s * s).flat_map(|i| { let (x, y) = (i % s * 2, i / s * 2); let p = [full[y * noise::SHEET + x], full[y * noise::SHEET + x + 1], full[(y + 1) * noise::SHEET + x], full[(y + 1) * noise::SHEET + x + 1]]; [(p.iter().map(|k| k[0] as u32).sum::<u32>() / 4) as u8, (p.iter().map(|k| k[3] as u32).sum::<u32>() / 4) as u8] }).collect();
+        let sheet = super::raster::Sheet::new(&noise::sheet());
         let curve: Vec<f32> = (0..TONE + 4).map(|i| { let r = i as f32 / TONE as f32 * TONE_TOP; tone(r * r) }).collect();
         let tone = curve.iter().map(|v| (v * 255.0 + 0.5) as u8).collect();
         Art { noise, cloth, ripple, sheet, tone, curve }

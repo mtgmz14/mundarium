@@ -15,13 +15,13 @@ use super::cam::View;
 use super::env::Env;
 use super::gpu::Dressing;
 use super::ground::Ground;
-use super::scene::{Inst, Library, Scene, Sort, Sprite};
+use super::scene::{Library, Scene, Sort, Sprite};
 use crate::pool::{Pool, Split};
 use art::*;
 use glam::{Vec3, Vec3A, vec2, vec3};
 use grove::Grove;
 use land::Land;
-use mundarium_sim::util::{hash01, smooth};
+use mundarium_sim::util::smooth;
 use raster::*;
 use shade::Shade;
 use things::*;
@@ -48,7 +48,6 @@ pub struct Soft {
 }
 /// Shape of a thing for its shadow.
 enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32 } }
-struct Puff { q: [P; 4], pic: usize, col: [f32; 3], a: f32, add: f32 }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize }
@@ -86,6 +85,7 @@ impl Soft {
         let t0 = std::time::Instant::now();
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         let (w, h) = (size.0 as usize, size.1 as usize);
+        let calm = env.calm();
         if self.size != size { self.size = size; self.frame = vec![0; w * h]; }
         let mist = smooth(0.17, 0.25, env.day) * smooth(0.36, 0.27, env.day) * 0.42 * (1.0 - env.gloom * 0.4) * smooth(1.0, 0.7, zoom);
         let fog = (env.haze * 3.0, mist);
@@ -107,7 +107,7 @@ impl Soft {
         };
         // The coarsest pictures have to be there before anything can be shown.
         while self.land.blank(g) {
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, env, view, &self.art, focus, k, dress.overlay, 1e6);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, dress.overlay, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(next.pop(), desks);
@@ -116,8 +116,8 @@ impl Soft {
         // Painting goes on beside drawing, as far as time allows.
         let threads = self.pool.size() as f32;
         let spare = if aim <= 0.0 { 1e6 } else { ((aim * 0.80 - self.busy) * threads * 0.8).clamp(4.0, 14.0) };
-        let mut seedlings = self.grove.plan(env, view, spare * 0.35);
-        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, env, view, &self.art, focus, k, dress.overlay, if seedlings.is_empty() { spare } else { spare * 0.65 });
+        let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
+        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, dress.overlay, if seedlings.is_empty() { spare } else { spare * 0.65 });
         let mut next = shop.moment();
         self.times.land = ms(t0);
 
@@ -140,7 +140,6 @@ impl Soft {
         let lamps = &scene.light;
         let lamp = |x: f32, z: f32| -> Vec3A { if lamps.len() != g.map.w * g.map.h { Vec3A::ZERO } else { Vec3A::from_array(bake::lamp_at(lamps, g.map.w, g.map.h, x, z)) } };
         let curve = |v: f32| { let t = (v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP); self.art.curve[(t as usize).min(TONE)] };
-        let now = grove::level(env);
         let (land, grove, models) = (&self.land, &self.grove, &self.models);
         let bw = g.map.w / 4;
         let bh = g.map.h / 4;
@@ -152,6 +151,8 @@ impl Soft {
             let model = &models[mesh];
             for k in &scene.lists[mesh][a..b] {
                 let mut k = *k;
+                // Shadows know the true lie of the land; the thing itself stands on the simplified one.
+                let real = Vec3::from_array(k.pos);
                 k.pos[1] += land.sag(g, k.pos[0], k.pos[2]);
                 let k = &k;
                 let at = Vec3::from_array(k.pos);
@@ -173,7 +174,7 @@ impl Soft {
                         let im = grove.images[i].as_ref().unwrap();
                         let f = tall / im.ppu;
                         let (x0, y0) = (sx - im.foot.0 * f, sy - im.foot.1 * f);
-                        let vis = land.sun(at + Vec3::Y * (model.height * k.scale * 1.04));
+                        let vis = land.sun(real + Vec3::Y * (model.height * k.scale * 1.04));
                         let was = grove.light_of(i);
                         let lm = lamp(at.x, at.z);
                         let here = env.sun_col * (0.62 * vis * cloud(at.x, at.z)) + env.sky * 0.85 + Vec3::from(lm);
@@ -181,7 +182,6 @@ impl Soft {
                         let warm = (k.anim[2] as f32 / 255.0 - 0.5) * 0.14;
                         let m = (1.0 - sun.mist_at(c.w, at.y) * 0.6) * sun.corner(sx, sy);
                         let tint = std::array::from_fn(|i| (curve(here[i]) / curve(was[i]).max(0.004) * own * m * (1.0 + warm * [1.0, 0.0, -1.0][i]) * 256.0).clamp(0.0, 2040.0) as u16);
-                        let _ = now;
                         let wind = env.wind.length();
                         let ph = env.time * (1.1 + wind * 3.0) + at.x * 0.55 + at.z * 0.35;
                         let bend = (0.012 + wind * 0.22) * (ph.sin() * 0.7 + (ph * 2.3).sin() * 0.3) * tall * 1.6;
@@ -194,7 +194,7 @@ impl Soft {
                     }
                     s => {
                         let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else { 0.0 };
-                        let vis = if own > 0.0 { [land.sun(at + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(at + Vec3::Y * (model.height * 1.03))] } else { [land.sun(at + Vec3::Y * 0.30); 2] };
+                        let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
                         let spot = Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) };
                         let small = matches!(s, Sort::PersonFar | Sort::Person) && px < 10.0;
                         if small { sun.speck(model, k, spot, &grid, 0.21, out); }
@@ -220,6 +220,7 @@ impl Soft {
         let tiles = Split::new(&mut self.tiles);
         let frame = Split::new(&mut self.frame);
         let edges = self.smooth_edges;
+        let patience = if aim <= 0.0 { 1e6 } else { 3.0 };
         let chores = desks.len() + seedlings.len();
         let (desk, moment, seedling, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop);
         let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
@@ -229,8 +230,8 @@ impl Soft {
             let spent = unsafe { clock.at(id) };
             let mut last = std::time::Instant::now();
             // Long jobs go first, so that no core is left with one at the end.
-            if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, 3.0) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            if j < chores { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, env, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, patience) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < chores { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &calm, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
             let j = j - chores;
             let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - last).as_secs_f32() * 1000.0; last = n; };
             let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * TH as i32);
@@ -252,7 +253,7 @@ impl Soft {
                 } }
             }
             mark(2);
-            for &i in &puff_bins[j] { let p = &puffs[i as usize]; puff(t, p.q, p.pic, p.col, p.a, p.add, &art.sheet); }
+            for &i in &puff_bins[j] { puff(t, &puffs[i as usize], &art.sheet); }
             mark(3);
             finish::done(t, cx as usize, cy as usize, cw as usize, ch as usize, w, edges, &frame);
             mark(4);
@@ -280,15 +281,18 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let mut ok = true;
         for (k, (x, y)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate() {
             let r = vec2(x * cs - y * sn, x * sn + y * cs) * s.size;
-            let p = if s.mode < 0.5 { at + view.right * r.x + view.up * r.y } else if s.mode < 1.5 { at + vec3(r.x, 0.0, r.y) } else { let d = Vec3::from_array(s.dir); let side = d.cross(view.fwd).normalize_or(view.right); at + side * x * s.size + d * y * s.size * s.long };
-            match view.project(p) { Some((v, w)) => q[k] = P { x: v.x, y: v.y, z: 1.0 / w * if s.mode > 0.5 && s.mode < 1.5 { 1.001 } else { 1.0 } }, None => ok = false }
+            let p = if s.mode < 0.5 { at + view.right * r.x + view.up * r.y } else if s.mode < 1.5 { at + vec3(r.x, 0.0, r.y) } else { let d = Vec3::from_array(s.dir); let side = d.cross(if s.mode > 2.5 { Vec3::Y } else { view.fwd }).normalize_or(view.right); at + side * x * s.size + d * y * s.size * s.long };
+            // Upright puffs step towards the eye, so that the ground does not cut them in half.
+            match view.project(p) { Some((v, w)) => q[k] = P { x: v.x, y: v.y, z: if s.mode < 0.5 { 1.0 / (w - s.size * 0.75).max(view.near) } else if s.mode < 1.5 || s.mode > 2.5 { 1.001 / w } else { 1.0 / w } }, None => ok = false }
         }
+        let far = (at - view.eye).dot(view.fwd);
+        let soft = if s.mode < 0.5 { s.size * 0.75 } else if s.mode < 1.5 || s.mode > 2.5 { far * 0.0004 } else { (s.size * 0.5).min(0.4) } / (far * far);
         if !ok { continue; }
         let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32 * fade);
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
-        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add });
+        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }
@@ -297,5 +301,3 @@ fn dimmed(c: u32, k: f32) -> u32 { let f = |s: u32| ((c >> s & 255) as f32 * k) 
 fn pool_run(p: &Pool, n: usize, f: impl Fn(usize, usize) + Sync) { p.run(n, f); }
 /// The room with the cabinet has its own lamp.
 fn sun_room(e: &Env) -> [Vec3; 2] { [e.sun_col * 0.35, e.sky * 0.6] }
-#[allow(dead_code)]
-fn unused(_: &Inst) -> f32 { hash01(0, 0, 0) }

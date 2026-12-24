@@ -185,10 +185,12 @@ struct PuffV { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @
   var p = k.at.xyz;
   if (k.how.z < 0.5) { p += g.right.xyz * r.x + g.up.xyz * r.y; }
   else if (k.how.z < 1.5) { p += vec3(r.x, 0.0, r.y); }
-  else { let d = k.dir.xyz; let side = normalize(cross(d, g.fwd.xyz) + vec3(1e-5, 0.0, 0.0)); p += side * q.x * k.at.w + d * q.y * k.at.w * k.dir.w; }
+  else { let d = k.dir.xyz; let side = normalize(cross(d, select(g.fwd.xyz, vec3(0.0, 1.0, 0.0), k.how.z > 2.5)) + vec3(1e-5, 0.0, 0.0)); p += side * q.x * k.at.w + d * q.y * k.at.w * k.dir.w; }
   let pic = u32(k.how.y);
   var o: PuffV;
   o.clip = g.vp * vec4(p, 1.0);
+  // Upright puffs step towards the eye, so that the ground does not cut them in half.
+  if (k.how.z < 0.5) { let q = g.vp * vec4(p - g.fwd.xyz * k.at.w * 0.75, 1.0); o.clip.z = max(q.z / q.w, 0.0) * o.clip.w; }
   o.uv = (vec2(f32(pic % 4u), f32(pic / 4u)) + vec2(q.x, -q.y) * 0.492 + 0.5) * 0.25;
   o.col = k.col; o.add = k.how.w;
   return o;
