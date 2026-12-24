@@ -119,6 +119,8 @@ fn a_mountain_raised_before_the_eye_has_no_holes() {
     let mut t = Table::new();
     t.begin(4, 128);
     let p = vec2(76.0, 60.0);
+    // A world in a hurry changes in every picture, as it does on a slow computer.
+    t.link.send(Cmd::Speed(10.0));
     for (dist, hand) in [(25.0, vec2(330.0, 150.0)), (14.0, vec2(250.0, 200.0)), (60.0, vec2(300.0, 190.0))] {
         while !t.turn(p, dist, 16.0) {}
         let (mut cut, mut worst, mut top) = (0, f32::MAX, 0.0f32);

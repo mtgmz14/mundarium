@@ -111,16 +111,21 @@ impl Camera {
         let (sp, cp) = self.pitch().sin_cos();
         let (eye, ahead, side) = (vec2(v.eye.x, v.eye.z), vec2(self.yaw.sin(), -self.yaw.cos()), vec2(self.yaw.cos(), self.yaw.sin()));
         let room = v.near * 1.1 + 0.6;
-        let mut worst = f32::MIN;
-        for i in 0..=8 {
-            let s = room * (i as f32 / 8.0 * (1.0 / cp.max(0.3) + 0.3) - 0.3);
-            for u in [-0.6, 0.0, 0.6] {
-                let q = eye + ahead * s + side * (u * room);
-                if q.x < 0.0 || q.y < 0.0 || q.x > self.size.x || q.y > self.size.y { continue; }
-                worst = worst.max(g.height(q) + ((room - s * cp) / sp).max(0.0) - v.eye.y);
+        let look = |along: i32, across: i32| {
+            let mut worst = f32::MIN;
+            for i in 0..=along {
+                let s = room * (i as f32 / along as f32 * (1.0 / cp.max(0.3) + 0.3) - 0.3);
+                for j in -across..=across {
+                    let q = eye + ahead * s + side * (j as f32 / across as f32 * 0.6 * room);
+                    if q.x < 0.0 || q.y < 0.0 || q.x > self.size.x || q.y > self.size.y { continue; }
+                    worst = worst.max(g.height(q) + ((room - s * cp) / sp).max(0.0) - v.eye.y);
+                }
             }
-        }
-        worst
+            worst
+        };
+        // Between a few places a steep peak would be missed, so where the land is close, there are many.
+        let rough = look(8, 1);
+        if rough < -4.0 * room { rough } else { look(24, 8) }
     }
 }
 /// The six sides of what a view sees, facing in.
