@@ -83,5 +83,21 @@ Pierwsza wersja dawała pojedyncze stożki na płaskiej równinie. Teraz pasma m
 Cztery ludy mają stałe barwy sprawdzone narzędziem pod kątem ślepoty barw na ciemnym tle: `#c98f1f`, `#c8492f`, `#3f9e6e`, `#5b86d0`. Barwa nigdy nie jest jedynym oznaczeniem: obok stoi godło ludu i wartość.
 
 ## D17. Dźwięk z syntezy
-Wszystkie odgłosy (38 rodzajów), otoczenie i muzyka powstają w kodzie przy starcie gry (ok. 1,8 s w tle, 34 MB pamięci). Nie ma nagrań, więc nie ma obcych licencji, a instalator pozostaje mały. Mikser nie zna karty dźwiękowej: można go nagrać do pliku i zmierzyć bez niej. Kompozytor pisze takt po takcie (akordy z płynnym prowadzeniem głosów, bas, rozłożony akord, melodia z dwóch motywów), a po każdym utworze milczy 28–75 s, żeby nie męczyć. Biblioteka `cpal` jest opcjonalna (cecha `sound`), bo na Linuksie wymaga nagłówków ALSA.
+Wszystkie odgłosy (39 rodzajów), otoczenie i muzyka powstają w kodzie przy starcie gry (ok. 1,8 s w tle, 34 MB pamięci). Nie ma nagrań, więc nie ma obcych licencji, a instalator pozostaje mały. Mikser nie zna karty dźwiękowej: można go nagrać do pliku i zmierzyć bez niej. Kompozytor pisze takt po takcie (akordy z płynnym prowadzeniem głosów, bas, rozłożony akord, melodia z dwóch motywów), a po każdym utworze milczy 28–75 s, żeby nie męczyć. Biblioteka `cpal` jest opcjonalna (cecha `sound`), bo na Linuksie wymaga nagłówków ALSA.
 Ograniczenie: na tej maszynie nie ma głośników. Dźwięk oceniałem na podstawie spektrogramów, pomiarów głośności i testów wysokości nut, nie słuchem.
+
+## D18. Więcej lądu i odwodnione kotliny
+Pierwszy generator dawał 18–37% lądu i ogromne jeziora w kotlinach, więc ludy miały mało miejsca. Teraz ląd zajmuje 24–46% mapy, sięga bliżej ramy, a kotliny większe niż 1/420 mapy przelewają się wąwozem i stają się dolinami rzek. Mniejsze jeziora mają prawdziwe dno, opadające od brzegu. Rzeka zaczyna się wąskim strumykiem i szerokość zyskuje po 20 polach.
+
+## D19. Szukanie drogi z podpowiedzią
+Połowę czasu symulacji zajmowało A* dla celów, do których nie da się dojść. Zwykłe sprawunki przerywają szukanie, gdy droga jest ponad 3,6 raza dłuższa niż w linii prostej, a koszt pola liczy się raz na wyszukiwanie. Wynik zapisany w PERFORMANCE.md.
+
+## D20. Pożar zależny od wilgoci
+Pomiar 160 pożarów od jednego drzewa: średnio 686 spalonych pól, najgorszy 16 337, czyli jedna iskra potrafiła zabić lud. Teraz siła rozchodzenia się ognia rośnie z kwadratem suchości, a wielki pożar tworzy nad sobą chmurę deszczową (tak jak w naturze). Średnia spadła do 174 pól. Duże pożary nadal się zdarzają, ale rzadko. Katastrofy naturalne zaczynają się dopiero po kilku latach, żeby kilkanaście chat miało szansę się przyjąć.
+
+## D21. Równowaga ludów
+Ludy różnią się tym, z czego żyją, więc to samo pole jest dla nich warte co innego. Wyniki serii bez grafiki zdecydowały o kilku regułach:
+- Skarnowie wymierali: mieli pełne składy kamienia i puste spichlerze. Szukają teraz dolin z glebą pod skałą, nawożą tarasy, wcześniej handlują, a osadnicy wyruszają z mniejszych miast.
+- Pola wyjałowiały się po 60–100 latach i ludność spadała o połowę. Zużyta ziemia odpoczywa teraz pod trawą, a miasto zaorywa lepszą.
+- Lasy znikały, bo rzemieślnicy zużywali drewno bez umiaru. Drewna idzie mniej, od drugiej epoki drwale sadzą, a późne epoki budują z cegły i żelaza.
+- Lęk przed potęgą: gdy jeden kraj ma ponad 20% ludzi, pozostali zaczynają się go bać i łączyć przeciw niemu.

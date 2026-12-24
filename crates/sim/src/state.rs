@@ -10,7 +10,7 @@ const PER_YEAR: f32 = YEAR as f32 / PLAN as f32;
 /// Number of banner colours.
 pub const HUES: usize = 24;
 /// Study needed for an idea of each age.
-const COST: [f32; EPOCHS] = [44.0, 135.0, 400.0, 1050.0, 2500.0];
+const COST: [f32; EPOCHS] = [48.0, 230.0, 800.0, 2200.0, 5200.0];
 /// People needed to keep an age going.
 const KEEPERS: [f32; EPOCHS] = [0.0, 26.0, 70.0, 140.0, 240.0];
 pub const WEAPON: [f32; EPOCHS] = [1.0, 1.3, 1.7, 2.1, 2.7];
@@ -33,11 +33,11 @@ impl World {
         let mut name = String::new();
         for _ in 0..16 { name = culture.place_name(self.rng.next() as u32 ^ 0x5a5a); if !self.states.iter().any(|(_, s)| s.name == name) && !self.towns.iter().any(|(_, t)| t.name == name) { break; } }
         let mut known = Known::default();
-        for t in match culture { Culture::Halmar => [Tech::Farming, Tech::Pottery], Culture::Tazgar => [Tech::Herding, Tech::Carpentry], Culture::Yrven => [Tech::Healing, Tech::Carpentry], Culture::Skarn => [Tech::Farming, Tech::Carpentry] } { known.add(t); }
+        for t in match culture { Culture::Halmar => [Tech::Farming, Tech::Pottery], Culture::Tazgar => [Tech::Herding, Tech::Carpentry], Culture::Yrven => [Tech::Healing, Tech::Carpentry], Culture::Skarn => [Tech::Farming, Tech::Herding] } { known.add(t); }
         let emblem = self.rng.next() as u16;
         let id = self.states.add(State {
             name, culture, hue, emblem, capital: Id::NONE, leader: Id::NONE, towns: vec![], known, learning: None, study: 0.0, epoch: 0, founded: self.tick, relations: vec![], weariness: 0.0, stability: 1.0, people: 0,
-            decline: 0.0, next_plan: self.tick + 11, reign: self.tick, horror: 0.0, heirs: vec![], line: 0, peak: 1,
+            decline: 0.0, broken: self.tick, next_plan: self.tick + 11, reign: self.tick, horror: 0.0, heirs: vec![], line: 0, peak: 1,
         });
         self.crown(id, leader, false);
         id
@@ -140,15 +140,17 @@ impl World {
             }
             Rule::Horde => {
                 let h = score(&|p| { let a = p.age(now); p.kills as f32 * 3.0 + p.renown as f32 * 0.5 + b(p, tr::BRAVE, 14.0) + b(p, tr::HARDY, 6.0) + b(p, tr::AMBITIOUS, 10.0) + b(p, tr::WRATHFUL, 5.0) - (a - 32.0).abs() * 0.6 });
-                crisis = if self.people[h].is(tr::CHARMING) { 0.2 } else { 0.72 };
+                crisis = if self.people[h].is(tr::CHARMING) { 0.10 } else { 0.42 };
                 h
             }
             Rule::Council => score(&|p| { let a = p.age(now); (a - 20.0).min(48.0) * 0.5 + b(p, tr::CLEVER, 12.0) + b(p, tr::KIND, 9.0) + b(p, tr::CALM, 8.0) + b(p, tr::DEVOUT, 4.0) + p.renown as f32 * 0.2 }),
             Rule::Guild => { crisis = 0.12; score(&|p| p.purse * 3.0 + b(p, tr::GREEDY, 3.0) + b(p, tr::CLEVER, 5.0) + p.renown as f32 * 0.2) }
         };
-        let least = if culture == Culture::Tazgar { 3 } else { 4 };
+        let _ = culture;
         self.crown(id, next, true);
-        if towns.len() >= least && self.rng.chance(crisis * (0.6 + (1.0 - self.states[id].stability))) { self.split(id); }
+        // A realm that has just been put together, or has just come apart, holds for a generation.
+        let firm = self.tick - self.states[id].broken < YEAR * 24;
+        if towns.len() >= 4 && !firm && self.rng.chance(crisis * (0.6 + (1.0 - self.states[id].stability))) { self.split(id); }
     }
 
     /// The realm falls apart between rival claimants around its larger towns.
@@ -170,6 +172,7 @@ impl World {
             camps.push((n, self.towns[seat].pos));
         }
         if camps.len() < 2 { return; }
+        self.states[id].broken = self.tick;
         for t in self.states[id].towns.clone() {
             if t == capital { continue; }
             let p = self.towns[t].pos;
@@ -220,7 +223,12 @@ impl World {
         let known = s.known;
         self.states[id].study += gain;
         if self.states[id].learning.is_none_or(|t| known.has(t)) {
-            let open: Vec<(&TechInfo, f32)> = TECHS.iter().filter(|t| !known.has(t.tech) && (t.epoch == 0 || known.count(t.epoch - 1) >= 4)).map(|t| (t, t.taste[culture] * COST[t.epoch as usize] * t.cost / self.price_of(id, t) / (1.0 + t.epoch as f32 * 0.8))).collect();
+            // Islanders look at the horizon sooner than others.
+            let shore = self.towns.get(self.states[id].capital).is_some_and(|t| t.shore.len() > 5);
+            let home = self.towns.get(self.states[id].capital).map_or(0, |t| self.land[self.map.cell(t.pos)]);
+            let isle = shore && self.land.iter().filter(|&&l| l == home).count() < self.map.len() / 9;
+            let taste = |t: &TechInfo| t.taste[culture] * if isle && matches!(t.tech, Tech::Sailing | Tech::Navigation) { 4.0 } else { 1.0 };
+            let open: Vec<(&TechInfo, f32)> = TECHS.iter().filter(|t| !known.has(t.tech) && (t.epoch == 0 || known.count(t.epoch - 1) >= 4)).map(|t| (t, taste(t) * COST[t.epoch as usize] * t.cost / self.price_of(id, t) / (1.0 + t.epoch as f32 * 0.8))).collect();
             let sum: f32 = open.iter().map(|o| o.1 * o.1).sum();
             if sum <= 0.0 { return; }
             let mut x = self.rng.f() * sum;
@@ -267,7 +275,7 @@ impl World {
     pub fn relation(&mut self, a: Id, b: Id) -> Option<&mut Relation> {
         if a == b || !self.states.has(b) { return None; }
         let s = self.states.get_mut(a)?;
-        if !s.relations.iter().any(|r| r.with == b) { s.relations.push(Relation { with: b, opinion: 0.0, pact: Pact::None, until: 0, memory: vec![], goodwill: 0.0, trade: 0.0, border: 0.0 }); }
+        if !s.relations.iter().any(|r| r.with == b) { s.relations.push(Relation { with: b, opinion: 0.0, pact: Pact::None, until: 0, memory: vec![], goodwill: 0.0, trade: 0.0, border: 0.0, common: 0.0 }); }
         s.relations.iter_mut().find(|r| r.with == b)
     }
     pub fn opinion(&self, a: Id, b: Id) -> f32 { self.states.get(a).and_then(|s| s.relations.iter().find(|r| r.with == b)).map_or(0.0, |r| r.opinion) }
@@ -301,6 +309,7 @@ impl World {
     fn judge(&mut self, id: Id) {
         let yearly = (self.tick / PLAN) % PER_YEAR as u64 == id.slot() as u64 % PER_YEAR as u64;
         let others: Vec<Id> = self.states.iter().map(|(i, _)| i).filter(|&i| i != id).collect();
+        let all = self.people.len().max(200) as f32;
         let (my_culture, my_power, my_towns, sail) = { let s = &self.states[id]; (s.culture, self.power(id), s.towns.clone(), s.known.has(Tech::Sailing)) };
         let temper = self.people.get(self.states[id].leader).map_or(0, |p| p.traits);
         for o in others {
@@ -309,10 +318,15 @@ impl World {
                 for &a in &my_towns { let p = self.towns[a].pos; for &b in &self.states[o].towns { if let Some(t) = self.towns.get(b) { d = d.min(t.pos.distance(p)); } } }
                 // Too far away to have ever met.
                 if d > if sail { 190.0 } else { 105.0 } { if let Some(r) = self.states[id].relations.iter_mut().find(|r| r.with == o) { r.border = 0.0; } continue; }
-                if let Some(r) = self.relation(id, o) { r.border = smooth(75.0, 22.0, d); }
+                // Nothing brings two states together like a third one they both dislike.
+                let hated: Vec<Id> = self.states[id].relations.iter().filter(|r| r.with != o && r.opinion < -14.0).map(|r| r.with).collect();
+                let common = hated.into_iter().filter(|&h| self.opinion(o, h) < -14.0).count() as f32;
+                if let Some(r) = self.relation(id, o) { r.border = smooth(75.0, 22.0, d); r.common = common; }
             }
             let foes = self.wars.iter().filter(|w| (w.a == id && self.at_war(w.b, o)) || (w.b == id && self.at_war(w.a, o))).count() as f32;
             let (theirs, their_culture) = (self.power(o), self.states[o].culture);
+            // A state that holds a great part of the world frightens everybody else.
+            let grip = (self.states[o].people as f32 / all - 0.20).max(0.0);
             let charm = self.people.get(self.states[o].leader).is_some_and(|p| p.is(tr::CHARMING));
             let war = self.at_war(id, o);
             let forget = my_culture.traits().forget / PER_YEAR * 1.6;
@@ -322,7 +336,7 @@ impl World {
             r.goodwill *= 0.996;
             r.trade *= 0.982;
             let want = r.memory.iter().map(|m| m.1).sum::<f32>() + r.goodwill + r.trade * 0.9 + if my_culture == their_culture { 9.0 } else { -3.0 } + match r.pact { Pact::Ally => 16.0, Pact::Trade => 6.0, _ => 0.0 } - r.border * 17.0
-                + (foes * 13.0).min(26.0) - ((theirs / my_power.max(1.0) - 1.4) * 7.0).clamp(0.0, 13.0) + if charm { 6.0 } else { 0.0 } + if temper & tr::KIND != 0 { 5.0 } else { 0.0 } - if temper & tr::WRATHFUL != 0 { 8.0 } else { 0.0 } - if war { 22.0 } else { 0.0 };
+                + (foes * 13.0).min(26.0) + (r.common * 5.0).min(15.0) - ((theirs / my_power.max(1.0) - 1.4) * 7.0).clamp(0.0, 13.0) - (grip * 60.0).min(15.0) + if charm { 6.0 } else { 0.0 } + if temper & tr::KIND != 0 { 5.0 } else { 0.0 } - if temper & tr::WRATHFUL != 0 { 8.0 } else { 0.0 } - if war { 22.0 } else { 0.0 };
             r.opinion += (want - r.opinion) * 0.14;
         }
     }
@@ -357,7 +371,7 @@ impl World {
             }
             if pact == Pact::Trade && op < -14.0 { self.set_pact(id, o, Pact::None, 0); }
             if pact == Pact::None && op > 9.0 && back > 5.0 && trade > 2.5 { self.set_pact(id, o, Pact::Trade, 0); }
-            if matches!(pact, Pact::None | Pact::Trade) && op > 23.0 && back > 19.0 && self.rng.chance(0.05) {
+            if matches!(pact, Pact::None | Pact::Trade) && op > 17.0 && back > 14.0 && self.rng.chance(0.05) {
                 self.set_pact(id, o, Pact::Ally, 0);
                 self.tally.alliances += 1;
                 let (a, b) = (self.state_name(id), self.state_name(o));
@@ -368,7 +382,7 @@ impl World {
             let small = self.states[o].towns.len() <= 2 && self.states[o].people < 170;
             if same && small && wars == 0 && self.states[id].horror < 0.5 && self.tick - self.states[o].founded > YEAR * 25 {
                 let charm = temper & tr::CHARMING != 0;
-                let p = if culture == Culture::Tazgar { if op > -6.0 && power > theirs * 1.9 { 0.0045 } else { 0.0 } } else if op > 19.0 && back > 15.0 && power > theirs * 2.6 { 0.0030 } else { 0.0 };
+                let p = if culture == Culture::Tazgar { if op > -6.0 && power > theirs * 1.9 { 0.0045 } else { 0.0 } } else if op > 16.0 && back > 12.0 && power > theirs * 2.4 { 0.0030 } else { 0.0 };
                 if (self.states[id].towns.len() as f32) < culture.traits().reach * 1.1 && self.rng.chance(p * if charm { 2.5 } else { 1.0 }) { self.unite(id, o); continue; }
             }
             // War.
@@ -401,6 +415,7 @@ impl World {
         self.set_pact(a, b, Pact::None, 0);
         self.remember(b, a, Cause::Conquest, -14.0);
         self.tally.wars += 1;
+        self.tally.began[self.states[a].culture as usize] += 1;
         let (na, nb, no) = (self.state_name(a), self.state_name(b), self.town_name(over));
         let at = self.towns.get(over).map_or(home, |t| t.pos);
         let big = self.states[a].people + self.states[b].people > 600;
@@ -454,7 +469,7 @@ impl World {
             }
         }
         let Some((_, from, target)) = best else { return };
-        let levy = if self.states[id].culture == Culture::Tazgar { 0.27 } else { 0.17 };
+        let levy = if self.states[id].culture == Culture::Tazgar { 0.20 } else { 0.17 };
         let mut men = self.levy(from, levy, 46);
         // Neighbouring garrisons of the same state join in.
         let home = self.towns[from].pos;
@@ -485,7 +500,7 @@ impl World {
     fn raid(&mut self, id: Id, hungry: f32, bold: f32) {
         let s = &self.states[id];
         if s.culture != Culture::Tazgar && hungry < 0.45 { return; }
-        let p = if s.culture == Culture::Tazgar { 0.010 + hungry * 0.05 } else { hungry * 0.010 } * bold;
+        let p = if s.culture == Culture::Tazgar { 0.018 + hungry * 0.05 } else { hungry * 0.010 } * bold;
         if s.weariness > 0.6 || !self.rng.chance(p) { return; }
         let from = s.towns[self.rng.below(s.towns.len())];
         let v = &self.towns[from];

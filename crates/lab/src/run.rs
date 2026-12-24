@@ -1,6 +1,6 @@
 //! Long runs without graphics: a table of one history, or statistics over many.
 use crate::{arg, num, preview, save_png};
-use mundarium_sim::{culture::Culture, map::*, model::*, util::Id, world::*};
+use mundarium_sim::{culture::Culture, map::*, model::*, util::{Id, Rng}, world::*};
 use std::time::Instant;
 
 fn cfg(seed: u64) -> WorldCfg {
@@ -55,6 +55,8 @@ pub fn one() {
         for _ in 0..YEAR { w.tick(); w.fx.clear(); }
         if y % every == 0 {
             println!("{}", row(&w, t.elapsed().as_secs_f32() * 1000.0 / (every * YEAR) as f32));
+            #[cfg(feature = "laps")]
+            { let l = laps::take(); println!("       {}", (0..16).filter(|&i| l[i] > 0.0).map(|i| format!("{} {:.3}", laps::NAMES[i], l[i] / (every * YEAR) as f64)).collect::<Vec<_>>().join("  ")); }
             t = Instant::now();
             if let Some(dir) = &shots { save_png(&format!("{dir}/{seed}-{y:04}.png"), w.map.w, w.map.h, &picture(&w)); }
         }
@@ -71,31 +73,64 @@ pub fn one() {
     println!("digest {:016x}", w.digest());
 }
 
+/// What one long history was like, as numbers that can be compared between worlds.
+struct Tale { seed: u64, line: String, end: u32, mean: f32, /** Mean number of people of every kind over the second half. */ kinds: [f32; 4], /** Longest stretch of years without any news worth telling. */ dull: u32, news: f32, epochs: [Option<u32>; 4], a: Tally, states: f32, war_years: f32, ms: f32, worst: f32 }
+
 pub fn batch() {
     let (from, to) = (num("--from", 1u64), num("--to", 20u64));
     let years = num("--years", 400u64);
     let next = std::sync::atomic::AtomicU64::new(from);
-    let rows = std::sync::Mutex::new(vec![]);
+    let rows = std::sync::Mutex::new(Vec::<Tale>::new());
     std::thread::scope(|s| for _ in 0..num("--jobs", 4) {
         s.spawn(|| loop {
             let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if seed > to { break; }
             let t = Instant::now();
             let mut w = World::new(cfg(seed));
-            let (mut curve, mut worst) = (vec![], 0.0f32);
-            for y in 1..=years { let t = Instant::now(); for _ in 0..YEAR { w.tick(); w.fx.clear(); } worst = worst.max(t.elapsed().as_secs_f32() * 1000.0 / YEAR as f32); if y % (years / 8).max(1) == 0 { curve.push(w.years.last().unwrap().people.iter().sum::<u32>()); } }
+            let (mut curve, mut worst, mut seen, mut quiet, mut dull, mut news) = (vec![], 0.0f32, w.chronicle.count, 0u32, 0u32, 0u32);
+            for y in 1..=years {
+                let t = Instant::now();
+                for _ in 0..YEAR { w.tick(); w.fx.clear(); }
+                worst = worst.max(t.elapsed().as_secs_f32() * 1000.0 / YEAR as f32);
+                if y % (years / 8).max(1) == 0 { curve.push(w.years.last().unwrap().people.iter().sum::<u32>()); }
+                let fresh = (w.chronicle.count - seen) as usize;
+                seen = w.chronicle.count;
+                let told = w.chronicle.entries.iter().rev().take(fresh).filter(|e| e.weight >= 2).count() as u32;
+                news += told;
+                if told == 0 { quiet += 1; dull = dull.max(quiet); } else { quiet = 0; }
+            }
             let y = w.years.last().unwrap();
-            let first = |e: u8| w.years.iter().find(|y| y.epoch >= e).map_or("-".into(), |y| y.year.to_string());
-            let a = &w.tally;
-            let line = format!("{seed:>3} {:<11} | {:?} | {:>4}/{:>4}/{:>4}/{:>4} towns {:>3} states {:>2} | epochs {} {} {} {} | wars {:>3} battles {:>4} raids {:>3} taken {:>3} sacked {:>2} revolts {:>3} splits {:>2} unions {:>2} fallen {:>3} dark {:>2} plagues {:>2} famines {:>3} moves {:>3} lost {:>3} | dead: age {} hunger {} ill {} battle {} peril {} beast {} | {:.2} ms/tick worst {:.2} | {:.0} s",
-                format!("{:?}", w.cfg.map.shape), curve, y.people[0], y.people[1], y.people[2], y.people[3], y.towns, y.states, first(1), first(2), first(3), first(4), a.wars, a.battles, a.raids, a.taken, a.sacked, a.revolts, a.splits, a.unions, a.fallen, a.dark, a.plagues, a.famines, a.moves, a.lost,
-                a.by_age, a.by_hunger, a.by_illness, a.by_battle, a.by_peril, a.by_beast, t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst, t.elapsed().as_secs_f32());
+            let first = |e: u8| w.years.iter().find(|y| y.epoch >= e).map(|y| y.year);
+            let epochs = [first(1), first(2), first(3), first(4)];
+            let late = &w.years[w.years.len() / 2..];
+            let mean = |f: &dyn Fn(&YearStat) -> f32| late.iter().map(f).sum::<f32>() / late.len() as f32;
+            let kinds: [f32; 4] = std::array::from_fn(|k| mean(&|y| y.people[k] as f32));
+            let a = w.tally.clone();
+            let ms = t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32;
+            let line = format!("{seed:>3} {:<11} | {curve:?} | {:>4}/{:>4}/{:>4}/{:>4} towns {:>3} states {:>2} | epochs {} | wars {:>3} battles {:>4} raids {:>3} taken {:>3} sacked {:>2} revolts {:>3} splits {:>2} unions {:>2} allies {:>2} fallen {:>3} dark {:>2} plagues {:>2} famines {:>3} moves {:>3} lost {:>3} trades {:>5} | news {:.1}/yr dull {dull} | dead: age {} hunger {} ill {} battle {} peril {} beast {} | {ms:.2} ms/tick worst {worst:.2}",
+                format!("{:?}", w.cfg.map.shape), y.people[0], y.people[1], y.people[2], y.people[3], y.towns, y.states, epochs.map(|e| e.map_or("-".into(), |e| e.to_string())).join(" "), a.wars, a.battles, a.raids, a.taken, a.sacked, a.revolts, a.splits, a.unions, a.alliances, a.fallen, a.dark, a.plagues, a.famines, a.moves, a.lost, a.trades, news as f32 / years as f32,
+                a.by_age, a.by_hunger, a.by_illness, a.by_battle, a.by_peril, a.by_beast);
             println!("{line}");
             if let Some(dir) = arg("--shots") { save_png(&format!("{dir}/end-{seed}.png"), w.map.w, w.map.h, &picture(&w)); }
-            rows.lock().unwrap().push((seed, line));
+            rows.lock().unwrap().push(Tale { seed, line, end: y.people.iter().sum(), mean: kinds.iter().sum(), kinds, dull, news: news as f32 / years as f32, epochs, states: mean(&|y| y.states as f32), war_years: mean(&|y| (y.wars > 0) as u8 as f32), ms, worst, a });
         });
     });
-    if let Some(p) = arg("--save") { let mut r = rows.into_inner().unwrap(); r.sort(); std::fs::write(p, r.into_iter().map(|x| x.1 + "\n").collect::<String>()).unwrap(); }
+    let mut r = rows.into_inner().unwrap();
+    r.sort_by_key(|t| t.seed);
+    let n = r.len().max(1) as f32;
+    let avg = |f: &dyn Fn(&Tale) -> f32| r.iter().map(f).sum::<f32>() / n;
+    let span = |f: &dyn Fn(&Tale) -> f32| { let v: Vec<f32> = r.iter().map(f).collect(); format!("{:.1} ({:.1} to {:.1})", v.iter().sum::<f32>() / n, v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(f32::MIN, f32::max)) };
+    let mut out: Vec<String> = r.iter().map(|t| t.line.clone()).collect();
+    out.push(format!("{} worlds, {years} years each", r.len()));
+    out.push(format!("people at the end {}, mean of the second half {}", span(&|t| t.end as f32), span(&|t| t.mean)));
+    for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?}: share {:.0}%, present in {:.0}% of worlds (over 40 people), largest people in {:.0}%", avg(&|t| t.kinds[k] / t.mean.max(1.0)) * 100.0, avg(&|t| (t.kinds[k] > 40.0) as u8 as f32) * 100.0, avg(&|t| (0..4).all(|j| t.kinds[k] >= t.kinds[j]) as u8 as f32) * 100.0)); }
+    for e in 0..4 { let v: Vec<f32> = r.iter().filter_map(|t| t.epochs[e].map(|y| y as f32)).collect(); out.push(format!("epoch {}: reached in {} worlds, first in year {:.0} on average ({:.0} to {:.0})", e + 1, v.len(), v.iter().sum::<f32>() / v.len().max(1) as f32, v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(0.0, f32::max))); }
+    out.push(format!("per 100 years: wars {}, battles {}, towns taken {}, revolts {}, splits {}, fallen states {}, alliances {}, plagues {}, famines {}", span(&|t| t.a.wars as f32 * 100.0 / years as f32), span(&|t| t.a.battles as f32 * 100.0 / years as f32), span(&|t| t.a.taken as f32 * 100.0 / years as f32), span(&|t| t.a.revolts as f32 * 100.0 / years as f32), span(&|t| t.a.splits as f32 * 100.0 / years as f32), span(&|t| t.a.fallen as f32 * 100.0 / years as f32), span(&|t| t.a.alliances as f32 * 100.0 / years as f32), span(&|t| t.a.plagues as f32 * 100.0 / years as f32), span(&|t| t.a.famines as f32 * 100.0 / years as f32)));
+    for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?} per 100 years: wars begun {}, towns taken {}, towns lost {}, fallen in battle {}", span(&|t| t.a.began[k] as f32 * 100.0 / years as f32), span(&|t| t.a.took[k] as f32 * 100.0 / years as f32), span(&|t| t.a.gave[k] as f32 * 100.0 / years as f32), span(&|t| t.a.slain[k] as f32 * 100.0 / years as f32))); }
+    out.push(format!("states {}, years with a war {:.0}%, news per year {}, longest silence {} years", span(&|t| t.states), avg(&|t| t.war_years) * 100.0, span(&|t| t.news), span(&|t| t.dull as f32)));
+    out.push(format!("ms per tick {}, slowest year {}", span(&|t| t.ms), span(&|t| t.worst)));
+    for l in &out[r.len()..] { println!("{l}"); }
+    if let Some(p) = arg("--save") { std::fs::write(p, out.join("\n") + "\n").unwrap(); }
 }
 
 /// How people of each trade spend their days, and what they bring home.
@@ -123,4 +158,31 @@ pub fn time_use() {
         let years = n as f32 / YEAR as f32;
         println!("{:<8} {:<11} {:>6.1} | {}  ({:.0}) | {:>5.1} {:>5.1} {:>5.1}", format!("{:?}", Culture::from_u8(c)), format!("{j:?}"), n as f32 / span as f32, u[..13].iter().map(|v| format!("{:>4.0}", *v as f32 * 100.0 / n as f32)).collect::<String>(), u[13] as f32 * 100.0 / n as f32, b.0 / years, b.1 as f32 / years, b.0 / b.1.max(1) as f32);
     }
+}
+
+/// Lights single trees in empty worlds and measures how far each fire gets by itself.
+pub fn fires() {
+    let mut all: Vec<(usize, u32, Biome)> = vec![];
+    for seed in num("--from", 1u64)..=num("--to", 10u64) {
+        let map = MapCfg { seed, size: num("--size", 384), shape: Shape::ALL[seed as usize % 5], ..Default::default() };
+        let mut w = World::new(WorldCfg { map, name: "Fires".into(), tribes: [0; 4], disasters: 0, newcomers: false });
+        let mut rng = Rng::new(seed ^ 0xf1e5);
+        for _ in 0..num("--tries", 16) {
+            for _ in 0..rng.int(60, 420) { w.tick(); }
+            let Some(c) = (0..4000).map(|_| rng.below(w.map.len())).find(|&c| w.map.tree[c] != 0 && w.map.scorch[c] < 60) else { continue };
+            if !w.ignite(c, 1.0) { continue; }
+            let (biome, from) = (w.map.biome(c), w.tick);
+            let mut burnt = vec![false; w.map.len()];
+            while !w.burning.is_empty() && w.tick - from < 9000 { for &c in &w.burning { burnt[c as usize] = true; } w.tick(); }
+            all.push((burnt.iter().filter(|&&b| b).count(), (w.tick - from) as u32, biome));
+        }
+    }
+    let line = |name: &str, mut v: Vec<(usize, u32)>| {
+        if v.is_empty() { return; }
+        v.sort_unstable();
+        let q = |k: f32| v[((v.len() - 1) as f32 * k) as usize].0;
+        println!("{name:9} {:4} fires | cells burnt: median {:5} p75 {:5} p90 {:5} max {:5} mean {:6.0} | ticks mean {:5.0}", v.len(), q(0.5), q(0.75), q(0.9), q(1.0), v.iter().map(|x| x.0).sum::<usize>() as f32 / v.len() as f32, v.iter().map(|x| x.1 as f32).sum::<f32>() / v.len() as f32);
+    };
+    line("all", all.iter().map(|x| (x.0, x.1)).collect());
+    for b in [Biome::Forest, Biome::Taiga, Biome::Jungle, Biome::Savanna, Biome::Steppe, Biome::Meadow, Biome::Swamp] { line(&format!("{b:?}"), all.iter().filter(|x| x.2 == b).map(|x| (x.0, x.1)).collect()); }
 }

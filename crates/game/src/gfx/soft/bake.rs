@@ -100,6 +100,8 @@ impl Row {
 }
 impl Default for Row { fn default() -> Self { Row::new() } }
 
+/// Height of the crowns painted on the ground.
+const CROWN: f32 = 1.7;
 /// How much of the woodland is painted instead of planted: closed canopies when seen from afar.
 pub fn canopy(lv: usize) -> f32 { [1.0, 1.0, 0.55, 0.0, 0.0, 0.0, 0.0, 0.0][lv] }
 
@@ -314,13 +316,17 @@ impl Painter<'_> {
                     let run = F4::read(&row.run[i..]);
                     let deep = sm(0.15, 5.5, d + (m[1] - 0.5) * 0.9).sqrt();
                     let body = mix3(pal(17), pal(18), deep);
+                    // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
+                    let body = mix3(body, [F4::all(0.0012), F4::all(0.0145), F4::all(0.052)], sm(4.6, 12.5, d + broad * 8.0 + (m[1] - 0.5) * 1.6) * 0.82);
                     let body = mix3(body, [F4::all(0.040), F4::all(0.115), F4::all(0.120)], sm(0.02, 0.10, run) * 0.60);
                     let body = mix3(body, [F4::all(0.16), F4::all(0.20), F4::all(0.13)], mb[1] * 0.30 * sm(0.03, 0.2, run + 0.03));
                     // 1 - exp(-1.35 d), close enough for the eye.
                     // The bed of a river shows only along the banks.
                     let q = (d + sm(0.02, 0.10, run) * sm(0.05, 0.40, d) * 1.6) * 1.35 * 0.25 + 1.0;
                     let thick = sat((F4::all(1.0) - F4::all(1.0) / (q * q * q * q)) * 1.12);
-                    let floor: C3 = std::array::from_fn(|s| (col[s] + lush * self.pal[2][s] + faded * self.pal[3][s] + woods * self.pal[4][s]) * 0.80);
+                    // Whatever grew there has long since turned to dark silt.
+                    let silt = lush + faded + woods;
+                    let floor: C3 = std::array::from_fn(|s| (col[s] + silt * [0.082, 0.098, 0.060][s]) * 0.80);
                     let wet = mix3(floor, body, thick);
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
                     let z0 = F4::all(0.0);
@@ -343,7 +349,7 @@ impl Painter<'_> {
                     let o = j * LAND + i + k;
                     out.a[o] = [r0[k] as u8, g0[k] as u8, b0[k] as u8, a0[k] as u8];
                     out.b[o] = [l0[k] as u8, f0[k] as u8, w0[k] as u8, s0[k] as u8];
-                    out.c[o] = [t0[k] as u8, x0[k] as u8, z0[k] as u8, o0[k] as u8];
+                    out.c[o] = [t0[k] as u8, x0[k] as u8, z0[k] as u8, o0[k] as u8 & !1];
                 }
                 if lava {
                     let (wxa, wza, fr) = (wx.arr(), wz.arr(), f[2].arr());
@@ -397,7 +403,7 @@ impl Painter<'_> {
                 if needle { out.a[o] = std::array::from_fn(|i| if i < 3 { ((fixed[i] * bright * 1.15).sqrt() * 255.0).min(255.0) as u8 } else { out.a[o][3] }); out.b[o] = [0, 0, 0, out.b[o][3] / 2]; }
                 else { out.a[o] = [0, 0, 0, out.a[o][3]]; out.b[o] = [0, 0, (bright * 175.0).min(255.0) as u8, out.b[o][3] / 2]; }
                 let n = |q: f32, old: u8| ((q * 0.62 * 127.5 + old as f32).clamp(0.0, 255.0)) as u8;
-                out.c[o] = [out.c[o][0], n(dx, out.c[o][1]), n(dz, out.c[o][2]), (255.0 * (1.0 - 0.35 * d)) as u8];
+                out.c[o] = [out.c[o][0], n(dx, out.c[o][1]), n(dz, out.c[o][2]), (255.0 * (1.0 - 0.35 * d)) as u8 | 1];
             } }
         } }
     }
@@ -441,10 +447,13 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, over: Option<&[[u8; 4]
             let raw = at(&p.a);
             let a = F4::channels(raw);
             let b = F4::channels(at(&p.b));
-            let c = F4::channels(at(&p.c));
+            let rest = at(&p.c);
+            let c = F4::channels(rest);
+            // A painted crown stands above the ground, or it would lie in the shade of its own tree.
+            let lift = F4::new((rest[0] >> 24 & 1) as f32, (rest[1] >> 24 & 1) as f32, (rest[2] >> 24 & 1) as f32, (rest[3] >> 24 & 1) as f32) * CROWN;
             let depth = F4::read(&row.depth[i..]);
             let y = F4::read(&row.y[i..]) + depth.max(F4::all(0.0));
-            let vis = F4::all(1.0) - sm(0.05, 0.05 + soft, F4::read(&shade[i..]) - y);
+            let vis = F4::all(1.0) - sm(0.05, 0.05 + soft, F4::read(&shade[i..]) - y - lift);
             let water = F4::all(0.5).lt(a[3]);
             let degrees = c[0] * 80.0 - 40.0 + e.heat;
             // Snow comes gently, ice has a rim.

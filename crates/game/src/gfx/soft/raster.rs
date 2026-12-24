@@ -578,7 +578,8 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
         let (zero, one) = (_mm_setzero_si128(), _mm_set1_epi32(256));
         let (m63, k64) = (_mm_set1_epi32(63), _mm_set1_epi32(64));
         let pitch = _mm_set1_epi32(h.side as i32);
-        let (s0, s1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
+        // Each pixel takes its own opacity: the four of them lie packed in the first eight bytes.
+        let (s0, s1) = (_mm_set_epi8(-1, -1, 3, 2, 3, 2, 3, 2, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 7, 6, 7, 6, 7, 6, -1, -1, 5, 4, 5, 4, 5, 4));
         let tp = tex.as_ptr();
         let mut i = 0;
         while i < n {
@@ -621,7 +622,10 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
 /// # Safety
 /// None needed here; the signature follows the fast version.
 #[cfg(not(target_arch = "x86_64"))]
-unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) {
+unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) { waft_plain(cr, dr, n, at, h, tex); }
+/// The same thing pixel by pixel: for other processors and for checking the fast version.
+#[cfg(any(test, not(target_arch = "x86_64")))]
+fn waft_plain(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) {
     let [mut u, mut v, mut z] = at;
     for (c, d) in cr[..n].iter_mut().zip(dr) {
         let depth = (z - d) * h.soft;
@@ -662,6 +666,32 @@ mod tests {
             t.start(20, 10, 100, 60, 0);
             paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, sea: &sea });
             for y in 0..60 { for x in 0..100 { assert!(t.col[y * PITCH + x] != 0, "hole at {x} {y}, squares of {q}"); } }
+        }
+    }
+    /// Four pixels at a time must give the same picture as one by one, also for grainy textures and short rows.
+    #[test]
+    fn particles_match_the_plain_version() {
+        let mut rng = mundarium_sim::util::Rng::new(5);
+        let full: Vec<[u8; 4]> = (0..noise::SHEET * noise::SHEET).map(|_| { let (l, a) = (rng.below(256) as u8, rng.below(256) as u8); [l, l, l, a] }).collect();
+        let sheet = Sheet::new(&full);
+        for round in 0..400 {
+            let lv = round % 3;
+            let (side, cell) = (noise::SHEET >> lv, (noise::CELL >> lv) as f32);
+            let (cx, cy) = (rng.below(4) as f32 * cell - 0.5, rng.below(4) as f32 * cell - 0.5);
+            let bounds = [cx + 0.6, cx + cell - 0.6, cy + 0.6, cy + cell - 0.6].map(|v| (v * 65536.0) as i32);
+            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, col: std::array::from_fn(|_| (rng.range(0.0, 1020.0) * 16.0) as i16), a: rng.below(257) as i32, keep: rng.below(257) as i32, soft: 256.0 / 0.004 };
+            let n = 1 + rng.below(40);
+            let at = [(cx + rng.f() * cell) * 65536.0, (cy + rng.f() * cell) * 65536.0, 0.02];
+            let old: Vec<u32> = (0..n + 3).map(|_| rng.below(1 << 24) as u32).collect();
+            let deep: Vec<f32> = (0..n + 3).map(|_| rng.range(0.012, 0.022)).collect();
+            let (mut fast, mut plain) = (old.clone(), old.clone());
+            unsafe { waft(&mut fast, &deep, n, at, &h, &sheet.levels[lv]); }
+            waft_plain(&mut plain, &deep, n, at, &h, &sheet.levels[lv]);
+            assert_eq!(fast[n..], old[n..], "the row ends where it should");
+            for i in 0..n { for c in 0..3 {
+                let (f, p) = ((fast[i] >> (c * 8) & 255) as i32, (plain[i] >> (c * 8) & 255) as i32);
+                assert!((f - p).abs() <= 3, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
+            } }
         }
     }
     /// How long a pixel of ground takes. Run with `--ignored --nocapture`.

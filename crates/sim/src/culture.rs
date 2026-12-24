@@ -56,11 +56,11 @@ impl Culture {
             // Farmers of the river plains: many children, granaries, roads, wars over land.
             Culture::Halmar => &Traits { rule: Rule::Dynasty, layout: Layout::Streets, lifespan: 58.0, fertility: 1.12, forget: 0.055, aggression: 0.85, reach: 9.0, learning: 1.0, spacing: 21.0, walk: 1.0, melee: 1.0, ranged: 0.9 },
             // Herders of the steppe: move when the grass is gone, raid when they are hungry.
-            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.02, forget: 0.09, aggression: 1.55, reach: 5.5, learning: 0.82, spacing: 25.0, walk: 1.45, melee: 1.15, ranged: 1.1 },
+            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 0.93, forget: 0.09, aggression: 1.45, reach: 5.5, learning: 0.80, spacing: 25.0, walk: 1.45, melee: 1.08, ranged: 1.15 },
             // Keepers of the forest: few, long-lived, never fell a living grove, never forgive those who do.
-            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.74, forget: 0.03, aggression: 0.55, reach: 7.0, learning: 0.94, spacing: 19.0, walk: 1.08, melee: 0.9, ranged: 1.55 },
+            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.88, forget: 0.03, aggression: 0.60, reach: 7.0, learning: 0.94, spacing: 19.0, walk: 1.08, melee: 0.95, ranged: 1.55 },
             // Smiths of the mountains: hungry, walled in, rich in metal, with a long memory.
-            Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 0.88, forget: 0.018, aggression: 0.75, reach: 6.0, learning: 1.14, spacing: 20.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
+            Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 1.06, forget: 0.018, aggression: 0.80, reach: 6.0, learning: 1.12, spacing: 20.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
         }
     }
 
@@ -74,7 +74,8 @@ impl Culture {
             Culture::Halmar => f * 1.15 * if matches!(b, Biome::Meadow | Biome::Forest | Biome::Swamp) { 1.0 } else { 0.8 },
             Culture::Tazgar => g * match b { Biome::Steppe => 1.5, Biome::Savanna => 1.35, Biome::Meadow => 0.95, Biome::Tundra => 0.7, Biome::Desert => 0.4, _ => 0.25 },
             Culture::Yrven => match b { Biome::Forest => 1.0, Biome::Taiga => 0.85, Biome::Jungle => 0.95, Biome::Swamp => 0.55, Biome::Meadow => 0.25, _ => 0.08 },
-            Culture::Skarn => smooth(3.0, 8.0, h) * smooth(24.0, 15.0, h) * 0.75 + if map.ore[c] != 0 { 0.5 } else { 0.0 } + f * 0.15,
+            // A valley with good soil below rock that is worth digging.
+            Culture::Skarn => smooth(2.0, 7.0, h) * smooth(24.0, 15.0, h) * (0.45 + f * 0.40) + if map.ore[c] != 0 { 1.3 } else { 0.0 } + f * 0.25,
         }
     }
 

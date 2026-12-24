@@ -71,7 +71,8 @@ impl World {
                         } else { self.map.rad[i] -= 1; }
                         self.map.mark(i, DIRTY_GROUND);
                     }
-                    if c.divine { self.add_flood(i, 0.030 * c.power); }
+                    // On slopes the water runs off at once; puddles stand where the land is flat.
+                    if c.divine && self.map.slope(i) < 0.35 { self.add_flood(i, 0.030 * c.power); }
                     if self.map.scorch[i] > 0 && self.rng.chance(0.2) { self.map.scorch[i] = self.map.scorch[i].saturating_sub(3); }
                 }
                 Sky::Ash => {
@@ -99,7 +100,7 @@ impl World {
         for (s, _) in self.crowd.near(p, 1.3) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 85.0, Fate::Peril(Peril::Storm)); } }
         for (s, _) in self.herd.near(p, 1.3) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 90.0; } }
         if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.25); }
-        if divine || self.rng.chance(0.5) { self.ignite(c, 1.0); }
+        if divine || self.rng.chance(0.4) { self.ignite(c, 1.0); }
         if !self.map.is_water(c) { self.map.scorch[c] = self.map.scorch[c].max(120); self.map.mark(c, DIRTY_GROUND); }
     }
 
@@ -140,6 +141,14 @@ impl World {
 
     fn fire_step(&mut self) {
         let list = std::mem::take(&mut self.burning);
+        // A great blaze lifts so much hot air that it brings its own rain.
+        if self.tick % 40 == 0 && list.len() > 180 && self.rng.chance((list.len() - 180) as f32 / 1500.0) {
+            let p = self.map.center(list[self.rng.below(list.len())] as usize);
+            if self.rain_at(p) < 0.1 && self.clouds.iter().all(|c| c.pos.distance(p) > c.r) {
+                let (r, power, life) = (self.rng.range(12.0, 19.0), self.rng.range(0.45, 0.75), self.rng.int(420, 900) as u32);
+                self.clouds.push(Cloud { kind: Sky::Rain, pos: p, vel: self.wind * 0.5, r, power, age: 0, life, divine: false });
+            }
+        }
         let wind = self.wind.normalize_or_zero() * (self.wind.length() / 0.045).min(1.5);
         let call = self.tick % 20 == 0;
         for c in list {
@@ -151,7 +160,9 @@ impl World {
             for n in self.map.neighbors8(c).collect::<Vec<_>>() {
                 if self.map.fire[n] != 0 || self.map.scorch[n] > 190 { continue; }
                 let dir = (self.map.center(n) - p).normalize();
-                let k = 0.075 * self.fuel(n) * self.dryness(n) * (1.0 + 0.85 * wind.dot(dir)).max(0.1) * (0.35 + f as f32 / 255.0) * (1.0 - rain * 1.4).max(0.02);
+                // Damp country puts a fire out by itself, dry country feeds it.
+                let dry = self.dryness(n);
+                let k = 0.135 * self.fuel(n) * dry * dry * (1.0 + 0.85 * wind.dot(dir)).max(0.1) * (0.35 + f as f32 / 255.0) * (1.0 - rain * 1.4).max(0.02);
                 if self.rng.chance(k) { self.ignite(n, 1.0); }
             }
             let o = self.map.occ[c] as usize;
@@ -164,7 +175,7 @@ impl World {
                 for (s, _) in self.herd.near(p, 0.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 12.0; } }
             }
             if call && self.map.owner[c] != 0 && self.rng.chance(0.30) { self.call_buckets(c); }
-            let burn = 4.0 + rain * 90.0 + if self.map.depth(c) > 0.05 { 255.0 } else { 0.0 };
+            let burn = 6.0 + rain * 90.0 + if self.map.depth(c) > 0.05 { 255.0 } else { 0.0 };
             let left = f as i32 - self.rng.round(burn);
             if left > 0 { self.map.fire[c] = left as u8; self.burning.push(c as u32); } else { self.burn_out(c, rain > 0.05); }
         }
@@ -213,7 +224,14 @@ impl World {
                 moves.push((c as u32, -out));
             } else if w > 0.42 && self.rng.chance(0.0025) { self.pool(c); }
         }
-        for (c, d) in moves { let c = c as usize; if d > 0.0 { self.add_flood(c, d); } else { self.map.flood[c] = (self.map.flood[c] + d).max(0.0); } }
+        // The picture follows in small steps of depth; redrawing the land for every drop would cost more than the flood itself.
+        let mark = |v: f32| (v * 25.0) as i32;
+        for (c, d) in moves {
+            let c = c as usize;
+            let was = mark(self.map.flood[c]);
+            if d > 0.0 { self.add_flood(c, d); } else { self.map.flood[c] = (self.map.flood[c] + d).max(0.0); }
+            if mark(self.map.flood[c]) != was { self.map.mark(c, DIRTY_SHAPE); }
+        }
         let effects = self.tick % 10 == 0;
         for &c in &list { if self.map.flood[c as usize] > 0.0 { self.flooded.push(c); } }
         self.flooded.sort_unstable();
@@ -222,8 +240,8 @@ impl World {
         keep.retain(|&c| {
             let c = c as usize;
             let w = self.map.flood[c] - 0.0011 - self.map.flood[c] * 0.0012;
-            self.map.mark(c, DIRTY_SHAPE);
-            if w < 0.012 || self.map.is_water(c) { self.map.flood[c] = 0.0; return false; }
+            if w < 0.012 || self.map.is_water(c) { self.map.flood[c] = 0.0; self.map.mark(c, DIRTY_SHAPE); return false; }
+            if mark(w) != mark(self.map.flood[c]) { self.map.mark(c, DIRTY_SHAPE); }
             self.map.flood[c] = w;
             if self.map.fire[c] != 0 && w > 0.05 { self.burn_out(c, true); }
             if effects && w > 0.12 {
@@ -416,11 +434,11 @@ impl World {
             if v / 32 != s / 32 { *dirty |= DIRTY_TREES; }
             self.map.tree_size[c] = v;
             // Seeds fall close by and take root where the species belongs.
-            if s > 140 && self.rng.chance(0.030) {
+            if s > 140 && self.rng.chance(0.042) {
                 let p = self.map.center(c) + self.in_disc(3.4);
                 if self.map.inside(p) { let n = self.map.cell(p); self.sprout(n, 1.0); }
             }
-        } else if t > 5.0 && blight < 120.0 && self.rng.chance(0.0005) { self.sprout(c, 1.0); }
+        } else if t > 5.0 && blight < 120.0 && self.rng.chance(0.0009) { self.sprout(c, 1.0); }
     }
     /// Plants a sapling if the place suits it. `luck` above 1 overrides the natural density.
     pub fn sprout(&mut self, c: usize, luck: f32) -> bool {
@@ -531,7 +549,7 @@ impl World {
         // Owned herds stay on the town's pasture and yield milk and wool.
         let home = if town.some() {
             match self.towns.get_mut(town) {
-                Some(t) => { let fed = if g > 30 { 1.0 } else { 0.35 }; t.milk = (t.milk + 0.050 * wait as f32 * fed).min(400.0); Some((t.pos, t.radius)) }
+                Some(t) => { let fed = if g > 30 || kind == Beast::Goat { 1.0 } else { 0.35 }; t.milk = (t.milk + 0.030 * wait as f32 * fed).min(400.0); Some((t.pos, t.radius)) }
                 None => { self.beasts[id].town = Id::NONE; None }
             }
         } else { None };

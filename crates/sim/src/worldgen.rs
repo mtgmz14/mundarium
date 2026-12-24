@@ -14,10 +14,11 @@ pub fn generate(cfg: &MapCfg) -> Map {
     let mut rng = Rng::new(cfg.seed);
     let s = (cfg.seed ^ (cfg.seed >> 32)) as u32;
     elevation(&mut map, cfg, &mut rng, s);
-    erode(&mut map, &mut rng);
+    erode(&mut map, &mut rng, s);
     hollows(&mut map, &mut rng, s);
     settle_slopes(&mut map, 36, s);
     sea(&mut map);
+    breach(&mut map);
     climate(&mut map, cfg, s);
     rivers(&mut map);
     soil(&mut map, s);
@@ -50,7 +51,7 @@ fn elevation(map: &mut Map, cfg: &MapCfg, rng: &mut Rng, s: u32) {
                 // Corners are rounded, otherwise continents come out square.
                 let e = (p / size * 2.0 - Vec2::ONE).abs();
                 let box_r = m::pow(m::pow(e.x, 3.2) + m::pow(e.y, 3.2), 1.0 / 3.2);
-                smooth(0.97, 0.70, box_r + fbm(p.x / 40.0, p.y / 40.0, 3, s ^ 0x8888) * 0.12)
+                smooth(1.0, 0.82, box_r + fbm(p.x / 40.0, p.y / 40.0, 3, s ^ 0x8888) * 0.11)
             };
             let r = u.length();
             let detail = fbm(q.x / 95.0, q.y / 95.0, 5, s ^ 0x1234);
@@ -92,7 +93,8 @@ fn elevation(map: &mut Map, cfg: &MapCfg, rng: &mut Rng, s: u32) {
             // Foothills reach far beyond the range itself, so that no mountain stands on a table.
             let foot = smooth(1.0, 0.0, near / (58.0 + 44.0 * seam)) * seam * (0.40 + 0.80 * ridged(q.x / 27.0, q.y / 27.0, 3, s ^ 0x2121)) * 6.5 * smooth(0.04, 0.26, inland);
             let hill = m::pow(sat(fbm(q.x / 48.0, q.y / 48.0, 4, s ^ 0x3131) + 0.45), 1.7) * 8.0 * smooth(0.04, 0.35, inland);
-            let plain = m::pow(inland, 0.75) * 4.2 + 0.25 + fbm(x / 22.0, y / 22.0, 3, s ^ 0x4242) * 0.7 * smooth(0.0, 0.1, inland);
+            let roll = fbm(x / 22.0, y / 22.0, 3, s ^ 0x4242) * 0.9 + fbm(x / 47.0 + 9.0, y / 47.0, 2, s ^ 0x4243) * 1.5;
+            let plain = m::pow(inland, 0.75) * 4.2 + 0.25 + roll * smooth(0.0, 0.14, inland);
             plain + (hill + foot + mountain) * relief
         } else {
             let d = -l;
@@ -102,8 +104,10 @@ fn elevation(map: &mut Map, cfg: &MapCfg, rng: &mut Rng, s: u32) {
 }
 
 /// Droplet erosion: thousands of raindrops carry soil downhill and carve valleys.
-fn erode(map: &mut Map, rng: &mut Rng) {
+fn erode(map: &mut Map, rng: &mut Rng, s: u32) {
     let (w, h) = (map.w, map.h);
+    // Soft and hard ground side by side keep the valleys from lining up like the teeth of a comb.
+    let soft: Vec<f32> = (0..w * h).map(|c| { let (x, y) = ((c % w) as f32, (c / w) as f32); 0.10 + 1.5 * smooth(-0.30, 0.42, fbm(x / 26.0, y / 26.0, 3, s ^ 0x50f7)) }).collect();
     const SCALE: f32 = 36.0;
     let mut e: Vec<f32> = map.height.iter().map(|v| v / SCALE).collect();
     const R: i32 = 2;
@@ -142,7 +146,7 @@ fn erode(map: &mut Map, rng: &mut Rng) {
                 e[c] += put * (1.0 - u) * (1.0 - v); e[c + 1] += put * u * (1.0 - v);
                 e[c + w] += put * (1.0 - u) * v; e[c + w + 1] += put * u * v;
             } else {
-                let take = ((cap - soil) * 0.3).min(-dh);
+                let take = ((cap - soil) * 0.3).min(-dh) * soft[c];
                 for &(bx, by, k) in &brush {
                     let i = (y as i32 + by) as usize * w + (x as i32 + bx) as usize;
                     e[i] -= take * k;
@@ -227,7 +231,7 @@ fn climate(map: &mut Map, cfg: &MapCfg, s: u32) {
         let lat = y / h as f32 + fbm(x / 140.0, y / 140.0, 3, s ^ 0xabc) * 0.16;
         let t = -3.5 + 31.0 * lat + (cfg.warmth - 0.5) * 20.0 - map.height[c].max(0.0) * 0.52;
         map.temp[c] = ((t + 22.0) * 4.0).clamp(0.0, 255.0) as u8;
-        let m = rain[c] + fbm(x / 78.0, y / 78.0, 4, s ^ 0xdef) * 0.55 + (cfg.wet - 0.5) * 0.75 - smooth(17.0, 31.0, t) * 0.13 + 0.08;
+        let m = rain[c] + fbm(x / 78.0, y / 78.0, 4, s ^ 0xdef) * 0.55 + (cfg.wet - 0.5) * 0.75 - smooth(17.0, 31.0, t) * 0.13 + 0.13;
         map.moist[c] = (sat(m) * 255.0) as u8;
     }
 }
@@ -250,11 +254,11 @@ fn blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     pass(&a, h, w)
 }
 
-/// Finds where rain gathers, turns basins into lakes and carves river beds.
-fn rivers(map: &mut Map) {
+/// Floods the land inwards from the sea. Returns the surface on which water gathers, the neighbour each cell drains to
+/// and all cells in the order in which the water reached them.
+fn drainage(map: &Map) -> (Vec<f32>, Vec<usize>, Vec<usize>) {
     let (w, h) = (map.w, map.h);
     let n = w * h;
-    // Flood inwards from the sea; `to` is the neighbour each cell drains to.
     let salt = hash2(map.w as i32, (map.height[n / 2 + w / 2] * 100.0) as i32, 5);
     let bend: Vec<f32> = (0..n).map(|c| { let (x, y) = ((c % w) as f32, (c / w) as f32); fbm(x / 11.0, y / 11.0, 3, salt) * 0.9 + (hash01(x as i32, y as i32, salt) - 0.5) * 0.10 }).collect();
     let mut fill: Vec<f32> = map.height.iter().zip(&bend).map(|(h, b)| if *h > 0.0 { (h + b * smooth(6.0, 0.5, *h) + b * 0.25).max(0.02) } else { *h }).collect();
@@ -276,29 +280,73 @@ fn rivers(map: &mut Map) {
             heap.push(Reverse((key(fill[i]), i)));
         }
     }
-    let mut acc: Vec<f32> = map.moist.iter().map(|&m| { let m = m as f32 / 255.0; 0.12 + m * m * 1.5 }).collect();
-    for &c in order.iter().rev() { if to[c] != usize::MAX { let a = acc[c]; acc[to[c]] += a; } }
-
     // Drainage is known; from here on work with the real surface, made to fall towards the sea.
     fill.copy_from_slice(&map.height);
     for &c in &order { if to[c] != usize::MAX { fill[c] = fill[c].max(fill[to[c]] + 0.0004); } }
+    (fill, to, order)
+}
+/// Cells of the basin around `c` that would fill with water.
+fn basin(map: &Map, fill: &[f32], tag: &mut [u8], c: usize) -> Vec<usize> {
+    let (mut cells, mut i) = (vec![c], 0);
+    tag[c] = 1;
+    while i < cells.len() {
+        let more: Vec<usize> = map.neighbors4(cells[i]).filter(|&j| tag[j] == 0 && map.water[j] != 0.0 && fill[j] - map.height[j] >= 0.12).collect();
+        for j in more { tag[j] = 1; cells.push(j); }
+        i += 1;
+    }
+    cells
+}
+/// Great basins would drown whole valleys. Their outflow has long since cut a gorge through the rim, and only a lake
+/// of moderate size is left at the bottom.
+fn breach(map: &mut Map) {
+    let most = map.len() / 420;
+    for _ in 0..3 {
+        let (fill, to, _) = drainage(map);
+        let mut tag = vec![0u8; map.len()];
+        let mut again = false;
+        for c in 0..map.len() {
+            if tag[c] != 0 || map.water[c] == 0.0 || fill[c] - map.height[c] < 0.12 { continue; }
+            let mut cells = basin(map, &fill, &mut tag, c);
+            if cells.len() <= most { continue; }
+            again = true;
+            cells.sort_by(|&a, &b| map.height[a].total_cmp(&map.height[b]).then(a.cmp(&b)));
+            let mut level = map.height[cells[most * 2 / 3]].max(0.12);
+            // Down along the way the water takes, through the rim and to where the land lies lower anyway.
+            let (mut k, mut path) = (cells[0], vec![]);
+            while to[k] != usize::MAX && map.water[k] != 0.0 { path.push(k); k = to[k]; }
+            for &k in &path {
+                level = (level - 0.012).max(0.06);
+                if map.height[k] < level - 1.2 { continue; }
+                let mid = map.center(k);
+                for (i, d) in map.disc(mid, 9.0) { if map.water[i] != 0.0 { map.height[i] = map.height[i].min(level + (d - 1.2).max(0.0) * (0.62 + d * 0.05)); } }
+            }
+        }
+        if !again { return; }
+    }
+}
+
+/// Finds where rain gathers, turns basins into lakes and carves river beds.
+fn rivers(map: &mut Map) {
+    let n = map.len();
+    let (mut fill, to, order) = drainage(map);
+    let mut acc: Vec<f32> = map.moist.iter().map(|&m| { let m = m as f32 / 255.0; 0.12 + m * m * 1.5 }).collect();
+    for &c in order.iter().rev() { if to[c] != usize::MAX { let a = acc[c]; acc[to[c]] += a; } }
 
     // Lakes: basins deep and large enough to be worth keeping.
     let mut tag = vec![0u8; n];
+    let mut far = vec![0u16; n];
     for c in 0..n {
         if tag[c] != 0 || map.water[c] == 0.0 || fill[c] - map.height[c] < 0.12 { continue; }
-        let (mut cells, mut i, mut deep) = (vec![c], 0, 0.0f32);
-        tag[c] = 1;
-        while i < cells.len() {
-            let k = cells[i];
-            deep = deep.max(fill[k] - map.height[k]);
-            let more: Vec<usize> = map.neighbors4(k).filter(|&j| tag[j] == 0 && map.water[j] != 0.0 && fill[j] - map.height[j] >= 0.12).collect();
-            for j in more { tag[j] = 1; cells.push(j); }
-            i += 1;
-        }
+        let cells = basin(map, &fill, &mut tag, c);
+        let deep = cells.iter().map(|&k| fill[k] - map.height[k]).fold(0.0, f32::max);
         let level = cells.iter().map(|&k| fill[k]).fold(f32::MAX, f32::min);
         if cells.len() >= 14 && deep > 0.40 {
-            for &k in &cells { map.water[k] = level; map.height[k] = map.height[k].min(level - 0.15); }
+            // The bed falls away from the shore, otherwise the lake would look like a flooded meadow.
+            for &k in &cells { tag[k] = 2; }
+            let mut open: std::collections::VecDeque<usize> = cells.iter().copied().filter(|&k| map.neighbors4(k).any(|j| tag[j] != 2)).collect();
+            for &k in &open { far[k] = 1; }
+            while let Some(k) = open.pop_front() { for j in map.neighbors4(k) { if tag[j] == 2 && far[j] == 0 { far[j] = far[k] + 1; open.push_back(j); } } }
+            for &k in &cells { map.water[k] = level; map.height[k] = map.height[k].min(level - (0.14 + 0.21 * (far[k].max(1) - 1) as f32).min(1.2)); }
         } else {
             for &k in &cells { map.height[k] = fill[k]; }
         }
@@ -325,7 +373,7 @@ fn rivers(map: &mut Map) {
         if path.len() >= 13 { let f = acc[path[path.len() / 2] as usize]; paths.push(River { path, flow: f }); }
         else { for &p in &path[..path.len() - 1] { taken[p as usize] = false; } }
     }
-    let base = fill;
+    let base = std::mem::take(&mut fill);
     for r in &paths { carve(map, &r.path, |c| acc[c], |c| base[c]); }
     map.rivers = paths;
 }
@@ -339,8 +387,9 @@ pub fn carve(map: &mut Map, path: &[u32], flow: impl Fn(usize) -> f32, base: imp
         if map.water[c] == 0.0 { break; }
         level = level.max(0.02);
         let f = flow(c).sqrt();
-        let start = sat(i as f32 / 10.0 + 0.35);
-        let (rad, deep) = ((0.62 + f * 0.034).min(2.4) * start.max(0.72), (0.32 + f * 0.014).min(1.3) * start);
+        // A river begins as a trickle and takes twenty steps to find its width.
+        let start = smooth(0.0, 20.0, i as f32 + 1.0);
+        let (rad, deep) = (lerp(0.50, (0.62 + f * 0.034).min(2.4), start), lerp(0.05, (0.32 + f * 0.014).min(1.3), start));
         let a = map.center(path[i.saturating_sub(2)] as usize);
         let b = map.center(path[(i + 2).min(path.len() - 1)] as usize);
         let dir = (b - a).normalize_or_zero();
@@ -349,6 +398,8 @@ pub fn carve(map: &mut Map, path: &[u32], flow: impl Fn(usize) -> f32, base: imp
         for (k, d) in map.disc(mid, rad + 3.0) {
             if map.water[k] == 0.0 { continue; }
             let lake = map.water[k] > NO_WATER && map.flow[k] == [0, 0];
+            // The stream never breaks off between two cells of its own course.
+            let d = if k == c { d.min(rad) } else { d };
             if d <= rad {
                 if lake { continue; }
                 map.height[k] = map.height[k].min(level - deep * (1.0 - 0.6 * (d / rad) * (d / rad)));

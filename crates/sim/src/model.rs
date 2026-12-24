@@ -157,7 +157,8 @@ impl Kind {
             Kind::Mine => (9.0, 2.0, 220.0), Kind::Mill => (13.0, 6.0, 280.0), Kind::Tower => (3.0, 10.0, 220.0), Kind::Wall => (0.5, 3.0, 60.0), Kind::Gate => (3.0, 5.0, 110.0),
             Kind::Factory => (14.0, 24.0, 460.0), Kind::Monument => (2.0, 18.0, 520.0),
         };
-        (w * (1.0 + e * 0.10), s * (0.35 + e * 0.45), l * (1.0 + e * 0.12))
+        // Brick, iron and concrete take over from timber.
+        (w * [1.0, 1.1, 1.0, 0.7, 0.5][epoch.min(4) as usize], s * (0.35 + e * 0.45), l * (1.0 + e * 0.12))
     }
 }
 
@@ -261,6 +262,8 @@ pub struct Relation {
     pub goodwill: f32,
     pub trade: f32,
     pub border: f32,
+    /// Neighbours both of them fear or hate.
+    pub common: f32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -284,6 +287,8 @@ pub struct State {
     pub people: u32,
     /// Years spent with too few people to keep the current age going.
     pub decline: f32,
+    /// When it was founded or last came apart.
+    pub broken: u64,
     pub next_plan: u64,
     pub reign: u64,
     /// Shared horror after a weapon of the gods; suppresses wars while it lasts.

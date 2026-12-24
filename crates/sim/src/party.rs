@@ -262,8 +262,12 @@ impl World {
         let (party, pos, vs) = (v.party, v.pos, self.state_of(v));
         let e = self.states.get(vs).map_or(0, |s| s.epoch);
         let behind_walls = self.parties.get(party).is_some_and(|p| p.errand == Errand::Defend && self.towns.get(p.town).is_some_and(|t| t.walled && t.ring.is_empty()));
-        let _ = pos;
-        if !self.hurt(victim, dmg / ARMOUR[e as usize] * if behind_walls { 0.62 } else { 1.0 }, Fate::Battle) { return; }
+        // The forest hides its own people, and in the mountains every rock is a wall to those who live there.
+        let c = self.map.cell(pos);
+        let hidden = match v.culture { Culture::Yrven => self.map.tree[c] != 0, Culture::Skarn => self.map.height[c] > 4.5, _ => false };
+        let folk = v.culture;
+        if !self.hurt(victim, dmg / ARMOUR[e as usize] * if behind_walls { 0.62 } else { 1.0 } * if hidden { 0.70 } else { 1.0 }, Fate::Battle) { return; }
+        self.tally.slain[folk as usize] += 1;
         let year = self.year();
         let killer = self.people.get(by).map_or(Id::NONE, |p| self.state_of(p));
         if let Some(p) = self.people.get_mut(by) { p.kills += 1; p.renown = p.renown.saturating_add(4); if p.kills == 1 || p.kills == 5 || p.kills == 15 { p.story.push((year, Life::Slew)); } }
@@ -440,7 +444,7 @@ impl World {
         let n = men.len();
         let town = self.new_town(culture, state, p.pos, men, true);
         self.towns[town].stock[0] += n as f32 * 7.0;
-        if culture == Culture::Tazgar || self.knows(state, Tech::Herding) { let k = if culture == Culture::Tazgar { 7 } else { 3 }; self.spawn_herd(if culture == Culture::Tazgar { Beast::Horse } else { Beast::Cattle }, p.pos + vec2(3.0, 2.0), k, town); self.towns[town].herd = k as u16; }
+        if culture == Culture::Tazgar || self.knows(state, Tech::Herding) { let (k, kind) = match culture { Culture::Tazgar => (7, Beast::Horse), Culture::Skarn => (4, Beast::Goat), _ => (3, Beast::Cattle) }; self.spawn_herd(kind, p.pos + vec2(3.0, 2.0), k, town); self.towns[town].herd = k as u16; }
         if let Some(chief) = self.chief(town) { let year = self.year(); let q = &mut self.people[chief]; q.renown = q.renown.saturating_add(12); q.story.push((year, Life::Founded)); }
     }
 
@@ -481,6 +485,8 @@ impl World {
         if was_capital && let Some(l) = self.states.get(from).map(|s| s.leader) && self.people.get(l).is_some_and(|q| q.town == town) && self.rng.chance(0.55) { self.kill(l, Fate::Battle); }
         self.hand_over(town, by);
         self.tally.taken += 1;
+        self.tally.took[mine as usize] += 1;
+        if let Some(s) = self.states.get(from) { self.tally.gave[s.culture as usize] += 1; }
         self.towns[town].unrest = 0.42;
         self.towns[town].alarm = 0;
         let freed = culture == mine && self.states.get(from).is_some_and(|s| s.culture != mine);

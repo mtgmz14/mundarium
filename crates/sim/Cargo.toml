@@ -12,3 +12,7 @@ serde.workspace = true
 postcard.workspace = true
 lz4_flex.workspace = true
 libm.workspace = true
+
+[features]
+# Measures where the time of a tick goes; only for the lab.
+laps = []

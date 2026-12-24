@@ -336,9 +336,8 @@ impl Gpu {
         let m4 = |m: Mat4| m.to_cols_array_2d();
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
         let upx = 1.0 / view.px(vec3(view.eye.x, 0.0, view.eye.z) + vec3(view.fwd.x, 0.0, view.fwd.z) * (view.eye.y / -view.fwd.y));
-        let mist = smooth(0.17, 0.25, env.day) * smooth(0.36, 0.27, env.day) * 0.42 * (1.0 - env.gloom * 0.4) * smooth(1.0, 0.7, zoom);
         let glob = Globals {
-            vp: m4(view.vp), inv: m4(view.inv), lvp: m4(lvp), eye: v4(view.eye, env.time), right: v4(view.right, env.night), up: v4(view.up, env.heat), fwd: v4(view.fwd, zoom), sun: v4(env.sun, env.autumn()), sun_col: v4(env.sun_col, env.bare()), sky: v4(env.sky, mist), low: v4(env.low, upx), fog: v4(env.fog, env.haze * 3.0),
+            vp: m4(view.vp), inv: m4(view.inv), lvp: m4(lvp), eye: v4(view.eye, env.time), right: v4(view.right, env.night), up: v4(view.up, env.heat), fwd: v4(view.fwd, zoom), sun: v4(env.sun, env.autumn()), sun_col: v4(env.sun_col, env.bare()), sky: v4(env.sky, env.dawn(zoom)), low: v4(env.low, upx), fog: v4(env.fog, env.air(zoom)),
             map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, 0.0, 0.0, 0.0], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&glob));

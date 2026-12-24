@@ -81,6 +81,7 @@ impl World {
         for pair in folk[..n * 2 / 3].chunks(2) { if let [a, b] = pair { let line = self.people[*b].line; self.people[*a].spouse = *b; self.people[*a].line = line; self.people[*b].spouse = *a; } }
         self.towns[town].stock = [n as f32 * RATION * 0.9, 26.0, 8.0, 0.0, 2.0, 0.0];
         if culture == Culture::Tazgar { self.spawn_herd(Beast::Sheep, pos + vec2(4.0, 3.0), 7, town); self.spawn_herd(Beast::Horse, pos + vec2(-4.0, 3.0), 5, town); self.towns[town].herd = 12; }
+        if culture == Culture::Skarn { self.spawn_herd(Beast::Goat, pos + vec2(4.0, 2.0), 6, town); self.towns[town].herd = 6; }
         if announce { let name = self.town_name(town); self.note(pos, 4, state, Fact::Arrival { culture, town: name }); }
         town
     }
@@ -196,7 +197,10 @@ impl World {
         t.mood = (0.42 + 0.30 * smooth(0.0, 0.5, years) - 0.4 * t.hunger + 0.12 * wares.min(1.0) - if rooms < 0 { (0.10 + -rooms as f32 / pop * 0.3).min(0.3) } else { 0.0 } - 0.3 * t.dread + 0.18 * t.awe - 0.22 * weary
             + if has(Kind::Shrine) { 0.07 } else { 0.0 } + if has(Kind::Monument) { 0.05 } else { 0.0 } + if t.blessed > now { 0.2 } else { 0.0 } - if sick as f32 > pop * 0.1 { 0.12 } else { 0.0 }).clamp(0.0, 1.0);
         let starving = t.hunger > 0.42 && years < 0.05;
+        let tame = t.herd == 0 && pop > 16.0;
         if starving && !t.famine { t.famine = true; self.tally.famines += 1; let n = t.name.clone(); if pop > 24.0 { self.note(pos, 2, state, Fact::Famine { town: n }); } } else if t.famine && years > 0.25 { t.famine = false; }
+        // Whoever has learnt to keep animals catches the first few in the wild.
+        if tame && self.herd_goal(id) > 3.0 && self.rng.chance(0.012) { self.spawn_herd(if culture == Culture::Skarn { Beast::Goat } else { Beast::Cattle }, pos + vec2(3.5, 2.5), 3, id); self.towns[id].herd = 3; }
         let foreign = 1.0 - own as f32 / pop;
         self.stir(id, mood / pop, foreign, weary);
         if !self.towns.has(id) { return; }
@@ -244,8 +248,8 @@ impl World {
         let mut give = |job: Job, most: f32, yields: f32, want: &mut [f32; JOBS]| { let k = most.min((need / yields).max(0.0)); want[job as usize] += k; need -= k * yields; };
         let tools = sat(t.stock[Good::Tools as usize] / (pop * 0.35 + 1.0));
         let good = 1.0 + tools * 0.35;
-        give(Job::Herder, t.herd as f32 * 30.0 / 55.0, 55.0 * good, &mut want);
-        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.45, 28.0 * good, &mut want); }
+        give(Job::Herder, t.herd as f32 * 18.0 / 40.0, 40.0 * good, &mut want);
+        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.55, 32.0 * good, &mut want); }
         if known.has(Tech::Farming) && t.culture != Culture::Tazgar || known.epoch() >= 2 {
             let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
             give(Job::Farmer, (t.fields.len() as f32 / 1.30).max(1.0), 48.0 * good * better, &mut want);
@@ -261,8 +265,8 @@ impl World {
         want[Job::Woodcutter as usize] = if wood < 14.0 + pop * 0.35 { 1.0 + n * 0.13 } else if wood < 40.0 + pop { n * 0.06 } else { 0.0 };
         if !t.quarry.is_empty() { let short = t.stock[Good::Stone as usize] < 12.0 + pop * 0.35 || t.stock[Good::Ore as usize] < 5.0 + pop * 0.12; want[Job::Miner as usize] = n * if t.culture == Culture::Skarn { 0.15 } else { 0.05 } * if short { 1.3 } else { 0.4 }; }
         if known.has(Tech::Bronze) { want[Job::Smith as usize] = ((count(Kind::Smithy) + count(Kind::Factory)) * 3.0).min(t.stock[Good::Ore as usize] / 2.0).min(n * 0.12); }
-        want[Job::Artisan as usize] = ((count(Kind::Craft) + count(Kind::Factory)) * 3.0).min(n * 0.08);
-        want[Job::Trader as usize] = if known.has(Tech::Wheel) || count(Kind::Market) > 0.0 { (0.8 + pop / 42.0) * (1.0 + 0.5 * count(Kind::Market)).min(2.0) } else if pop > 45.0 { 1.0 } else { 0.0 };
+        want[Job::Artisan as usize] = ((count(Kind::Craft) + count(Kind::Factory)) * 3.0).min(n * 0.08) * if wood < 4.0 { 0.3 } else { 1.0 };
+        want[Job::Trader as usize] = if known.has(Tech::Wheel) || count(Kind::Market) > 0.0 { (0.8 + pop / 42.0) * (1.0 + 0.5 * count(Kind::Market)).min(2.0) } else if pop > 45.0 || (t.culture == Culture::Skarn && pop > 20.0) { 1.0 } else { 0.0 };
         want[Job::Scholar as usize] = if count(Kind::School) > 0.0 { (n * 0.05).max(1.0) * if t.culture == Culture::Yrven { 1.3 } else { 1.0 } } else if pop > 26.0 { 1.0 } else { 0.0 };
         if known.has(Tech::Healing) { want[Job::Healer as usize] = pop / 55.0 + if t.sick > 2 { 1.0 } else { 0.0 }; }
         let threat = self.states.get(t.state).map_or(0.0f32, |s| { let war = self.wars.iter().any(|w| w.a == t.state || w.b == t.state); let foe = s.relations.iter().map(|r| -r.opinion).fold(0.0, f32::max); (if war { 0.7 } else { 0.0 }) + (foe / 160.0).max(0.0) });
@@ -358,15 +362,24 @@ impl World {
         let share = match t.culture { Culture::Halmar => 1.15, Culture::Yrven => 0.45, Culture::Skarn => 0.75, Culture::Tazgar => 0.35 };
         let want = pop * RATION * share / (38.0 * better);
         let have = t.fields.len() as f32;
+        // Worn-out soil is left to the grass for a generation, and a better patch is broken instead.
+        if have > 2.0 && self.rng.chance(0.12) {
+            let mean = |f: &Field| f.cells.iter().map(|&c| self.map.fert[c as usize] as f32).sum::<f32>() / f.cells.len().max(1) as f32;
+            let worn = t.fields.iter().filter_map(|&f| self.fields.get(f).filter(|q| !q.sown).map(|q| (mean(q), f))).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((v, f)) = worn && v < 80.0 { self.fields[f].cells.clear(); return; }
+        }
+        let t = &self.towns[id];
         if have < want && have < t.jobs[Job::Farmer as usize] as f32 * 1.7 + 2.0 { self.new_field(id); }
         else if have > want * 1.6 + 2.0 && self.rng.chance(0.3) { let f = self.towns[id].fields[0]; if let Some(f) = self.fields.get_mut(f) { f.cells.clear(); } }
     }
-    fn arable(&self, c: usize, slot: u16) -> bool {
-        self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.depth(c) <= 0.02 && self.map.slope(c) < 0.62 && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
+    fn arable(&self, c: usize, slot: u16, steep: f32) -> bool {
+        self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.depth(c) <= 0.02 && self.map.slope(c) < steep && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
     }
     fn new_field(&mut self, id: Id) {
         let t = &self.towns[id];
         let (pos, r, slot, yrven, epoch) = (t.pos, t.radius, id.slot() as u16, t.culture == Culture::Yrven, t.epoch);
+        // Mountain folk lay their fields in terraces.
+        let steep = if t.culture == Culture::Skarn { 0.95 } else { 0.62 };
         let mut best = (0.10, 0usize);
         for _ in 0..26 {
             let a = self.rng.f() * std::f32::consts::TAU;
@@ -374,7 +387,7 @@ impl World {
             let q = pos + vec2(m::cos(a), m::sin(a)) * d;
             if !self.map.inside(q) { continue; }
             let c = self.map.cell(q);
-            if !self.arable(c, slot) { continue; }
+            if !self.arable(c, slot, steep) { continue; }
             let v = self.map.fert[c] as f32 / 255.0 - (d - 6.0).max(0.0) * 0.008 - if d < 5.5 { 0.2 } else { 0.0 } - if self.map.tree[c] != 0 { if yrven { 0.6 } else { 0.05 } } else { 0.0 };
             if v > best.0 { best = (v, c); }
         }
@@ -384,7 +397,7 @@ impl World {
         while cells.len() < size && !edge.is_empty() {
             let k = self.rng.below(edge.len().min(3));
             let c = edge[k];
-            let next: Vec<usize> = self.map.neighbors4(c).filter(|&n| self.arable(n, slot) && !cells.contains(&(n as u32)) && self.map.center(n).distance(pos) > 3.6).collect();
+            let next: Vec<usize> = self.map.neighbors4(c).filter(|&n| self.arable(n, slot, steep) && !cells.contains(&(n as u32)) && self.map.center(n).distance(pos) > 3.6).collect();
             if next.is_empty() { edge.remove(k); continue; }
             let n = next[self.rng.below(next.len())];
             cells.push(n as u32);
@@ -726,7 +739,7 @@ impl World {
     fn expand(&mut self, id: Id, years: f32, known: Known) {
         let t = &self.towns[id];
         let pop = t.people.len();
-        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 82, Culture::Yrven => 58, Culture::Skarn => 76 };
+        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 86, Culture::Yrven => 58, Culture::Skarn => 64 };
         if pop < limit || years < 0.38 || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
         if self.people.len() > self.map.len() / 34 { return; }
         let (state, culture, pos) = (t.state, t.culture, t.pos);
@@ -885,13 +898,13 @@ impl World {
     pub fn herd_goal(&self, id: Id) -> f32 {
         let Some(t) = self.towns.get(id) else { return 0.0 };
         let n = t.people.len() as f32;
-        if t.culture == Culture::Tazgar { 9.0 + n * 0.62 } else if self.knows(t.state, Tech::Herding) { 2.0 + n * 0.10 } else { 0.0 }
+        if t.culture == Culture::Tazgar { 9.0 + n * 0.62 } else if self.knows(t.state, Tech::Herding) { if t.culture == Culture::Skarn { 5.0 + n * 0.36 } else { 2.0 + n * 0.10 } } else { 0.0 }
     }
     /// People who came to an end are, with luck, replaced by strangers from beyond the sea.
     pub(crate) fn newcomers(&mut self) {
         let empty = self.people.is_empty();
         for k in 0..4 {
-            if !self.gone[k] || !self.rng.chance(if empty { 0.20 } else { 0.018 }) { continue; }
+            if !self.gone[k] || !self.rng.chance(if empty { 0.20 } else { 0.030 }) { continue; }
             let c = Culture::from_u8(k as u8);
             if let Some(i) = self.birthplace(c) { let p = self.map.center(i); self.found_tribe(c, p, 18, true); self.gone[k] = false; return; }
         }

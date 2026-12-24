@@ -290,7 +290,7 @@ pub fn palette(season: f32, warm: f32) -> [[f32; 4]; PALETTE] {
     let mix = |a: u32, b: u32, d: u32, e: u32| (c(a) * sp + c(b) * su + c(d) * au + c(e) * wi) / sum;
     let dry = sat(warm * 0.35);
     let lush = mix(0x788f54, 0x6c8449, 0x86854a, 0x74764e).lerp(c(0x959052), dry);
-    let faded = mix(0xa8a063, 0xb8a468, 0xb1965a, 0x9c8d60);
+    let faded = mix(0x939a60, 0x9d9a66, 0xa28d5a, 0x918a66);
     // 0 dry soil, 1 wet soil, 2 lush grass, 3 faded grass, 4 forest floor, 5 sand, 6 pale rock, 7 dark rock, 8 snow, 9 scorch,
     // 10 canopy, 11 dirt road, 12 paving, 13 young crop, 14 ripe crop, 15 furrow, 16 stubble, 17 shallow water, 18 deep water, 19 foam
     let all = [c(0x9c8763), c(0x5b4836), lush, faded, mix(0x54552e, 0x4a4f29, 0x6b5230, 0x584b33), c(0xdcc89a), c(0xa19889), c(0x6b655e), c(0xf0f4f8), c(0x37332f), mix(0x57702f, 0x4c672b, 0x8a6a30, 0x5c5a38), c(0xb09870), c(0x9d978b),

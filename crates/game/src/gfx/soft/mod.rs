@@ -20,7 +20,6 @@ use art::*;
 use glam::{Vec3, Vec3A, vec2, vec3};
 use grove::Grove;
 use land::Land;
-use mundarium_sim::util::smooth;
 use raster::*;
 use shade::Shade;
 use things::*;
@@ -87,8 +86,7 @@ impl Soft {
         let (w, h) = (size.0 as usize, size.1 as usize);
         let calm = env.calm();
         assert_eq!(frame.len(), w * h);
-        let mist = smooth(0.17, 0.25, env.day) * smooth(0.36, 0.27, env.day) * 0.42 * (1.0 - env.gloom * 0.4) * smooth(1.0, 0.7, zoom);
-        let fog = (env.haze * 3.0, mist);
+        let fog = (env.air(zoom), env.dawn(zoom));
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
         let (casts, sorts) = (&self.casts, &self.sorts);

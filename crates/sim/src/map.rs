@@ -51,7 +51,7 @@ pub struct MapCfg {
     pub ore: f32,
 }
 impl Default for MapCfg {
-    fn default() -> Self { MapCfg { seed: 1, size: 512, shape: Shape::Continent, land: 0.43, relief: 0.5, warmth: 0.5, wet: 0.5, ore: 0.5 } }
+    fn default() -> Self { MapCfg { seed: 1, size: 512, shape: Shape::Continent, land: 0.52, relief: 0.5, warmth: 0.5, wet: 0.5, ore: 0.5 } }
 }
 
 /// A watercourse, kept so that it can find a new bed when the land around it changes.

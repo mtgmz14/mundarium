@@ -10,3 +10,6 @@ publish = false
 mundarium-sim.workspace = true
 png.workspace = true
 glam.workspace = true
+
+[features]
+laps = ["mundarium-sim/laps"]

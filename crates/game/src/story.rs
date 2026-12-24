@@ -78,10 +78,22 @@ pub fn job(j: Job, female: bool) -> &'static str {
         (Job::Leader, false) => t("przywódca", "leader"), (Job::Leader, true) => t("przywódczyni", "leader"),
     }
 }
+/// What a person is known as: children are children, not people without a trade.
+pub fn calling(d: &mundarium_sim::view::PersonDetail) -> &'static str {
+    match d.age {
+        a if a < 2.0 => t("niemowlę", "infant"),
+        a if a < 14.0 => if d.female { t("dziewczynka", "girl") } else { t("chłopiec", "boy") },
+        a if a >= 68.0 && d.job == Job::None => if d.female { t("staruszka", "elder") } else { t("starzec", "elder") },
+        _ => job(d.job, d.female),
+    }
+}
 /// Name of a trade as a group, for the card of a town.
 pub fn trade(j: Job) -> &'static str { match j { Job::None => t("Bez zajęcia", "No trade"), Job::Farmer => t("Rolnicy", "Farmers"), Job::Forager => t("Zbieracze", "Foragers"), Job::Hunter => t("Myśliwi", "Hunters"), Job::Fisher => t("Rybacy", "Fishers"), Job::Herder => t("Pasterze", "Herders"), Job::Woodcutter => t("Drwale", "Woodcutters"), Job::Miner => t("Górnicy", "Miners"), Job::Builder => t("Budowniczowie", "Builders"), Job::Smith => t("Kowale", "Smiths"), Job::Artisan => t("Rzemieślnicy", "Artisans"), Job::Trader => t("Kupcy", "Traders"), Job::Scholar => t("Uczeni", "Scholars"), Job::Healer => t("Uzdrowiciele", "Healers"), Job::Soldier => t("Żołnierze", "Soldiers"), Job::Leader => t("Przywódcy", "Leaders") } }
 pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
     if let Some(e) = d.errand && matches!(d.plan, Plan::Party | Plan::Join) { return errand(e); }
+    if d.age < 14.0 && matches!(d.plan, Plan::None | Plan::Stroll | Plan::Work | Plan::Meet) {
+        return if d.age < 2.0 { t("Pod opieką rodziny", "In the family's care") } else { t("Bawi się", "Playing") };
+    }
     match d.plan {
         Plan::Flee => t("Ucieka", "Running for their life"), Plan::Fight => t("Walczy", "Fighting"), Plan::Douse => t("Gasi pożar", "Putting out a fire"), Plan::Sleep => t("Śpi", "Asleep"), Plan::Haul => t("Niesie ładunek", "Carrying a load"), Plan::Trade => t("W drodze z towarem", "Travelling with goods"),
         Plan::Meet => t("Rozmawia", "Talking"), Plan::Pray => t("Modli się", "Praying"), Plan::Stroll => t("Spaceruje", "Taking a walk"), Plan::Party | Plan::Join => t("W drodze", "On the way"),

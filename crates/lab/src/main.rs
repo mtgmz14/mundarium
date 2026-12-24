@@ -56,6 +56,7 @@ fn main() {
             let cfg = MapCfg { seed: num("--seed", 1), size: num("--size", 512), ..Default::default() };
             let m = generate(&cfg);
             save_png(&arg("--out").unwrap_or("map.png".into()), m.w, m.h, &preview(&m));
+            for r in m.rivers.iter().take(8) { let (a, b) = (m.center(r.path[0] as usize), m.center(r.path[r.path.len() / 2] as usize)); println!("river {} cells, flow {:.0}, from {:.0},{:.0} by {:.0},{:.0}", r.path.len(), r.flow, a.x, a.y, b.x, b.y); }
             let mut f = Fnv::default();
             for h in &m.height { f.bytes(&h.to_bits().to_le_bytes()); }
             println!("height hash {:016x}", f.0);
@@ -67,6 +68,7 @@ fn main() {
             println!();
         }
         "run" => run::one(),
+        "fires" => run::fires(),
         "batch" => run::batch(),
         "time" => run::time_use(),
         _ => eprintln!("usage: mundarium-lab maps|map|biomes|run|batch [--seed N] [--size N] [--years N] [--out file.png]"),

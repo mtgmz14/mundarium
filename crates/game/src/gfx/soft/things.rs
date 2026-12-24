@@ -211,7 +211,7 @@ impl Sun<'_> {
         mul[mat::WINDOW as usize] = Vec3A::splat(0.9);
         let on = (flags & fl::LIT != 0) as u8 as f32 * smooth(two * 0.5, two * 0.5 + 0.12, night);
         glow[mat::GLOW as usize] = Vec3A::splat((1.1 + 2.4 * night) * (0.86 + 0.14 * (e.time * 7.0 + at.x * 3.0 + seed * 40.0).sin()));
-        mul[mat::CLOTH as usize] = mix(vec3a(0.62, 0.70, 0.85), vec3a(1.30, 1.10, 0.85), seed) * (0.75 + two * 0.5);
+        mul[mat::CLOTH as usize] = dye(seed) * (0.78 + two * 0.44);
         mul[mat::SKIN as usize] = mix(vec3a(0.46, 0.40, 0.36), vec3a(1.06, 1.02, 1.0), smooth(0.0, 0.75, two)) * if flags & fl::SICK != 0 { vec3a(0.62, 0.95, 0.55) } else { Vec3A::ONE };
         mul[mat::HAIR as usize] = Vec3A::splat(0.45 + seed * 1.1);
         let fall = k.extra[2] as f32 / 255.0;
@@ -316,7 +316,7 @@ impl Sun<'_> {
         let e = self.env;
         let light = Vec3A::from(e.sun_col) * (0.42 * spot.sun[1] * spot.shade) + Vec3A::from(e.sky) * 0.85 + spot.lamps * 0.9;
         let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
-        let cloth = mix(vec3a(0.62, 0.70, 0.85), vec3a(1.30, 1.10, 0.85), seed) * (0.75 + two * 0.5);
+        let cloth = dye(seed) * (0.78 + two * 0.44);
         let mist = self.mist_at(c.w, at.y);
         let dim = self.corner(x, y);
         let pack = |v: Vec3A| { let s = self.show(v); let s: [u32; 3] = std::array::from_fn(|i| ((s[i] as f32 + (self.fog[i] - s[i] as f32) * mist) * dim) as u32); s[0] << 16 | s[1] << 8 | s[2] };
@@ -336,7 +336,10 @@ impl Sun<'_> {
         }
     }
 }
-fn weave(m: u8) -> Option<Pattern> { match m { mat::THATCH => Some(Pattern::Thatch), mat::TILE => Some(Pattern::Tile), mat::STONE => Some(Pattern::Stone), mat::PLANK => Some(Pattern::Plank), _ => None } }
+fn weave(m: u8) -> Option<Pattern> { match m { mat::THATCH => Some(Pattern::Thatch), mat::TILE => Some(Pattern::Tile), mat::STONE => Some(Pattern::Stone), mat::PLANK => Some(Pattern::Plank), mat::LEAF => Some(Pattern::Leaf), mat::NEEDLE => Some(Pattern::Needle), _ => None } }
+/// Colour of somebody's clothes relative to the common cloth of their people: linen, madder, woad, moss, plain.
+fn dye(seed: f32) -> Vec3A { DYES[((seed * 255.0 + 0.5) as usize * 7 >> 4) % DYES.len()] }
+const DYES: [Vec3A; 7] = [vec3a(1.45, 1.75, 2.30), vec3a(1.05, 0.46, 0.55), vec3a(1.0, 1.0, 1.0), vec3a(0.42, 0.78, 1.90), vec3a(1.30, 1.45, 1.60), vec3a(0.60, 0.98, 0.80), vec3a(0.62, 0.60, 0.66)];
 
 trait Half { fn powf_half(self) -> Self; }
 impl Half for Vec3A { #[inline(always)] fn powf_half(self) -> Vec3A { let v = super::simd::F4::new(self.x, self.y, self.z, 0.0).sqrt().arr(); vec3a(v[0], v[1], v[2]) } }

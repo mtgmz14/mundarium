@@ -19,3 +19,13 @@ KVM („QEMU Virtual CPU version 2.5+”), 4 vCPU ok. 3,9 GHz (SSE4.2, bez AVX, 
 Dla porównania ta sama scena przez llvmpipe: 204 ms.
 
 Zmierzone osobno: ziemia 2,9–5,5 ns na piksel zależnie od wielkości czworokąta, woda 6,6–9,0 ns. Wielkość kafla (od 128×120 do 384×120) nie ma znaczenia.
+
+## Symulacja: szukanie drogi
+Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).
+
+| | ludzi | ms na krok | w tym szukanie drogi |
+|---|---|---|---|
+| przed | 1829 | 2,91 | 2,46 |
+| po | 2404 | 1,25 | 0,75 |
+
+Przed zmianą nieudane wyszukiwania odwiedzały średnio 2246 pól, udane 92, więc ponad połowa pracy szła na drogi, których nie ma.

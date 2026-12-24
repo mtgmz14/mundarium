@@ -60,8 +60,8 @@ impl World {
 
     /// The world is not always gentle by itself.
     fn nature_strikes(&mut self) {
-        // Six chances a year.
-        let k = if self.cfg.disasters > 1 { 2.6 } else { 1.0 } / 6.0 * (self.map.len() as f32 / 147_000.0).clamp(0.4, 1.6);
+        // Six chances a year. The first settlers get a few quiet years; a handful of huts would not survive a volcano.
+        let k = if self.cfg.disasters > 1 { 2.6 } else { 1.0 } / 6.0 * (self.map.len() as f32 / 147_000.0).clamp(0.4, 1.6) * smooth(6.0, 24.0, self.tick as f32 / YEAR as f32);
         let spot = |w: &mut World| { let c = w.rng.below(w.map.len()); (c, w.map.center(c)) };
         if self.season() < 0.55 && self.rng.chance(0.050 * k) {
             let (c, p) = spot(self);

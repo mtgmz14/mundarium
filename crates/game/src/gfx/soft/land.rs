@@ -157,7 +157,7 @@ impl Land {
             let mid = vec3(((i % c) * CHUNK) as f32 + 8.0, (b[0] + b[1]) * 0.5, ((i / c) * CHUNK) as f32 + 8.0);
             let px = v.scale / ((mid - v.eye).dot(v.fwd) - 8.0).max(far * 0.5).max(v.near);
             // Larger squares may depart further from the truth, and very small ones are not worth their cost.
-            let off = |e: usize| { let s = (1 << e) as f32 / FINE as f32 * px; let k = 30.0 / s; self.rough[i][e] * px / (s * 0.10).clamp(1.2, 2.6).max(2.6 * k * k * k * k) };
+            let off = |e: usize| { let s = (1 << e) as f32 / FINE as f32 * px; let k = 21.0 / s; self.rough[i][e] * px / (s * 0.10).clamp(1.2, 2.6).max(2.6 * k * k * k * k) };
             let mut e = 0;
             while e < TOPE && off(e + 1) <= 1.0 { e += 1; }
             *f = (e as u8, if e == TOPE { 1.0 } else { ((off(e + 1) - 1.0) / 0.6).clamp(0.0, 1.0) });

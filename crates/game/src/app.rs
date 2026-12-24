@@ -700,3 +700,15 @@ impl ApplicationHandler for App {
         if self.exit { self.finish(); el.exit(); }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The world behind the title is an ordinary save; a change of the format must not leave the game without it.
+    #[test]
+    fn the_world_behind_the_title_opens() {
+        let (head, mut w) = mundarium_sim::save::read(&mut &super::DEMO[..]).expect("assets/demo.mun does not fit the save format");
+        assert!(w.people.len() > 300 && w.towns.len() > 6, "{} people in {} towns", w.people.len(), w.towns.len());
+        assert_eq!(head.people as usize, w.people.len());
+        for _ in 0..50 { w.tick(); }
+    }
+}

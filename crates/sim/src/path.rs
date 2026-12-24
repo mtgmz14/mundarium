@@ -7,8 +7,20 @@ const BLOCKED: f32 = f32::INFINITY;
 /// Water shallower than this can be waded through.
 pub const FORD: f32 = 0.6;
 
+/// What a search knows about a cell; small enough that a neighbour costs one look into memory.
+#[derive(Clone, Copy, Default)]
+struct Node {
+    /// Number of the search, and in the low four bits the direction the cell was reached from.
+    mark: u32,
+    g: f32,
+    cost: f32,
+    level: f32,
+}
+const START: u32 = 14;
+const UNREACHED: u32 = 15;
+
 #[derive(Default)]
-pub struct Pather { g: Vec<f32>, from: Vec<u32>, stamp: Vec<u32>, run: u32, heap: BinaryHeap<Reverse<(u32, u32)>> }
+pub struct Pather { node: Vec<Node>, run: u32, heap: BinaryHeap<Reverse<u64>> }
 
 /// Cost of entering `c`, before slope.
 #[inline]
@@ -32,56 +44,62 @@ pub fn enter(map: &Map, c: usize, sail: bool) -> f32 {
 
 impl Pather {
     /// Cells from start (exclusive) to goal (inclusive), reversed so that the next step is popped from the end.
+    /// Searches with a low `limit` are for daily errands: those also give up when the way round gets too long.
     pub fn find(&mut self, map: &Map, from: usize, goal: usize, sail: bool, limit: usize) -> Option<Vec<u32>> {
         if from == goal { return Some(vec![]); }
-        let n = map.len();
-        if self.stamp.len() != n { *self = Pather { g: vec![0.0; n], from: vec![0; n], stamp: vec![0; n], run: 0, heap: BinaryHeap::new() }; }
+        if self.node.len() != map.len() || self.run >> 27 != 0 { self.node = vec![Node::default(); map.len()]; self.run = 0; }
         self.run += 1;
         self.heap.clear();
+        let tag = self.run << 4;
+        let errand = limit < 5000;
         let (gx, gy) = map.xy(goal);
+        let pull = if errand { 0.90 } else { 0.78 };
         let guess = |c: usize| {
             let (x, y) = map.xy(c);
             let (dx, dy) = ((x - gx).abs() as f32, (y - gy).abs() as f32);
-            (dx.max(dy) + 0.414 * dx.min(dy)) * 0.78
+            (dx.max(dy) + 0.414 * dx.min(dy)) * pull
         };
-        self.g[from] = 0.0;
-        self.stamp[from] = self.run;
-        self.from[from] = from as u32;
-        self.heap.push(Reverse(((guess(from) * 32.0) as u32, from as u32)));
-        // Start and goal are always allowed, even inside a building or at the water's edge.
+        let most = if errand { ((guess(from) * 3.6 + 42.0) * 32.0) as u64 } else { u64::MAX };
+        let w = map.w as isize;
+        // East, west, south, north; then the diagonals with the two straight neighbours they squeeze between.
+        let off = [1, -1, w, -w, w + 1, w - 1, 1 - w, -1 - w];
+        const SIDES: [u32; 8] = [0, 0, 0, 0, 0b0101, 0b0110, 0b1001, 0b1010];
+        self.node[from] = Node { mark: tag | START, g: 0.0, cost: 0.0, level: map.height[from].max(map.water[from]) };
+        self.heap.push(Reverse(((guess(from) * 32.0) as u64) << 32 | from as u64));
         let mut seen = 0;
-        while let Some(Reverse((f, c))) = self.heap.pop() {
-            let c = c as usize;
+        while let Some(Reverse(q)) = self.heap.pop() {
+            let (f, c) = (q >> 32, q as u32 as usize);
+            let here = self.node[c];
             if c == goal {
-                let mut path = vec![goal as u32];
-                let mut k = self.from[goal];
-                while k as usize != from { path.push(k); k = self.from[k as usize]; }
+                let (mut path, mut k, mut dir) = (vec![], c, here.mark & 15);
+                while dir != START { path.push(k as u32); k = (k as isize - off[dir as usize]) as usize; dir = self.node[k].mark & 15; }
                 return Some(path);
             }
-            let g = self.g[c];
-            if f > ((g + guess(c)) * 32.0) as u32 + 1 { continue; }
+            if f > ((here.g + guess(c)) * 32.0) as u64 + 1 { continue; }
             seen += 1;
-            if seen > limit { return None; }
+            if seen > limit || f > most { return None; }
             let (x, y) = map.xy(c);
-            let h = map.height[c];
-            for (dx, dy, len) in [(1, 0, 1.0f32), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0), (1, 1, 1.414), (-1, 1, 1.414), (1, -1, 1.414), (-1, -1, 1.414)] {
-                let Some(i) = map.idx(x + dx, y + dy) else { continue };
-                let mut k = enter(map, i, sail);
-                if i == goal { k = k.min(3.0); }
-                if k == BLOCKED { continue; }
-                let rise = map.height[i].max(map.water[i]) - h.max(map.water[c]);
-                if rise.abs() > 2.3 && map.road[i] == 0 { continue; }
-                // Do not squeeze diagonally between two obstacles.
-                if len > 1.0 {
-                    let (a, b) = (map.idx(x + dx, y).unwrap(), map.idx(x, y + dy).unwrap());
-                    if enter(map, a, sail) == BLOCKED || enter(map, b, sail) == BLOCKED { continue; }
+            if x == 0 || y == 0 || x as usize == map.w - 1 || y as usize == map.h - 1 { continue; }
+            let mut open = 0;
+            for (k, &o) in off.iter().enumerate() {
+                if open & SIDES[k] != SIDES[k] { continue; }
+                let i = (c as isize + o) as usize;
+                let mut to = self.node[i];
+                if to.mark >> 4 != self.run {
+                    // Start and goal are always allowed, even inside a building or at the water's edge.
+                    let cost = enter(map, i, sail);
+                    to = Node { mark: tag | UNREACHED, g: f32::INFINITY, cost: if i == goal { cost.min(3.0) } else { cost }, level: map.height[i].max(map.water[i]) };
+                    self.node[i] = to;
                 }
-                let ng = g + (k + rise.max(0.0) * 1.6 + rise.abs() * 0.4) * len;
-                if self.stamp[i] != self.run || ng < self.g[i] - 1e-4 {
-                    self.stamp[i] = self.run;
-                    self.g[i] = ng;
-                    self.from[i] = c as u32;
-                    self.heap.push(Reverse((((ng + guess(i)) * 32.0) as u32, i as u32)));
+                if to.cost == BLOCKED { continue; }
+                if k < 4 { open |= 1 << k; }
+                let rise = to.level - here.level;
+                if rise.abs() > 2.3 && map.road[i] == 0 { continue; }
+                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + rise.abs() * 0.4) * if k < 4 { 1.0 } else { 1.414 };
+                if g < to.g - 1e-4 {
+                    self.node[i].g = g;
+                    self.node[i].mark = tag | k as u32;
+                    self.heap.push(Reverse((((g + guess(i)) * 32.0) as u64) << 32 | i as u64));
                 }
             }
         }
@@ -129,6 +147,34 @@ mod tests {
         assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, true, 10_000).is_some());
         let l = label_land(&m);
         assert_ne!(l[24 * 4 + 2], l[24 * 4 + 20]);
+    }
+    /// Every step leads to a neighbour, no step enters deep water, and nobody walks far round for a small errand.
+    #[test]
+    fn paths_are_connected_and_dry() {
+        let mut rng = crate::util::Rng::new(9);
+        let mut p = Pather::default();
+        let (mut found, mut lost) = (0, 0);
+        for _ in 0..60 {
+            let mut m = flat(48);
+            for _ in 0..75 { let (x, y) = (rng.below(48), rng.below(48)); for k in 0..rng.below(16) { let c = if rng.chance(0.5) { y * 48 + (x + k).min(47) } else { (y + k).min(47) * 48 + x }; m.height[c] = -2.0; m.water[c] = 0.0; } }
+            let (a, b) = ((6 + rng.below(36)) * 48 + 6 + rng.below(36), (6 + rng.below(36)) * 48 + 6 + rng.below(36));
+            let Some(path) = p.find(&m, a, b, false, 2600) else { lost += 1; continue };
+            found += 1;
+            let mut at = a;
+            for &c in path.iter().rev() {
+                let ((x, y), (u, v)) = (m.xy(at), m.xy(c as usize));
+                assert!((x - u).abs() <= 1 && (y - v).abs() <= 1 && c as usize != at, "a jump from {x} {y} to {u} {v}");
+                assert!(m.depth(c as usize) <= FORD || c as usize == b);
+                at = c as usize;
+            }
+            assert_eq!(at, b);
+        }
+        assert!(found > 40 && lost > 0, "{found} found, {lost} lost");
+        // A long wall with one gap far away: soldiers go round it, berry pickers do not.
+        let mut m = flat(96);
+        for y in 0..90 { let c = y * 96 + 48; m.height[c] = -2.0; m.water[c] = 0.0; }
+        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, false, 2600).is_none());
+        assert!(p.find(&m, 8 * 96 + 45, 8 * 96 + 51, false, 90_000).is_some());
     }
     #[test]
     fn prefers_roads() {

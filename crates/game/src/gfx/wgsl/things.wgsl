@@ -118,6 +118,11 @@ fn weave(mat: u32, l: vec3<f32>, seed: f32) -> f32 {
 }
 fn srgb(c: vec3<f32>) -> vec3<f32> { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
+// Colour of somebody's clothes relative to the common cloth of their people: linen, madder, woad, moss, plain.
+fn dye(seed: f32) -> vec3<f32> {
+  let all = array<vec3<f32>, 7>(vec3(1.45, 1.75, 2.30), vec3(1.05, 0.46, 0.55), vec3(1.0, 1.0, 1.0), vec3(0.42, 0.78, 1.90), vec3(1.30, 1.45, 1.60), vec3(0.60, 0.98, 0.80), vec3(0.62, 0.60, 0.66));
+  return all[((u32(seed * 255.0 + 0.5) * 7u) >> 4u) % 7u];
+}
 @fragment fn thing_fs(in: ThingV) -> @location(0) vec4<f32> {
   let mat = in.kind.x; let flags = in.kind.y;
   let seed = f32(in.kind.z) / 255.0; let two = in.extra.y;
@@ -154,7 +159,7 @@ fn srgb(c: vec3<f32>) -> vec3<f32> { return pow(max(c, vec3(0.0)), vec3(2.2)); }
       n = unit(n + (vec3(leafs.r, leafs.a, leafs.g) - 0.5) * 0.9);
     }
     case 4u: { glow = col * (1.1 + 2.4 * g.right.w) * (0.86 + 0.14 * sin(g.eye.w * 7.0 + in.pos.x * 3.0 + seed * 40.0)); }
-    case 6u: { col *= mix(vec3(0.62, 0.70, 0.85), vec3(1.30, 1.10, 0.85), vec3(seed)) * (0.75 + two * 0.5); }
+    case 6u: { col *= dye(seed) * (0.78 + two * 0.44); }
     case 7u: { col *= mix(vec3(0.46, 0.40, 0.36), vec3(1.06, 1.02, 1.0), sm(0.0, 0.75, two)); if ((flags & 4u) != 0u) { col = mix(col, vec3(0.28, 0.36, 0.16), 0.55); } }
     case 9u: { col *= 0.45 + seed * 1.1; if ((flags & 32u) != 0u) { col = vec3(0.52, 0.51, 0.49); } }
     case 10u, 11u, 12u, 13u: { col *= weave(mat, in.local, seed) * (0.90 + 0.20 * grain.r); }

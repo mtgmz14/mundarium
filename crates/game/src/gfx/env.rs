@@ -1,6 +1,6 @@
 //! Light and air for the hour, the season and the weather.
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
-use mundarium_sim::util::{sat, smooth};
+use mundarium_sim::util::{lerp, sat, smooth};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Env {
@@ -47,6 +47,10 @@ impl Env {
         let far = r * 2.0 + 120.0;
         super::cam::ortho(2.0 * r, 2.0 * r, 0.0, far) * super::cam::look(c + self.sun * (far * 0.5), -self.sun, up)
     }
+    /// Thickness of the air between the eye and the land. A model looked at from above stays clear.
+    pub fn air(&self, zoom: f32) -> f32 { self.haze * 3.0 * lerp(1.0, 0.30, smooth(0.62, 0.98, zoom)) }
+    /// Mist of the early morning, thinner for a high eye.
+    pub fn dawn(&self, zoom: f32) -> f32 { smooth(0.17, 0.25, self.day) * smooth(0.36, 0.27, self.day) * 0.42 * (1.0 - self.gloom * 0.4) * smooth(1.0, 0.7, zoom) }
     pub fn snow(&self, celsius: f32) -> f32 { smooth(1.0, -3.0, celsius + self.heat) }
     pub fn autumn(&self) -> f32 { let d = ((self.season - 0.63 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.17, 0.03, d) }
     pub fn bare(&self) -> f32 { let d = ((self.season - 0.88 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.18, 0.05, d) }

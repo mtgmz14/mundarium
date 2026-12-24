@@ -704,8 +704,10 @@ impl Card {
     fn bar(&mut self, u: &mut Ui, icon: Icon, name: &str, v: f32, good: bool, value: &str) {
         let r = self.row(u.u(22.0));
         u.p.icon(icon, rect(r.x, r.y + u.u(3.0), u.u(16.0), u.u(16.0)), MUTED, BRASS);
-        u.write(rect(r.x + u.u(24.0), r.y, r.w, r.h), Face::Text, 13.0, rgb(0xd0c7b3), Align::Left, name);
-        let x = r.x + u.u(122.0);
+        let name = u.p.fit(Face::Text, 13.0 * u.k, r.w * 0.58, name);
+        u.write(rect(r.x + u.u(24.0), r.y, r.w, r.h), Face::Text, 13.0, rgb(0xd0c7b3), Align::Left, &name);
+        // Long names push the bar to the right instead of running into it.
+        let x = r.x + u.u(122.0).max(u.u(24.0 + 12.0) + u.text_width(Face::Text, 13.0, &name));
         let vw = if value.is_empty() { 0.0 } else { u.u(56.0) };
         let b = rect(x, r.y + u.u(8.5), r.right() - x - vw, u.u(5.0));
         let v = v.clamp(0.0, 1.0);
@@ -735,7 +737,7 @@ impl Card {
 }
 
 fn person_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &PersonDetail, n: &Now, w: &mut Vec<Wish>) {
-    let who = if d.leader { story::ruler(d.culture, d.female) } else { story::job(d.job, d.female) };
+    let who = if d.leader { story::ruler(d.culture, d.female) } else { story::calling(d) };
     let sub = format!("{who} · {}", years(d.age as u64));
     c.title(u, &d.name, &sub, None, story::culture_icon(d.culture));
     c.text(u, Face::Slant, rgb(0xe3cf9f), story::doing(d));
@@ -834,8 +836,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
 fn state_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &StateDetail) {
     c.title(u, &realm(d.culture, &d.name), &format!("{} · {}", story::culture(d.culture), epoch(d.epoch)), Some((d.hue, d.emblem)), Icon::Banner);
     if let Some((i, name, age, _, female)) = &d.leader { let a = *age; c.link(u, Icon::Crown, name, &format!("{}, {}", story::ruler(d.culture, *female).to_lowercase(), years(a as u64)), Focus::Person(*i), None); }
-    let reign = d.reign;
-    if d.leader.is_some() && reign > 0 { c.line(u, Icon::Clock, t("Panuje od", "Has ruled for"), &years(reign as u64)); }
+    if d.leader.is_some() { c.line(u, Icon::Clock, t("Panuje od", "Has ruled for"), &if d.reign > 0 { years(d.reign as u64) } else { t("niedawna", "less than a year").to_string() }); }
     c.line(u, Icon::People, t("Mieszkańcy", "People"), &number(d.people as u64));
     let y = d.founded + 1;
     c.line(u, Icon::Star, t("Powstanie", "Founded"), &say!("rok {y}", "year {y}"));

@@ -168,7 +168,7 @@ impl World {
                 let mut towns: Vec<(Id, String, u32, bool)> = s.towns.iter().filter_map(|&t| self.towns.get(t).map(|u| (t, u.name.clone(), u.people.len() as u32, s.capital == t))).collect();
                 towns.sort_by(|a, b| b.3.cmp(&a.3).then(b.2.cmp(&a.2)));
                 Detail::State(Box::new(StateDetail {
-                    id, name: s.name.clone(), culture: s.culture, hue: s.hue, emblem: s.emblem, epoch: s.epoch, founded: year(s.founded), people: s.people, leader: self.people.get(s.leader).map(|p| (s.leader, p.name(), p.age(now) as u16, p.traits, p.female)), reign: year(s.reign), towns, known: s.known,
+                    id, name: s.name.clone(), culture: s.culture, hue: s.hue, emblem: s.emblem, epoch: s.epoch, founded: year(s.founded), people: s.people, leader: self.people.get(s.leader).map(|p| (s.leader, p.name(), p.age(now) as u16, p.traits, p.female)), reign: year(now.saturating_sub(s.reign)), towns, known: s.known,
                     learning: s.learning.map(|t| (t, sat(s.study / self.price_of(id, &TECHS[t as usize])))), ties, weariness: s.weariness, stability: s.stability, horror: s.horror,
                 }))
             }
@@ -195,9 +195,11 @@ impl Map {
         for y in cy..(cy + CHUNK).min(self.h) { for x in cx..(cx + CHUNK).min(self.w) {
             let c = y * self.w + x;
             // Flood water is folded into the water level; the picture does not care where water came from.
-            let wet = if self.flood[c] > 0.03 { self.water[c].max(self.height[c] + self.flood[c]) } else { self.water[c] };
+            let over = self.flood[c] > 0.03;
+            let wet = if over { self.water[c].max(self.height[c] + self.flood[c] - 0.03) } else { self.water[c] };
             o.shape.push([self.height[c], wet]);
-            o.flow.push(self.flow[c]);
+            // Flood water is on the move: dark and murky like a river, not clear like a lake.
+            o.flow.push(if over && self.flow[c] == [0, 0] && self.water[c] < self.height[c] { [6, 5] } else { self.flow[c] });
             o.owner.push(self.owner[c]);
             // A road under flood water is out of sight; only real rivers get bridges.
             let road = if self.flood[c] > 0.03 && self.water[c] - self.height[c] < 0.2 { 0 } else { self.road[c] };

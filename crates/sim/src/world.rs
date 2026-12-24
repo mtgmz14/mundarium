@@ -71,6 +71,7 @@ pub struct Tally {
     pub births: u32, pub deaths: u32, pub by_age: u32, pub by_hunger: u32, pub by_illness: u32, pub by_battle: u32, pub by_peril: u32, pub by_beast: u32,
     pub wars: u32, pub battles: u32, pub raids: u32, pub taken: u32, pub sacked: u32, pub revolts: u32, pub splits: u32, pub fallen: u32, pub dark: u32,
     pub founded: u32, pub lost: u32, pub plagues: u32, pub famines: u32, pub unions: u32, pub alliances: u32, pub trades: u32, pub moves: u32,
+    /** By people: wars begun, towns taken, towns lost, fallen in battle. */ pub began: [u32; 4], pub took: [u32; 4], pub gave: [u32; 4], pub slain: [u32; 4],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -130,6 +131,20 @@ pub struct World {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Plague { pub since: u64, pub dead: u32, pub deadly: f32, pub catch: f32, pub cases: u32, pub divine: bool }
 
+/// Time spent in the parts of a tick, for the lab. Nothing in the world depends on it.
+#[cfg(feature = "laps")]
+pub mod laps {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "- think", "- act", "- crowding", "- routes", "", ""];
+    pub static T: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+    pub fn add(i: usize, t: std::time::Instant) { T[i].fetch_add(t.elapsed().as_nanos() as u64, Relaxed); }
+    pub fn take() -> [f64; 16] { std::array::from_fn(|i| T[i].swap(0, Relaxed) as f64 / 1e6) }
+}
+#[macro_export]
+macro_rules! lap {
+    ($i:expr, $e:expr) => {{ #[cfg(feature = "laps")] let t = std::time::Instant::now(); let r = $e; #[cfg(feature = "laps")] $crate::world::laps::add($i, t); r }};
+}
+
 impl World {
     pub fn new(cfg: WorldCfg) -> World {
         let map = crate::worldgen::generate(&cfg.map);
@@ -170,16 +185,16 @@ impl World {
     pub fn tick(&mut self) {
         self.tick += 1;
         self.day = (self.day + 1.0 / (DAY_SECONDS * TICKS_PER_SEC * self.pace)).fract();
-        self.index();
-        self.sky_step();
-        self.hazard_step();
-        self.element_step();
-        self.ecology_step();
-        self.people_step();
-        self.beast_step();
-        self.party_step();
-        self.town_step();
-        self.state_step();
+        lap!(0, self.index());
+        lap!(1, self.sky_step());
+        lap!(2, self.hazard_step());
+        lap!(3, self.element_step());
+        lap!(4, self.ecology_step());
+        lap!(5, self.people_step());
+        lap!(6, self.beast_step());
+        lap!(7, self.party_step());
+        lap!(8, self.town_step());
+        lap!(9, self.state_step());
         if self.land_stale && self.tick % 64 == 0 { self.land = label_land(&self.map); self.land_stale = false; self.routes.clear(); }
         if self.tick % YEAR == 0 { self.record_year(); }
         if self.fx.len() > 4000 { self.fx.drain(..2000); }
@@ -226,7 +241,7 @@ impl World {
     pub fn route(&mut self, from: Vec2, to: usize, sail: bool, far: bool) -> Option<Vec<u32>> {
         let a = self.map.cell(from);
         if !sail && self.land[a] != 0 && self.land[to] != 0 && self.land[a] != self.land[to] { return None; }
-        self.pather.find(&self.map, a, to, sail, if far { 90_000 } else { 2600 })
+        lap!(13, self.pather.find(&self.map, a, to, sail, if far { 90_000 } else { 2600 }))
     }
     /// Path between two towns, remembered for a few years because caravans reuse it.
     pub fn town_route(&mut self, a: Id, b: Id, sail: bool) -> Option<Vec<u32>> {

@@ -28,7 +28,7 @@ impl World {
                 if step(p, &mut self.map, next as usize) { think.push(slot); }
             } else if now >= p.until { think.push(slot); }
         }
-        for s in think { if let Some(id) = self.people.id_at(s) { self.think(id); } }
+        crate::lap!(10, for s in think { if let Some(id) = self.people.id_at(s) { self.think(id); } });
         for s in care { if let Some(id) = self.people.id_at(s) { self.care(id); } }
     }
 
@@ -417,7 +417,9 @@ impl World {
                     let v = self.map.tree_size[c] as f32 / (q.distance(pos) + 8.0) * if self.map.tree[c] == Tree::Dead as u8 { 1.6 } else { 1.0 };
                     if v > best.0 { best = (v, c); }
                 }
-                best.0 > 0.0 && self.go(id, best.1, Plan::Work, 5)
+                // Where the axe has been everywhere, its owner gathers what is left.
+                if best.0 <= 0.0 { return self.find_work(id, Job::Forager, pos, town, tpos, radius); }
+                self.go(id, best.1, Plan::Work, 5)
             }
             Job::Miner => {
                 let n = self.towns[town].quarry.len();
@@ -494,21 +496,25 @@ impl World {
         match kind {
             0 => {
                 let season = self.season();
-                let better = 1.0 + tools * 0.30 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 } + if culture == Culture::Halmar { 0.18 } else { 0.0 };
+                let better = 1.0 + tools * 0.30 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 } + match culture { Culture::Halmar => 0.20, Culture::Skarn => 0.20, _ => 0.0 };
                 let rest = if known.has(Tech::Rotation) { 1 } else { 2 };
                 if let Some(f) = self.fields.get_mut(goal) {
                     f.worked = self.tick + 30;
                     if !f.sown && season < 0.42 { f.sown = true; f.grown = 0.04; }
                     else if f.sown && f.grown > 0.25 {
                         let mut sum = 0.0;
-                        for &c in &f.cells { let c = c as usize; sum += 0.35 + self.map.fert[c] as f32 / 255.0 * 0.95; self.map.fert[c] = self.map.fert[c].saturating_sub(rest); }
-                        load = Some((Good::Food, sum * 4.1 * f.grown.min(1.05) * better));
+                        // Whoever lives among rocks carries soil up to the terraces by the basket.
+                        let least = if culture == Culture::Skarn { 0.46 } else { 0.0 };
+                        for &c in &f.cells { let c = c as usize; sum += 0.35 + (self.map.fert[c] as f32 / 255.0).max(least) * 0.95; self.map.fert[c] = self.map.fert[c].saturating_sub(rest); }
+                        load = Some((Good::Food, sum * 4.5 * f.grown.min(1.05) * better));
                         f.sown = false; f.grown = 0.0; f.idle = 0;
                     }
                 }
                 self.paint_field(goal);
             }
-            1 => { let v = self.forage(cell); self.map.grass[cell] = self.map.grass[cell].saturating_sub(55); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
+            1 => {
+                // Nobody knows the forest like those who never cut it.
+                let v = self.forage(cell) * if culture == Culture::Yrven && self.map.tree[cell] != 0 { 1.35 } else { 1.0 }; self.map.grass[cell] = self.map.grass[cell].saturating_sub(55); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
             2 => {
                 if let Some(a) = self.beasts.get(goal) {
                     let (q, meat, hide) = (a.pos, a.kind.meat(), a.kind);
@@ -526,7 +532,7 @@ impl World {
                 }
             }
             3 => { let best = 23.0 + if known.has(Tech::Sailing) { 4.0 } else { 0.0 } + if known.has(Tech::Navigation) { 6.0 } else { 0.0 }; load = Some((Good::Food, best * self.rng.range(0.6, 1.3))); self.fx.push(Fx::Splash(pos, 0.3)); }
-            4 => { let t = &mut self.towns[town]; let n = t.milk.min(34.0); t.milk -= n; if n > 1.0 { load = Some((Good::Food, n)); if n > 20.0 { t.stock[Good::Wares as usize] += 0.12; } } }
+            4 => { let t = &mut self.towns[town]; let n = t.milk.min(if culture == Culture::Skarn { 29.0 } else { 23.0 }); t.milk -= n; if n > 1.0 { load = Some((Good::Food, n)); if n > 15.0 { t.stock[Good::Wares as usize] += 0.12; } } }
             5 => {
                 let t = self.map.tree[cell];
                 if t != 0 {
@@ -541,6 +547,8 @@ impl World {
                         self.map.mark(cell, DIRTY_TREES);
                         self.fx.push(Fx::Fell(self.map.center(cell), t));
                         self.anger_forest(cell, state);
+                        // From the second age on, foresters put a sapling where the old tree stood.
+                        if known.epoch() >= 1 && self.rng.chance(0.25 + 0.15 * known.epoch() as f32) { self.sprout(cell, 2.0); }
                     }
                 }
             }
@@ -578,7 +586,7 @@ impl World {
         let k = if factory { 2.6 } else { 1.0 };
         match self.people[id].job {
             Job::Smith => { let t = &mut self.towns[town]; if t.stock[Good::Ore as usize] >= 1.2 * k { t.stock[Good::Ore as usize] -= 1.2 * k; t.stock[Good::Tools as usize] += 1.0 * k * skarn * clever; self.people[id].purse += 0.5 * skarn; } }
-            Job::Artisan => { let t = &mut self.towns[town]; if t.stock[Good::Wood as usize] >= 1.0 * k { t.stock[Good::Wood as usize] -= 1.0 * k; t.stock[Good::Wares as usize] += 1.1 * k * clever; self.people[id].purse += 0.4; } }
+            Job::Artisan => { let t = &mut self.towns[town]; if t.stock[Good::Wood as usize] >= 0.4 * k { t.stock[Good::Wood as usize] -= 0.4 * k; t.stock[Good::Wares as usize] += 1.1 * k * clever; self.people[id].purse += 0.4; } }
             Job::Scholar => {
                 let inspired = if self.towns[town].inspired > self.tick { 2.5 } else { 1.0 };
                 if let Some(s) = self.states.get_mut(state) { s.study += 1.0 * clever * inspired * if known.has(Tech::Printing) { 1.5 } else { 1.0 }; }
