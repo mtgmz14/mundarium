@@ -1,15 +1,16 @@
 //! Triangles, textured ground and sprites painted into a small tile that fits into the processor's cache.
 use super::super::noise;
+use super::simd::F4;
 
 /// Size of a tile. Rows are a little longer than the visible part, so that four pixels can be written at once.
 pub const TW: usize = 256;
 pub const TH: usize = 120;
 pub const PITCH: usize = TW + 8;
 
-pub struct Tile { pub col: Vec<u32>, pub dep: Vec<f32>, pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+pub struct Tile { pub col: Vec<u32>, pub dep: Vec<f32>, /** First and last pixel of every row touched by surfaces that need smooth edges. */ pub marks: Vec<(u16, u16)>, pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
 impl Tile {
-    pub fn new() -> Tile { Tile { col: vec![0; PITCH * TH], dep: vec![0.0; PITCH * TH], x: 0, y: 0, w: 0, h: 0 } }
-    pub fn start(&mut self, x: i32, y: i32, w: i32, h: i32, back: u32) { (self.x, self.y, self.w, self.h) = (x, y, w, h); let n = PITCH * h as usize; self.col[..n].fill(back); self.dep[..n].fill(0.0); }
+    pub fn new() -> Tile { let n = PITCH * (TH + 6); Tile { col: vec![0; n], dep: vec![0.0; n], marks: vec![(u16::MAX, 0); TH + 6], x: 0, y: 0, w: 0, h: 0 } }
+    pub fn start(&mut self, x: i32, y: i32, w: i32, h: i32, back: u32) { (self.x, self.y, self.w, self.h) = (x, y, w, h); let n = PITCH * h as usize; self.col[..n].fill(back); self.dep[..n].fill(0.0); self.marks.fill((u16::MAX, 0)); }
 }
 impl Default for Tile { fn default() -> Self { Tile::new() } }
 
@@ -40,185 +41,455 @@ pub fn spans(p: [P; 3], clip: [i32; 4], mut row: impl FnMut(i32, i32, i32)) {
     if y0 < y1 { part(y0, y1, a, (b.x - a.x) / (b.y - a.y)); }
     if y1 < y2 { part(y1, y2, b, (c.x - b.x) / (c.y - b.y)); }
 }
-/// Change of a value per pixel in x and in y.
+/// Change of a value per pixel in x and in y. Slivers, where rounding would make it explode, count as flat.
 #[inline(always)]
 pub fn slope(p: &[P; 3], v: [f32; 3], inv: f32) -> (f32, f32) {
+    let inv = if inv.abs() > 4.0 { 0.0 } else { inv };
     let (d1, d2) = (v[1] - v[0], v[2] - v[0]);
     ((d1 * (p[2].y - p[0].y) - d2 * (p[1].y - p[0].y)) * inv, (d2 * (p[1].x - p[0].x) - d1 * (p[2].x - p[0].x)) * inv)
 }
 #[inline(always)]
 pub fn area(p: &[P; 3]) -> f32 { (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x) }
 
-/// Solid colour.
-pub fn flat(t: &mut Tile, p: [P; 3], colour: u32) {
-    let a = area(&p);
-    if a.abs() < 1e-6 { return; }
-    let (zx, zy) = slope(&p, [p[0].z, p[1].z, p[2].z], 1.0 / a);
-    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
-    let (tx, ty) = (t.x, t.y);
-    let (col, dep) = (&mut t.col[..], &mut t.dep[..]);
-    spans(p, clip, |y, x0, x1| {
-        let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
-        let n = (x1 - x0) as usize;
-        let mut z = p[0].z + (x0 as f32 + 0.5 - p[0].x) * zx + (y as f32 + 0.5 - p[0].y) * zy;
-        // Bounds are checked once per row.
-        let (c, d) = (&mut col[o..o + n], &mut dep[o..o + n]);
-        for (c, d) in c.iter_mut().zip(d) { if z > *d { *d = z; *c = colour; } z += zx; }
-    });
+/// Triangle prepared for walking its rows. Every edge is walked from its upper end, so neighbours meet exactly.
+struct Rows { y0: i32, y1: i32, y2: i32, a: P, b: P, long: f32, k0: f32, k1: f32, right: bool }
+impl Rows {
+    #[inline(always)]
+    fn new(p: &[P; 3], clip: &[i32; 4]) -> Option<Rows> {
+        let [mut a, mut b, mut c] = *p;
+        order(&mut a, &mut b); order(&mut b, &mut c); order(&mut a, &mut b);
+        let (y0, y2) = (((a.y - 0.5).ceil() as i32).max(clip[1]), ((c.y - 0.5).ceil() as i32).min(clip[3]));
+        if y0 >= y2 { return None; }
+        let y1 = ((b.y - 0.5).ceil() as i32).clamp(y0, y2);
+        let long = (c.x - a.x) / (c.y - a.y);
+        Some(Rows { y0, y1, y2, a, b, long, k0: (b.x - a.x) / (b.y - a.y), k1: (c.x - b.x) / (c.y - b.y), right: b.x > a.x + (b.y - a.y) * long })
+    }
+    #[inline(always)]
+    fn at(&self, y: i32, clip: &[i32; 4]) -> (i32, i32) {
+        let yc = y as f32 + 0.5;
+        let l = self.a.x + (yc - self.a.y) * self.long;
+        let s = if y < self.y1 { self.a.x + (yc - self.a.y) * self.k0 } else { self.b.x + (yc - self.b.y) * self.k1 };
+        let (l, r) = if self.right { (l, s) } else { (s, l) };
+        (((l - 0.5).ceil() as i32).max(clip[0]), ((r - 0.5).ceil() as i32).min(clip[2]))
+    }
 }
 
-/// Colour that changes smoothly between the corners, optionally multiplied by a pattern.
-pub struct Cloth<'a> { pub tex: Option<&'a [u8]>, pub uv: [[f32; 2]; 3] }
-/// Side of a pattern picture.
-pub const PATTERN: usize = 128;
-pub fn shaded(t: &mut Tile, p: [P; 3], c: [[f32; 3]; 3], cloth: Cloth) {
-    let a = area(&p);
+/// Solid colour.
+pub fn flat(t: &mut Tile, p: &[P; 3], colour: u32) {
+    let a = area(p);
     if a.abs() < 1e-6 { return; }
-    let inv = 1.0 / a;
-    let (zx, zy) = slope(&p, [p[0].z, p[1].z, p[2].z], inv);
-    let k: [(f32, f32); 3] = std::array::from_fn(|i| slope(&p, [c[0][i], c[1][i], c[2][i]], inv));
-    let (ux, uy) = slope(&p, [cloth.uv[0][0], cloth.uv[1][0], cloth.uv[2][0]], inv);
-    let (vx, vy) = slope(&p, [cloth.uv[0][1], cloth.uv[1][1], cloth.uv[2][1]], inv);
+    let (zx, zy) = slope(p, [p[0].z, p[1].z, p[2].z], 1.0 / a);
     let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
     let (tx, ty) = (t.x, t.y);
-    let (col, dep) = (&mut t.col[..], &mut t.dep[..]);
-    // Fixed point with 16 fractional bits; values are kept inside 0..255 at the corners, small overshoot is clamped.
-    let fx = |v: f32| (v * 65536.0) as i32;
-    let step = [fx(k[0].0), fx(k[1].0), fx(k[2].0)];
-    let (us, vs) = ((ux * 65536.0) as i32, (vx * 65536.0) as i32);
-    spans(p, clip, |y, x0, x1| {
+    let Some(e) = Rows::new(p, &clip) else { return };
+    let (col, dep, marks) = (&mut t.col[..], &mut t.dep[..], &mut t.marks[..]);
+    for y in e.y0..e.y2 {
+        let (x0, x1) = e.at(y, &clip);
+        if x0 >= x1 { continue; }
         let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
         let n = (x1 - x0) as usize;
-        let (dx, dy) = (x0 as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
-        let mut z = p[0].z + dx * zx + dy * zy;
-        let mut q: [i32; 3] = std::array::from_fn(|i| fx(c[0][i] + dx * k[i].0 + dy * k[i].1));
-        let (cr, dr) = (&mut col[o..o + n], &mut dep[o..o + n]);
-        let clamp = |v: i32| (v >> 16).clamp(0, 255) as u32;
-        match cloth.tex {
-            None => for (c, d) in cr.iter_mut().zip(dr) { if z > *d { *d = z; *c = clamp(q[0]) << 16 | clamp(q[1]) << 8 | clamp(q[2]); } z += zx; for i in 0..3 { q[i] = q[i].wrapping_add(step[i]); } },
-            Some(tex) => {
-                let (mut u, mut v) = (fx(cloth.uv[0][0] + dx * ux + dy * uy), fx(cloth.uv[0][1] + dx * vx + dy * vy));
-                for (c, d) in cr.iter_mut().zip(dr) {
-                    if z > *d {
-                        *d = z;
-                        let m = tex[((v >> 16) as usize & (PATTERN - 1)) * PATTERN + ((u >> 16) as usize & (PATTERN - 1))] as i32;
-                        let f = |q: i32| (((q >> 8) * m) >> 15).clamp(0, 255) as u32;
-                        *c = f(q[0]) << 16 | f(q[1]) << 8 | f(q[2]);
-                    }
-                    z += zx; u = u.wrapping_add(us); v = v.wrapping_add(vs);
-                    for i in 0..3 { q[i] = q[i].wrapping_add(step[i]); }
-                }
-            }
+        let z = p[0].z + (x0 as f32 + 0.5 - p[0].x) * zx + (y as f32 + 0.5 - p[0].y) * zy;
+        if colour >> 24 != 0 { let m = &mut marks[(y - ty) as usize]; *m = (m.0.min((x0 - tx) as u16), m.1.max((x1 - tx) as u16)); }
+        // Three spare pixels lie behind every row, so blocks of four may reach over its end.
+        unsafe { plain(&mut col[o..o + n + 3], &mut dep[o..o + n + 3], n, z, zx, colour); }
+    }
+}
+/// # Safety
+/// Both rows must have at least `n + 3` elements.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn plain(cr: &mut [u32], dr: &mut [f32], n: usize, z: f32, zx: f32, colour: u32) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let mut z4 = _mm_add_ps(_mm_set1_ps(z), _mm_mul_ps(_mm_set1_ps(zx), _mm_set_ps(3.0, 2.0, 1.0, 0.0)));
+        let dz = _mm_set1_ps(zx * 4.0);
+        let c = _mm_castsi128_ps(_mm_set1_epi32(colour as i32));
+        let mut i = 0;
+        while i < n {
+            let (cp, dp) = (cr.as_mut_ptr().add(i) as *mut f32, dr.as_mut_ptr().add(i));
+            let old = _mm_loadu_ps(dp);
+            let mut near = _mm_cmpgt_ps(z4, old);
+            if n - i < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32((n - i) as i32), _mm_set_epi32(3, 2, 1, 0)))); }
+            _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near));
+            _mm_storeu_ps(cp, _mm_blendv_ps(_mm_loadu_ps(cp), c, near));
+            z4 = _mm_add_ps(z4, dz);
+            i += 4;
         }
-    });
+    }
+}
+/// # Safety
+/// Both rows must have at least `n` elements.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+unsafe fn plain(cr: &mut [u32], dr: &mut [f32], n: usize, mut z: f32, zx: f32, colour: u32) { for (c, d) in cr[..n].iter_mut().zip(dr) { if z > *d { *d = z; *c = colour; } z += zx; } }
+
+/// Colour that changes smoothly between the corners (blue, green, red), optionally multiplied by a square pattern of the given side.
+pub struct Cloth<'a> { pub tex: Option<(&'a [u8], usize)>, pub uv: [[f32; 2]; 3], /** Goes into the top byte: number of the surface, or nothing. */ pub mark: u32 }
+pub fn shaded(t: &mut Tile, p: &[P; 3], c: [F4; 3], cloth: &Cloth) {
+    let a = area(p);
+    if a.abs() < 1e-6 { return; }
+    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
+    let Some(e) = Rows::new(p, &clip) else { return };
+    let inv = if a.abs() < 0.25 { 0.0 } else { 1.0 / a };
+    // The plane through three corners, for four numbers at a time.
+    let (y1, y2, x1, x2) = (F4::all((p[1].y - p[0].y) * inv), F4::all((p[2].y - p[0].y) * inv), F4::all((p[1].x - p[0].x) * inv), F4::all((p[2].x - p[0].x) * inv));
+    let plane = |v: &[F4; 3]| { let (d1, d2) = (v[1] - v[0], v[2] - v[0]); (d1 * y2 - d2 * y1, d2 * x1 - d1 * x2) };
+    let q: [F4; 3] = std::array::from_fn(|i| F4::new(p[i].z, cloth.uv[i][0] * 65536.0, cloth.uv[i][1] * 65536.0, 0.0));
+    let ((cx, cy), (qx, qy)) = (plane(&c), plane(&q));
+    let (tx, ty) = (t.x, t.y);
+    let (col, dep, marks) = (&mut t.col[..], &mut t.dep[..], &mut t.marks[..]);
+    if let Some((tex, side)) = cloth.tex { assert!(side.is_power_of_two() && tex.len() >= side * side); }
+    for y in e.y0..e.y2 {
+        let (x0, x1) = e.at(y, &clip);
+        if x0 >= x1 { continue; }
+        let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
+        let n = (x1 - x0) as usize;
+        let (dx, dy) = (F4::all(x0 as f32 + 0.5 - p[0].x), F4::all(y as f32 + 0.5 - p[0].y));
+        if cloth.mark != 0 { let m = &mut marks[(y - ty) as usize]; *m = (m.0.min((x0 - tx) as u16), m.1.max((x1 - tx) as u16)); }
+        unsafe { weft(&mut col[o..o + n + 3], &mut dep[o..o + n + 3], n, c[0] + cx * dx + cy * dy, cx, q[0] + qx * dx + qy * dy, qx, cloth); }
+    }
+}
+/// # Safety
+/// Both rows must have at least `n + 3` elements; the side of the pattern must be a power of two and the pattern full.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn weft(cr: &mut [u32], dr: &mut [f32], n: usize, c: F4, cx: F4, q: F4, qx: F4, cloth: &Cloth) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let steps = _mm_set_ps(3.0, 2.0, 1.0, 0.0);
+        let zx = _mm_shuffle_ps::<0>(qx.0, qx.0);
+        let mut z4 = _mm_add_ps(_mm_shuffle_ps::<0>(q.0, q.0), _mm_mul_ps(zx, steps));
+        let dz = _mm_mul_ps(zx, _mm_set1_ps(4.0));
+        // Colours with seven bits below the point, two pixels in a register.
+        let k = _mm_set1_ps(128.0);
+        let fix = |v: __m128| _mm_cvtps_epi32(_mm_mul_ps(v, k));
+        let mut c0 = _mm_packs_epi32(fix(c.0), fix(_mm_add_ps(c.0, cx.0)));
+        let two = _mm_mul_ps(cx.0, _mm_set1_ps(2.0));
+        let mut c1 = _mm_packs_epi32(fix(_mm_add_ps(c.0, two)), fix(_mm_add_ps(c.0, _mm_add_ps(two, cx.0))));
+        let dc = { let d = fix(_mm_mul_ps(cx.0, _mm_set1_ps(4.0))); _mm_packs_epi32(d, d) };
+        let (rgb, mark) = (_mm_set1_epi32(0xffffff), _mm_set1_epi32(cloth.mark as i32));
+        let (us, vs) = (_mm_shuffle_ps::<0x55>(qx.0, qx.0), _mm_shuffle_ps::<0xaa>(qx.0, qx.0));
+        let (mut u4, mut v4, mut du, mut dv) = (_mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128());
+        let (mut m, mut shift, mut tab) = (_mm_setzero_si128(), _mm_setzero_si128(), std::ptr::null::<u8>());
+        if let Some((tex, side)) = cloth.tex {
+            u4 = _mm_cvtps_epi32(_mm_add_ps(_mm_shuffle_ps::<0x55>(q.0, q.0), _mm_mul_ps(us, steps)));
+            v4 = _mm_cvtps_epi32(_mm_add_ps(_mm_shuffle_ps::<0xaa>(q.0, q.0), _mm_mul_ps(vs, steps)));
+            du = _mm_cvtps_epi32(_mm_mul_ps(us, _mm_set1_ps(4.0)));
+            dv = _mm_cvtps_epi32(_mm_mul_ps(vs, _mm_set1_ps(4.0)));
+            m = _mm_set1_epi32(side as i32 - 1);
+            shift = _mm_cvtsi32_si128(side.trailing_zeros() as i32);
+            tab = tex.as_ptr();
+        }
+        let (p0, p1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
+        let mut i = 0;
+        while i < n {
+            let (cp, dp) = (cr.as_mut_ptr().add(i), dr.as_mut_ptr().add(i));
+            let old = _mm_loadu_ps(dp);
+            let mut near = _mm_cmpgt_ps(z4, old);
+            if n - i < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32((n - i) as i32), _mm_set_epi32(3, 2, 1, 0)))); }
+            if _mm_movemask_ps(near) != 0 {
+                let px = if tab.is_null() { _mm_packus_epi16(_mm_srai_epi16::<7>(c0), _mm_srai_epi16::<7>(c1)) } else {
+                    let at = _mm_or_si128(_mm_sll_epi32(_mm_and_si128(_mm_srli_epi32::<16>(v4), m), shift), _mm_and_si128(_mm_srli_epi32::<16>(u4), m));
+                    let (a, b) = (_mm_cvtsi128_si64(at) as u64, _mm_extract_epi64::<1>(at) as u64);
+                    let g = |i: u64| *tab.add(i as usize) as i32;
+                    // One number of the pattern for all colours of a pixel; 128 leaves them as they are.
+                    let w = _mm_slli_epi32::<7>(_mm_set_epi32(g(b >> 32), g(b & 0xffffffff), g(a >> 32), g(a & 0xffffffff)));
+                    let f = |c: __m128i, p: __m128i| _mm_srai_epi16::<5>(_mm_mulhi_epi16(c, _mm_shuffle_epi8(w, p)));
+                    _mm_packus_epi16(f(c0, p0), f(c1, p1))
+                };
+                let px = _mm_or_si128(_mm_and_si128(px, rgb), mark);
+                _mm_storeu_si128(cp as *mut _, _mm_blendv_epi8(_mm_loadu_si128(cp as *const _), px, _mm_castps_si128(near)));
+                _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near));
+            }
+            z4 = _mm_add_ps(z4, dz); c0 = _mm_adds_epi16(c0, dc); c1 = _mm_adds_epi16(c1, dc); u4 = _mm_add_epi32(u4, du); v4 = _mm_add_epi32(v4, dv);
+            i += 4;
+        }
+    }
+}
+/// # Safety
+/// The side of the pattern must be a power of two and the pattern must have its full size.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn weft(cr: &mut [u32], dr: &mut [f32], n: usize, c: F4, cx: F4, q: F4, qx: F4, cloth: &Cloth) {
+    let (mut c, cx, mut q, qx) = (c.arr(), cx.arr(), q.arr(), qx.arr());
+    for (o, d) in cr[..n].iter_mut().zip(dr) {
+        if q[0] > *d {
+            *d = q[0];
+            let m = cloth.tex.map_or(1.0, |(t, s)| t[((q[2] as i32 >> 16) as usize & (s - 1)) * s + ((q[1] as i32 >> 16) as usize & (s - 1))] as f32 / 128.0);
+            let f = |v: f32| (v * m).clamp(0.0, 255.0) as u32;
+            *o = f(c[2]) << 16 | f(c[1]) << 8 | f(c[0]) | cloth.mark;
+        }
+        for i in 0..4 { c[i] += cx[i]; q[i] += qx[i]; }
+    }
 }
 
 /// Water in motion: brightness of ripples and strength of foam for every distance from the shore.
-pub struct Sea { pub ripple: Vec<i8>, pub foam: [u8; 128], pub gain: [u8; 128], pub du: i32, pub dv: i32, pub white: [i16; 3], pub flash: u16 }
-pub const RIPPLE: usize = 128;
+pub struct Sea { /** Two trains of ripples added up, repeating every `RIPPLE` texels, with one row to spare. */ pub ripple: Vec<i8>, /** Strength of ripples and, sixteen bits higher, of foam, for the code of a texel; nothing for land. */ pub code: [u32; 256], /** Colour of foam: blue, green, red. */ pub white: [i16; 3] }
+pub const RIPPLE: usize = 256;
 
 /// Side of a ground picture including the shared border.
 pub const LAND: usize = 130;
-/// Ground: a picture sampled smoothly. Alpha above 127 marks water and tells how far the shore is.
-/// `scale` turns picture coordinates into ripple coordinates.
-pub fn ground(t: &mut Tile, p: [P; 3], uv: [[f32; 2]; 3], tex: &[u32], origin: [f32; 2], scale: f32, sea: &Sea) {
-    let a = area(&p);
-    if a.abs() < 1e-6 { return; }
-    let inv = 1.0 / a;
-    let (zx, zy) = slope(&p, [p[0].z, p[1].z, p[2].z], inv);
-    let (ux, uy) = slope(&p, [uv[0][0], uv[1][0], uv[2][0]], inv);
-    let (vx, vy) = slope(&p, [uv[0][1], uv[1][1], uv[2][1]], inv);
-    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
-    let (tx, ty) = (t.x, t.y);
-    let (col, dep) = (&mut t.col[..], &mut t.dep[..]);
-    let fx = |v: f32| (v * 65536.0) as i32;
-    let (us, vs) = (fx(ux), fx(vx));
-    assert!(tex.len() >= LAND * LAND);
-    const TOP: i32 = ((LAND - 2) as i32) << 16;
-    spans(p, clip, |y, x0, x1| {
-        let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
-        let n = (x1 - x0) as usize;
-        let (dx, dy) = (x0 as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
-        let z0 = p[0].z + dx * zx + dy * zy;
-        let (u0, v0) = (uv[0][0] + dx * ux + dy * uy, uv[0][1] + dx * vx + dy * vy);
-        let (cr, dr) = (&mut col[o..o + n], &mut dep[o..o + n]);
-        // Coordinates may leave the picture by a rounding error at most.
-        let (mut u, mut v) = (fx(u0), fx(v0));
-        let safe = |v: i32| v.clamp(0, TOP - 1);
-        let mut z = z0;
-        for (c, d) in cr.iter_mut().zip(dr) {
-            if z > *d {
-                *d = z;
-                let (su, sv) = (safe(u), safe(v));
-                let i = (sv >> 16) as usize * LAND + (su >> 16) as usize;
-                let k = unsafe { bilinear(tex, i, su, sv) };
-                *c = if k >> 31 != 0 { water(k, origin[0] + su as f32 * scale, origin[1] + sv as f32 * scale, sea) } else { k };
-            }
-            z += zx; u = u.wrapping_add(us); v = v.wrapping_add(vs);
-        }
-    });
+/// Corner of a net of ground, with everything that changes across it.
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C, align(16))]
+pub struct Knot {
+    /// Place across the screen, inverse distance, place in the picture in 1/65536 of a texel.
+    pub a: [f32; 4],
+    /// Light relative to the light in the picture (blue, green, red) and mist, both in 1/2^20.
+    pub b: [f32; 4],
+    /// Place down the screen; not a number when the corner lies behind the eye.
+    pub y: f32,
 }
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-unsafe fn bilinear(tex: &[u32], i: usize, u: i32, v: i32) -> u32 {
-    use std::arch::x86_64::*;
-    unsafe {
-        let p = tex.as_ptr().add(i);
-        let (r0, r1) = (_mm_loadl_epi64(p as *const _), _mm_loadl_epi64(p.add(LAND) as *const _));
-        let (fu, fv) = ((u >> 9) & 127, (v >> 9) & 127);
-        // Rows first, eight bytes at a time, then the two columns.
-        let m = _mm_maddubs_epi16(_mm_unpacklo_epi8(r0, r1), _mm_set1_epi16((128 - fv | fv << 8) as i16));
-        let q = _mm_madd_epi16(_mm_unpacklo_epi16(m, _mm_unpackhi_epi64(m, m)), _mm_set1_epi32(128 - fu | fu << 16));
-        let w = _mm_packs_epi32(_mm_srli_epi32::<14>(q), _mm_setzero_si128());
-        _mm_cvtsi128_si32(_mm_packus_epi16(w, w)) as u32
-    }
+/// What the squares of one net have in common.
+pub struct Turf<'a> {
+    pub tex: &'a [u32],
+    /// Colour of mist: blue, green, red.
+    pub mist: [i16; 3],
+    /// First ripple texel, and ripple texels per ground texel; no ripples from very far away.
+    pub wave: Option<([f32; 2], f32)>,
+    pub sea: &'a Sea,
 }
-#[cfg(not(target_arch = "x86_64"))]
-#[inline(always)]
-unsafe fn bilinear(tex: &[u32], i: usize, u: i32, v: i32) -> u32 {
-    let (fu, fv) = ((u >> 9 & 127) as u32, (v >> 9 & 127) as u32);
-    let (a, b, c, d) = (tex[i], tex[i + 1], tex[i + LAND], tex[i + LAND + 1]);
-    let mut o = 0;
-    for s in [0, 8, 16, 24] { let k = |x: u32| x >> s & 255; o |= (((k(a) * (128 - fu) + k(b) * fu) * (128 - fv) + (k(c) * (128 - fu) + k(d) * fu) * fv) >> 14) << s; }
-    o
-}
-#[inline(always)]
-fn water(k: u32, x: f32, y: f32, s: &Sea) -> u32 {
-    let code = (k >> 24 & 127) as usize;
-    let (a, b) = (((x as i32).wrapping_add(s.du >> 8)), ((y as i32).wrapping_add(s.dv >> 8)));
-    let m = RIPPLE as i32 - 1;
-    let r0 = s.ripple[((b & m) as usize) * RIPPLE + (a & m) as usize] as i32;
-    let r1 = s.ripple[(((b >> 1).wrapping_sub(s.dv >> 9) & m) as usize) * RIPPLE + ((a >> 1).wrapping_sub(s.du >> 8) & m) as usize] as i32;
-    let r = ((r0 + r1) * s.gain[code] as i32) >> 7;
-    // Broken foam: ripples decide where the lines tear.
-    let f = ((s.foam[code] as i32 * (150 + r0 * 2 + r1)) >> 8).clamp(0, 230);
-    let ch = |sh: u32, w: i16| { let v = (k >> sh & 255) as i32 + r; (v + (((w as i32 - v) * f) >> 8)).clamp(0, 255) as u32 };
-    ch(16, s.white[0]) << 16 | ch(8, s.white[1]) << 8 | ch(0, s.white[2])
+const TOP: i32 = ((LAND - 2) as i32) << 16;
+/// Scale of light and mist in a knot.
+pub const GAIN: f32 = 1_048_576.0;
+
+/// A square of ground, corners in order around it. Drawn whole when it is convex on the screen, else as two triangles.
+pub fn ground(t: &mut Tile, k: [&Knot; 4], f: &Turf) {
+    let cross = |a: &Knot, b: &Knot, c: &Knot| (b.a[0] - a.a[0]) * (c.y - a.y) - (b.y - a.y) * (c.a[0] - a.a[0]);
+    let (s, r) = (cross(k[0], k[1], k[2]), cross(k[0], k[2], k[3]));
+    if s > 0.0 && r > 0.0 && cross(k[1], k[2], k[3]) > 0.0 && cross(k[0], k[1], k[3]) > 0.0 { return web(t, k, f); }
+    if s > 0.0 { web(t, [k[0], k[1], k[2]], f); }
+    if r > 0.0 { web(t, [k[0], k[2], k[3]], f); }
 }
 
-/// Picture with transparency, already scaled close to its final size. Writes depth where it is solid.
+struct Side { a: F4, b: F4, ka: F4, kb: F4, y: f32, end: i32 }
+impl Side {
+    /// An edge from `p` down to `q`.
+    #[inline(always)]
+    fn new(p: &Knot, q: &Knot) -> Side {
+        let k = 1.0 / (q.y - p.y);
+        let (a, b) = (F4::read(&p.a), F4::read(&p.b));
+        Side { a, b, ka: (F4::read(&q.a) - a) * k, kb: (F4::read(&q.b) - b) * k, y: p.y, end: (q.y - 0.5).ceil() as i32 }
+    }
+}
+/// Convex shape with corners in clockwise order. Every edge is walked from its upper end, so neighbours meet exactly.
+#[inline(always)]
+fn web<const N: usize>(t: &mut Tile, k: [&Knot; N], f: &Turf) {
+    let (mut top, mut low) = (0, k[0].y);
+    for i in 1..N { if k[i].y < k[top].y { top = i; } low = low.max(k[i].y); }
+    let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
+    let mut y = ((k[top].y - 0.5).ceil() as i32).max(clip[1]);
+    let last = ((low - 0.5).ceil() as i32).min(clip[3]);
+    if y >= last { return; }
+    let (tx, ty) = (t.x, t.y);
+    let (col, dep) = (&mut t.col[..], &mut t.dep[..]);
+    assert!(f.tex.len() >= LAND * LAND && f.sea.ripple.len() > RIPPLE * RIPPLE);
+    let (mut l, mut r) = ((top + N - 1) % N, (top + 1) % N);
+    let (mut left, mut right) = (Side::new(k[top], k[l]), Side::new(k[top], k[r]));
+    let mut turns = 0;
+    while y < last {
+        while left.end <= y { let n = (l + N - 1) % N; left = Side::new(k[l], k[n]); l = n; turns += 1; if turns > N { return; } }
+        while right.end <= y { let n = (r + 1) % N; right = Side::new(k[r], k[n]); r = n; turns += 1; if turns > N { return; } }
+        let stop = left.end.min(right.end).min(last);
+        for y in y..stop {
+            let yc = y as f32 + 0.5;
+            let (dl, dr) = (F4::all(yc - left.y), F4::all(yc - right.y));
+            let (la, ra) = (left.a + left.ka * dl, right.a + right.ka * dr);
+            let (xl, xr) = (la.first(), ra.first());
+            let (x0, x1) = (((xl - 0.5).ceil() as i32).max(clip[0]), ((xr - 0.5).ceil() as i32).min(clip[2]));
+            if x0 >= x1 { continue; }
+            let (lb, rb) = (left.b + left.kb * dl, right.b + right.kb * dr);
+            let k = F4::all(1.0 / (xr - xl));
+            let (da, db) = ((ra - la) * k, (rb - lb) * k);
+            let off = F4::all(x0 as f32 + 0.5 - xl);
+            let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
+            let n = (x1 - x0) as usize;
+            // Three spare pixels lie behind every row, so blocks of four may reach over its end.
+            let (cr, dr) = (&mut col[o..o + n + 3], &mut dep[o..o + n + 3]);
+            unsafe { turf(cr, dr, n, la + da * off, da, lb + db * off, db, f); }
+        }
+        y = stop;
+    }
+}
+/// # Safety
+/// The picture and the ripples must have their full size, both rows at least `n + 3` elements.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, db: F4, f: &Turf) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let (a, da) = (a.0, da.0);
+        let steps = _mm_set_ps(3.0, 2.0, 1.0, 0.0);
+        let one_z = _mm_shuffle_ps::<0x55>(da, da);
+        let mut z4 = _mm_add_ps(_mm_shuffle_ps::<0x55>(a, a), _mm_mul_ps(one_z, steps));
+        let dz = _mm_mul_ps(one_z, _mm_set1_ps(4.0));
+        let (us, vs) = (_mm_shuffle_ps::<0xaa>(da, da), _mm_shuffle_ps::<0xff>(da, da));
+        let (uf, vf) = (_mm_add_ps(_mm_shuffle_ps::<0xaa>(a, a), _mm_mul_ps(us, steps)), _mm_add_ps(_mm_shuffle_ps::<0xff>(a, a), _mm_mul_ps(vs, steps)));
+        let (mut u4, mut v4) = (_mm_cvtps_epi32(uf), _mm_cvtps_epi32(vf));
+        let (du, dv) = (_mm_cvtps_epi32(_mm_mul_ps(us, _mm_set1_ps(4.0))), _mm_cvtps_epi32(_mm_mul_ps(vs, _mm_set1_ps(4.0))));
+        // Light changes slowly; one value serves four pixels.
+        let mut gain = _mm_cvtps_epi32(_mm_add_ps(b.0, _mm_mul_ps(db.0, _mm_set1_ps(1.5))));
+        let dg = _mm_cvtps_epi32(_mm_mul_ps(db.0, _mm_set1_ps(4.0)));
+        // Ripples: place in 1/256 of a texel.
+        let (mut ru, mut rv, mut dru, mut drv) = (_mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128(), _mm_setzero_si128());
+        if let Some((w, s)) = f.wave {
+            let k = _mm_set1_ps(s / 256.0);
+            ru = _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(uf, k), _mm_set1_ps(w[0] * 256.0)));
+            rv = _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(vf, k), _mm_set1_ps(w[1] * 256.0)));
+            let k4 = _mm_mul_ps(k, _mm_set1_ps(4.0));
+            dru = _mm_cvtps_epi32(_mm_mul_ps(us, k4));
+            drv = _mm_cvtps_epi32(_mm_mul_ps(vs, k4));
+        }
+        let mist = _mm_set_epi16(0, f.mist[2] << 3, f.mist[1] << 3, f.mist[0] << 3, 0, f.mist[2] << 3, f.mist[1] << 3, f.mist[0] << 3);
+        let (zero, top) = (_mm_setzero_si128(), _mm_set1_epi32(TOP - 1));
+        let pitch = _mm_set1_epi32(LAND as i32 | 1 << 16);
+        let high = _mm_set1_epi32(0xffff0000u32 as i32);
+        let (m63, k64, m15) = (_mm_set1_epi32(63), _mm_set1_epi32(64), _mm_set1_epi32(0x7fff));
+        let pick = [_mm_set1_epi16(0x0100), _mm_set1_epi16(0x0504), _mm_set1_epi16(0x0908), _mm_set1_epi16(0x0d0c)];
+        let (p01, p23) = (_mm_set_epi64x(0x0504050405040504, 0x0100010001000100), _mm_set_epi64x(0x0d0c0d0c0d0c0d0c, 0x0908090809080908));
+        let misty = _mm_set1_epi16(0x0706);
+        let shore = _mm_set1_epi16(128 * 64 - 1);
+        let rgb = _mm_set1_epi32(0xffffff);
+        let tex = f.tex.as_ptr();
+        let mut i = 0;
+        while i < n {
+            let (cp, dp) = (cr.as_mut_ptr().add(i), dr.as_mut_ptr().add(i));
+            let old = _mm_loadu_ps(dp);
+            let mut near = _mm_cmpgt_ps(z4, old);
+            let left = n - i;
+            if left < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(left as i32), _mm_set_epi32(3, 2, 1, 0)))); }
+            let hit = _mm_movemask_ps(near);
+            if hit != 0 {
+                let (su, sv) = (_mm_min_epi32(_mm_max_epi32(u4, zero), top), _mm_min_epi32(_mm_max_epi32(v4, zero), top));
+                let at = _mm_madd_epi16(_mm_or_si128(_mm_srli_epi32::<16>(sv), _mm_and_si128(su, high)), pitch);
+                let (a, b) = (_mm_cvtsi128_si64(at) as u64, _mm_extract_epi64::<1>(at) as u64);
+                // Weights of the rows are signed bytes, so they are given in 1/64.
+                let fv = _mm_and_si128(_mm_srli_epi32::<10>(sv), m63);
+                let wv = _mm_add_epi32(k64, _mm_sub_epi32(_mm_slli_epi32::<8>(fv), fv));
+                let fu = _mm_and_si128(_mm_srli_epi32::<1>(su), m15);
+                let one = |i: u64, k: usize| { let p = tex.add(i as usize); _mm_maddubs_epi16(_mm_unpacklo_epi8(_mm_loadl_epi64(p as *const _), _mm_loadl_epi64(p.add(LAND) as *const _)), _mm_shuffle_epi8(wv, pick[k])) };
+                let pair = |a: __m128i, b: __m128i, w: __m128i| { let (l, r) = (_mm_unpacklo_epi64(a, b), _mm_unpackhi_epi64(a, b)); _mm_add_epi16(l, _mm_mulhrs_epi16(_mm_sub_epi16(r, l), w)) };
+                let mut c0 = pair(one(a & 0xffffffff, 0), one(a >> 32, 1), _mm_shuffle_epi8(fu, p01));
+                let mut c1 = pair(one(b & 0xffffffff, 2), one(b >> 32, 3), _mm_shuffle_epi8(fu, p23));
+                if f.wave.is_some() && _mm_movemask_epi8(_mm_packs_epi16(_mm_cmpgt_epi16(c0, shore), _mm_cmpgt_epi16(c1, shore))) & 0x8888 != 0 {
+                    (c0, c1) = swell(c0, c1, ru, rv, f.sea);
+                }
+                let g = _mm_srai_epi32::<8>(gain);
+                let g = _mm_packs_epi32(g, g);
+                let m = _mm_mulhrs_epi16(mist, _mm_shuffle_epi8(g, misty));
+                let lit = |c: __m128i| _mm_add_epi16(_mm_srli_epi16::<4>(_mm_mulhi_epu16(_mm_slli_epi16::<2>(c), g)), m);
+                let c = _mm_and_si128(_mm_packus_epi16(lit(c0), lit(c1)), rgb);
+                if hit == 15 { _mm_storeu_si128(cp as *mut _, c); _mm_storeu_ps(dp, z4); }
+                else { _mm_storeu_si128(cp as *mut _, _mm_blendv_epi8(_mm_loadu_si128(cp as *const _), c, _mm_castps_si128(near))); _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near)); }
+            }
+            u4 = _mm_add_epi32(u4, du); v4 = _mm_add_epi32(v4, dv); z4 = _mm_add_ps(z4, dz); gain = _mm_add_epi32(gain, dg);
+            ru = _mm_add_epi32(ru, dru); rv = _mm_add_epi32(rv, drv);
+            i += 4;
+        }
+    }
+}
+/// Ripples and foam on four pixels, colours given in 1/64.
+/// # Safety
+/// The ripples must have their full size.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, ru: std::arch::x86_64::__m128i, rv: std::arch::x86_64::__m128i, s: &Sea) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let m = _mm_set1_epi32(255);
+        let (x, y) = (_mm_srai_epi32::<8>(ru), _mm_srai_epi32::<8>(rv));
+        let x = _mm_and_si128(x, m);
+        let o0 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(y, m)));
+        let o1 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(_mm_add_epi32(y, _mm_set1_epi32(1)), m)));
+        let (a, b) = (std::mem::transmute::<__m128i, [u32; 4]>(o0), std::mem::transmute::<__m128i, [u32; 4]>(o1));
+        let t = s.ripple.as_ptr();
+        // Two neighbours from each of two rows make one number of 32 bits.
+        let four = |i: usize| (t.add(a[i] as usize) as *const u16).read_unaligned() as u32 | ((t.add(b[i] as usize) as *const u16).read_unaligned() as u32) << 16;
+        let q = _mm_set_epi32(four(3) as i32, four(2) as i32, four(1) as i32, four(0) as i32);
+        let (fx, fy) = (_mm_srli_epi32::<2>(_mm_and_si128(ru, m)), _mm_srli_epi32::<2>(_mm_and_si128(rv, m)));
+        let k = _mm_set1_epi32(64);
+        let wx = _mm_or_si128(_mm_sub_epi32(k, fx), _mm_slli_epi32::<8>(fx));
+        let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
+        let wy = _mm_or_si128(_mm_sub_epi32(k, fy), _mm_slli_epi32::<16>(fy));
+        let r = _mm_srai_epi32::<12>(_mm_madd_epi16(_mm_maddubs_epi16(wx, q), wy));
+        // Strength for the depth under every pixel; land has none.
+        let code = |c: __m128i, hi: bool| *s.code.get_unchecked(if hi { _mm_extract_epi16::<7>(c) as usize >> 6 } else { _mm_extract_epi16::<3>(c) as usize >> 6 } & 255);
+        let kd = _mm_set_epi32(code(c1, true) as i32, code(c1, false) as i32, code(c0, true) as i32, code(c0, false) as i32);
+        let low = _mm_set1_epi32(0xffff);
+        // Brightness in 1/64, foam in 1/32768.
+        let d = _mm_srai_epi32::<1>(_mm_madd_epi16(r, _mm_and_si128(kd, low)));
+        let tear = _mm_add_epi32(_mm_set1_epi32(150), _mm_add_epi32(r, r));
+        let w = _mm_min_epi32(_mm_srai_epi32::<1>(_mm_madd_epi16(_mm_srli_epi32::<16>(kd), tear)), _mm_set1_epi32(230 << 7));
+        let w = _mm_max_epi32(w, _mm_setzero_si128());
+        let (p0, p1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
+        let white = _mm_set_epi16(0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6, 0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6);
+        let mix = |c: __m128i, p: __m128i| { let c = _mm_max_epi16(_mm_add_epi16(c, _mm_shuffle_epi8(d, p)), _mm_setzero_si128()); _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(white, c), _mm_shuffle_epi8(w, p))) };
+        (mix(c0, p0), mix(c1, p1))
+    }
+}
+/// # Safety
+/// The picture and the ripples must have their full size.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, db: F4, f: &Turf) {
+    let (mut a, da, mut b, db) = (a.arr(), da.arr(), b.arr(), db.arr());
+    for (c, d) in cr[..n].iter_mut().zip(dr) {
+        if a[1] > *d {
+            *d = a[1];
+            let (su, sv) = ((a[2] as i32).clamp(0, TOP - 1), (a[3] as i32).clamp(0, TOP - 1));
+            let i = (sv >> 16) as usize * LAND + (su >> 16) as usize;
+            let k = unsafe { super::art::blend(f.tex.as_ptr().add(i), LAND, (su >> 9 & 127) as u32, (sv >> 9 & 127) as u32) };
+            let mut w = [(k & 255) as i32, (k >> 8 & 255) as i32, (k >> 16 & 255) as i32];
+            let code = f.sea.code[(k >> 24) as usize];
+            if let (true, Some((o, s))) = (code != 0, f.wave) {
+                let (x, y) = (((o[0] + a[2] / 65536.0 * s) * 256.0) as i32, ((o[1] + a[3] / 65536.0 * s) * 256.0) as i32);
+                let one = |x: i32, y: i32| f.sea.ripple[((y & 255) << 8 | (x & 255)) as usize] as i32;
+                let (i, j, fx, fy) = (x >> 8, y >> 8, x & 255, y & 255);
+                let r = ((one(i, j) * (256 - fx) + one(i + 1, j) * fx) * (256 - fy) + (one(i, j + 1) * (256 - fx) + one(i + 1, j + 1) * fx) * fy) >> 16;
+                let foam = ((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230);
+                for i in 0..3 { w[i] = (w[i] + (r * (code & 0xffff) as i32 >> 7)).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
+            }
+            for i in 0..3 { w[i] = (w[i] as f32 * b[i] / GAIN + f.mist[i] as f32 * b[3] / GAIN).clamp(0.0, 255.0) as i32; }
+            *c = (w[2] << 16 | w[1] << 8 | w[0]) as u32;
+        }
+        for i in 0..4 { a[i] += da[i]; b[i] += db[i]; }
+    }
+}
+
+/// Picture with transparency, already scaled close to its final size.
 pub struct Stamp<'a> { pub tex: &'a [u32], pub w: usize, pub h: usize }
-/// Upright picture between two corners of the screen, multiplied by a colour (256 = unchanged).
-pub fn stamp(t: &mut Tile, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, s: &Stamp, tint: [u16; 3]) {
-    let (ix0, iy0) = (((x0 - 0.5).ceil() as i32).max(t.x), ((y0 - 0.5).ceil() as i32).max(t.y));
-    let (ix1, iy1) = (((x1 - 0.5).ceil() as i32).min(t.x + t.w), ((y1 - 0.5).ceil() as i32).min(t.y + t.h));
-    if ix0 >= ix1 || iy0 >= iy1 { return; }
-    let (du, dv) = (s.w as f32 / (x1 - x0), s.h as f32 / (y1 - y0));
+/// Where a picture stands: corners on the screen, inverse distance at the bottom and its growth per row upwards, how far
+/// the top bends in the wind, and light (256 leaves the picture as it is).
+#[derive(Clone, Copy)]
+pub struct Put { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub z: f32, pub up: f32, pub bend: f32, pub tint: [u16; 3] }
+pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
+    let (iy0, iy1) = (((p.y0 - 0.5).ceil() as i32).max(t.y), ((p.y1 - 0.5).ceil() as i32).min(t.y + t.h));
+    if iy0 >= iy1 || p.x1 <= p.x0 { return; }
+    let (du, dv) = (s.w as f32 / (p.x1 - p.x0), s.h as f32 / (p.y1 - p.y0));
     let us = (du * 65536.0) as i32;
+    let tall = 1.0 / (p.y1 - p.y0);
     for y in iy0..iy1 {
-        let v = (((y as f32 + 0.5 - y0) * dv) as usize).min(s.h - 1);
+        let k = (p.y1 - y as f32 - 0.5) * tall;
+        let shift = p.bend * k * k;
+        let (ix0, ix1) = (((p.x0 + shift - 0.5).ceil() as i32).max(t.x), ((p.x1 + shift - 0.5).ceil() as i32).min(t.x + t.w));
+        if ix0 >= ix1 { continue; }
+        let v = (((y as f32 + 0.5 - p.y0) * dv) as usize).min(s.h - 1);
         let line = &s.tex[v * s.w..(v + 1) * s.w];
-        let mut u = ((ix0 as f32 + 0.5 - x0) * du * 65536.0) as i32;
+        let mut u = ((ix0 as f32 + 0.5 - p.x0 - shift) * du * 65536.0) as i32;
+        let z = p.z + (p.y1 - y as f32 - 0.5) * p.up;
         let o = (y - t.y) as usize * PITCH + (ix0 - t.x) as usize;
         let n = (ix1 - ix0) as usize;
         for (c, d) in t.col[o..o + n].iter_mut().zip(&mut t.dep[o..o + n]) {
             let k = line[((u >> 16) as usize).min(s.w - 1)];
             u += us;
             let a = k >> 24;
-            if a < 8 || z <= *d { continue; }
-            let ch = |sh: u32, i: usize| { let v = ((k >> sh & 255) * tint[i] as u32 >> 8).min(255); if a > 247 { v } else { let b = *c >> sh & 255; (v * a + b * (255 - a) + 127) / 255 } };
-            let out = ch(16, 0) << 16 | ch(8, 1) << 8 | ch(0, 2);
-            *c = out;
+            if a < 10 || z <= *d { continue; }
+            let ch = |sh: u32, i: usize| { let v = ((k >> sh & 255) * p.tint[i] as u32 >> 8).min(255); if a > 247 { v } else { let b = *c >> sh & 255; (v * a + b * (255 - a) + 127) / 255 } };
+            *c = ch(16, 0) << 16 | ch(8, 1) << 8 | ch(0, 2);
             if a > 127 { *d = z; }
         }
     }
@@ -266,5 +537,51 @@ pub fn puff(t: &mut Tile, q: [P; 4], pic: usize, col: [f32; 3], a: f32, add: f32
                 z += zx; u = u.wrapping_add(us); v = v.wrapping_add(vs);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn net(q: f32, slant: f32) -> (Vec<Knot>, usize, usize) {
+        let (cols, rows) = ((TW as f32 / q) as usize + 3, (TH as f32 / q) as usize + 3);
+        let k = (0..rows * cols).map(|i| { let (x, y) = ((i % cols) as f32 * q - q, (i / cols) as f32 * q - q); Knot { a: [x + y * slant, 0.01 + y * 1e-6, (x * 0.4 + 12.0) * 65536.0, (y * 0.9 + 8.0) * 65536.0], b: [GAIN, GAIN * 0.9, GAIN * 0.8, 0.02 * GAIN], y } }).collect();
+        (k, cols, rows)
+    }
+    fn paint(t: &mut Tile, k: &[Knot], cols: usize, rows: usize, f: &Turf) { for j in 0..rows - 1 { for i in 0..cols - 1 { let o = j * cols + i; ground(t, [&k[o], &k[o + 1], &k[o + cols + 1], &k[o + cols]], f); } } }
+    /// Every pixel of the tile is covered exactly once, whatever the shape of the squares.
+    #[test]
+    fn no_gaps() {
+        let sea = Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] };
+        let tex = vec![0x64808080u32; LAND * LAND];
+        for (q, s) in [(7.3, 0.0), (13.7, 0.31), (31.9, -0.7), (64.2, 0.13)] {
+            let (mut k, cols, rows) = net(q, s);
+            for (i, k) in k.iter_mut().enumerate() { k.a[0] += (i as f32 * 1.7).sin() * q * 0.3; k.y += (i as f32 * 2.3).cos() * q * 0.3; }
+            let mut t = Tile::new();
+            t.start(20, 10, 100, 60, 0);
+            paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, sea: &sea });
+            for y in 0..60 { for x in 0..100 { assert!(t.col[y * PITCH + x] != 0, "hole at {x} {y}, squares of {q}"); } }
+        }
+    }
+    /// How long a pixel of ground takes. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn speed() {
+        let sea = Sea { ripple: (0..RIPPLE * RIPPLE + 1).map(|i| (i * 37 % 101) as i8).collect(), code: std::array::from_fn(|i| if i > 127 { 40 | (i as u32 & 7) << 16 } else { 0 }), white: [255; 3] };
+        for (name, alpha, wave) in [("land", 100u32, None), ("land, ripples on", 100, Some(([3.0, 5.0], 1.5))), ("water", 200, Some(([3.0, 5.0], 1.5)))] {
+            let tex: Vec<u32> = (0..LAND * LAND).map(|i| (i as u32).wrapping_mul(2654435761) & 0xffffff | alpha << 24).collect();
+            for q in [8.0, 16.0, 32.0, 64.0] {
+                let (k, cols, rows) = net(q, 0.1);
+                let mut t = Tile::new();
+                let t0 = std::time::Instant::now();
+                const N: usize = 400;
+                for _ in 0..N { t.start(0, 0, TW as i32, TH as i32, 0); paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [100; 3], wave, sea: &sea }); }
+                println!("{name}, squares of {q}: {:.2} ns per pixel", t0.elapsed().as_secs_f64() * 1e9 / (N * TW * TH) as f64);
+            }
+        }
+        let mut t = Tile::new();
+        let t0 = std::time::Instant::now();
+        for _ in 0..400 { t.start(0, 0, TW as i32, TH as i32, 0); std::hint::black_box(&mut t); }
+        println!("clearing: {:.2} ns per pixel", t0.elapsed().as_secs_f64() * 1e9 / (400 * TW * TH) as f64);
     }
 }

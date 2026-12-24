@@ -1,0 +1,368 @@
+//! Houses, people, animals and props for the software renderer: meshes are lit at their corners and cut into triangles
+//! sorted by the tiles of the screen they fall into.
+use super::super::cam::View;
+use super::super::env::Env;
+use super::super::mesh::{Mesh, bone, mat};
+use super::super::scene::{Inst, fl};
+use super::art::*;
+use super::raster::*;
+use super::simd::F4;
+use glam::{Affine3A, Mat4, Quat, Vec3, Vec3A, Vec4, vec3, vec3a};
+use mundarium_sim::model::Act;
+use mundarium_sim::util::{hash01, smooth};
+
+/// Mesh laid out for quick lighting. Parts are ordered from large to small, so that details can be left out from afar.
+pub struct Model {
+    joints: Vec<(u8, Vec3)>,
+    pos: Vec<Vec3A>, nrm: Vec<Vec3A>, base: Vec<Vec3A>, ao: Vec<f32>, mat: Vec<u8>, joint: Vec<u8>, uv: Vec<[f32; 2]>,
+    tris: Vec<[u16; 3]>, sizes: Vec<f32>, upto: Vec<u16>, /** Which surface a triangle belongs to. */ tags: Vec<u8>,
+    /** Planes of the triangles, facing out. */ planes: Vec<Vec4>, /** Corners that always look alike share a number. */ same: Vec<u16>, looks: usize,
+    pub height: f32, pub radius: f32,
+    /// Mean colour of the lower and the upper part.
+    pub mean: [Vec3A; 2],
+    pub tris_total: usize,
+}
+fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
+
+impl Model {
+    pub fn new(m: &Mesh) -> Model {
+        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tris_total: m.index.len() / 3 };
+        if m.index.is_empty() { return o; }
+        // Pieces that share corners form one part.
+        let key = |p: [f32; 3]| p.map(|v| (v * 400.0).round() as i32);
+        let mut ids = std::collections::BTreeMap::new();
+        let spot: Vec<usize> = m.verts.iter().map(|v| { let n = ids.len(); *ids.entry(key(v.pos)).or_insert(n) }).collect();
+        let mut root: Vec<usize> = (0..ids.len()).collect();
+        fn find(r: &mut [usize], mut i: usize) -> usize { while r[i] != i { r[i] = r[r[i]]; i = r[i]; } i }
+        for t in m.index.chunks_exact(3) { let a = find(&mut root, spot[t[0] as usize]); for &i in &t[1..] { let b = find(&mut root, spot[i as usize]); root[b] = a; } }
+        let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos);
+        let mut areas = vec![0.0f32; ids.len()];
+        let part: Vec<usize> = m.index.chunks_exact(3).map(|t| find(&mut root, spot[t[0] as usize])).collect();
+        for (t, &p) in m.index.chunks_exact(3).zip(&part) { areas[p] += (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5; }
+        let mut order: Vec<usize> = (0..part.len()).collect();
+        let size = |i: usize| (areas[part[i]] * 0.25).sqrt();
+        order.sort_by(|&a, &b| size(b).total_cmp(&size(a)).then(part[a].cmp(&part[b])).then(a.cmp(&b)));
+        let mut place = vec![u16::MAX; m.verts.len()];
+        let (mut sum, mut weight) = ([Vec3A::ZERO; 2], [0.0f32; 2]);
+        for i in order {
+            let t = &m.index[i * 3..i * 3 + 3];
+            let mut tri = [0u16; 3];
+            for (k, &v) in t.iter().enumerate() {
+                if place[v as usize] == u16::MAX {
+                    place[v as usize] = o.pos.len() as u16;
+                    let q = &m.verts[v as usize];
+                    let j = Vec3::new(q.joint[0] as f32, q.joint[1] as f32, q.joint[2] as f32) / 60.0;
+                    let b = q.normal[3] as u8;
+                    let j = if b == bone::BODY { Vec3::ZERO } else { j };
+                    let g = o.joints.iter().position(|x| x.0 == b && x.1.distance(j) < 0.004).unwrap_or_else(|| { o.joints.push((b, j)); o.joints.len() - 1 });
+                    let n = Vec3A::new(q.normal[0] as f32, q.normal[1] as f32, q.normal[2] as f32).normalize_or(Vec3A::Y);
+                    let p = Vec3A::from_array(q.pos);
+                    let k = q.color[3];
+                    o.pos.push(p); o.nrm.push(n); o.mat.push(k); o.joint.push(g as u8);
+                    o.base.push(if k == mat::BANNER { Vec3A::ONE } else { vec3a(lin(q.color[0]), lin(q.color[1]), lin(q.color[2])) });
+                    o.ao.push(if k == mat::LEAF || k == mat::NEEDLE { 0.60 + 0.40 * smooth(0.0, 0.6, p.y) } else { 0.62 + 0.38 * smooth(0.0, 0.5, p.y) });
+                    let u = if n.x.abs() > n.z.abs() { p.z } else { p.x };
+                    o.uv.push([u, if n.y.abs() > 0.97 { p.z } else { p.y / (1.0 - n.y * n.y).max(0.0).sqrt().max(0.25) }]);
+                }
+                tri[k] = place[v as usize];
+            }
+            let a = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length();
+            let top = (at(t[0]).y + at(t[1]).y + at(t[2]).y) / 3.0 > m.height * 0.62;
+            sum[top as usize] += o.base[tri[0] as usize] * a; weight[top as usize] += a;
+            let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).normalize_or(Vec3::Y) * 3.0;
+            o.tags.push((n.x.round() as i32 * 7 + n.y.round() as i32 * 19 + n.z.round() as i32 * 43 + m.verts[t[0] as usize].color[3] as i32 * 11 + part[i] as i32 * 29) as u8);
+            o.tris.push(tri);
+            { let p = at(t[0]); let n = (at(t[1]) - p).cross(at(t[2]) - p).normalize_or_zero(); o.planes.push(n.extend(-n.dot(p))); }
+            o.sizes.push(size(i));
+            o.upto.push(o.pos.len() as u16);
+        }
+        let mut looks = std::collections::BTreeMap::new();
+        for i in 0..o.pos.len() {
+            let (p, n, b) = (o.pos[i], o.nrm[i], o.base[i]);
+            let q = |v: f32| (v * 200.0).round() as i32;
+            // Windows are lit one by one; everything else differs only by its height above the ground.
+            let own = if o.mat[i] == mat::WINDOW { [q(p.x), q(p.z)] } else { [0; 2] };
+            let k = ([q(p.y), q(n.x), q(n.y), q(n.z)], [q(b.x), q(b.y), q(b.z)], own, o.mat[i], o.joint[i]);
+            let n = looks.len() as u16;
+            o.same.push(*looks.entry(k).or_insert(n));
+        }
+        o.looks = looks.len();
+        o.mean = std::array::from_fn(|i| if weight[i] > 0.0 { sum[i] / weight[i] } else { sum[1 - i] / weight[1 - i].max(1e-6) });
+        o
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Tri { pub p: [P; 3], pub c: [[u8; 3]; 3], pub uv: [[f32; 2]; 3], pub tex: u8, pub mip: u8, /** Which surface it is; edges between surfaces are smoothed at the end. Nothing for none. */ pub mark: u8 }
+/// Things drawn after the ground because their edges are soft.
+#[derive(Clone, Copy)]
+pub enum Late { Dot { x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32 }, Stamp { put: Put, image: u32 } }
+
+/// What one worker has prepared in this frame.
+#[derive(Default)]
+pub struct Out { pub tris: Vec<Tri>, pub bins: Vec<Vec<u32>>, pub late: Vec<Late>, pub late_bins: Vec<Vec<(f32, u32)>>, place: Vec<P>, /** Colours reckoned so far; zero where there is none yet. */ known: Vec<u32> }
+impl Out {
+    pub fn clear(&mut self, tiles: usize) { self.tris.clear(); self.late.clear(); self.bins.resize_with(tiles, Vec::new); self.late_bins.resize_with(tiles, Vec::new); for b in &mut self.bins { b.clear(); } for b in &mut self.late_bins { b.clear(); } }
+}
+#[derive(Clone, Copy)]
+pub struct Grid { pub w: i32, pub h: i32, pub cols: i32, pub rows: i32 }
+impl Grid {
+    pub fn new(w: usize, h: usize) -> Grid { Grid { w: w as i32, h: h as i32, cols: w.div_ceil(TW) as i32, rows: h.div_ceil(TH) as i32 } }
+    pub fn tiles(&self) -> usize { (self.cols * self.rows) as usize }
+    /// Tiles touched by a box, or nothing if it lies outside the screen. One pixel around every tile belongs to it too.
+    #[inline(always)]
+    pub fn touch(&self, x0: f32, y0: f32, x1: f32, y1: f32, mut f: impl FnMut(usize)) {
+        if !(x1 > -2.0 && y1 > -2.0 && x0 < self.w as f32 + 2.0 && y0 < self.h as f32 + 2.0) { return; }
+        let (a, b) = (((x0 as i32 - 3).max(0) / TW as i32), ((y0 as i32 - 3).max(0) / TH as i32));
+        let (c, d) = (((x1 as i32 + 3).clamp(0, self.w - 1) / TW as i32), ((y1 as i32 + 3).clamp(0, self.h - 1) / TH as i32));
+        for y in b..=d { for x in a..=c { f((y * self.cols + x) as usize); } }
+    }
+}
+
+/// Light of the moment, prepared for many small questions.
+pub struct Sun<'a> { pub env: &'a Env, pub art: &'a Art, pub view: &'a View, pub fog: Vec3A, pub fogk: (f32, f32), pub autumn: f32, pub bare: f32, pub clock: f32, pub fade: f32 }
+
+/// Arm of a body in motion; the same movement is written in the shader.
+fn arm(act: u8, ph: f32, left: bool) -> f32 {
+    let s = ph.sin();
+    let side = if left { 1.0 } else { -1.0 };
+    match act {
+        1 => -0.50 * s * side, 2 => 0.35 - 0.95 * s * side, 3 => if left { 0.2 - 0.3 * s } else { 2.15 }, 4 => 1.55 + 0.95 * s, 5 => 0.95 + 0.40 * s, 6 => if left { 0.75 } else { 1.35 + 0.80 * s }, 7 => 1.05 + 0.50 * s, 8 => 0.55 + 0.05 * s,
+        9 => if left { 0.15 + 0.2 * (ph * 0.7).cos() } else { 0.75 + 0.45 * s }, 10 => 2.35 + 0.12 * s, 11 => if left { 1.15 } else { 1.45 + 1.05 * s }, 12 => 1.50, 13 => 0.85 + 0.45 * s, _ => 0.05 * s * side,
+    }
+}
+fn tool(act: u8, ph: f32, b: u8) -> f32 {
+    let s = ph.sin();
+    match b { 11 => return if act == 12 || act == 11 { -0.12 } else { 0.95 }, 10 | 14 => return -0.05, 12 => return 0.0, _ => {} }
+    match act { 4 => -0.75 + 1.05 * s, 5 => -2.55 + 0.30 * s, 6 => -0.70 + 0.90 * s, 7 => -1.75 + 0.55 * s, 11 => -0.70 + 0.95 * s, _ => -0.22 }
+}
+/// Movement of one bone, or `None` if the part is not shown.
+fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3A> {
+    let around = |a: f32| Affine3A::from_translation(j) * Affine3A::from_quat(Quat::from_rotation_z(a)) * Affine3A::from_translation(-j);
+    let s = ph.sin();
+    let walk = act == Act::Walk as u8 || act == Act::Carry as u8;
+    let run = act == Act::Run as u8;
+    let m = match b {
+        0 => if walk || run { Affine3A::from_translation(vec3(0.0, ph.cos().abs() * 0.012, 0.0)) } else { Affine3A::IDENTITY },
+        1 => around(-0.06 + 0.05 * (ph * 0.5).sin()),
+        2 | 3 => around(arm(act, ph, b == 2)),
+        4 | 5 => { let side = if b == 4 { 1.0 } else { -1.0 }; around(if walk { 0.52 * s * side } else if run { 0.92 * s * side } else if matches!(act, 11 | 4 | 7 | 5) { 0.28 * side } else if act == 13 { 1.2 } else { 0.0 }) }
+        6..=14 => {
+            if b != held { return None; }
+            if b == 13 { Affine3A::IDENTITY } else {
+                let shoulder = vec3(j.x - 0.02, j.y * 1.88, j.z);
+                let turn = |a: f32| Affine3A::from_quat(Quat::from_rotation_z(a));
+                Affine3A::from_translation(shoulder + turn(arm(act, ph, false)).transform_vector3(j - shoulder)) * turn(tool(act, ph, b)) * Affine3A::from_translation(-j)
+            }
+        }
+        16 => Affine3A::from_translation(j) * Affine3A::from_quat(Quat::from_rotation_x(ph)) * Affine3A::from_translation(-j),
+        17..=20 => { let side = if b == 17 || b == 20 { 1.0 } else { -1.0 }; around(if act == 1 { 0.45 * s * side } else if act == 2 { 0.85 * s * side } else { 0.0 }) }
+        21 => around(if act == 15 { -1.15 + 0.07 * s } else if act == 2 { -0.18 + 0.08 * s } else { 0.06 * (ph * 0.6).sin() }),
+        _ => Affine3A::IDENTITY,
+    };
+    // The dead and the sleeping lie on their backs.
+    if act == Act::Fall as u8 || act == Act::Lie as u8 { return Some(Affine3A::from_cols(vec3a(0.0, 1.0, 0.0), vec3a(-1.0, 0.0, 0.0), vec3a(0.0, 0.0, 1.0), vec3a(0.2, 0.07, 0.0)) * m); }
+    Some(m)
+}
+
+fn mix(a: Vec3A, b: Vec3A, t: f32) -> Vec3A { a + (b - a) * t }
+
+/// Light falling on a place, the same for the whole thing standing there.
+#[derive(Clone, Copy)]
+pub struct Spot { /** Share of the sun at the foot and at the top. */ pub sun: [f32; 2], pub lamps: Vec3A, pub shade: f32 }
+
+impl Sun<'_> {
+    #[inline(always)]
+    fn show(&self, c: Vec3A) -> [u8; 3] {
+        let v = (c.max(Vec3A::ZERO).powf_half() * (TONE as f32 / TONE_TOP)).min(Vec3A::splat(TONE as f32));
+        [self.art.tone[v.x as usize], self.art.tone[v.y as usize], self.art.tone[v.z as usize]]
+    }
+    /// Darkness of the corners at a place on the screen.
+    pub fn corner(&self, x: f32, y: f32) -> f32 { super::finish::corner(x / self.view.size.x, y / self.view.size.y) * self.fade }
+    pub fn mist_at(&self, w: f32, y: f32) -> f32 { ((1.0 - (-w * self.fogk.0 * 0.0011).exp()) + self.fogk.1 * (-y.max(0.0) * 0.55).exp()).clamp(0.0, 0.85) }
+
+    /// Lights one instance and hands out its triangles.
+    pub fn place(&self, m: &Model, k: &Inst, spot: Spot, grid: &Grid, px: f32, out: &mut Out) {
+        if m.tris.is_empty() || k.scale <= 0.0 { return; }
+        let e = self.env;
+        let size = px * k.scale;
+        // Parts smaller than a pixel or two only flicker.
+        let n = m.sizes.partition_point(|s| s * size > 1.9).max(m.sizes.partition_point(|s| *s >= m.sizes[0] * 0.999));
+        let verts = m.upto[n - 1] as usize;
+        let at = Vec3::from_array(k.pos);
+        let turn = Affine3A::from_cols(vec3a(k.rot[0], 0.0, k.rot[1]), Vec3A::Y, vec3a(-k.rot[1], 0.0, k.rot[0]), Vec3A::from(at));
+        let world = turn * Affine3A::from_scale(Vec3::splat(k.scale));
+        let clip: Mat4 = self.view.vp * Mat4::from(world);
+        let sun_l = turn.matrix3.transpose() * Vec3A::from(e.sun);
+        let (act, held) = (k.anim[0], k.anim[1]);
+        let mut bones = [(Mat4::IDENTITY, Vec3A::ZERO, Vec3A::ZERO, true); 24];
+        let wind = e.wind.length();
+        for (i, (b, j)) in m.joints.iter().enumerate().take(24) {
+            let p = pose(*b, *j, act, held, k.phase);
+            bones[i] = match p { None => (clip, sun_l, Vec3A::Y, false), Some(a) => (clip * Mat4::from(a), a.matrix3.transpose() * sun_l, a.matrix3.transpose() * Vec3A::Y, true) };
+        }
+        let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
+        let flags = k.anim[3];
+        let night = e.night;
+        // Colour factors of every material for this very thing.
+        let mut mul = [Vec3A::ONE; 16];
+        let mut glow = [Vec3A::ZERO; 16];
+        mul[mat::BANNER as usize] = vec3a(lin(k.tint[0]), lin(k.tint[1]), lin(k.tint[2]));
+        mul[mat::WINDOW as usize] = Vec3A::splat(0.9);
+        let on = (flags & fl::LIT != 0) as u8 as f32 * smooth(two * 0.5, two * 0.5 + 0.12, night);
+        glow[mat::GLOW as usize] = Vec3A::splat((1.1 + 2.4 * night) * (0.86 + 0.14 * (e.time * 7.0 + at.x * 3.0 + seed * 40.0).sin()));
+        mul[mat::CLOTH as usize] = mix(vec3a(0.62, 0.70, 0.85), vec3a(1.30, 1.10, 0.85), seed) * (0.75 + two * 0.5);
+        mul[mat::SKIN as usize] = mix(vec3a(0.46, 0.40, 0.36), vec3a(1.06, 1.02, 1.0), smooth(0.0, 0.75, two)) * if flags & fl::SICK != 0 { vec3a(0.62, 0.95, 0.55) } else { Vec3A::ONE };
+        mul[mat::HAIR as usize] = Vec3A::splat(0.45 + seed * 1.1);
+        let fall = k.extra[2] as f32 / 255.0;
+        mul[mat::LEAF as usize] = mix(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two) * mix(Vec3A::ONE, vec3a(1.7, 0.95, 0.35), smooth(seed * 0.55, seed * 0.55 + 0.45, fall));
+        mul[mat::NEEDLE as usize] = Vec3A::splat(0.80 + 0.38 * two);
+        let soot = k.extra[0] as f32 / 255.0;
+        let snow = k.tint[3] as f32 / 255.0;
+        let ruin = flags & fl::RUIN != 0;
+        let sun_ = Vec3A::from(e.sun_col) * spot.shade;
+        let rise = 1.0 / m.height.max(0.01);
+        let (sky, low) = (Vec3A::from(e.sky), Vec3A::from(e.low));
+        let bounce = Vec3A::from(e.sun_col) * (e.sun.y.max(0.0) * 0.055 * spot.shade);
+        let w0 = (at - self.view.eye).dot(self.view.fwd).max(self.view.near);
+        let mist = self.mist_at(w0, at.y);
+        let dim = { let c = self.view.vp * at.extend(1.0); let w = 1.0 / c.w.max(self.view.near); self.corner((c.x * w * 0.5 + 0.5) * self.view.size.x, (0.5 - c.y * w * 0.5) * self.view.size.y) };
+        let extra = if flags & fl::PICKED != 0 { vec3a(0.55, 0.40, 0.18) } else { Vec3A::ZERO } + if flags & fl::GLOW != 0 { vec3a(0.12, 0.34, 0.07) * (0.25 + 0.75 * night) } else { Vec3A::ZERO };
+        let cut = if k.cut < 1e5 { k.cut / k.scale } else { f32::MAX };
+        let (hw, hh) = (self.view.size.x * 0.5, self.view.size.y * 0.5);
+        let sway = if wind > 0.0 && m.mat[0] == mat::LEAF { (0.02 + wind * 0.3) * (e.time * (1.1 + wind * 3.0) + at.x * 0.55 + at.z * 0.35).sin() } else { 0.0 };
+        let old = flags & fl::OLD != 0;
+        // The eye as seen by every part, to tell at once which surfaces are turned away.
+        let whole = k.cut >= 1e5 && sway == 0.0;
+        let back = world.inverse().transform_point3(self.view.eye);
+        let mut eyes = [Vec4::ZERO; 24];
+        for (i, (b, j)) in m.joints.iter().enumerate().take(24) { eyes[i] = if *b == 0 && act == 0 { back.extend(1.0) } else { pose(*b, *j, act, held, k.phase).map_or(Vec4::ZERO, |a| a.inverse().transform_point3(back).extend(1.0)) }; }
+        let place = &mut out.place;
+        place.clear();
+        place.resize(verts, P { x: 0.0, y: 0.0, z: -1.0 });
+        let put = |i: usize| -> P {
+            let (b, .., seen) = &bones[m.joint[i] as usize];
+            let mut p = m.pos[i];
+            if p.y > cut { p.y = cut; }
+            if sway != 0.0 { p.x += sway * p.y; }
+            let c: Vec4 = b.x_axis * p.x + b.y_axis * p.y + b.z_axis * p.z + b.w_axis;
+            if !seen || c.w < self.view.near { return P { x: f32::NAN, y: 0.0, z: 0.0 }; }
+            let iw = 1.0 / c.w;
+            P { x: hw + c.x * iw * hw, y: hh - c.y * iw * hh, z: iw }
+        };
+        let known = &mut out.known;
+        known.clear();
+        known.resize(m.looks, 0);
+        let colour = |i: usize| -> u32 {
+            let (_, sl, up, _) = &bones[m.joint[i] as usize];
+            let p = m.pos[i];
+            let nn = m.nrm[i];
+            let ny = nn.dot(*up);
+            let mt = m.mat[i] as usize;
+            let mut col = m.base[i] * mul[mt];
+            if mt == mat::HAIR as usize && old { col = vec3a(0.52, 0.51, 0.49); }
+            if soot > 0.0 { col = mix(col, vec3a(0.022, 0.019, 0.017), soot * 0.78); }
+            if ruin { col = mix(col, vec3a(0.085, 0.115, 0.035), smooth(0.05, 0.75, ny) * 0.6); }
+            if snow > 0.0 && mt != 2 && mt != 4 { col = mix(col, vec3a(0.86, 0.90, 0.95), snow * smooth(0.25, 0.70, ny)); }
+            let ao = m.ao[i];
+            let h = ny * 0.5 + 0.5;
+            let sun = sun_ * (spot.sun[0] + (spot.sun[1] - spot.sun[0]) * (p.y.min(cut) * rise).clamp(0.0, 1.0));
+            let light = sun * nn.dot(*sl).max(0.0) + (low + (sky - low) * h) * ao + bounce * ((1.0 - ny * 0.6) * ao) + spot.lamps * (0.55 + 0.45 * ao);
+            let mut v = col * light + col * glow[mt];
+            if mt == mat::WINDOW as usize && on > 0.0 { let h = hash01((m.pos[i].z * 3.0).floor() as i32, (m.pos[i].y * 3.0).floor() as i32, k.anim[2] as u32); v += vec3a(2.6, 1.35, 0.48) * (on * if h > 0.28 { 0.75 + h * 0.5 } else { 0.2 }); }
+            if mt == mat::METAL as usize { v += (sky * 0.18 + sun * 0.10) * (col + 0.3); }
+            v += extra * (0.3 + 0.7 * h);
+            let mut s = self.show(v);
+            for c in 0..3 { s[c] = ((s[c] as f32 + (self.fog[c] - s[c] as f32) * mist) * dim) as u8; }
+            s[0] as u32 | (s[1] as u32) << 8 | (s[2] as u32) << 16 | 1 << 24
+        };
+        let bins = &mut out.bins;
+        let own = (at.x * 37.0) as i32 as u8 ^ (at.z * 53.0) as i32 as u8;
+        for (i, t) in m.tris[..n].iter().enumerate() {
+            if whole && m.planes[i].dot(eyes[m.joint[t[0] as usize] as usize]) <= 0.0 { continue; }
+            let tag = m.tags[i];
+            let p = t.map(|i| { let q = &mut place[i as usize]; if q.z < 0.0 { *q = put(i as usize); } *q });
+            let a = area(&p);
+            // Written so that hidden parts, marked by a missing number, fail the test as well.
+            if !(a < -0.02) { continue; }
+            let (x0, x1) = (p[0].x.min(p[1].x).min(p[2].x), p[0].x.max(p[1].x).max(p[2].x));
+            let (y0, y1) = (p[0].y.min(p[1].y).min(p[2].y), p[0].y.max(p[1].y).max(p[2].y));
+            // Triangles that miss every pixel centre.
+            if (x0 - 0.5).ceil() >= (x1 - 0.5).ceil() || (y0 - 0.5).ceil() >= (y1 - 0.5).ceil() { continue; }
+            if x1 < -2.0 || y1 < -2.0 || x0 > grid.w as f32 + 2.0 || y0 > grid.h as f32 + 2.0 { continue; }
+            let c = t.map(|i| { let k = &mut known[m.same[i as usize] as usize]; if *k == 0 { *k = colour(i as usize); } [*k as u8, (*k >> 8) as u8, (*k >> 16) as u8] });
+            let mt = m.mat[t[0] as usize];
+            let (tex, mip, uv) = match weave(mt) {
+                Some(w) => {
+                    let d = DENSITY[w as usize];
+                    let l = (d[0].max(d[1]) / size.max(1.0)).log2().ceil().max(0.0) as usize;
+                    if l > 3 { (255, 0, [[0.0; 2]; 3]) } else { let s = 1.0 / (1 << l) as f32; let o = [seed * 61.0, two * 47.0]; (w as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + o[0]) * s, (q[1] * d[1] + o[1]) * s] })) }
+                }
+                None => (255, 0, [[0.0; 2]; 3]),
+            };
+            let id = out.tris.len() as u32;
+            out.tris.push(Tri { p, c, uv, tex, mip, mark: tag.wrapping_add(own) | 128 });
+            grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
+        }
+    }
+    /// A person or an animal only a few pixels tall: soft patches of colour.
+    pub fn speck(&self, m: &Model, k: &Inst, spot: Spot, grid: &Grid, wide: f32, out: &mut Out) {
+        let at = Vec3::from_array(k.pos);
+        let c = self.view.vp * at.extend(1.0);
+        if c.w < self.view.near { return; }
+        let w = 1.0 / c.w;
+        let (x, y) = ((c.x * w * 0.5 + 0.5) * self.view.size.x, (0.5 - c.y * w * 0.5) * self.view.size.y);
+        let px = self.view.scale * w * k.scale;
+        let e = self.env;
+        let light = Vec3A::from(e.sun_col) * (0.42 * spot.sun[1] * spot.shade) + Vec3A::from(e.sky) * 0.85 + spot.lamps * 0.9;
+        let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
+        let cloth = mix(vec3a(0.62, 0.70, 0.85), vec3a(1.30, 1.10, 0.85), seed) * (0.75 + two * 0.5);
+        let mist = self.mist_at(c.w, at.y);
+        let dim = self.corner(x, y);
+        let pack = |v: Vec3A| { let s = self.show(v); let s: [u32; 3] = std::array::from_fn(|i| ((s[i] as f32 + (self.fog[i] - s[i] as f32) * mist) * dim) as u32); s[0] << 16 | s[1] << 8 | s[2] };
+        let step = if k.anim[0] == 1 || k.anim[0] == 2 { k.phase.sin().abs() * 0.10 } else { 0.0 };
+        let h = m.height * px * 0.86;
+        let half = (wide * px * 0.5).max(0.8);
+        let z = w * 1.0008;
+        let lying = k.anim[0] == Act::Fall as u8 || k.anim[0] == Act::Lie as u8;
+        let parts: [(f32, f32, f32, u32); 2] = if lying { [(half * 2.2, 0.0, h * 0.26, pack(m.mean[0] * cloth * light)), (0.0, 0.0, 0.0, 0)] } else { [(half, h * step, h * 0.68, pack(m.mean[0] * cloth * light)), (half * 0.72, h * 0.62, h, pack(m.mean[1] * light))] };
+        for (hw, lo, hi, c) in parts {
+            if hw <= 0.0 { continue; }
+            let id = out.late.len() as u32;
+            let d = (x - hw, y - hi, x + hw, y - lo);
+            out.late.push(Late::Dot { x0: d.0, y0: d.1, x1: d.2, y1: d.3, z, c });
+            let bins = &mut out.late_bins;
+            grid.touch(d.0, d.1, d.2, d.3, |b| bins[b].push((z, id)));
+        }
+    }
+}
+fn weave(m: u8) -> Option<Pattern> { match m { mat::THATCH => Some(Pattern::Thatch), mat::TILE => Some(Pattern::Tile), mat::STONE => Some(Pattern::Stone), mat::PLANK => Some(Pattern::Plank), _ => None } }
+
+trait Half { fn powf_half(self) -> Self; }
+impl Half for Vec3A { #[inline(always)] fn powf_half(self) -> Vec3A { let v = super::simd::F4::new(self.x, self.y, self.z, 0.0).sqrt().arr(); vec3a(v[0], v[1], v[2]) } }
+
+/// Rectangle with soft edges: every pixel is covered as much as the shape covers it.
+pub fn dot(t: &mut Tile, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32) {
+    let (ix0, iy0) = ((x0.floor() as i32).max(t.x), (y0.floor() as i32).max(t.y));
+    let (ix1, iy1) = ((x1.ceil() as i32).min(t.x + t.w), (y1.ceil() as i32).min(t.y + t.h));
+    for y in iy0..iy1 {
+        let v = (y1.min(y as f32 + 1.0) - y0.max(y as f32)).clamp(0.0, 1.0);
+        for x in ix0..ix1 {
+            let a = ((x1.min(x as f32 + 1.0) - x0.max(x as f32)).clamp(0.0, 1.0) * v * 256.0) as u32;
+            let o = (y - t.y) as usize * PITCH + (x - t.x) as usize;
+            if a < 8 || z <= t.dep[o] { continue; }
+            let b = t.col[o];
+            let ch = |s: u32| ((c >> s & 255) * a + (b >> s & 255) * (256 - a)) >> 8;
+            t.col[o] = ch(16) << 16 | ch(8) << 8 | ch(0);
+            if a > 150 { t.dep[o] = z; }
+        }
+    }
+}
+/// Draws a prepared triangle.
+pub fn paint(t: &mut Tile, k: &Tri, art: &Art) {
+    let mark = (k.mark as u32) << 24;
+    if k.tex == 255 && k.c[0] == k.c[1] && k.c[1] == k.c[2] { let c = k.c[0]; flat(t, &k.p, (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32 | mark); return; }
+    let c = k.c.map(|c| F4::new(c[2] as f32 + 0.5, c[1] as f32 + 0.5, c[0] as f32 + 0.5, 0.0));
+    let tex = (k.tex != 255).then(|| (&art.cloth[k.tex as usize][k.mip as usize][..], PATTERN >> k.mip));
+    shaded(t, &k.p, c, &Cloth { tex, uv: k.uv, mark });
+}

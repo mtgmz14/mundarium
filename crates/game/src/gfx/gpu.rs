@@ -18,7 +18,7 @@ impl Default for Quality { fn default() -> Self { Quality { scale: 1.0, msaa: 4,
 
 /// Things that belong to the picture but not to the world.
 #[derive(Clone, Copy, Default)]
-pub struct Dressing { pub ring: Option<(glam::Vec2, f32, Vec3)>, pub overlay: f32 }
+pub struct Dressing { pub ring: Option<(glam::Vec2, f32, Vec3)>, pub overlay: f32, /** 1 hides the picture completely. */ pub fade: f32 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

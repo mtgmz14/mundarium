@@ -1,0 +1,184 @@
+//! Shadows of hills, houses and trees: for every spot of the map, the height up to which it lies in the shade.
+//! The table is swept once along the rays of the sun, so its cost does not depend on how many things cast shadows.
+use super::super::ground::{FINE, Ground};
+use super::raster::{P, spans};
+use glam::{Vec2, Vec3, vec2, vec3};
+use mundarium_sim::util::smooth;
+
+#[derive(Default)]
+pub struct Shade {
+    /// First sample, samples per cell, size.
+    pub at: Vec2, pub res: f32, pub w: usize, pub h: usize,
+    /// Rows run along z instead of x when the sun stands east or west.
+    swap: bool,
+    sun: Vec3,
+    top: Vec<f32>,
+    s: Vec<f32>,
+    row: usize,
+    /// Rows of bare land, then things, then the sweep.
+    stage: u8,
+}
+
+impl Shade {
+    /// Starts a new table over a rectangle of the map.
+    pub fn begin(&mut self, at: Vec2, size: Vec2, res: f32, sun: Vec3) {
+        self.swap = sun.x.abs() > sun.z.abs();
+        let (at, size) = if self.swap { (vec2(at.y, at.x), vec2(size.y, size.x)) } else { (at, size) };
+        (self.at, self.res, self.sun) = (at, res, sun);
+        (self.w, self.h) = ((size.x * res) as usize + 1, (size.y * res) as usize + 1);
+        self.top.resize(self.w * self.h, 0.0);
+        self.s.resize(self.w * self.h, 0.0);
+        (self.row, self.stage) = (0, 0);
+    }
+    pub fn done(&self) -> bool { self.stage > 2 }
+    /// Works on the table for some milliseconds.
+    pub fn advance(&mut self, g: &Ground, casters: &(dyn Fn(&mut Shade) + Sync), most: f32) {
+        let t = std::time::Instant::now();
+        while t.elapsed().as_secs_f32() * 1000.0 < most {
+            match self.stage {
+                0 => { let a = self.row; self.land(g, a, a + 16); self.row += 16; if self.row >= self.h { (self.row, self.stage) = (0, 1); } }
+                1 => { casters(self); self.stage = 2; }
+                2 => if self.sweep(32) { self.stage = 3; },
+                _ => return,
+            }
+        }
+    }
+    /// Bare ground of a range of rows.
+    pub fn land(&mut self, g: &Ground, from: usize, to: usize) {
+        let k = FINE as f32 / self.res;
+        let (limx, limz) = (g.fw as f32 - 1.001, g.fh as f32 - 1.001);
+        for j in from..to.min(self.h) {
+            let v = self.at.y * FINE as f32 + j as f32 * k;
+            let line = &mut self.top[j * self.w..(j + 1) * self.w];
+            for (i, o) in line.iter_mut().enumerate() {
+                let u = self.at.x * FINE as f32 + i as f32 * k;
+                let (x, z) = if self.swap { (v, u) } else { (u, v) };
+                let (x, z) = (x.clamp(0.0, limx), z.clamp(0.0, limz));
+                let (ix, iz) = (x as usize, z as usize);
+                let (fx, fz) = (x - ix as f32, z - iz as f32);
+                let q = iz * g.fw + ix;
+                let (a, b, c, d) = (g.fine[q], g.fine[q + 1], g.fine[q + g.fw], g.fine[q + g.fw + 1]);
+                let (l, r) = (a + (b - a) * fx, c + (d - c) * fx);
+                *o = l + (r - l) * fz;
+            }
+        }
+    }
+    fn to(&self, p: Vec3) -> P { let (u, v) = if self.swap { (p.z, p.x) } else { (p.x, p.z) }; P { x: (u - self.at.x) * self.res + 0.5, y: (v - self.at.y) * self.res + 0.5, z: p.y } }
+    pub fn covers(&self, p: Vec2, r: f32) -> bool { let q = self.to(vec3(p.x, 0.0, p.y)); let r = r * self.res; q.x > -r && q.y > -r && q.x < self.w as f32 + r && q.y < self.h as f32 + r }
+    /// A solid triangle seen from above.
+    pub fn solid(&mut self, t: [Vec3; 3]) {
+        let p = t.map(|v| self.to(v));
+        let a = super::raster::area(&p);
+        if a.abs() < 1e-5 { return; }
+        let (zx, zy) = super::raster::slope(&p, [p[0].z, p[1].z, p[2].z], 1.0 / a);
+        let (w, h) = (self.w, self.h);
+        let top = &mut self.top;
+        spans(p, [0, 0, w as i32, h as i32], |y, x0, x1| {
+            let mut z = p[0].z + (x0 as f32 + 0.5 - p[0].x) * zx + (y as f32 + 0.5 - p[0].y) * zy;
+            for o in &mut top[y as usize * w + x0 as usize..y as usize * w + x1 as usize] { *o = o.max(z); z += zx; }
+        });
+    }
+    /// A round crown: `sharp` 1 for cones, 0 for balls.
+    pub fn crown(&mut self, p: Vec3, r: f32, tall: f32, sharp: f32) {
+        let c = self.to(p);
+        let r = (r * self.res).max(0.8);
+        let (x0, x1) = (((c.x - r).max(0.0)) as usize, ((c.x + r).min(self.w as f32 - 1.0)).max(0.0) as usize);
+        let (y0, y1) = (((c.y - r).max(0.0)) as usize, ((c.y + r).min(self.h as f32 - 1.0)).max(0.0) as usize);
+        for y in y0..=y1 { for x in x0..=x1 {
+            let (dx, dy) = (x as f32 + 0.5 - c.x, y as f32 + 0.5 - c.y);
+            let d = (dx * dx + dy * dy) / (r * r);
+            if d < 1.0 { let k = (1.0 - d).sqrt(); let f = k + ((1.0 - d.sqrt()) - k) * sharp; let o = &mut self.top[y * self.w + x]; *o = o.max(p.y + tall * (0.30 + 0.70 * f)); }
+        } }
+    }
+    /// Carries the shade on by some rows. Returns true when the table is complete.
+    pub fn sweep(&mut self, rows: usize) -> bool {
+        let (sx, sz) = if self.swap { (self.sun.z, self.sun.x) } else { (self.sun.x, self.sun.z) };
+        let flat = (sx * sx + sz * sz).sqrt().max(1e-4);
+        let w = self.w;
+        let step = 1.0 / sz.abs().max(1e-4);
+        let dx = sx * step;
+        // Fall of a ray over one row.
+        let drop = self.sun.y * step / self.res;
+        let _ = flat;
+        let k = dx.floor();
+        let f = dx - k;
+        let k = k as isize;
+        for _ in 0..rows {
+            if self.row >= self.h { break; }
+            // Work away from the sun.
+            let (y, up) = if sz > 0.0 { let y = self.h - 1 - self.row; (y, y + 1) } else { (self.row, self.row.wrapping_sub(1)) };
+            let top = &self.top[y * w..(y + 1) * w];
+            if self.row == 0 { let r = y * w..(y + 1) * w; self.s[r.clone()].copy_from_slice(&self.top[r]); self.row += 1; continue; }
+            let (a, b) = self.s.split_at_mut(y.max(up) * w);
+            let (line, prev): (&mut [f32], &[f32]) = if up > y { (&mut a[y * w..(y + 1) * w], &b[..w]) } else { (&mut b[..w], &a[up * w..(up + 1) * w]) };
+            let lo = (-k).max(0) as usize;
+            let hi = (w as isize - 1 - k.max(0)).clamp(0, w as isize) as usize;
+            let hi = hi.min((w as isize - 1 - k).max(0) as usize).min(w);
+            line[..lo.min(w)].copy_from_slice(&top[..lo.min(w)]);
+            if lo < hi {
+                let n = hi - lo;
+                let p = (lo as isize + k) as usize;
+                let (o, t, p0, p1) = (&mut line[lo..hi], &top[lo..hi], &prev[p..p + n], &prev[p + 1..p + n + 1]);
+                for i in 0..n { o[i] = t[i].max(p0[i] + (p1[i] - p0[i]) * f - drop); }
+            }
+            line[hi.max(lo).min(w)..].copy_from_slice(&top[hi.max(lo).min(w)..]);
+            self.row += 1;
+        }
+        self.row >= self.h
+    }
+    /// Shade height along a row of ground texels. Returns false if the row leaves the table.
+    pub fn line(&self, x: f32, z: f32, step: f32, out: &mut [f32]) -> bool {
+        let n = out.len();
+        if self.w < 2 || self.h < 2 { return false; }
+        let (fx, fz) = ((x - if self.swap { self.at.y } else { self.at.x }) * self.res, (z - if self.swap { self.at.x } else { self.at.y }) * self.res);
+        let k = step * self.res;
+        let (wx, wz) = if self.swap { (self.h, self.w) } else { (self.w, self.h) };
+        if fx < -0.01 || fz < -0.01 || fx + k * (n - 1) as f32 > wx as f32 - 0.99 || fz > wz as f32 - 0.99 { return false; }
+        let fz = fz.clamp(0.0, wz as f32 - 1.001);
+        let (iz, dz) = (fz as usize, fz.fract());
+        let top = wx as f32 - 1.001;
+        if self.swap { for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let q = ix * self.w + iz; let (a, b, c, d) = (self.s[q], self.s[q + 1], self.s[q + self.w], self.s[q + self.w + 1]); let (l, r) = (a + (b - a) * dz, c + (d - c) * dz); *o = l + (r - l) * f; } }
+        else { let (r0, r1) = (&self.s[iz * self.w..(iz + 1) * self.w], &self.s[(iz + 1) * self.w..(iz + 2) * self.w]); for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let (l, r) = (r0[ix] + (r1[ix] - r0[ix]) * dz, r0[ix + 1] + (r1[ix + 1] - r0[ix + 1]) * dz); *o = l + (r - l) * f; } }
+        true
+    }
+    /// How much of the sun reaches a point, `None` outside the table.
+    pub fn sun(&self, p: Vec3) -> Option<f32> {
+        let q = self.to(p);
+        let (x, y) = (q.x - 0.5, q.y - 0.5);
+        if self.w < 2 || x < 0.0 || y < 0.0 || x >= self.w as f32 - 1.0 || y >= self.h as f32 - 1.0 { return None; }
+        let (ix, iy) = (x as usize, y as usize);
+        let (fx, fy) = (x - ix as f32, y - iy as f32);
+        let o = iy * self.w + ix;
+        let (a, b, c, d) = (self.s[o], self.s[o + 1], self.s[o + self.w], self.s[o + self.w + 1]);
+        let (l, r) = (a + (b - a) * fx, c + (d - c) * fx);
+        Some(1.0 - smooth(0.05, 0.40, l + (r - l) * fy - p.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A wall on a plain throws a shadow of the right length, away from the sun, whichever way the sun stands.
+    #[test]
+    fn wall() {
+        let g = Ground::new(64, 64);
+        for sun in [vec3(0.0, 0.5, 1.0), vec3(0.0, 0.5, -1.0), vec3(1.0, 0.5, 0.0), vec3(-1.0, 0.5, 0.2), vec3(0.6, 0.5, 0.7)] {
+            let sun = sun.normalize();
+            let mut s = Shade::default();
+            s.begin(Vec2::ZERO, vec2(64.0, 64.0), 4.0, sun);
+            s.land(&g, 0, s.h);
+            s.crown(vec3(32.0, 0.0, 32.0), 2.0, 4.0, 0.0);
+            while !s.sweep(50) {}
+            let away = -vec2(sun.x, sun.z).normalize();
+            let len = 4.0 * vec2(sun.x, sun.z).length() / sun.y;
+            let lit = |d: f32| s.sun(vec3(32.0 + away.x * d, 0.0, 32.0 + away.y * d)).unwrap();
+            assert!(lit(len * 0.6) < 0.1, "{sun} {}", lit(len * 0.6));
+            assert!(lit(len + 4.0) > 0.95, "{sun}");
+            assert!(lit(-4.0) > 0.95, "{sun}");
+            let mut row = [0.0; 9];
+            assert!(s.line(20.0, 32.0, 1.0, &mut row));
+            let one = s.sun(vec3(24.0, row[4] - 0.05, 32.0)).unwrap();
+            assert!(one > 0.9, "{sun} {one}");
+        }
+    }
+}

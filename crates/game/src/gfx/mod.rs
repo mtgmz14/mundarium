@@ -7,3 +7,4 @@ pub mod mesh;
 pub mod models;
 pub mod noise;
 pub mod scene;
+pub mod soft;

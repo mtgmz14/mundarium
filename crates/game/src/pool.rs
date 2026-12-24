@@ -61,6 +61,8 @@ unsafe impl<T: Send> Sync for Split<T> {}
 unsafe impl<T: Send> Send for Split<T> {}
 impl<T> Split<T> {
     pub fn new(s: &mut [T]) -> Split<T> { Split(s.as_mut_ptr(), s.len()) }
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize { self.1 }
     /// # Safety
     /// No two workers may hold the same element at the same time.
     #[allow(clippy::mut_from_ref)]

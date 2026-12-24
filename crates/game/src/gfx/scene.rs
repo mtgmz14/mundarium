@@ -54,6 +54,9 @@ impl Sprite {
 // ---- library of meshes -------------------------------------------------------------------------------------
 
 pub struct Library { pub meshes: Vec<Mesh>, house: usize, far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
+/// What a mesh of the library shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
 #[derive(Clone, Copy)]
 pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, Plinth }
 impl Library {
@@ -90,6 +93,12 @@ impl Library {
     pub fn tuft(&self, k: usize) -> usize { self.tufts + k % 5 }
     pub fn ship(&self, e: u8) -> usize { self.ships + e as usize }
     pub fn misc(&self, m: Misc) -> usize { self.misc + m as usize }
+    pub fn sort(&self, id: usize) -> Sort {
+        match id {
+            i if i < self.far => Sort::House, i if i < self.people => Sort::HouseFar, i if i < self.people_far => Sort::Person, i if i < self.beasts => Sort::PersonFar, i if i < self.trees => Sort::Beast,
+            i if i < self.trees_far => Sort::Tree(((i - self.trees) / 3) as u8, ((i - self.trees) % 3) as u8), i if i < self.tufts => Sort::Tree((i - self.trees_far) as u8, 3), i if i < self.ships => Sort::Tuft, i if i < self.misc => Sort::Ship, _ => Sort::Misc,
+        }
+    }
 }
 
 /// Banner colours: warm, muted, far enough apart to be told from each other on the map.

@@ -1,0 +1,205 @@
+//! Trees as pictures: every kind is painted from the current angle and light, then stamped thousands of times.
+use super::super::cam::View;
+use super::super::env::Env;
+use super::super::mesh::{Mesh, mat};
+use super::super::scene::Library;
+use super::art::*;
+use super::raster::{P, spans};
+use glam::{Vec3, Vec3A, vec3, vec3a};
+use mundarium_sim::util::smooth;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Pixels per unit of the painted sizes.
+pub const SIZES: [f32; 8] = [9.0, 14.0, 21.0, 32.0, 48.0, 72.0, 108.0, 150.0];
+/// Different looks of one kind: three shapes, each from two sides.
+pub const LOOKS: usize = 6;
+const SNOWS: usize = 3;
+const KINDS: usize = 10;
+
+pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, made: Made }
+#[derive(Clone, Copy)]
+struct Made { sun: Vec3, pub light: Vec3, autumn: f32, bare: f32, fwd: Vec3, at: u64 }
+
+pub struct Grove { pub images: Vec<Option<Image>>, wanted: Vec<AtomicU8>, frame: u64, pub painted: usize }
+
+pub fn key(kind: usize, look: usize, size: usize, snow: usize) -> usize { ((kind * LOOKS + look) * SIZES.len() + size) * SNOWS + snow }
+/// Light by which pictures are compared: what a leaf in the open receives.
+pub fn level(e: &Env) -> Vec3 { e.sun_col * 0.62 + e.sky * 0.85 }
+
+impl Grove {
+    pub fn new() -> Grove { let n = KINDS * LOOKS * SIZES.len() * SNOWS; Grove { images: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0, painted: 0 } }
+    /// The picture for a tree, or the closest one there is; asks for the right one if it is missing.
+    #[inline]
+    pub fn find(&self, kind: usize, look: usize, px: f32, snow: f32) -> Option<usize> {
+        let size = SIZES.partition_point(|s| *s < px * 0.92).min(SIZES.len() - 1);
+        let snow = ((snow * 2.0 + 0.5) as usize).min(2);
+        let k = key(kind, look, size, snow);
+        self.wanted[k].store(1, Ordering::Relaxed);
+        if self.images[k].is_some() { return Some(k); }
+        for d in 1..4 { for s in [size + d, size.wrapping_sub(d)] { if s < SIZES.len() { let k = key(kind, look, s, snow); if self.images[k].is_some() { return Some(k); } } } }
+        (0..SNOWS).map(|s| key(kind, look, size, s)).find(|k| self.images[*k].is_some())
+    }
+    /// Colour change between the light in a picture and the light of now.
+    pub fn light_of(&self, k: usize) -> Vec3 { self.images[k].as_ref().map_or(Vec3::ONE, |i| i.made.light) }
+
+    /// What to paint next: trees asked for in the last frame, then the oldest pictures. `spare` is processor time in milliseconds.
+    pub fn plan(&mut self, env: &Env, view: &View, spare: f32) -> Vec<Seedling> {
+        self.frame += 1;
+        let (fwd, frame) = (view.fwd, self.frame);
+        let light = level(env);
+        let (autumn, bare) = (env.autumn(), env.bare());
+        let mut todo: Vec<(f32, usize)> = vec![];
+        for (k, w) in self.wanted.iter_mut().enumerate() {
+            if std::mem::take(w.get_mut()) == 0 { continue; }
+            let cost = (SIZES[k / SNOWS % SIZES.len()] / 48.0).powi(2);
+            match &self.images[k] {
+                None => todo.push((1e3 - cost, k)),
+                Some(i) => {
+                    let m = &i.made;
+                    let off = m.fwd.angle_between(fwd) * 14.0 + m.sun.angle_between(env.sun) * 5.0 + (m.light - light).length() / (light.length() + 0.05) * 1.2 + (m.autumn - autumn).abs() * 8.0 + (m.bare - bare).abs() * 8.0;
+                    if off > 0.30 { todo.push((off * (1.0 + (frame - m.at) as f32 * 0.02), k)); }
+                }
+            }
+        }
+        todo.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let made = Made { sun: env.sun, light, autumn, bare, fwd, at: frame };
+        let mut time = spare;
+        let mut out = vec![];
+        for (u, k) in todo {
+            let c = 0.35 + (SIZES[k / SNOWS % SIZES.len()] / 48.0).powi(2) * 2.0;
+            // Trees with no picture at all come first and may take three times as long.
+            if !out.is_empty() && time - c < if u > 500.0 { -spare * 2.0 } else { 0.0 } { break; }
+            time -= c;
+            out.push(Seedling { key: k, made, image: None });
+        }
+        self.painted = out.len();
+        out
+    }
+    pub fn collect(&mut self, done: Vec<Seedling>) { for s in done { if s.image.is_some() { self.images[s.key] = s.image; } } }
+    pub fn clear(&mut self) { for i in &mut self.images { *i = None; } }
+}
+/// A picture of a tree on its way.
+pub struct Seedling { key: usize, made: Made, image: Option<Image> }
+impl Seedling {
+    pub fn grow(&mut self, lib: &Library, art: &Art, env: &Env, view: &View) {
+        let k = self.key;
+        let (snow, size, look, kind) = (k % SNOWS, k / SNOWS % SIZES.len(), k / SNOWS / SIZES.len() % LOOKS, k / SNOWS / SIZES.len() / LOOKS);
+        let mesh = &lib.meshes[lib.tree(kind as u8, look % 3, false)];
+        let seed = [0.10, 0.83, 0.47, 0.62, 0.28, 0.95][look];
+        let two = [0.55, 0.30, 0.82, 0.12, 0.68, 0.45][look];
+        let yaw = [0.0, 0.0, 0.0, 2.5, 3.4, 2.9][look];
+        self.image = Some(paint(mesh, art, env, view, yaw, SIZES[size], snow as f32 * 0.5, seed, two, self.made));
+    }
+}
+impl Default for Grove { fn default() -> Self { Self::new() } }
+
+fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
+fn hash(x: f32, y: f32) -> f32 { let q = ((x * 0.1031 + y * 0.0973).rem_euclid(1.0), (y * 0.1030 + x * 0.0973).rem_euclid(1.0)); let d = q.0 * (q.1 + 33.33) + q.1 * (q.0 + 33.33); ((q.0 + q.1 + d * 2.0) * d).rem_euclid(1.0) }
+
+/// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
+#[allow(clippy::too_many_arguments)]
+fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, seed: f32, two: f32, made: Made) -> Image {
+    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], made }; }
+    let ss = if ppu > 100.0 { 1 } else { 2 };
+    let k = ppu * ss as f32;
+    let (s, c) = yaw.sin_cos();
+    let turn = |p: [f32; 3]| vec3(p[0] * c - p[2] * s, p[1], p[0] * s + p[2] * c);
+    let pos: Vec<Vec3> = m.verts.iter().map(|q| turn(q.pos)).collect();
+    let flat = |p: Vec3| P { x: p.dot(v.right) * k, y: -p.dot(v.up) * k, z: -p.dot(v.fwd) };
+    let mut scr: Vec<P> = pos.iter().map(|p| flat(*p)).collect();
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &scr { x0 = x0.min(p.x); y0 = y0.min(p.y); x1 = x1.max(p.x); y1 = y1.max(p.y); }
+    let sf = ss as f32;
+    // The foot sits on a whole pixel, so that all sizes line up.
+    let (ox, oy) = ((x0 / sf - 1.0).floor() * sf, (y0 / sf - 1.0).floor() * sf);
+    let (w, h) = (((x1 - ox) / sf + 1.0).ceil() as usize, ((y1 - oy) / sf + 1.0).ceil() as usize);
+    let (sw, sh) = (w * ss, h * ss);
+    for p in &mut scr { p.x -= ox; p.y -= oy; }
+    // Small picture of the tree as the sun sees it, for shade inside the crown.
+    const SUN: usize = 56;
+    let right = e.sun.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(e.sun);
+    let half = m.radius.max(m.height * 0.62);
+    let ks = SUN as f32 * 0.5 / half;
+    let mid = vec3(0.0, m.height * 0.5, 0.0);
+    let to_sun = |p: Vec3| { let d = p - mid; P { x: SUN as f32 * 0.5 + d.dot(right) * ks, y: SUN as f32 * 0.5 + d.dot(up) * ks, z: d.dot(e.sun) } };
+    let mut deep = vec![-1e9f32; SUN * SUN];
+    for t in m.index.chunks_exact(3) {
+        let q = [0, 1, 2].map(|i| to_sun(pos[t[i] as usize]));
+        let a = super::raster::area(&q);
+        if a.abs() < 1e-6 { continue; }
+        let (zx, zy) = super::raster::slope(&q, [q[0].z, q[1].z, q[2].z], 1.0 / a);
+        spans(q, [0, 0, SUN as i32, SUN as i32], |y, x0, x1| for x in x0..x1 { let z = q[0].z + (x as f32 + 0.5 - q[0].x) * zx + (y as f32 + 0.5 - q[0].y) * zy; let o = &mut deep[y as usize * SUN + x as usize]; *o = o.max(z); });
+    }
+    let (leaf, lk) = art.noise(1.35, 1.0 / k);
+    let (grain, gk) = art.noise(2.1, 1.0 / k);
+    let mut dep = vec![-1e9f32; sw * sh];
+    let mut col = vec![[0u8; 3]; sw * sh];
+    let sun = Vec3A::from(e.sun_col);
+    let (sky, low) = (Vec3A::from(e.sky), Vec3A::from(e.low));
+    let bounce = sun * (e.sun.y.max(0.0) * 0.055);
+    let eye = -v.fwd;
+    let mixv = |a: Vec3A, b: Vec3A, t: f32| a + (b - a) * t;
+    let warm = { let w = mixv(vec3a(0.62, 0.36, 0.05), vec3a(0.50, 0.13, 0.03), smooth(0.35, 0.8, seed)); mixv(w, vec3a(0.60, 0.48, 0.09), smooth(0.75, 0.9, two)) };
+    for t in m.index.chunks_exact(3) {
+        let q = [0, 1, 2].map(|i| scr[t[i] as usize]);
+        let a = super::raster::area(&q);
+        if a > -1e-4 { continue; }
+        let vs = [0, 1, 2].map(|i| &m.verts[t[i] as usize]);
+        let nr = vs.map(|q| turn([q.normal[0] as f32, q.normal[1] as f32, q.normal[2] as f32]));
+        let ps = vs.map(|q| Vec3::from_array(q.pos));
+        let ws = [0, 1, 2].map(|i| pos[t[i] as usize]);
+        let cs = vs.map(|q| vec3a(lin(q.color[0]), lin(q.color[1]), lin(q.color[2])));
+        let raw = vs.map(|q| (q.color[0] as f32 + q.color[1] as f32 + q.color[2] as f32) / 255.0 * 0.42);
+        let mt = vs[0].color[3];
+        let leafy = mt == mat::LEAF;
+        let inv = 1.0 / a;
+        spans(q, [0, 0, sw as i32, sh as i32], |y, xa, xb| for x in xa..xb {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let b1 = ((px - q[0].x) * (q[2].y - q[0].y) - (py - q[0].y) * (q[2].x - q[0].x)) * inv;
+            let b2 = ((q[1].x - q[0].x) * (py - q[0].y) - (q[1].y - q[0].y) * (px - q[0].x)) * inv;
+            let b0 = 1.0 - b1 - b2;
+            let z = q[0].z * b0 + q[1].z * b1 + q[2].z * b2;
+            let o = y as usize * sw + x as usize;
+            if z <= dep[o] { continue; }
+            let l = ps[0] * b0 + ps[1] * b1 + ps[2] * b2;
+            let mut n = (nr[0] * b0 + nr[1] * b1 + nr[2] * b2).normalize_or(Vec3::Y);
+            let mut c = cs[0] * b0 + cs[1] * b1 + cs[2] * b2;
+            let ao;
+            if leafy || mt == mat::NEEDLE {
+                let f = leaf.at((l.x + l.y * 0.8) * lk + seed * leaf.side as f32, (l.z + l.x * 0.6 * 0.0 + l.y * 0.6) * lk + seed * leaf.side as f32);
+                let [fr, fg, _, fa] = f.to_le_bytes().map(|v| v as f32 / 255.0);
+                if leafy && made.bare * 1.04 > hash((l.x * 13.0).floor() + (l.y * 13.0).floor() * 1.7 + seed * 37.0, (l.z * 13.0).floor() + (l.y * 13.0).floor() * 3.1 + seed * 37.0) { continue; }
+                if leafy && n.dot(eye) < 0.42 * fa { continue; }
+                ao = 0.60 + 0.40 * smooth(0.15, 1.35, l.y);
+                c *= mixv(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two);
+                if leafy { c = mixv(c, warm * (0.30 + raw[0] * b0 + raw[1] * b1 + raw[2] * b2), smooth(seed * 0.55, seed * 0.55 + 0.45, made.autumn)); c = mixv(c, vec3a(0.16, 0.12, 0.085), made.bare * 0.8); }
+                c *= 0.58 + 0.80 * fr;
+                c = mixv(Vec3A::splat(c.dot(vec3a(0.30, 0.59, 0.11))), c, 0.86);
+                n = (n + (vec3(fr, fa, fg) - 0.5) * 0.9).normalize_or(Vec3::Y);
+            } else {
+                ao = 0.62 + 0.38 * smooth(0.0, 0.5, l.y);
+                let g = grain.at((l.x + l.y * 0.7) * gk, (l.z + l.y * 0.4) * gk) & 255;
+                c *= 0.88 + 0.24 * g as f32 / 255.0;
+            }
+            if snow > 0.0 { let g = grain.at((l.x + l.y * 0.7) * gk + 9.0, (l.z + l.y * 0.4) * gk) & 255; c = mixv(c, vec3a(0.86, 0.90, 0.95), snow * smooth(0.30, 0.72, n.y + g as f32 / 255.0 * 0.25 - 0.1)); }
+            dep[o] = z;
+            let wp = ws[0] * b0 + ws[1] * b1 + ws[2] * b2;
+            let sp = to_sun(wp);
+            let mut lit = 0.0;
+            for (dx, dy) in [(-0.6f32, -0.6f32), (0.6, -0.6), (0.0, 0.7)] { let (u, w) = ((sp.x + dx).clamp(0.0, SUN as f32 - 1.0) as usize, (sp.y + dy).clamp(0.0, SUN as f32 - 1.0) as usize); if deep[w * SUN + u] - sp.z < 0.09 { lit += 1.0 / 3.0; } }
+            let h = n.y * 0.5 + 0.5;
+            let light = sun * (n.dot(e.sun).max(0.0) * lit) + (low + (sky - low) * h) * ao + bounce * ((1.0 - n.y * 0.6) * ao);
+            let mut out = c * light;
+            if leafy || mt == mat::NEEDLE { out += c * sun * (v.fwd.dot(e.sun).max(0.0).powi(3) * 0.25); }
+            col[o] = art.show(Vec3::from(out));
+        });
+    }
+    let mut tex = vec![0u32; w * h];
+    for y in 0..h { for x in 0..w {
+        let (mut s, mut n) = ([0u32; 3], 0u32);
+        for j in 0..ss { for i in 0..ss { let o = (y * ss + j) * sw + x * ss + i; if dep[o] > -1e8 { n += 1; for c in 0..3 { s[c] += col[o][c] as u32; } } } }
+        if n > 0 { tex[y * w + x] = (n * 255 / (ss * ss) as u32) << 24 | (s[0] / n) << 16 | (s[1] / n) << 8 | s[2] / n; }
+    } }
+    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, tex, made }
+}
