@@ -514,7 +514,7 @@ impl World {
             }
             1 => {
                 // Nobody knows the forest like those who never cut it.
-                let v = self.forage(cell) * if culture == Culture::Yrven && self.map.tree[cell] != 0 { 1.35 } else { 1.0 }; self.map.grass[cell] = self.map.grass[cell].saturating_sub(55); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
+                let v = self.forage(cell) * if culture == Culture::Yrven && self.map.tree[cell] != 0 { 1.35 * known.garden() } else { 1.0 }; self.map.grass[cell] = self.map.grass[cell].saturating_sub(55); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
             2 => {
                 if let Some(a) = self.beasts.get(goal) {
                     let (q, meat, hide) = (a.pos, a.kind.meat(), a.kind);

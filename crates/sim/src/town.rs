@@ -249,7 +249,7 @@ impl World {
         let tools = sat(t.stock[Good::Tools as usize] / (pop * 0.35 + 1.0));
         let good = 1.0 + tools * 0.35;
         give(Job::Herder, t.herd as f32 * 18.0 / 40.0, 40.0 * good, &mut want);
-        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.55, 32.0 * good, &mut want); }
+        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.55, 32.0 * good * known.garden(), &mut want); }
         if known.has(Tech::Farming) && t.culture != Culture::Tazgar || known.epoch() >= 2 {
             let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
             give(Job::Farmer, (t.fields.len() as f32 / 1.30).max(1.0), 48.0 * good * better, &mut want);

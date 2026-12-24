@@ -147,6 +147,8 @@ impl Known {
     pub fn drop(&mut self, t: Tech) { self.0 &= !(1 << t as u32); }
     pub fn count(self, epoch: u8) -> usize { TECHS.iter().filter(|i| i.epoch == epoch && self.has(i.tech)).count() }
     /// An age begins once most of the previous one is understood.
+    /// How much more a forest feeds those who tend it instead of ploughing: the same discoveries that help fields, used under trees.
+    pub fn garden(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.12 } else { 0.0 } + if self.has(Tech::Rotation) { 0.18 } else { 0.0 } + if self.has(Tech::Fertiliser) { 0.35 } else { 0.0 } }
     pub fn epoch(self) -> u8 {
         let mut e = 0;
         while (e as usize) < EPOCHS - 1 && self.count(e) >= 4 && self.count(e + 1) >= 1 { e += 1; }

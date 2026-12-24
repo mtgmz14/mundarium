@@ -53,12 +53,13 @@ jobs:
 
   macos:
     runs-on: ${{ matrix.os }}
-    # Machines of this kind are often taken; their absence says nothing about the game.
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        # Machines with Apple's own processors are often all taken, and a release must not wait for one. Started by hand, this
+        # workflow tries them as well.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15-intel", "macos-15"]' || '["macos-15-intel"]') }}
     steps:
       - uses: actions/checkout@v7
       - env:
