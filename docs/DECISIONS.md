@@ -60,3 +60,28 @@ Odrzucone: rozdzielczość dynamiczna jako podstawowy sposób na płynność (ro
 
 ## D9. Zestaw instrukcji x86-64-v2
 `.cargo/config.toml` ustawia `target-cpu=x86-64-v2` (SSE4.2), bo ma go każdy procesor od około 2009 roku i ta wirtualka. Celowo bez AVX i FMA: FMA zmienia zaokrąglenia, a symulacja ma dawać ten sam świat na każdym komputerze.
+
+## D10. Własna warstwa interfejsu
+Interfejs to jedna lista prostokątów o zaokrąglonych rogach, liter i kresek, którą malują oba renderery. Gotowe biblioteki (egui, iced) odpadły: narzucają wygląd „narzędzia programisty”, a tryb CPU i tak potrzebowałby własnego malarza. Cały interfejs kosztuje ok. 0,1 ms układania i ok. 1 ms malowania w 1080p.
+
+## D11. Sterowanie grą ze skryptu
+`--script plik` (albo `-` dla wejścia standardowego) klika, steruje kamerą, rzuca moce, robi zrzuty i wypisuje stan. `--blind` robi to samo bez okna. Dzięki temu testy, zrzuty do README, godzinny test i niezależny krytyk używają prawdziwej gry, a nie osobnej makiety.
+
+## D12. Ostrość dopasowana do komputera
+Gdy obraz nie nadąża za wybraną liczbą klatek, renderer CPU maluje świat w mniejszej skali (najniżej 45%) i powiększa go filtrem Catmulla-Roma; interfejs zawsze ma pełną rozdzielczość. Można to wyłączyć w ustawieniach. Zmiana względem D8: pomiary pokazały, że bez tego gęste widoki miasta nie mieszczą się w 16,7 ms na maszynie z D3.
+
+## D13. Tempo czasu
+1×, 2×, 5×, 10× i pauza. Rok trwa 60 s przy 1×. Obserwator sam zwalnia, gdy dzieje się coś ważnego, i przyspiesza, gdy jest spokojnie (można wyłączyć), bo na drugim ekranie liczy się, żeby co chwilę coś się działo.
+
+## D14. Światło zawsze z boku
+Słońce wędruje po niskim łuku z lewej strony na prawą i zachodzi za sceną. Prawdziwe południe spłaszczało rzeźbę terenu, a makieta ma wyglądać jak oświetlona lampą w gablocie.
+
+## D15. Góry z pogórzem
+Pierwsza wersja dawała pojedyncze stożki na płaskiej równinie. Teraz pasma mają szerokie pogórze, a nachylenie ogranicza twardość skały (osuwanie do kąta od 36° do 58°), więc powstają doliny, grzbiety i turnie.
+
+## D16. Barwy wykresów
+Cztery ludy mają stałe barwy sprawdzone narzędziem pod kątem ślepoty barw na ciemnym tle: `#c98f1f`, `#c8492f`, `#3f9e6e`, `#5b86d0`. Barwa nigdy nie jest jedynym oznaczeniem: obok stoi godło ludu i wartość.
+
+## D17. Dźwięk z syntezy
+Wszystkie odgłosy (38 rodzajów), otoczenie i muzyka powstają w kodzie przy starcie gry (ok. 1,8 s w tle, 34 MB pamięci). Nie ma nagrań, więc nie ma obcych licencji, a instalator pozostaje mały. Mikser nie zna karty dźwiękowej: można go nagrać do pliku i zmierzyć bez niej. Kompozytor pisze takt po takcie (akordy z płynnym prowadzeniem głosów, bas, rozłożony akord, melodia z dwóch motywów), a po każdym utworze milczy 28–75 s, żeby nie męczyć. Biblioteka `cpal` jest opcjonalna (cecha `sound`), bo na Linuksie wymaga nagłówków ALSA.
+Ograniczenie: na tej maszynie nie ma głośników. Dźwięk oceniałem na podstawie spektrogramów, pomiarów głośności i testów wysokości nut, nie słuchem.

@@ -11,12 +11,12 @@ Stan: `[ ]` do zrobienia, `[x]` działa i sprawdzone, `[-]` wycięte (powód w D
 - [x] Generator świata: kontynenty, erozja, rzeki, klimat, biomy, surowce
 - [x] Rysowanie terenu, wody, drzew, światła, cieni, dnia i nocy
 - [x] Jedna cywilizacja: ludzie, domy, pola, drogi
-- [ ] Trzy moce: kształtowanie terenu, deszcz, meteoryt
-- [ ] Zrzuty obejrzane i ocenione
+- [x] Trzy moce: kształtowanie terenu, deszcz, meteoryt
+- [x] Zrzuty obejrzane i ocenione
 
 ## Etap 3. Symulacja i moce
 Świat
-- [ ] Ustawienia mapy: seed, rozmiar, typ, klimat, surowce
+- [x] Ustawienia mapy: seed, rozmiar, typ, klimat, surowce
 - [ ] Pory roku, pogoda, wahania klimatu
 - [ ] Rośliny: wzrost, rozsiewanie, wycinka, pożary
 - [ ] Zwierzęta: roślinożercy, drapieżniki, rozmnażanie, polowania
@@ -48,8 +48,8 @@ Moce
 - [ ] Menu, nowy świat z podglądem, ustawienia (grafika, dźwięk, sterowanie), samouczek
 - [ ] Karty mieszkańca, osady i państwa, wykresy, nakładki mapy
 - [ ] Polski i angielski, skalowanie 1080p–4K
-- [ ] Muzyka generatywna, otoczenie, efekty mocy
-- [ ] Zapisy: wiele miejsc, autozapis, miniatury, wersjonowany format
+- [x] Muzyka generatywna, otoczenie, efekty mocy
+- [x] Zapisy: wiele miejsc, autozapis, miniatury, wersjonowany format
 
 ## Etap 5. Balans, wydajność, dopracowanie
 - [ ] 20+ seedów przez setki lat bez grafiki, raport
