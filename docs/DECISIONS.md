@@ -256,3 +256,20 @@ około 2 %, a większość z nich to rybacy.
 
 Kto zostanie daleko od domu, po rozbitej armii albo odcięty wodą, wraca do swojej osady. Wcześniej kilkanaście osób potrafiło
 stać w strumieniu latami. Pilnują tego testy `towns_bridge_their_streams` i `the_lost_find_a_home`.
+
+## D55. Obrazy ziemi, które muszą zostać, liczą się do miejsca
+Procesor trzyma gotowe obrazy kawałków ziemi w 420 szufladach, a ostrość dobiera tak, żeby się zmieściły. Nie liczył przy tym
+grubych obrazów całej mapy, które zajmują szuflady zawsze. Przy bardzo dużym oknie potrzebne obrazy wyrzucały się nawzajem bez
+końca: jedno pole zostawało nieostre, a 25 obrazów malowało się w każdej klatce. Teraz miejsce liczy się po odjęciu stałych, a
+obraz użyty w bieżącej klatce nie może zostać wyrzucony. Pilnuje tego test `a_large_window_gets_all_its_ground`.
+
+## D56. Małe okna pokazują całe menu
+Skala interfejsu ma górną granicę zależną od okna, więc w 640×360 i 480×270 mieszczą się karty, kronika i wykresy. Najmniejszy
+rozmiar jest osobny dla okna (640×360) i małego okna (240×135). Karty kończą się nad zasobnikiem mocy, jeśli by na niego weszły.
+
+## D57. Każda łaska i klątwa wygląda i brzmi inaczej
+Pięć łask było tym samym kręgiem światła w pięciu odcieniach, a trzy klątwy tym samym pierścieniem mgły. Zlecenie wprost tego
+zabrania. Teraz uzdrowienie wspina się spiralą wokół każdego człowieka, urodzaj pada z nieba złotym deszczem, natchnienie
+spada gwiazdą i rozlatuje się iskrami do domów, a z pojednaniem wzlatuje stado gołębi. Klątwy są ich odbiciem: z waśnią
+zlatują się kruki i między sąsiadami skaczą czerwone iskry, jałowa ziemia pęka i pyli, a zaraza pełznie nisko między domami
+razem z muchami. Do tego osobne dźwięki: krakanie, bzyczenie, deszcz ziaren i łopot skrzydeł.

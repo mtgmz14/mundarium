@@ -52,6 +52,21 @@ fn another_world_may_be_smaller_or_larger() {
     }
 }
 
+/// A large window over a large map wants more pictures of the ground than there is room for. They get plainer until all fit,
+/// instead of driving each other out for ever.
+#[test]
+fn a_large_window_gets_all_its_ground() {
+    let mut t = Table::new();
+    t.begin(16, 512);
+    t.canvas.resize(2560, 1440);
+    for (at, dist) in [(vec2(275.0, 270.0), 40.0), (vec2(160.0, 200.0), 24.0)] {
+        while !t.turn(at, dist, 0.0) {}
+        let mut n = 0;
+        while { t.draw(0.0); t.canvas.missing() > 0 } { n += 1; assert!(n < 50, "{} pictures still missing at {at}", t.canvas.missing()); }
+        println!("complete after {n} more pictures");
+    }
+}
+
 /// However few points are drawn anew each time, a view at rest ends up as the same picture. Averages of small squares are
 /// compared, and how much they may differ is told by the picture itself, moved a little to the side.
 #[test]

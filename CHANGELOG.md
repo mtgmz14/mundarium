@@ -18,6 +18,9 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - The observer names only what can be seen, looks over hills and follows battles by torchlight. / Obserwator nazywa tylko to,
   co widać, omija wzgórza i śledzi bitwy w świetle pochodni.
 - The chronicle gives true reasons. / Kronika podaje prawdziwe powody.
+- Every blessing and curse has a look and a sound of its own. / Każda łaska i klątwa ma własny wygląd i dźwięk.
+- Menus fit into small windows, and very large windows get sharp ground everywhere. / Menu mieści się w małych oknach, a
+  bardzo duże okna mają wszędzie ostrą ziemię.
 
 ## 0.9.0-beta.2
 

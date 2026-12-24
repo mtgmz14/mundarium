@@ -119,7 +119,7 @@ impl App {
 
     fn open_window(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let icon = |n: usize| winit::window::Icon::from_rgba(crate::emblem::pixels(n), n as u32, n as u32).ok();
-        let mut a = Window::default_attributes().with_title("Mundarium").with_window_icon(icon(if cfg!(windows) { 32 } else { 128 })).with_min_inner_size(LogicalSize::new(240.0, 135.0)).with_visible(false);
+        let mut a = Window::default_attributes().with_title("Mundarium").with_window_icon(icon(if cfg!(windows) { 32 } else { 128 })).with_visible(false);
         #[cfg(windows)]
         { a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(128)); }
         // The name by which desktops find the icon and the entry in their menus.
@@ -184,6 +184,7 @@ impl App {
             Mode::Full => { w.set_window_level(WindowLevel::Normal); w.set_fullscreen(Some(Fullscreen::Borderless(screen))); }
             Mode::Window => {
                 w.set_fullscreen(None);
+                w.set_min_inner_size(Some(LogicalSize::new(640.0, 360.0)));
                 w.set_decorations(true);
                 w.set_resizable(true);
                 w.set_window_level(if self.set.on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
@@ -191,6 +192,7 @@ impl App {
             }
             Mode::Mini => {
                 w.set_fullscreen(None);
+                w.set_min_inner_size(Some(LogicalSize::new(240.0, 135.0)));
                 w.set_decorations(false);
                 w.set_window_level(WindowLevel::AlwaysOnTop);
                 let s = self.set.mini_size;
@@ -248,7 +250,7 @@ impl App {
             Wish::Mini => { self.set.mode = Mode::Mini; self.learn(4); }
             Wish::Window => { self.set.mode = Mode::Window; }
             Wish::Close => self.leave(),
-            Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); }
+            Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); if f != Focus::None { self.learn(1); } }
             Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 1.5); }
             Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.place(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 1.6); } }
             Wish::Favourite(i, on) => self.link.send(Cmd::Favourite(i, on)),
@@ -368,7 +370,6 @@ impl App {
                 self.hud.select(f);
                 if f == Focus::None { self.hud.ground = self.stage.under(m).filter(|p| self.stage.ground.map.inside(*p)); }
                 self.wish(Wish::Select(f));
-                if f != Focus::None { self.learn(1); }
                 self.ui.ticks.push(Tick::Press);
             }
             1 => { if self.hud.power.is_some() { self.hud.power = None; self.hud.aim = None; } else { self.hud.select(Focus::None); self.wish(Wish::Select(Focus::None)); } }
@@ -475,7 +476,11 @@ impl App {
         let mut lap = Instant::now();
         let mut mark = |l: &mut Log, i: usize| { l.laps[i] += lap.elapsed().as_secs_f32() * 1000.0; lap = Instant::now(); };
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let k = if self.set.ui > 0.0 { self.set.ui } else if self.mode == Mode::Mini { (h / 270.0).clamp(0.8, 2.2) } else { (h / 1000.0).min(w / 1500.0).clamp(0.72, 3.0) };
+        let k = if self.mode == Mode::Mini { (h / 270.0).clamp(0.8, 2.2) } else {
+            // Small letters are hard to read, but menus and cards have to fit into the smallest window.
+            let k = if self.set.ui > 0.0 { self.set.ui } else { (h / 1000.0).min(w / 1500.0).clamp(0.72, 3.0) };
+            k.min(h / 540.0).min(w / 900.0).max(0.4)
+        };
         let craft = self.craft();
         if let Some(c) = &mut self.canvas { c.set(craft); }
         let (half, grain) = self.canvas.as_ref().map(|c| (c.half(), c.grain())).unwrap();
@@ -668,7 +673,7 @@ impl App {
         let xy = |i: usize| Some(vec2(num(i)?, num(i + 1)?));
         let word = |i: usize| c.get(i).map(String::as_str).unwrap_or("");
         let button = |s: &str| match s { "right" => 1, "middle" => 2, _ => 0 };
-        let power = |s: &str| Power::ALL.iter().copied().find(|p| format!("{p:?}").eq_ignore_ascii_case(s));
+        let power = |s: &str| { let p = Power::ALL.iter().copied().find(|p| format!("{p:?}").eq_ignore_ascii_case(s)); if p.is_none() { println!("no power called {s}"); } p };
         let mut towns: Vec<(u32, Vec2, mundarium_sim::util::Id)> = self.stage.frame().map(|f| f.towns.iter().map(|t| (t.people, t.pos, t.id)).collect()).unwrap_or_default();
         towns.sort_by_key(|t| std::cmp::Reverse(t.0));
         match word(0) {

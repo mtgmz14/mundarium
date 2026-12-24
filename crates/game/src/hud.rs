@@ -46,6 +46,8 @@ pub struct Hud {
     pub message: Option<(String, Icon, f32)>,
     rows: Vec<Row>, rows_for: (usize, u32, u8, u8), rows_len: usize,
     card_h: f32,
+    /// Where the tray of powers stands in this picture.
+    shelf: Rect,
     pub records: Option<Box<Records>>, records_age: f32,
     /// Where an aimed power started.
     pub aim: Option<Vec2>,
@@ -371,6 +373,7 @@ impl Hud {
         let w = tab.x * 6.0 + pad * 2.0;
         let h = tab.y + pad * 2.0 + (b + pad) * open;
         let r = rect(((u.size.x - w) * 0.5).round(), (u.size.y - u.u(14.0) - h + dy).round(), w, h);
+        self.shelf = r;
         u.block(r);
         u.sheet(r, 0.94);
         let mut q = r.grow(-pad);
@@ -440,14 +443,19 @@ impl Hud {
         }
     }
 
+    /// How far down something standing between `x0` and `x1` may reach: in a narrow window it ends above the tray.
+    fn floor(&self, u: &Ui, x0: f32, x1: f32) -> f32 { if x1 > self.shelf.x && x0 < self.shelf.right() { self.shelf.y - u.u(8.0) } else { u.size.y - u.u(14.0) } }
+
     // Right: chronicle, realms, charts
     fn panel(&mut self, u: &mut Ui, s: &Stage, n: &Now, w: &mut Vec<Wish>) {
         let open = u.ease(id("panel", 0), (self.page != Page::None) as u8 as f32, 13.0);
         if self.page != Page::None { self.last_page = self.page; }
-        if open <= 0.0 { return; }
+        // Who opens a list wants to see its beginning, not where somebody was looking the last time.
+        if open <= 0.0 { u.forget(id("chronicle", 0)); u.forget(id("realms", 0)); return; }
         let pw = u.u(if self.last_page == Page::Charts { 420.0 } else { 352.0 });
         let top = u.u(14.0 + 44.0 + 10.0);
-        let r = rect(u.size.x - (pw + u.u(16.0)) * open, top, pw, u.size.y - top - u.u(14.0));
+        let x = u.size.x - pw - u.u(16.0);
+        let r = rect(u.size.x - (pw + u.u(16.0)) * open, top, pw, self.floor(u, x, x + pw) - top);
         u.panel(r);
         let mut q = r.grow(-u.u(14.0));
         let mut head = q.top(u.u(28.0));
@@ -502,15 +510,19 @@ impl Hud {
     fn remember(&mut self, u: &mut Ui, s: &Stage, width: f32) {
         let shelf = self.shelves.iter().enumerate().map(|(i, v)| (*v as u8) << i).sum();
         let what = (s.era as usize, (width * 8.0) as u32, shelf, story::polish() as u8);
-        if what != self.rows_for || s.news.len() < self.rows_len { self.rows.clear(); self.rows_len = 0; self.rows_for = what; }
+        if what != self.rows_for || s.news.len() < self.rows_len { u.forget(id("chronicle", 0)); self.rows.clear(); self.rows_len = 0; self.rows_for = what; }
+        let (old, mut more) = (self.rows.len(), 0.0);
         for (i, e) in s.news.iter().enumerate().skip(self.rows_len) {
             if e.weight < 2 || !self.shelves[story::shelf(&e.fact) as usize] { continue; }
             let (icon, text) = story::tell(e);
             let lines = u.p.wrap(Face::Text, 13.5 * u.k, width, &text);
             let h = u.u(21.0) + lines.len() as f32 * (13.5 * u.k * 1.38).round() + u.u(8.0);
             self.rows.push(Row { index: i, icon, col: story::mood(&e.fact), year: 1 + (e.tick / YEAR) as u32, lines, h });
+            more += h;
         }
         self.rows_len = s.news.len();
+        // New entries come at the top; what is being read stays where it is.
+        if old > 0 && more > 0.0 { u.lengthen(id("chronicle", 0), more); }
     }
     fn realms(&mut self, u: &mut Ui, s: &Stage, q: Rect, w: &mut Vec<Wish>) {
         let Some(f) = s.frame() else { return };
@@ -589,7 +601,7 @@ impl Hud {
         if !fresh && self.ground.is_none() { return; }
         let cw = u.u(330.0);
         let top = u.u(14.0 + 74.0 + 6.0 + 30.0 + 10.0);
-        let most = u.size.y - top - u.u(14.0);
+        let most = self.floor(u, u.u(16.0), u.u(16.0) + cw) - top;
         let h = self.card_h.clamp(u.u(60.0), most);
         let r = rect(u.u(16.0), top, cw, h);
         u.panel(r);

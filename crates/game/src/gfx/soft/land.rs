@@ -378,10 +378,12 @@ impl Land {
         let (cols, rows) = (Self::cols(g, 0), g.map.h.div_ceil(span(0)));
         self.needed = 0;
         for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
-        // A very large window would need more pictures than there is room for: then all of them get a little less sharp.
-        if self.needed > SLOTS * 86 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < SLOTS * 60 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
+        // The coarsest pictures of the whole land always stay. If the view needs more than there is room for beside them, all
+        // get a little less sharp; otherwise pictures would drive each other out for ever.
+        let room = SLOTS - (0..2).map(|lv| Self::cols(g, lv) * g.map.h.div_ceil(span(lv))).sum::<usize>().min(SLOTS / 2);
+        if self.needed > room * 90 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < room * 62 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
         self.stats = LandStats { items: self.items.len(), missing: self.wanted.iter().filter(|w| w.4).count(), stale: self.wanted.iter().filter(|w| w.0 < URGENT + 5.0).count(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
-        if let Some(a) = ahead { let mut room = (SLOTS * 92 / 100).saturating_sub(self.needed); for tz in 0..rows { for tx in 0..cols { self.foresee(g, a, 0, tx, tz, &mut room); } } }
+        if let Some(a) = ahead { let mut room = (room * 95 / 100).saturating_sub(self.needed); for tz in 0..rows { for tx in 0..cols { self.foresee(g, a, 0, tx, tz, &mut room); } } }
         self.stats.ms[1] = lap();
         self.weave(g, scene, env, view, art, pool, fog);
         self.stats.ms[2] = lap();
@@ -554,9 +556,9 @@ impl Land {
         }
         if let Some(n) = &mut self.next { if !n.ready && n.light.wide.done() && (n.light.near.w < 2 || n.light.near.done()) { n.ready = true; if self.now.is_none() { self.now = self.next.take(); } } }
     }
-    /// Finds room for a picture, throwing away the one not used for the longest time. Nothing if all are being painted.
+    /// Finds room for a picture, throwing away the one not used for the longest time. Nothing if all are needed right now.
     fn take(&mut self, g: &Ground, lv: usize, tx: usize, tz: usize) -> Option<u16> {
-        let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used)? };
+        let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && self.slots[i].used < self.frame && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used)? };
         let s = &mut self.slots[k];
         if s.full || s.used > 0 { let old = s.tz * Self::cols(g, s.lv) + s.tx; if let Some(e) = self.index[s.lv].get_mut(old) { if *e == k as u16 { *e = NONE; } } }
         (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.dirty) = (lv, tx, tz, false, 0, 0, None);

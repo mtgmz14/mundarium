@@ -233,15 +233,19 @@ impl Ui {
         self.p.disc(c, self.u(6.0) + self.u(1.0) * t.warm, blend(BRASS, GOLD, t.warm));
         *v != old
     }
-    /// A row of choices of which one is taken.
+    /// A row of choices of which one is taken, or none if the one taken is in another row.
     pub fn choice(&mut self, id: u64, r: Rect, names: &[&str], v: &mut usize) -> bool {
         let rad = self.u(5.0);
         self.p.fill(r, rad, alpha(rgb(0x0b0c0f), 0.75));
         self.p.outline(r, rad, self.k.max(1.0), alpha(BRASS, 0.28));
         let w = r.w / names.len() as f32;
-        let slide = self.ease(id ^ 0x99, *v as f32, 18.0);
+        let on = *v < names.len();
+        let lit = self.ease(id ^ 0x98, on as u8 as f32, 18.0);
+        // The mark slides within its row and appears where it is needed after it was gone.
+        if on && lit < 0.35 { self.forget(id ^ 0x99); }
+        let slide = if on { self.ease(id ^ 0x99, *v as f32, 18.0) } else { self.anim.get(&(id ^ 0x99)).copied().unwrap_or(0.0) };
         let q = rect(r.x + slide * w, r.y, w, r.h).grow(-self.u(2.0));
-        self.p.grade(q, rad * 0.8, rgb(0x6d5730), rgb(0x534222));
+        if lit > 0.0 { self.p.grade(q, rad * 0.8, alpha(rgb(0x6d5730), lit), alpha(rgb(0x534222), lit)); }
         let mut changed = false;
         for (i, n) in names.iter().enumerate() {
             let c = rect(r.x + i as f32 * w, r.y, w, r.h);
@@ -319,6 +323,8 @@ impl Ui {
         }
         self.scrolls.insert(id, s);
     }
+    /// Something was added at the top of a list: whoever has scrolled down goes on seeing the same.
+    pub fn lengthen(&mut self, id: u64, by: f32) { if let Some(s) = self.scrolls.get_mut(&id) && s.to > 0.0 { s.to += by; s.at += by; s.len += by; } }
     pub fn scroll_to(&mut self, id: u64, y: f32) { self.scrolls.entry(id).or_default().to = y; }
 
     /// Explains the thing under the pointer after a moment.
