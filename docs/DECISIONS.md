@@ -162,3 +162,52 @@ zachodzie niebo świeci jeszcze chwilę na niebiesko.
 ## D36. Jak gra krytyk
 Krytyk jest osobnym agentem. Nie widział kodu ani tych dokumentów, dostaje tylko grę, kryteria z zadania i skrypty, które
 klikają, przewijają i robią zdjęcia. Po każdej rundzie dostaje nową wersję i sprawdza także to, co zgłosił poprzednio.
+
+## D37. Lasy, które zostają, i jedzenie z ogrodów
+W starszych światach drewno zjadało wszystkie lasy. Drwale zostawiają teraz połowę każdego lasu, żeby sam się odsiał, od
+drugiej epoki sadzą młode drzewo w miejscu ściętego, a w epoce pary węgiel zastępuje drewno opałowe. Yrven żywią się z leśnych
+ogrodów, a Skarn trzymają kozy, którym wystarcza mech i oset, więc żaden z tych ludów nie musi zamieniać okolicy w pola.
+
+## D38. Miasta dalej od siebie, puste domy niszczeją, nieużywane drogi zarastają
+Świat zapełniał się po trzystu latach tak, że nic nowego nie miało gdzie powstać. Nowe osady trzymają większy odstęp, domy
+bez mieszkańców popadają w ruinę, a droga, którą nikt nie chodzi, wraca do trawy. Upadłe miasto naprawdę zwalnia miejsce.
+
+## D39. Pierwsze stulecie z wydarzeniami
+Krytyk nudził się przez pierwsze 25 lat. Osady wysyłają zwiadowców, pierwsze spotkanie dwóch ludów jest wydarzeniem i od razu
+ustala ich stosunki, rzemiosło można podpatrzyć u sąsiada, a drapieżniki i zarazy są groźniejsze. W dwóch sprawdzonych światach
+pierwsze spotkania przypadły na lata 1–11, a pierwsze starcia na lata 11–14.
+
+## D40. Kronika mówi, dlaczego
+Każdy wpis bierze powód z tego samego miejsca w symulacji, które zdarzenie wywołało. Klęski podają liczbę ofiar i zburzonych
+domów, a opuszczenie miasta prawdziwą przyczynę. Nowe rodzaje wpisów są dopisywane na końcu listy, więc zapisy pierwszej
+wersji formatu wciąż się otwierają.
+
+## D41. Podpis obserwatora dopiero z dowodem
+Obserwator podpisuje ujęcie po dotarciu na miejsce i tylko wtedy, gdy zapowiadane zdarzenie nadal trwa (ogień płonie, oddziały
+walczą, wyprawa jest w kadrze). Drzewa na linii wzroku maleją, a kamera omija wzgórza.
+
+## D42. Ziemia malowana przed kamerą
+Kamera wie, dokąd leci, więc obrazy ziemi na trasie powstają wcześniej. Przy skoku w odległe miejsce zasłona czeka, aż ziemia
+będzie gotowa, zamiast odsłaniać rozmytą. Praca w tle dostaje tyle czasu, ile zostaje po narysowaniu klatki.
+
+## D43. Ludzie i zwierzęta z daleka jako małe obrazki
+Z daleka byli kolorowymi prostokątami. Teraz z tych samych modeli malują się małe obrazki w kilku wielkościach, ustawieniach i
+krokach (`crowd.rs`), a bardzo daleko zostają kropki.
+
+## D44. Tkanie zamiast mniejszej ostrości
+Na procesorze pełny obraz 1080p nie mieści się w 16 ms, a powiększanie mniejszego dawało schodki jak w pixel arcie. Rysowany
+jest więc co drugi, trzeci lub czwarty punkt, w każdej klatce inny, i obraz dochodzi do pełnej ostrości w ułamku sekundy. Test
+`a_still_picture_becomes_as_sharp_as_the_window` pilnuje, że w spoczynku wychodzi dokładnie ten sam obraz co z rysowania
+wszystkiego naraz. Rzeczy ruchome są rysowane osobno i w całości, bo z kilku klatek zostawałyby po nich smugi. Zmiany światła
+są śledzone osobno dla każdego małego pola, żeby zmierzch i cienie chmur nie zostawiały kratki.
+
+Odrzucone: samo wygładzanie krawędzi po powiększeniu (nadal gubiło drobne rzeczy) i niższa liczba klatek.
+
+## D45. Szczegółowość wynika z wielkości okna
+Dokładność domów, terenu i trawy zależała od liczby rysowanych punktów, więc przy obciążeniu domy zmieniały wielkość, a trawa
+znikała. Teraz zależy tylko od wielkości okna. Teren upraszcza się jedynie w szybkim przelocie, gdy i tak nie widać szczegółów.
+
+## D46. Okna 4K na procesorze w połowie wielkości
+Powyżej 5 mln punktów świat jest tkany w połowie szerokości i wysokości, a potem dokładnie dwa razy powiększany filtrem
+sześciennym. Interfejs jest rysowany w pełnej ostrości. Daje to 34–48 kl./s zamiast 13–20. Z kartą graficzną 4K jest rysowane
+w całości, a gdy karta nie nadąża, działa D28.

@@ -43,6 +43,35 @@ Co przeszkadzało najbardziej: po każdym kroku symulacji gra liczyła od nowa 2
 
 Pozostałe spóźnione klatki przychodzą seriami. W tym samym czasie `/proc/stat` pokazuje, że gospodarz maszyny wirtualnej zabiera ok. 7% czasu procesora, więc na tę część nie mam wpływu.
 
+## Tkanie obrazu na samym procesorze
+Do bety 2 gra na słabym procesorze rysowała świat w mniejszej liczbie punktów (45 % boku) i powiększała obraz. Klatek było
+dość, ale krawędzie wyglądały jak pixel art. Teraz w każdej klatce rysowany jest co drugi, trzeci albo czwarty punkt w obu
+kierunkach, za każdym razem inny, a pełny obraz składa się z kolejnych klatek (`gfx/soft/loom.rs`). Stary obraz przesuwa się
+razem z kamerą. Ludzie, zwierzęta, statki, iskry i deszcz są rysowane w pełnej ostrości w każdej klatce.
+
+Ten sam świat (5,5 tys. mieszkańców), 1920×1080, 4 wątki, pomiar z `--log`:
+
+| Widok | przed: ostrość 0,45 | pierwsza wersja tkania | teraz | praca nad klatką teraz, mediana / 95. centyl |
+|---|---|---|---|---|
+| gęste miasto z odległości 60 | 59,5 kl./s | 58,5–59,4 | **58,9–59,8** | 11,3 / 20,0 ms |
+| tłum z odległości 26, ok. 300 osób w kadrze | 59,1–59,3 | 49–52 | **57–60** | 14,6 / 22 ms |
+| okolica z odległości 200 | – | 59 | **59,1–60,0** | 9,9 / 14,6 ms |
+| cały świat (460) | 59,3–59,8 | 56 | **57–59** | 13,7 / 21,2 ms |
+| dwie minuty przelotów obserwatora | 44–57 | 57 | **58,1–59,8** | 11,5 / 20,6 ms |
+
+W pierwszych 10 sekundach po wczytaniu świata jest 50 kl./s, bo wtedy malują się obrazy ziemi.
+
+3840×2160 na tym samym procesorze (świat w połowie wielkości, napisy w pełnej ostrości):
+
+| | przed | tkanie wszystkich 8 mln punktów | teraz |
+|---|---|---|---|
+| gęste miasto | 13–20 kl./s | 19,5–25 | **34–38** |
+| okolica z odległości 200 | – | 34 | **42–48** |
+
+Co dały poszczególne kroki w widoku tłumu: prostsze modele ludzi i zwierząt na średnią odległość 49–52 → 56,9 kl./s, dobór
+gęstości według obciążenia → 59,0, przesuwanie starego obrazu 4,2 → 3,0 ms na jednym wątku, drobniejsze łaty 8×8 przy
+łączeniu i rzadsza siatka terenu ok. 1 ms na klatkę.
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 
@@ -53,6 +82,21 @@ Pozostałe spóźnione klatki przychodzą seriami. W tym samym czasie `/proc/sta
 | małe okno 480×270, obserwator | 91% | **52%** | −43% |
 
 Sam limit obrazów (30 na sekundę) dawał 151%. Połowa wątków obniżyła to do 120%, bo dwa wątki na jednym rdzeniu przeszkadzają sobie nawzajem, a 24 obrazy zamiast 30 do 98%.
+
+## Godzina nieprzerwanej gry
+Windows Server 2025 na maszynie GitHub Actions (bez karty graficznej), wersja 0.9.0-beta.2, okno 1000×640, świat z seeda 16 od
+roku 126 do 319, w tym zapisy i wczytania w trakcie ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51573899566)):
+
+| | |
+|---|---|
+| czas pomiaru | 64,9 minuty, wyjście bez błędu |
+| mieszkańcy | od 5813 do 14 324, na końcu 7278 |
+| klatki na sekundę | średnio 59,9, najgorsza dwudziesta część 59,7, najgorsze 10 s 57,8 |
+| 99 % klatek | do 17,4 ms |
+| pamięć | 304 MB w pierwszych pięciu minutach, 326 MB w ostatnich, najwyżej 342 MB |
+| najdłuższe klatki | 386, 380, 378 i 357 ms, wszystkie przy zapisie i wczytaniu |
+
+Pamięć trzyma się około 320 MB i czasem spada, więc wycieku nie widać. Test powtórzę z wersją końcową.
 
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).
