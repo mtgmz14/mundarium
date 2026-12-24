@@ -1,0 +1,12 @@
+# Platform maths differs between operating systems and would break determinism.
+disallowed-methods = [
+  { path = "f32::sin", reason = "use util::m" }, { path = "f32::cos", reason = "use util::m" },
+  { path = "f32::tan", reason = "use util::m" }, { path = "f32::exp", reason = "use util::m" },
+  { path = "f32::ln", reason = "use util::m" }, { path = "f32::powf", reason = "use util::m" },
+  { path = "f32::atan2", reason = "use util::m" }, { path = "f32::hypot", reason = "use util::m" },
+  { path = "f32::sin_cos", reason = "use util::m" }, { path = "f32::mul_add", reason = "fused result differs" },
+]
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap or Vec" },
+  { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet or Vec" },
+]

@@ -1,0 +1,12 @@
+[package]
+name = "mundarium-lab"
+description = "Headless experiments: map previews, long simulations, balance statistics."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+mundarium-sim.workspace = true
+png.workspace = true
+glam.workspace = true

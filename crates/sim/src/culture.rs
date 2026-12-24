@@ -1,0 +1,164 @@
+//! The four peoples. Differences here are rules of behaviour, not just numbers: what they eat, where they
+//! settle, how they build, what starts their wars and how their states fall apart.
+use crate::map::{Biome, Map};
+use crate::util::*;
+use serde::{Deserialize, Serialize};
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub enum Culture { Halmar, Tazgar, Yrven, Skarn }
+
+/// How a people chooses who rules, and therefore how its states break.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Rule {
+    /// Eldest child inherits; without an heir the realm may split.
+    Dynasty,
+    /// The strongest leads; when a great khan dies, the horde divides.
+    Horde,
+    /// A council of elders; slow to act, never in a succession crisis.
+    Council,
+    /// The richest smith is elected; loyal while trade flows.
+    Guild,
+}
+
+/// Shape of a settlement on the ground.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout { Streets, Rings, Scattered, Terraces }
+
+pub struct Traits {
+    pub rule: Rule,
+    pub layout: Layout,
+    /// Expected span of life in years.
+    pub lifespan: f32,
+    /// Children per couple relative to the average.
+    pub fertility: f32,
+    /// Share of yearly opinion that is forgotten. Low values mean long grudges.
+    pub forget: f32,
+    /// Inclination to attack when a reason exists.
+    pub aggression: f32,
+    /// How many towns a state of this people can hold before distance breeds unrest.
+    pub reach: f32,
+    /// Speed of learning.
+    pub learning: f32,
+    /// Distance they like to keep between towns.
+    pub spacing: f32,
+    pub walk: f32,
+    pub melee: f32,
+    pub ranged: f32,
+}
+
+impl Culture {
+    pub const ALL: [Culture; 4] = [Culture::Halmar, Culture::Tazgar, Culture::Yrven, Culture::Skarn];
+    pub fn from_u8(v: u8) -> Culture { Self::ALL[(v & 3) as usize] }
+
+    pub fn traits(self) -> &'static Traits {
+        match self {
+            // Farmers of the river plains: many children, granaries, roads, wars over land.
+            Culture::Halmar => &Traits { rule: Rule::Dynasty, layout: Layout::Streets, lifespan: 58.0, fertility: 1.12, forget: 0.055, aggression: 0.85, reach: 9.0, learning: 1.0, spacing: 21.0, walk: 1.0, melee: 1.0, ranged: 0.9 },
+            // Herders of the steppe: move when the grass is gone, raid when they are hungry.
+            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.02, forget: 0.09, aggression: 1.55, reach: 5.5, learning: 0.82, spacing: 25.0, walk: 1.45, melee: 1.15, ranged: 1.1 },
+            // Keepers of the forest: few, long-lived, never fell a living grove, never forgive those who do.
+            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.74, forget: 0.03, aggression: 0.55, reach: 7.0, learning: 0.94, spacing: 19.0, walk: 1.08, melee: 0.9, ranged: 1.55 },
+            // Smiths of the mountains: hungry, walled in, rich in metal, with a long memory.
+            Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 0.88, forget: 0.018, aggression: 0.75, reach: 6.0, learning: 1.14, spacing: 20.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
+        }
+    }
+
+    /// How much this people would like to live on a cell, `0..1`.
+    pub fn site(self, map: &Map, c: usize) -> f32 {
+        let (f, g, h) = (map.fert[c] as f32 / 255.0, map.grass[c] as f32 / 255.0, map.height[c]);
+        let t = map.celsius(c);
+        let warm = smooth(-4.0, 3.0, t) * smooth(36.0, 28.0, t);
+        let b = map.biome(c);
+        warm * match self {
+            Culture::Halmar => f * 1.15 * if matches!(b, Biome::Meadow | Biome::Forest | Biome::Swamp) { 1.0 } else { 0.8 },
+            Culture::Tazgar => g * match b { Biome::Steppe => 1.5, Biome::Savanna => 1.35, Biome::Meadow => 0.95, Biome::Tundra => 0.7, Biome::Desert => 0.4, _ => 0.25 },
+            Culture::Yrven => match b { Biome::Forest => 1.0, Biome::Taiga => 0.85, Biome::Jungle => 0.95, Biome::Swamp => 0.55, Biome::Meadow => 0.25, _ => 0.08 },
+            Culture::Skarn => smooth(3.0, 8.0, h) * smooth(24.0, 15.0, h) * 0.75 + if map.ore[c] != 0 { 0.5 } else { 0.0 } + f * 0.15,
+        }
+    }
+
+    pub fn person_name(self, seed: u32, female: bool) -> String {
+        let mut r = Rng::new(seed as u64 ^ 0xaa55);
+        let (a, b, f, x): (&[&str], &[&str], &[&str], &[&str]) = match self {
+            Culture::Halmar => (&["Al", "Ber", "Dor", "El", "Hal", "Is", "Lor", "Mar", "Nel", "Or", "Ros", "Tam", "Vel", "Wen", "Jo", "Kas"], &["", "", "de", "li", "ma", "ri", "vi", "na"], &["a", "ena", "ina", "ia", "ela"], &["an", "en", "is", "or", "ric", "win"]),
+            Culture::Tazgar => (&["Ba", "Che", "Du", "Ga", "Jo", "Kha", "Mu", "No", "Ot", "Qa", "Sa", "Ta", "Tu", "Ur", "Yes", "Zo"], &["", "ra", "ga", "lu", "ti", "sh"], &["khai", "lun", "ra", "sa", "ye"], &["gan", "dai", "kur", "mur", "tar", "zuk"]),
+            Culture::Yrven => (&["Ae", "Cel", "Eli", "Fae", "Ily", "Lae", "Mire", "Ny", "Oro", "Syl", "Thae", "Uly", "Wyn", "Yv"], &["", "", "la", "re", "th", "ve"], &["wen", "riel", "ne", "lis", "ya"], &["dor", "las", "nor", "ven", "ion"]),
+            Culture::Skarn => (&["Bro", "Dag", "Dur", "Gor", "Grim", "Hag", "Kor", "Mor", "Rag", "Skor", "Stur", "Thor", "Ulf", "Var"], &["", "", "ga", "ma", "ni", "da"], &["da", "hild", "na", "run", "ga"], &["din", "grim", "nar", "rik", "gar", "mund"]),
+        };
+        let end = if female { f } else { x };
+        format!("{}{}{}", a[r.below(a.len())], b[r.below(b.len())], end[r.below(end.len())])
+    }
+
+    pub fn place_name(self, seed: u32) -> String {
+        let mut r = Rng::new(seed as u64 ^ 0x77aa);
+        let (a, m, b): (&[&str], &[&str], &[&str]) = match self {
+            Culture::Halmar => (&["Alder", "Bel", "Cor", "Dal", "Ember", "Hal", "Jor", "Lin", "Mel", "Nor", "Ol", "Pel", "Ros", "Sel", "Tor", "Ul", "Ves", "Wil"], &["", "", "a", "e", "i", "en"], &["ford", "mar", "ton", "wick", "holm", "by", "sted", "dale", "mere"]),
+            Culture::Tazgar => (&["Ak", "Bar", "Dzun", "Gur", "Kar", "Khur", "Or", "Sar", "Tab", "Tar", "Tog", "Ur", "Yar", "Zam"], &["", "a", "u", "o"], &["dai", "gan", "khot", "gur", "tash", "zar", "bulak", "tai"]),
+            Culture::Yrven => (&["Ael", "Bryn", "Cael", "Eir", "Fen", "Gwyl", "Isil", "Lor", "Myr", "Nim", "Oth", "Rhos", "Sil", "Tal", "Yth"], &["", "a", "e", "ia", "y"], &["dwen", "lith", "mor", "ros", "thel", "vanna", "wyn", "nor"]),
+            Culture::Skarn => (&["Bal", "Brak", "Dun", "Garn", "Hrod", "Kald", "Krag", "Mol", "Orn", "Rok", "Skar", "Stal", "Thrum", "Vard"], &["", "", "a", "u"], &["berg", "dal", "fast", "gard", "heim", "holt", "nir", "stad", "tind"]),
+        };
+        format!("{}{}{}", a[r.below(a.len())], m[r.below(m.len())], b[r.below(b.len())])
+    }
+}
+
+/// Ages of a civilisation. A people can fall back when too few remain to keep the knowledge alive.
+pub const EPOCHS: usize = 5;
+
+/// Things a state can learn, in the order of [`TECHS`].
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub enum Tech {
+    Farming, Herding, Pottery, Carpentry, Healing,
+    Bronze, Wheel, Writing, Sailing, Masonry,
+    Iron, Rotation, Mills, Law, Medicine,
+    Powder, Printing, Banking, Bastions, Navigation,
+    Steam, Factories, Fertiliser, Vaccines, Railways,
+}
+pub struct TechInfo { pub tech: Tech, pub epoch: u8, pub cost: f32, /** Appeal to Halmar, Tazgar, Yrven, Skarn. */ pub taste: [f32; 4] }
+const fn t(tech: Tech, epoch: u8, cost: f32, taste: [f32; 4]) -> TechInfo { TechInfo { tech, epoch, cost, taste } }
+pub const TECHS: [TechInfo; 25] = [
+    t(Tech::Farming, 0, 1.0, [3.0, 0.4, 1.0, 1.4]), t(Tech::Herding, 0, 1.0, [1.0, 3.0, 0.6, 1.0]), t(Tech::Pottery, 0, 0.9, [1.6, 0.8, 1.0, 1.0]), t(Tech::Carpentry, 0, 1.1, [1.2, 1.0, 1.8, 0.9]), t(Tech::Healing, 0, 1.0, [0.8, 0.8, 2.4, 0.6]),
+    t(Tech::Bronze, 1, 1.0, [1.0, 1.2, 0.5, 3.0]), t(Tech::Wheel, 1, 0.9, [1.5, 2.2, 0.8, 1.0]), t(Tech::Writing, 1, 1.0, [1.6, 0.6, 1.8, 1.0]), t(Tech::Sailing, 1, 1.0, [1.4, 0.7, 1.0, 0.7]), t(Tech::Masonry, 1, 1.1, [1.2, 0.5, 0.6, 2.2]),
+    t(Tech::Iron, 2, 1.1, [1.1, 1.4, 0.6, 3.0]), t(Tech::Rotation, 2, 1.0, [2.4, 0.6, 1.4, 1.0]), t(Tech::Mills, 2, 1.0, [1.8, 0.6, 1.0, 1.2]), t(Tech::Law, 2, 0.9, [1.4, 0.9, 1.6, 1.4]), t(Tech::Medicine, 2, 1.0, [1.0, 0.7, 2.4, 0.8]),
+    t(Tech::Powder, 3, 1.1, [1.0, 1.4, 0.5, 2.4]), t(Tech::Printing, 3, 1.0, [1.6, 0.7, 2.0, 1.2]), t(Tech::Banking, 3, 1.0, [1.5, 0.9, 0.8, 1.9]), t(Tech::Bastions, 3, 1.0, [1.1, 0.5, 0.9, 2.0]), t(Tech::Navigation, 3, 1.0, [1.7, 0.8, 1.0, 0.7]),
+    t(Tech::Steam, 4, 1.2, [1.2, 0.9, 0.5, 2.6]), t(Tech::Factories, 4, 1.1, [1.3, 0.8, 0.5, 2.0]), t(Tech::Fertiliser, 4, 1.0, [2.2, 0.9, 1.2, 0.9]), t(Tech::Vaccines, 4, 1.0, [1.2, 1.0, 2.4, 1.0]), t(Tech::Railways, 4, 1.1, [1.5, 1.6, 0.6, 1.5]),
+];
+/// Set of known techs, one bit each.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Known(pub u32);
+impl Known {
+    #[inline] pub fn has(self, t: Tech) -> bool { self.0 >> t as u32 & 1 != 0 }
+    pub fn add(&mut self, t: Tech) { self.0 |= 1 << t as u32; }
+    pub fn drop(&mut self, t: Tech) { self.0 &= !(1 << t as u32); }
+    pub fn count(self, epoch: u8) -> usize { TECHS.iter().filter(|i| i.epoch == epoch && self.has(i.tech)).count() }
+    /// An age begins once most of the previous one is understood.
+    pub fn epoch(self) -> u8 {
+        let mut e = 0;
+        while (e as usize) < EPOCHS - 1 && self.count(e) >= 4 && self.count(e + 1) >= 1 { e += 1; }
+        e
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn epochs_need_foundations() {
+        let mut k = Known::default();
+        assert_eq!(k.epoch(), 0);
+        k.add(Tech::Bronze);
+        assert_eq!(k.epoch(), 0, "one advanced idea does not make an age");
+        for t in [Tech::Farming, Tech::Herding, Tech::Pottery, Tech::Carpentry] { k.add(t); }
+        assert_eq!(k.epoch(), 1);
+        k.drop(Tech::Farming);
+        assert_eq!(k.epoch(), 0, "losing the basics means falling back");
+    }
+    #[test]
+    fn names_are_stable_and_nonempty() {
+        for c in Culture::ALL { for s in 0..50 {
+            assert_eq!(c.person_name(s, true), c.person_name(s, true));
+            assert!(c.place_name(s).len() >= 4);
+        } }
+    }
+}

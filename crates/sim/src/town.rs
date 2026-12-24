@@ -1,0 +1,894 @@
+//! Settlements: who does what, what gets built and where, fields, trade, new colonies and wandering camps.
+use crate::chronicle::{Fact, Peril};
+use crate::culture::*;
+use crate::map::*;
+use crate::model::*;
+use crate::path::FORD;
+use crate::people::RATION;
+use crate::util::*;
+use crate::world::World;
+use glam::{Vec2, vec2};
+
+const PLAN: u64 = 40;
+/// Units of each good a person wants the town to keep.
+const KEEP: [f32; GOODS] = [9.0, 0.9, 0.6, 0.35, 0.40, 0.45];
+const VALUE: [f32; GOODS] = [1.0, 1.4, 1.6, 2.4, 5.0, 5.5];
+
+impl World {
+    pub(crate) fn town_step(&mut self) {
+        for s in 1..self.fields.slots() { if (self.tick + s as u64) % 20 == 0 && let Some(id) = self.fields.id_at(s) { self.grow_field(id); } }
+        for s in 1..self.towns.slots() {
+            let Some(id) = self.towns.id_at(s) else { continue };
+            if self.tick >= self.towns[id].next_plan { self.towns[id].next_plan = self.tick + PLAN; self.plan_town(id); }
+        }
+        // Ruins crumble year by year and finally vanish under the grass.
+        for s in 1..self.buildings.slots() {
+            if (self.tick + s as u64 * 7) % YEAR != 0 { continue; }
+            let Some(id) = self.buildings.id_at(s) else { continue };
+            let b = &mut self.buildings[id];
+            if b.ruin > 0 { b.ruin += 1; let last = [9, 16, 34, 40, 44][b.epoch as usize & 7] + if b.kind == Kind::Monument { 60 } else { 0 }; if b.ruin > last { self.remove_building(id); } }
+        }
+    }
+
+    // ---- founding ----------------------------------------------------------------------------------------
+
+    /// Best spot for a first village of this people, away from everyone else.
+    pub fn birthplace(&mut self, c: Culture) -> Option<usize> {
+        let mut best: Option<(f32, usize)> = None;
+        for _ in 0..500 {
+            let i = self.rng.below(self.map.len());
+            let p = self.map.center(i);
+            if p.x < 14.0 || p.y < 14.0 || p.x > self.map.w as f32 - 14.0 || p.y > self.map.h as f32 - 14.0 { continue; }
+            let crowd = self.towns.iter().map(|(_, t)| t.pos.distance(p)).fold(1e9, f32::min);
+            if crowd < 40.0 { continue; }
+            let s = self.site_score(c, p) + smooth(40.0, 110.0, crowd) * 0.25;
+            if best.is_none_or(|b| s > b.0) { best = Some((s, i)); }
+        }
+        best.filter(|b| b.0 > 0.12).map(|b| b.1)
+    }
+    /// How good a place is for a settlement: soil or ore for the people in question, water, level ground.
+    pub fn site_score(&self, c: Culture, p: Vec2) -> f32 {
+        let i = self.map.cell(p);
+        if self.map.depth(i) > 0.05 || self.map.slope(i) > 0.55 || self.map.occ[i] != 0 { return -1.0; }
+        let (mut s, mut wet, mut land, mut n) = (0.0, 0.0f32, 0.0, 0.0);
+        for k in 0..28 {
+            let a = k as f32 * 2.399_963;
+            let q = p + vec2(m::cos(a), m::sin(a)) * (1.6 * (k as f32 + 0.5).sqrt() * 1.35);
+            if !self.map.inside(q) { continue; }
+            let j = self.map.cell(q);
+            n += 1.0;
+            if self.map.depth(j) > 0.05 { wet += 1.0; continue; }
+            land += 1.0;
+            s += c.site(&self.map, j) - self.map.rad[j] as f32 / 90.0 - if self.map.lava[j] > 0.0 || self.map.biome[j] == Biome::Ash as u8 { 0.6 } else { 0.0 } - (self.map.slope(j) - 0.5).max(0.0) * 0.3;
+        }
+        if land < n * 0.62 { return -1.0; }
+        let mut v = s / land + (wet / n).min(0.22) * 0.8;
+        // Places of great disasters are shunned for generations.
+        for &(q, r, _) in &self.scars { if q.distance(p) < r { v -= 0.5; } }
+        v
+    }
+    pub fn found_tribe(&mut self, culture: Culture, pos: Vec2, n: usize, announce: bool) -> Id {
+        let mut folk = vec![];
+        for i in 0..n {
+            let age = if i < n * 2 / 3 { self.rng.range(17.0, 34.0) } else { self.rng.range(2.0, 13.0) };
+            let q = pos + self.in_disc(3.0);
+            let c = self.dry(q, pos);
+            let p = self.person(culture, self.map.center(c), age, i % 2 == 0);
+            folk.push(self.people.add(p));
+        }
+        let state = self.new_state(culture, folk[0]);
+        let town = self.new_town(culture, state, pos, folk.clone(), false);
+        for pair in folk[..n * 2 / 3].chunks(2) { if let [a, b] = pair { let line = self.people[*b].line; self.people[*a].spouse = *b; self.people[*a].line = line; self.people[*b].spouse = *a; } }
+        self.towns[town].stock = [n as f32 * RATION * 0.9, 26.0, 8.0, 0.0, 2.0, 0.0];
+        if culture == Culture::Tazgar { self.spawn_herd(Beast::Sheep, pos + vec2(4.0, 3.0), 7, town); self.spawn_herd(Beast::Horse, pos + vec2(-4.0, 3.0), 5, town); self.towns[town].herd = 12; }
+        if announce { let name = self.town_name(town); self.note(pos, 4, state, Fact::Arrival { culture, town: name }); }
+        town
+    }
+    pub fn new_town(&mut self, culture: Culture, state: Id, pos: Vec2, folk: Vec<Id>, colony: bool) -> Id {
+        let mut name = String::new();
+        for _ in 0..12 { name = culture.place_name(self.rng.next() as u32); if !self.towns.iter().any(|(_, t)| t.name == name) { break; } }
+        let angle = self.rng.range(0.0, std::f32::consts::TAU);
+        let epoch = self.states.get(state).map_or(0, |s| s.epoch);
+        let id = self.towns.add(Town {
+            name: name.clone(), culture, state, pos, founded: self.tick, people: vec![], buildings: vec![], fields: vec![], stock: [folk.len() as f32 * RATION * 0.5, 14.0, 4.0, 0.0, 0.0, 0.0], wealth: 0.0,
+            jobs: [0; JOBS], want: [0; JOBS], radius: 8.0, angle, epoch, mood: 0.6, unrest: 0.05, dread: 0.0, awe: 0.0, scar: None, hunger: 0.0, next_plan: self.tick + 5, claimed: 0, ruler: Id::NONE,
+            food_in: [0.0; 2], food_out: [0.0; 2], near: vec![], near_at: 0, walled: false, shore: vec![], quarry: vec![], sick: 0, famine: false, held: 0, blight: 0.0, blessed: 0, inspired: 0, discord: 0,
+            milk: 0.0, herd: 0, alarm: 0, settled: self.tick, ring: vec![], roadwork: vec![], stats_dead: 0, moving: false,
+        });
+        for f in folk { self.move_in(f, id); }
+        if let Some(s) = self.states.get_mut(state) { s.towns.push(id); if s.capital.none() { s.capital = id; } }
+        // A hearth to gather around and the first roofs come along with the settlers.
+        self.add_building(Kind::Hall, id, pos, angle, culture, epoch, 1.0);
+        self.claim(id);
+        let n = self.towns[id].people.len();
+        for _ in 0..(n / 7).max(1) { if let Some((p, a)) = self.find_site(id, Kind::House) { self.add_building(Kind::House, id, p, a, culture, epoch, 0.55); } }
+        self.tally.founded += 1;
+        if colony { let st = self.state_name(state); self.note(pos, 2, state, Fact::TownFounded { town: name, state: st, culture, colony }); }
+        id
+    }
+    /// Gives up a settlement. Its houses stay behind as ruins.
+    pub fn abandon(&mut self, id: Id, peril: Option<Peril>, quiet: bool) {
+        let Some(t) = self.towns.get(id) else { return };
+        let (pos, name, state, buildings, fields, folk, tents) = (t.pos, t.name.clone(), t.state, t.buildings.clone(), t.fields.clone(), t.people.clone(), t.culture == Culture::Tazgar && t.epoch < 2);
+        for b in buildings {
+            if tents || self.buildings.get(b).is_some_and(|b| b.done < 1.0) { self.remove_building(b); }
+            else if let Some(b) = self.buildings.get_mut(b) { b.ruin = 1; b.town = Id::NONE; b.tenants = 0; b.fire = 0.0; }
+        }
+        for f in fields { if let Some(f) = self.fields.remove(f) { for c in f.cells { self.map.crop[c as usize] = 0; self.map.mark(c as usize, DIRTY_GROUND); } } }
+        for o in &mut self.map.owner { if *o == id.slot() as u16 { *o = 0; } }
+        for f in folk { if let Some(p) = self.people.get_mut(f) { p.town = Id::NONE; p.home = Id::NONE; p.inside = false; } }
+        for (_, a) in self.beasts.iter_mut() { if a.town == id { a.town = Id::NONE; } }
+        if let Some(s) = self.states.get_mut(state) { s.towns.retain(|&x| x != id); }
+        self.towns.remove(id);
+        self.map.dirty.iter_mut().for_each(|d| *d |= DIRTY_GROUND);
+        if !quiet { self.tally.lost += 1; self.note(pos, 2, state, Fact::TownLost { town: name, peril }); }
+    }
+
+    /// Redraws which cells belong to the town.
+    pub fn claim(&mut self, id: Id) {
+        let t = &self.towns[id];
+        let n = t.people.len() as f32;
+        let r = (6.5 + n.sqrt() * match t.culture { Culture::Tazgar => 1.35, Culture::Yrven => 1.30, _ => 1.12 }).min(27.0);
+        let (pos, slot) = (t.pos, id.slot() as u16);
+        self.towns[id].radius = r;
+        self.towns[id].claimed = self.tick;
+        for (c, d) in self.map.disc(pos, r + 4.0) {
+            let o = self.map.owner[c];
+            if d > r { if o == slot { self.map.owner[c] = 0; self.map.mark(c, DIRTY_GROUND); } continue; }
+            if o == slot || self.map.depth(c) > 1.2 { continue; }
+            if o != 0 && let Some(u) = self.towns.at(o as usize) && u.pos.distance(self.map.center(c)) / u.radius <= d / r { continue; }
+            self.map.owner[c] = slot;
+            self.map.mark(c, DIRTY_GROUND);
+        }
+        let cells = self.map.disc(pos, r + 12.0);
+        let (mut shore, mut quarry) = (vec![], vec![]);
+        for (c, _) in cells {
+            if self.map.depth(c) > 0.4 { continue; }
+            if shore.len() < 40 && self.map.neighbors4(c).any(|n| self.map.depth(n) > 0.35 && self.map.biome(n).water()) { shore.push(c as u32); }
+            let ore = self.map.ore[c] != 0 && self.map.ore_left[c] > 0;
+            if (ore || self.map.biome(c) == Biome::Rock) && quarry.len() < 60 && self.map.occ[c] == 0 && self.land[c] == self.land[self.map.cell(pos)] { quarry.push(c as u32); if ore { quarry.push(c as u32); } }
+        }
+        let t = &mut self.towns[id];
+        t.shore = shore;
+        t.quarry = quarry;
+    }
+
+    // ---- the regular council -----------------------------------------------------------------------------
+
+    fn plan_town(&mut self, id: Id) {
+        let now = self.tick;
+        if self.towns[id].people.is_empty() { let p = self.towns[id].scar; self.abandon(id, p, false); return; }
+        if self.towns[id].moving {
+            // On the road nobody plans houses. If the caravan is gone the camp stays where it is.
+            if !self.parties.iter().any(|(_, p)| p.errand == Errand::Move && p.town == id) { self.pitch_camp(id); }
+            return;
+        }
+        let t = &self.towns[id];
+        let folk = t.people.clone();
+        let (state, culture, pos) = (t.state, t.culture, t.pos);
+        let pop = folk.len() as f32;
+        let known = self.states.get(state).map_or(Known::default(), |s| s.known);
+
+        let (mut jobs, mut hunger, mut mood, mut sick, mut own) = ([0u16; JOBS], 0.0, 0.0, 0u16, 0usize);
+        for &p in &folk { let q = &self.people[p]; jobs[q.job as usize] += 1; hunger += q.hunger; mood += q.mood; sick += (q.sick > 0) as u16; own += (q.culture == culture) as usize; }
+        let herd = if now % (PLAN * 4) < PLAN { self.owned(id) as u16 } else { self.towns[id].herd };
+        let ready: Vec<Kind> = self.towns[id].buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.ready()).map(|b| b.kind).collect();
+        let has = |k: Kind| ready.contains(&k);
+        let store = 260.0 + ready.iter().filter(|&&k| k == Kind::Granary).count() as f32 * if culture == Culture::Halmar { 1300.0 } else { 900.0 };
+        let weary = self.states.get(state).map_or(0.0, |s| s.weariness);
+        let rooms = self.free_rooms(id);
+        let rolled = now / YEAR != (now - PLAN.min(now)) / YEAR;
+        let cold = smooth(6.0, -6.0, self.celsius_now(self.map.cell(pos)));
+
+        let t = &mut self.towns[id];
+        t.jobs = jobs; t.hunger = hunger / pop; t.sick = sick; t.herd = herd;
+        if rolled { t.food_in = [0.0, t.food_in[0]]; t.food_out = [0.0, t.food_out[0]]; }
+        // Grain rots above what the barns can hold; tools wear out; hearths burn wood in the cold.
+        if t.stock[0] > store { t.stock[0] = lerp(t.stock[0], store, 0.12); }
+        t.stock[0] *= if has(Kind::Granary) { 0.9965 } else { 0.990 };
+        t.stock[Good::Tools as usize] *= 0.9935;
+        t.stock[Good::Wood as usize] = (t.stock[Good::Wood as usize] - pop * 0.035 * cold).max(0.0);
+        let wares = t.stock[Good::Wares as usize] / (pop * 0.4 + 1.0);
+        t.stock[Good::Wares as usize] = (t.stock[Good::Wares as usize] - pop * 0.014).max(0.0);
+        t.dread *= 0.9955; t.awe *= 0.9955;
+        if t.dread < 0.03 { t.scar = None; }
+        let years = t.stock[0] / (pop * RATION);
+        t.mood = (0.42 + 0.30 * smooth(0.0, 0.5, years) - 0.4 * t.hunger + 0.12 * wares.min(1.0) - if rooms < 0 { (0.10 + -rooms as f32 / pop * 0.3).min(0.3) } else { 0.0 } - 0.3 * t.dread + 0.18 * t.awe - 0.22 * weary
+            + if has(Kind::Shrine) { 0.07 } else { 0.0 } + if has(Kind::Monument) { 0.05 } else { 0.0 } + if t.blessed > now { 0.2 } else { 0.0 } - if sick as f32 > pop * 0.1 { 0.12 } else { 0.0 }).clamp(0.0, 1.0);
+        let starving = t.hunger > 0.42 && years < 0.05;
+        if starving && !t.famine { t.famine = true; self.tally.famines += 1; let n = t.name.clone(); if pop > 24.0 { self.note(pos, 2, state, Fact::Famine { town: n }); } } else if t.famine && years > 0.25 { t.famine = false; }
+        let foreign = 1.0 - own as f32 / pop;
+        self.stir(id, mood / pop, foreign, weary);
+        if !self.towns.has(id) { return; }
+
+        self.allocate(id, &folk, known, &ready);
+        self.house_people(id, &folk);
+        if now - self.towns[id].claimed > YEAR * 2 { self.claim(id); }
+        self.plan_fields(id, known);
+        self.plan_building(id, known, &ready, rooms);
+        self.lay_roads(id, known);
+        self.modernise(id);
+        if self.wander(id, years) { return; }
+        self.expand(id, years, known);
+        self.outbreak(id, sick);
+        self.hopeless(id, starving);
+    }
+
+    /// Natural epidemics start where people live tightly and badly.
+    fn outbreak(&mut self, id: Id, sick: u16) {
+        let t = &self.towns[id];
+        let pop = t.people.len() as f32;
+        if self.plague.is_some() || pop < 70.0 || sick > 0 || self.tick < self.plagued_until { return; }
+        let risk = 0.000045 * (pop / 100.0) * (1.0 + t.hunger * 5.0) * (1.4 - t.mood);
+        if self.rng.chance(risk) {
+            let (pos, folk) = (t.pos, t.people.clone());
+            self.start_plague(pos, false);
+            for _ in 0..4 { let v = folk[self.rng.below(folk.len())]; self.infect(v); }
+        }
+    }
+
+    /// Chooses how many hands every trade needs and nudges people towards it.
+    fn allocate(&mut self, id: Id, folk: &[Id], known: Known, ready: &[Kind]) {
+        let now = self.tick;
+        let adults: Vec<Id> = folk.iter().copied().filter(|&p| { let q = &self.people[p]; let a = q.age(now); (14.0..68.0).contains(&a) && q.party.none() && q.job != Job::Leader }).collect();
+        if adults.is_empty() { return; }
+        let t = &self.towns[id];
+        let (n, pop) = (adults.len() as f32, folk.len() as f32);
+        let years = t.stock[0] / (pop * RATION);
+        let count = |k: Kind| ready.iter().filter(|&&x| x == k).count() as f32;
+        let mut want = [0.0f32; JOBS];
+        let mut need = pop * RATION * (1.06 + (1.0 - years).clamp(-0.8, 0.9));
+        let mut give = |job: Job, most: f32, yields: f32, want: &mut [f32; JOBS]| { let k = most.min((need / yields).max(0.0)); want[job as usize] += k; need -= k * yields; };
+        let tools = sat(t.stock[Good::Tools as usize] / (pop * 0.35 + 1.0));
+        let good = 1.0 + tools * 0.35;
+        give(Job::Herder, t.herd as f32 * 30.0 / 55.0, 55.0 * good, &mut want);
+        if t.culture == Culture::Yrven { give(Job::Forager, n * 0.45, 28.0 * good, &mut want); }
+        if known.has(Tech::Farming) && t.culture != Culture::Tazgar || known.epoch() >= 2 {
+            let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
+            give(Job::Farmer, (t.fields.len() as f32 / 1.30).max(1.0), 48.0 * good * better, &mut want);
+        }
+        give(Job::Fisher, (t.shore.len() as f32 / 4.0).min(n * 0.25), 30.0 * good, &mut want);
+        let game = self.herd.near(t.pos, t.radius + 22.0).iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.town.none())).count() as f32;
+        give(Job::Hunter, (game / 5.0).min(n * if t.culture == Culture::Yrven { 0.22 } else { 0.12 }), 26.0, &mut want);
+        give(Job::Forager, n, 25.0 * good, &mut want);
+
+        let sites = t.buildings.iter().filter(|&&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 || b.hp < 0.8)).count() as f32;
+        want[Job::Builder as usize] = (1.0 + sites * 1.3).min(1.0 + n * 0.18);
+        let wood = t.stock[Good::Wood as usize];
+        want[Job::Woodcutter as usize] = if wood < 14.0 + pop * 0.35 { 1.0 + n * 0.13 } else if wood < 40.0 + pop { n * 0.06 } else { 0.0 };
+        if !t.quarry.is_empty() { let short = t.stock[Good::Stone as usize] < 12.0 + pop * 0.35 || t.stock[Good::Ore as usize] < 5.0 + pop * 0.12; want[Job::Miner as usize] = n * if t.culture == Culture::Skarn { 0.15 } else { 0.05 } * if short { 1.3 } else { 0.4 }; }
+        if known.has(Tech::Bronze) { want[Job::Smith as usize] = ((count(Kind::Smithy) + count(Kind::Factory)) * 3.0).min(t.stock[Good::Ore as usize] / 2.0).min(n * 0.12); }
+        want[Job::Artisan as usize] = ((count(Kind::Craft) + count(Kind::Factory)) * 3.0).min(n * 0.08);
+        want[Job::Trader as usize] = if known.has(Tech::Wheel) || count(Kind::Market) > 0.0 { (0.8 + pop / 42.0) * (1.0 + 0.5 * count(Kind::Market)).min(2.0) } else if pop > 45.0 { 1.0 } else { 0.0 };
+        want[Job::Scholar as usize] = if count(Kind::School) > 0.0 { (n * 0.05).max(1.0) * if t.culture == Culture::Yrven { 1.3 } else { 1.0 } } else if pop > 26.0 { 1.0 } else { 0.0 };
+        if known.has(Tech::Healing) { want[Job::Healer as usize] = pop / 55.0 + if t.sick > 2 { 1.0 } else { 0.0 }; }
+        let threat = self.states.get(t.state).map_or(0.0f32, |s| { let war = self.wars.iter().any(|w| w.a == t.state || w.b == t.state); let foe = s.relations.iter().map(|r| -r.opinion).fold(0.0, f32::max); (if war { 0.7 } else { 0.0 }) + (foe / 160.0).max(0.0) });
+        if pop > 18.0 { want[Job::Soldier as usize] = n * (0.025 + 0.10 * threat.min(1.0)) * t.culture.traits().aggression.max(0.8); }
+
+        // Food first; the other trades share what is left.
+        let food: f32 = want[1..6].iter().sum();
+        let hungry = t.hunger > 0.3 || years < 0.12;
+        let cap = n * if hungry { 0.92 } else { 0.80 };
+        if food > cap { for w in &mut want[1..6] { *w *= cap / food; } }
+        let food = food.min(cap);
+        let rest: f32 = want[6..15].iter().sum();
+        let room = (n - food).max(0.0);
+        if rest > room { for w in &mut want[6..15] { *w *= room / rest; } }
+        else { let spare = room - rest; want[Job::Woodcutter as usize] += spare * 0.15; want[Job::Forager as usize] += spare * 0.55; want[Job::Artisan as usize] += if count(Kind::Craft) > 0.0 { spare * 0.15 } else { 0.0 }; want[Job::Builder as usize] += spare * 0.15; }
+
+        let mut have = [0i32; JOBS];
+        for &p in &adults { have[self.people[p].job as usize] += 1; }
+        let goal: Vec<i32> = want.iter().map(|w| (w + 0.35) as i32).collect();
+        let mut moves = 3 + adults.len() / 9;
+        // Leaning towards a trade by temper.
+        let fit = |tr_: u16, j: usize| -> i32 {
+            let b = |t: u16| (tr_ & t != 0) as i32;
+            match Job::ALL[j] { Job::Soldier => b(tr::BRAVE) * 3 + b(tr::WRATHFUL) * 2 + b(tr::HARDY) - b(tr::TIMID) * 4 - b(tr::KIND), Job::Scholar => b(tr::CLEVER) * 4 + b(tr::CURIOUS) * 2, Job::Healer => b(tr::KIND) * 3 + b(tr::DEVOUT), Job::Trader => b(tr::GREEDY) * 2 + b(tr::CHARMING) * 2 + b(tr::CURIOUS),
+                Job::Smith | Job::Builder => b(tr::DILIGENT) * 2 + b(tr::HARDY), Job::Hunter => b(tr::BRAVE) + b(tr::CALM), _ => 0 }
+        };
+        let order: Vec<Id> = { let k = if adults.is_empty() { 0 } else { self.rng.below(adults.len()) }; adults[k..].iter().chain(&adults[..k]).copied().collect() };
+        for p in order {
+            if moves == 0 { break; }
+            let j = self.people[p].job as usize;
+            if j != 0 && have[j] <= goal[j] { continue; }
+            let q = self.people[p].traits;
+            let Some(best) = (1..15).filter(|&k| have[k] < goal[k]).max_by_key(|&k| ((goal[k] - have[k]) * 10 / goal[k].max(1) + fit(q, k) * 3, 15 - k)) else { break };
+            have[j] -= 1; have[best] += 1; moves -= 1;
+            self.people[p].job = Job::ALL[best];
+        }
+        for &p in folk { let a = self.people[p].age(now); if !(14.0..68.0).contains(&a) && self.people[p].job != Job::Leader { self.people[p].job = Job::None; } }
+        let t = &mut self.towns[id];
+        for (w, g) in t.want.iter_mut().zip(&goal) { *w = (*g).max(0) as u16; }
+    }
+
+    /// Families move into free houses, couples under one roof.
+    fn house_people(&mut self, id: Id, folk: &[Id]) {
+        let houses: Vec<Id> = self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && b.room() > 0)).collect();
+        for &h in &houses { let n = folk.iter().filter(|&&p| self.people[p].home == h).count(); self.buildings[h].tenants = n as u8; }
+        let mut k = 0;
+        for &p in folk {
+            let q = &self.people[p];
+            if self.buildings.has(q.home) { continue; }
+            let near = [q.spouse, q.mother, q.father].into_iter().filter_map(|r| self.people.get(r)).filter(|r| r.town == id).map(|r| r.home).find(|&h| self.buildings.get(h).is_some_and(|b| b.ready() && b.tenants < b.room()));
+            let home = near.or_else(|| { while k < houses.len() { let b = &self.buildings[houses[k]]; if b.tenants < b.room() { return Some(houses[k]); } k += 1; } None });
+            self.people[p].home = home.unwrap_or(Id::NONE);
+            if let Some(h) = home { self.buildings[h].tenants += 1; }
+        }
+    }
+
+    // ---- fields ------------------------------------------------------------------------------------------
+
+    fn grow_field(&mut self, id: Id) {
+        let f = &self.fields[id];
+        if f.cells.is_empty() || !self.towns.has(f.town) {
+            let cells = f.cells.clone();
+            for c in cells { self.map.crop[c as usize] = 0; self.map.mark(c as usize, DIRTY_GROUND); }
+            let t = f.town;
+            if let Some(t) = self.towns.get_mut(t) { t.fields.retain(|&x| x != id); }
+            self.fields.remove(id);
+            return;
+        }
+        if !f.sown { return; }
+        let c = f.cells[0] as usize;
+        let t = self.celsius_now(c);
+        let water = smooth(0.06, 0.46, self.map.moist[c] as f32 / 255.0 + self.wet * 0.13 + self.rain_at(f.pos) * 0.35);
+        let blessed = self.towns[f.town].blessed > self.tick;
+        let harm = (self.map.rad[c] as f32 / 160.0 + self.gloom * 0.8).min(1.0);
+        let grow = 20.0 / (YEAR as f32 * 0.30) * smooth(3.0, 11.0, t) * (0.30 + 0.70 * water) * (1.0 - harm) * if blessed { 1.5 } else { 1.0 };
+        let lost = self.season() > 0.945;
+        let f = &mut self.fields[id];
+        let old = f.grown;
+        f.grown = (f.grown + grow - if t < 0.0 { 0.012 } else { 0.0 }).clamp(0.0, 1.05);
+        if lost { f.sown = false; f.grown = 0.0; }
+        if (old * 10.0) as i32 != (f.grown * 10.0) as i32 || lost { self.paint_field(id); }
+    }
+    pub fn paint_field(&mut self, id: Id) {
+        let Some(f) = self.fields.get(id) else { return };
+        let v = if f.sown { 2 + (f.grown * 240.0) as u8 } else { 1 };
+        for c in f.cells.clone() { let c = c as usize; self.map.crop[c] = v; self.map.mark(c, DIRTY_GROUND); }
+    }
+    fn plan_fields(&mut self, id: Id, known: Known) {
+        let t = &self.towns[id];
+        if !known.has(Tech::Farming) || (t.culture == Culture::Tazgar && known.epoch() < 2) { return; }
+        let pop = t.people.len() as f32;
+        let better = 1.0 + if known.has(Tech::Mills) { 0.25 } else { 0.0 } + if known.has(Tech::Rotation) { 0.22 } else { 0.0 } + if known.has(Tech::Fertiliser) { 0.75 } else { 0.0 };
+        let share = match t.culture { Culture::Halmar => 1.15, Culture::Yrven => 0.45, Culture::Skarn => 0.75, Culture::Tazgar => 0.35 };
+        let want = pop * RATION * share / (38.0 * better);
+        let have = t.fields.len() as f32;
+        if have < want && have < t.jobs[Job::Farmer as usize] as f32 * 1.7 + 2.0 { self.new_field(id); }
+        else if have > want * 1.6 + 2.0 && self.rng.chance(0.3) { let f = self.towns[id].fields[0]; if let Some(f) = self.fields.get_mut(f) { f.cells.clear(); } }
+    }
+    fn arable(&self, c: usize, slot: u16) -> bool {
+        self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.depth(c) <= 0.02 && self.map.slope(c) < 0.62 && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
+    }
+    fn new_field(&mut self, id: Id) {
+        let t = &self.towns[id];
+        let (pos, r, slot, yrven, epoch) = (t.pos, t.radius, id.slot() as u16, t.culture == Culture::Yrven, t.epoch);
+        let mut best = (0.10, 0usize);
+        for _ in 0..26 {
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let d = lerp(4.5, r, self.rng.f().sqrt());
+            let q = pos + vec2(m::cos(a), m::sin(a)) * d;
+            if !self.map.inside(q) { continue; }
+            let c = self.map.cell(q);
+            if !self.arable(c, slot) { continue; }
+            let v = self.map.fert[c] as f32 / 255.0 - (d - 6.0).max(0.0) * 0.008 - if d < 5.5 { 0.2 } else { 0.0 } - if self.map.tree[c] != 0 { if yrven { 0.6 } else { 0.05 } } else { 0.0 };
+            if v > best.0 { best = (v, c); }
+        }
+        if best.1 == 0 { return; }
+        let size = 8 + self.rng.below(5) + epoch as usize * 2;
+        let (mut cells, mut edge) = (vec![best.1 as u32], vec![best.1]);
+        while cells.len() < size && !edge.is_empty() {
+            let k = self.rng.below(edge.len().min(3));
+            let c = edge[k];
+            let next: Vec<usize> = self.map.neighbors4(c).filter(|&n| self.arable(n, slot) && !cells.contains(&(n as u32)) && self.map.center(n).distance(pos) > 3.6).collect();
+            if next.is_empty() { edge.remove(k); continue; }
+            let n = next[self.rng.below(next.len())];
+            cells.push(n as u32);
+            edge.push(n);
+        }
+        if cells.len() < 5 { return; }
+        let mut mid = Vec2::ZERO;
+        for &c in &cells {
+            let c = c as usize;
+            mid += self.map.center(c);
+            if self.map.tree[c] != 0 { self.map.tree[c] = 0; self.towns[id].stock[Good::Wood as usize] += 1.5; let st = self.towns[id].state; self.anger_forest(c, st); }
+            self.map.crop[c] = 1;
+            self.map.grass[c] = 0;
+            self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+        }
+        let pos = mid / cells.len() as f32;
+        let f = self.fields.add(Field { town: id, cells, pos, grown: 0.0, sown: false, worked: 0, idle: 0 });
+        self.towns[id].fields.push(f);
+    }
+
+    // ---- building ----------------------------------------------------------------------------------------
+
+    fn plan_building(&mut self, id: Id, known: Known, ready: &[Kind], rooms: i32) {
+        let t = &self.towns[id];
+        let pop = t.people.len() as f32;
+        let open = t.buildings.iter().filter(|&&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate))).count();
+        if open as f32 >= 1.0 + pop / 45.0 { return; }
+        let all: Vec<Kind> = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).map(|b| b.kind).collect();
+        let n = |k: Kind| all.iter().filter(|&&x| x == k).count() as f32;
+        let sites = all.iter().filter(|&&k| k == Kind::House).count() as i32 - ready.iter().filter(|&&k| k == Kind::House).count() as i32;
+        let (cu, tent) = (t.culture, t.culture == Culture::Tazgar && t.epoch < 2);
+        let years = t.stock[0] / (pop * RATION);
+        let warlike = self.wars.iter().any(|w| w.a == t.state || w.b == t.state) || cu.traits().aggression > 1.2;
+        let threatened = self.states.get(t.state).is_some_and(|s| s.relations.iter().any(|r| r.opinion < -25.0));
+        let mut list: Vec<(f32, Kind)> = vec![];
+        if rooms < 2 + (pop / 14.0) as i32 + sites * -5 { list.push((3.0, Kind::House)); }
+        if n(Kind::Granary) < (pop / 85.0).floor() + (pop > 22.0) as i32 as f32 && (known.has(Tech::Pottery) || pop > 40.0) { list.push((if years > 0.6 { 2.8 } else { 1.6 }, Kind::Granary)); }
+        if known.has(Tech::Bronze) && n(Kind::Smithy) < (pop / 130.0).ceil() && !t.quarry.is_empty() && pop > 24.0 { list.push((2.2, Kind::Smithy)); }
+        if known.has(Tech::Bronze) && n(Kind::Mine) < 1.0 && t.quarry.iter().any(|&c| self.map.ore[c as usize] != 0) && pop > 30.0 { list.push((2.1, Kind::Mine)); }
+        if pop > 34.0 && n(Kind::Craft) < (pop / 120.0).ceil() { list.push((1.5, Kind::Craft)); }
+        if pop > 46.0 && n(Kind::Market) < (pop / 260.0).ceil() { list.push((1.7, Kind::Market)); }
+        if pop > 38.0 + t.dread * -14.0 && n(Kind::Shrine) < (pop / 220.0).ceil() { list.push((1.3 + t.awe + t.dread, Kind::Shrine)); }
+        if known.has(Tech::Writing) && pop > 52.0 && n(Kind::School) < (pop / 230.0).ceil() { list.push((1.6, Kind::School)); }
+        if pop > 48.0 && (warlike || threatened || pop > 110.0) && n(Kind::Barracks) < (pop / 240.0).ceil() { list.push((1.4, Kind::Barracks)); }
+        if known.has(Tech::Sailing) && t.shore.len() > 5 && n(Kind::Dock) < 1.0 && pop > 30.0 { list.push((1.5, Kind::Dock)); }
+        if known.has(Tech::Mills) && cu != Culture::Tazgar && t.fields.len() > 9 && n(Kind::Mill) < (t.fields.len() as f32 / 26.0).ceil() { list.push((1.4, Kind::Mill)); }
+        if known.has(Tech::Factories) && pop > 130.0 && n(Kind::Factory) < (pop / 230.0).ceil() { list.push((1.9, Kind::Factory)); }
+        if t.scar.is_some() && t.dread < 0.55 && t.dread > 0.12 && pop > 24.0 && n(Kind::Monument) < 1.0 { list.push((1.8, Kind::Monument)); }
+        if pop > 190.0 && t.mood > 0.6 && t.wealth > 40.0 && n(Kind::Monument) < 1.0 { list.push((1.0, Kind::Monument)); }
+        list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, k) in list.into_iter().take(3) {
+            let (w, s, _) = k.cost(self.towns[id].epoch);
+            // Peoples build with what their land gives them.
+            let (w, s) = match cu { Culture::Skarn => (w * 0.55, s * 1.25), Culture::Yrven => (w * 1.1, s * 0.35), Culture::Tazgar if tent => (w * 0.6, 0.0), _ => (w, s) };
+            let t = &mut self.towns[id];
+            let lack = (s - t.stock[Good::Stone as usize]).max(0.0);
+            // Without a quarry nearby stone is replaced by more timber.
+            let (w, s) = if t.quarry.is_empty() { (w + lack * 0.8, s - lack) } else { (w, s) };
+            if t.stock[Good::Wood as usize] < w || t.stock[Good::Stone as usize] < s { continue; }
+            let (epoch, culture) = (t.epoch, t.culture);
+            let Some((p, a)) = self.find_site(id, k) else { continue };
+            let t = &mut self.towns[id];
+            t.stock[Good::Wood as usize] -= w;
+            t.stock[Good::Stone as usize] -= s;
+            self.add_building(k, id, p, a, culture, epoch, 0.02);
+            break;
+        }
+        let t = &self.towns[id];
+        let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] > 30.0;
+        if fortify { self.plan_walls(id); }
+        for _ in 0..4 {
+            let t = &mut self.towns[id];
+            let Some(&(p, a, k)) = t.ring.last() else { break };
+            let (w, s, _) = k.cost(t.epoch);
+            if t.stock[Good::Stone as usize] < s + 6.0 || t.stock[Good::Wood as usize] < w { break; }
+            t.ring.pop();
+            t.stock[Good::Stone as usize] -= s; t.stock[Good::Wood as usize] -= w;
+            let (epoch, culture) = (t.epoch, t.culture);
+            let c = self.map.cell(p);
+            if self.map.occ[c] == 0 && self.map.depth(c) < 0.05 { self.add_building(k, id, p, a, culture, epoch, 0.02); }
+        }
+    }
+
+    /// Is the ground free and level enough for a building?
+    fn fits(&self, town: Id, kind: Kind, p: Vec2) -> bool {
+        let h = kind.half();
+        let edge = h + 2.0;
+        if p.x < edge || p.y < edge || p.x > self.map.w as f32 - edge || p.y > self.map.h as f32 - edge { return false; }
+        let slot = town.slot() as u16;
+        let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, 0);
+        for (c, d) in self.map.disc(p, h + 0.45) {
+            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 { return false; }
+            if self.map.road[c] != 0 && d < h { return false; }
+            if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
+            lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
+        }
+        kind == Kind::Dock && wet > 0 || hi - lo < 1.5
+    }
+    /// Finds a place for a building following the habits of the people.
+    pub fn find_site(&mut self, id: Id, kind: Kind) -> Option<(Vec2, f32)> {
+        let t = &self.towns[id];
+        let (c, r, base, culture) = (t.pos, t.radius, t.angle, t.culture);
+        let face = |p: Vec2| { let d = c - p; m::atan2(d.y, d.x) };
+        if matches!(kind, Kind::Dock) {
+            for &s in &t.shore {
+                let p = self.map.center(s as usize);
+                let Some(w) = self.map.neighbors4(s as usize).find(|&n| self.map.depth(n) > 0.35) else { continue };
+                let d = self.map.center(w) - p;
+                if self.map.water[w] >= 0.0 && self.map.flow[w] == [0, 0] && self.fits(id, kind, p) { return Some((p, m::atan2(d.y, d.x))); }
+            }
+            return None;
+        }
+        if kind == Kind::Mine {
+            let q: Vec<Vec2> = t.quarry.iter().filter(|&&c| self.map.ore[c as usize] != 0).map(|&c| self.map.center(c as usize)).collect();
+            for p in q { for k in 0..8 { let a = k as f32 * 0.785; let s = p + vec2(m::cos(a), m::sin(a)) * 1.6; if self.fits(id, kind, s) { return Some((s, face(s))); } } }
+            return None;
+        }
+        // Mills stand among the fields, factories and barracks on the outskirts.
+        let from = match kind { Kind::Mill => r * 0.45, Kind::Factory | Kind::Barracks => 5.0 + r * 0.2, Kind::Monument | Kind::Market | Kind::Shrine | Kind::Granary => 2.6, _ => 3.0 };
+        let mut best: Option<(f32, Vec2, f32)> = None;
+        let mut offer = |w: &World, s: f32, p: Vec2, a: f32| { if best.is_none_or(|b| s > b.0) && w.fits(id, kind, p) { best = Some((s, p, a)); } };
+        match culture.traits().layout {
+            Layout::Streets => {
+                let rot = |u: f32, v: f32| c + vec2(u * m::cos(base) - v * m::sin(base), u * m::sin(base) + v * m::cos(base));
+                let n = (r / 2.3) as i32 + 1;
+                for j in -n..=n { for i in -n..=n {
+                    // Pairs of plots back to back with a lane between the blocks.
+                    let u = i as f32 * 2.35 + (i.div_euclid(4)) as f32 * 1.2;
+                    let v = j as f32 * 2.3 + (j.div_euclid(2)) as f32 * 1.7;
+                    let p = rot(u, v);
+                    let d = p.distance(c);
+                    if d < from + kind.half() || d > r { continue; }
+                    offer(self, -d - hash01(i, j, id.0) * 1.5, p, base + if j.rem_euclid(2) == 0 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 });
+                } }
+            }
+            Layout::Rings => {
+                for k in 0..((r - 3.0) / 2.9).max(1.0) as i32 {
+                    let q = 4.4 + k as f32 * 2.9;
+                    let n = (q * std::f32::consts::TAU / 2.75) as i32;
+                    for i in 0..n {
+                        let a = base + i as f32 / n as f32 * std::f32::consts::TAU + k as f32 * 0.4;
+                        // The southern gap stays open as the way in.
+                        if (a - std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU) < 0.42 { continue; }
+                        let p = c + vec2(m::cos(a), m::sin(a)) * q;
+                        if q < from { continue; }
+                        offer(self, -q - hash01(i, k, id.0) * 1.2, p, face(p));
+                    }
+                }
+            }
+            Layout::Scattered => {
+                for _ in 0..70 {
+                    let p = c + self.in_disc(r * 0.85);
+                    let d = p.distance(c);
+                    if d < from + 1.0 { continue; }
+                    let near = self.map.disc(p, 2.6);
+                    if near.iter().any(|&(i, k)| k < 2.5 && self.map.occ[i] != 0) { continue; }
+                    let trees = near.iter().filter(|x| self.map.tree[x.0] != 0).count() as f32;
+                    let s = trees * 0.22 - d * 0.30;
+                    let a = self.rng.f() * std::f32::consts::TAU;
+                    offer(self, s, p, a);
+                }
+            }
+            Layout::Terraces => {
+                let h0 = self.map.ground(c);
+                for k in 0..90 {
+                    let a = k as f32 * 2.399_963 + base;
+                    let d = 3.2 + (k as f32).sqrt() * r * 0.095;
+                    let p = c + vec2(m::cos(a), m::sin(a)) * d;
+                    if d < from || d > r { continue; }
+                    let g = vec2(self.map.ground(p + vec2(1.0, 0.0)) - self.map.ground(p - vec2(1.0, 0.0)), self.map.ground(p + vec2(0.0, 1.0)) - self.map.ground(p - vec2(0.0, 1.0)));
+                    // Houses look down the slope.
+                    let ang = if g.length() > 0.12 { m::atan2(-g.y, -g.x) } else { face(p) };
+                    offer(self, -(self.map.ground(p) - h0).abs() * 0.7 - d * 0.35 - g.length() * 1.2, p, ang);
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
+    /// Draws a wall around everything that stands, with gates where the paths lead out.
+    fn plan_walls(&mut self, id: Id) {
+        let t = &self.towns[id];
+        let c = t.pos;
+        const N: usize = 48;
+        let mut reach = [5.0f32; N];
+        for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)) {
+            let d = b.pos - c;
+            let l = d.length();
+            if l < 0.5 || l > t.radius * 0.95 { continue; }
+            let a = m::atan2(d.y, d.x).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * N as f32;
+            for k in -3i32..=3 { let i = (a as i32 + k).rem_euclid(N as i32) as usize; reach[i] = reach[i].max(l + b.kind.half() + 1.7 - (k * k) as f32 * 0.12); }
+        }
+        for _ in 0..5 { let o = reach; for i in 0..N { reach[i] = reach[i].max((o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.5 - 0.05).max(o[i] * 0.5 + (o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.25); } }
+        let at = |x: f32| { let f = x.rem_euclid(N as f32); let i = f as usize % N; let r = lerp(reach[i], reach[(i + 1) % N], f.fract()); let a = x / N as f32 * std::f32::consts::TAU; c + vec2(m::cos(a), m::sin(a)) * r };
+        let mut ring = vec![];
+        let (mut x, mut k, mut since_gate) = (0.0f32, 0, 9);
+        while x < N as f32 {
+            let p = at(x);
+            // Advance by one unit of length along the curve.
+            let mut dx = 0.05; while at(x + dx).distance(p) < 1.0 && dx < 3.0 { dx += 0.02; }
+            let q = at(x + dx);
+            let mid = (p + q) * 0.5;
+            let d = q - p;
+            if self.map.inside(mid) {
+                let i = self.map.cell(mid);
+                since_gate += 1;
+                let gate = since_gate > 14 && (self.map.road[i] != 0 || self.map.wear[i] > 45) || since_gate > 34;
+                let kind = if gate { since_gate = 0; Kind::Gate } else if k % 8 == 0 { Kind::Tower } else { Kind::Wall };
+                if self.map.depth(i) < 0.05 && self.map.occ[i] == 0 { ring.push((mid, m::atan2(d.y, d.x), kind)); }
+            }
+            x += dx; k += 1;
+        }
+        let t = &mut self.towns[id];
+        t.ring = ring;
+        t.walled = true;
+    }
+
+    fn lay_roads(&mut self, id: Id, known: Known) {
+        let level = if known.has(Tech::Railways) { 3 } else if known.has(Tech::Masonry) { 2 } else { 1 };
+        for _ in 0..5 {
+            let t = &mut self.towns[id];
+            let Some((c, l)) = t.roadwork.pop() else { break };
+            if t.stock[Good::Stone as usize] < 1.0 && l > 1 { t.roadwork.push((c, l)); break; }
+            if l > 1 { t.stock[Good::Stone as usize] -= 0.12; }
+            let c = c as usize;
+            if self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.depth(c) < 1.6 && self.map.road[c] < l {
+                self.map.road[c] = l; self.map.wear[c] = self.map.wear[c].max(150);
+                if self.map.tree[c] != 0 { self.map.tree[c] = 0; }
+                self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+            }
+        }
+        let t = &self.towns[id];
+        let (pos, r) = (t.pos, t.radius);
+        if level > 1 && t.stock[Good::Stone as usize] > 14.0 {
+            for _ in 0..10 {
+                let q = pos + self.in_disc(r * 0.8);
+                if !self.map.inside(q) { continue; }
+                let c = self.map.cell(q);
+                if self.map.road[c] >= 1 && self.map.road[c] < level && self.map.wear[c] > 85 { self.map.road[c] = level; self.towns[id].stock[Good::Stone as usize] -= 0.25; self.map.mark(c, DIRTY_GROUND); }
+            }
+        }
+        // Towns of one state are joined by proper roads, with bridges over rivers.
+        let t = &self.towns[id];
+        if known.has(Tech::Wheel) && t.roadwork.is_empty() && t.culture != Culture::Yrven && t.people.len() > 40 && self.rng.chance(0.02) {
+            let friends: Vec<Id> = t.near.iter().copied().filter(|&n| self.towns.get(n).is_some_and(|u| u.state == t.state)).take(3).collect();
+            if let Some(&o) = friends.get(self.rng.below(friends.len().max(1))) && let Some(p) = self.road_plan(id, o) { self.towns[id].roadwork = p.into_iter().rev().map(|c| (c, level.min(2))).collect(); }
+        }
+    }
+    /// Cells for a road to another town. Rivers up to four cells wide are bridged.
+    fn road_plan(&mut self, a: Id, b: Id) -> Option<Vec<u32>> {
+        let (pa, pb) = (self.towns[a].pos, self.towns[b].pos);
+        if pa.distance(pb) > 75.0 { return None; }
+        let path = self.pather.find(&self.map, self.map.cell(pa), self.map.cell(pb), true, 60_000)?;
+        let mut run = 0;
+        for &c in &path { if self.map.depth(c as usize) > FORD { run += 1; if run > 4 { return None; } } else { run = 0; } }
+        Some(path)
+    }
+
+    /// Rebuilds old houses in the style of the current age, one at a time.
+    fn modernise(&mut self, id: Id) {
+        let t = &self.towns[id];
+        let target = self.states.get(t.state).map_or(0, |s| s.epoch);
+        if t.epoch != target && self.rng.chance(0.03) { let t = &mut self.towns[id]; if t.epoch < target { t.epoch += 1; } else { t.epoch -= 1; } }
+        let t = &self.towns[id];
+        if t.stock[Good::Wood as usize] < 16.0 || t.hunger > 0.2 || !self.rng.chance(0.35) { return; }
+        let e = t.epoch;
+        let old = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && b.epoch < e)).min_by_key(|&b| (self.buildings[b].epoch, self.buildings[b].kind != Kind::Hall, b));
+        let Some(b) = old else { return };
+        let (w, s, _) = self.buildings[b].kind.cost(e);
+        let t = &mut self.towns[id];
+        if t.stock[Good::Wood as usize] < w * 0.6 || t.stock[Good::Stone as usize] < s * 0.4 { return; }
+        t.stock[Good::Wood as usize] -= w * 0.6;
+        t.stock[Good::Stone as usize] -= s * 0.4;
+        let b = &mut self.buildings[b];
+        b.epoch = e; b.done = 0.45; b.hp = 1.0;
+    }
+
+    // ---- leaving and spreading ---------------------------------------------------------------------------
+
+    /// Camps of the steppe follow the grass. Returns true when the town has packed up.
+    fn wander(&mut self, id: Id, years: f32) -> bool {
+        let t = &self.towns[id];
+        if t.culture != Culture::Tazgar || t.epoch > 1 || t.people.len() > 130 || self.tick - t.settled < YEAR * 5 || self.states.get(t.state).is_some_and(|s| s.towns.len() > 1 && s.capital == id && t.people.len() > 90) { return false; }
+        let mut g = 0u32;
+        let cells = self.map.disc(t.pos, t.radius + 3.0);
+        for &(c, _) in &cells { g += self.map.grass[c] as u32; }
+        let lush = g as f32 / cells.len().max(1) as f32;
+        if lush > 62.0 && !(years < 0.10 && t.hunger > 0.25) { return false; }
+        let (pos, state) = (t.pos, t.state);
+        if self.towns[id].people.iter().any(|&p| self.people[p].party.some()) { return false; }
+        let Some(to) = self.find_home(Culture::Tazgar, pos, 16.0, 78.0, false, Some(id)) else { return false };
+        let folk = self.towns[id].people.clone();
+        if self.start_party(Errand::Move, state, id, id, to, folk).is_none() { return false; }
+        // Tents are taken down and carried along; the herds follow.
+        for b in self.towns[id].buildings.clone() { self.remove_building(b); }
+        for o in &mut self.map.owner { if *o == id.slot() as u16 { *o = 0; } }
+        self.map.dirty.iter_mut().for_each(|d| *d |= DIRTY_GROUND);
+        self.towns[id].moving = true;
+        self.tally.moves += 1;
+        true
+    }
+
+    /// Puts the tents up where the caravan stands.
+    pub fn pitch_camp(&mut self, id: Id) {
+        let now = self.tick;
+        let angle = self.rng.range(0.0, std::f32::consts::TAU);
+        let t = &mut self.towns[id];
+        t.moving = false; t.settled = now; t.angle = angle; t.near_at = 0; t.ring.clear(); t.roadwork.clear(); t.walled = false;
+        let (pos, culture, epoch, n, state, name) = (t.pos, t.culture, t.epoch, t.people.len(), t.state, t.name.clone());
+        self.routes.retain(|k, _| k.0 != id.0 && k.1 != id.0);
+        if !self.towns[id].buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Hall)) { self.add_building(Kind::Hall, id, pos, angle, culture, epoch, 0.6); }
+        self.claim(id);
+        for _ in 0..(n / 6).max(1) { if let Some((p, a)) = self.find_site(id, Kind::House) { self.add_building(Kind::House, id, p, a, culture, epoch, 0.7); } }
+        self.note(pos, 1, state, Fact::TownMoved { town: name });
+    }
+
+    /// Looks for unclaimed land worth settling.
+    pub fn find_home(&mut self, c: Culture, from: Vec2, near: f32, far: f32, sail: bool, except: Option<Id>) -> Option<usize> {
+        let space = c.traits().spacing;
+        let here = self.land[self.map.cell(from)];
+        let mut best: Option<(f32, usize)> = None;
+        for _ in 0..if sail { 150 } else { 90 } {
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let p = from + vec2(m::cos(a), m::sin(a)) * self.rng.range(near, far);
+            if !self.map.inside(p) || p.x < 9.0 || p.y < 9.0 || p.x > self.map.w as f32 - 9.0 || p.y > self.map.h as f32 - 9.0 { continue; }
+            let i = self.map.cell(p);
+            if self.map.owner[i] != 0 && Some(self.map.owner[i] as usize) != except.map(|e| e.slot()) || self.map.depth(i) > 0.05 { continue; }
+            if !sail && self.land[i] != here { continue; }
+            if self.towns.iter().any(|(k, t)| Some(k) != except && t.pos.distance_squared(p) < space * space) { continue; }
+            let s = self.site_score(c, p) - p.distance(from) * if sail { 0.0012 } else { 0.0030 };
+            if best.is_none_or(|b| s > b.0) { best = Some((s, i)); }
+        }
+        best.filter(|b| b.0 > 0.24).map(|b| b.1)
+    }
+
+    /// Sends out settlers when the town is full and fed.
+    fn expand(&mut self, id: Id, years: f32, known: Known) {
+        let t = &self.towns[id];
+        let pop = t.people.len();
+        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 82, Culture::Yrven => 58, Culture::Skarn => 76 };
+        if pop < limit || years < 0.38 || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
+        if self.people.len() > self.map.len() / 34 { return; }
+        let (state, culture, pos) = (t.state, t.culture, t.pos);
+        if self.wars.iter().any(|w| w.a == state || w.b == state) && self.rng.chance(0.7) { return; }
+        let sail = known.has(Tech::Sailing) && t.buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Dock && b.ready())) && self.rng.chance(0.5);
+        let far = if sail { 230.0 } else { 74.0 + 8.0 * known.epoch() as f32 };
+        let Some(to) = self.find_home(culture, pos, culture.traits().spacing, far, sail, None) else { return };
+        // Young families go; children follow their parents.
+        let now = self.tick;
+        let mut go: Vec<Id> = vec![];
+        for &p in &self.towns[id].people {
+            let q = &self.people[p];
+            if go.len() >= 15 { break; }
+            if go.contains(&p) || q.party.some() || q.job == Job::Leader || q.sick > 0 { continue; }
+            let a = q.age(now);
+            if !(17.0..38.0).contains(&a) { continue; }
+            let Some(s) = self.people.get(q.spouse) else { continue };
+            if s.party.some() || s.town != id || s.job == Job::Leader { continue; }
+            go.push(p); go.push(q.spouse);
+            for &k in q.kids.iter().chain(&s.kids) { if !go.contains(&k) && self.people.get(k).is_some_and(|k| k.age(now) < 14.0 && k.town == id && k.party.none()) { go.push(k); } }
+        }
+        if go.len() < 8 { return; }
+        if self.start_party(Errand::Settle, state, id, Id::NONE, to, go).is_some() {
+            let t = &mut self.towns[id];
+            t.settled = now;
+            let food = (t.stock[0] * 0.22).min(150.0);
+            t.stock[0] -= food;
+        }
+    }
+
+    /// Hunger, poison and terror drive families away.
+    fn hopeless(&mut self, id: Id, starving: bool) {
+        let t = &self.towns[id];
+        let c = self.map.cell(t.pos);
+        let near = self.map.disc(t.pos, 7.0);
+        let rad = near.iter().map(|x| self.map.rad[x.0] as f32).sum::<f32>() / near.len() as f32;
+        let wet = near.iter().filter(|x| self.map.depth(x.0) > 0.4).count() as f32 / near.len() as f32;
+        let ash = self.map.biome[c] == Biome::Ash as u8;
+        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (Peril::Volcano, 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::Storm), 0.30) } else if starving && self.rng.chance(0.10) { (Peril::Famine, 0.30) } else { return };
+        if !self.rng.chance(0.4) { return; }
+        self.exodus(id, peril, share);
+    }
+    /// Part of the population packs up and looks for refuge elsewhere.
+    pub fn exodus(&mut self, id: Id, peril: Peril, share: f32) {
+        let t = &self.towns[id];
+        let (pos, state, culture, name) = (t.pos, t.state, t.culture, t.name.clone());
+        let mut go = vec![];
+        for &p in &t.people { let q = &self.people[p]; if q.party.none() && go.len() < 40 && self.rng.chance(share) { go.push(p); } }
+        if go.len() < 3 { return; }
+        let count = go.len() as u32;
+        // Kin first, then anyone who is not an enemy.
+        let here = self.land[self.map.cell(pos)];
+        let best = self.towns.iter().filter(|(i, u)| *i != id && u.scar.is_none_or(|_| u.dread < 0.4) && !u.famine && self.land[self.map.cell(u.pos)] == here && !self.at_war(state, u.state))
+            .map(|(i, u)| (i, u.pos.distance(pos) + if u.state == state { 0.0 } else if u.culture == culture { 25.0 } else { 60.0 })).filter(|x| x.1 < 170.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+        let ok = if let Some(o) = best { let to = self.map.cell(self.towns[o].pos); self.start_party(Errand::Refuge, state, id, o, to, go).is_some() }
+        else if let Some(to) = self.find_home(culture, pos, 22.0, 120.0, false, None) { self.start_party(Errand::Settle, state, id, Id::NONE, to, go).is_some() } else { false };
+        if ok { self.note(pos, if count > 20 { 3 } else { 2 }, state, Fact::Exodus { town: name, count, peril }); }
+    }
+
+    // ---- trade -------------------------------------------------------------------------------------------
+
+    pub fn price(&self, t: &Town, g: usize) -> f32 {
+        let want = t.people.len() as f32 * KEEP[g] + 4.0;
+        VALUE[g] * (want / (t.stock[g] + 1.0)).clamp(0.25, 5.0)
+    }
+    /// Loads a cart with whatever sells best in a neighbouring town.
+    pub(crate) fn start_trade(&mut self, id: Id, town: Id) -> bool {
+        let t = &self.towns[town];
+        if self.tick >= t.near_at {
+            let (pos, now) = (t.pos, self.tick);
+            let mut v: Vec<(f32, Id)> = self.towns.iter().filter(|(i, _)| *i != town).map(|(i, u)| (u.pos.distance(pos), i)).filter(|x| x.0 < 130.0).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let t = &mut self.towns[town];
+            t.near = v.into_iter().take(9).map(|x| x.1).collect();
+            t.near_at = now + YEAR * 3;
+        }
+        let t = &self.towns[town];
+        let mut best = (1.5, Id::NONE, 0usize, 0.0f32);
+        for &o in &t.near {
+            let Some(u) = self.towns.get(o) else { continue };
+            if self.at_war(t.state, u.state) || u.dread > 0.6 { continue; }
+            let d = u.pos.distance(t.pos);
+            for g in 0..GOODS {
+                let spare = t.stock[g] - t.people.len() as f32 * KEEP[g] * 0.9;
+                if spare < 4.0 { continue; }
+                let n = spare.min(if g == 0 { 46.0 } else { 16.0 });
+                let gain = (self.price(u, g) - self.price(t, g)) * n / (d + 25.0);
+                if gain > best.0 { best = (gain, o, g, n); }
+            }
+        }
+        let (_, to, g, n) = best;
+        if to.none() { return false; }
+        let sail = self.knows(self.towns[town].state, Tech::Sailing);
+        let Some(path) = self.town_route(town, to, false).or_else(|| if sail { self.town_route(town, to, true) } else { None }) else { return false };
+        self.towns[town].stock[g] -= n;
+        let now = self.tick;
+        let p = &mut self.people[id];
+        // The remembered way starts at the hall; join it from wherever the merchant stands.
+        p.path = path; p.plan = Plan::Trade; p.stage = 0; p.goal = to; p.load = Some((Good::ALL[g], n)); p.until = now; p.inside = false;
+        p.cell = p.path.first().copied().unwrap_or(0);
+        true
+    }
+    pub(crate) fn trade_on(&mut self, id: Id, here: bool) {
+        let (stage, goal, home, load) = { let p = &self.people[id]; (p.stage, p.goal, p.town, p.load) };
+        let dest = if stage == 0 { goal } else { home };
+        let Some(d) = self.towns.get(dest).map(|t| t.pos) else { let p = &mut self.people[id]; p.plan = Plan::None; p.until = 0; return };
+        let near = here || self.people[id].pos.distance(d) < 3.5;
+        if !near {
+            // The road was cut: try once more from here, then go home empty-handed.
+            let c = self.map.cell(d);
+            let pos = self.people[id].pos;
+            let r = self.route(pos, c, true, true);
+            let now = self.tick;
+            let p = &mut self.people[id];
+            match r { Some(path) if stage < 4 => { p.path = path; p.cell = c as u32; p.stage = if stage == 0 { 0 } else { stage + 1 }; if stage == 0 && self.rng.chance(0.3) { p.stage = 2; } } _ => { p.plan = Plan::None; p.load = None; p.until = now + 30; } }
+            return;
+        }
+        if stage == 0 {
+            if let Some((g, n)) = load {
+                let g = g as usize;
+                let pay = { let u = &self.towns[dest]; self.price(u, g) * n * 0.5 };
+                self.towns[dest].stock[g] += n;
+                self.towns[dest].wealth -= pay * 0.5;
+                if let Some(h) = self.towns.get_mut(home) { h.wealth += pay; }
+                self.people[id].purse += pay * 0.12;
+                self.tally.trades += 1;
+                let pos = self.people[id].pos;
+                self.fx.push(Fx::Coin(pos));
+                let (a, b) = (self.towns.get(home).map_or(Id::NONE, |t| t.state), self.towns[dest].state);
+                self.traded(a, b, pay);
+            }
+            // Take back what is scarce at home.
+            let mut back = None;
+            if let (Some(h), Some(u)) = (self.towns.get(home), self.towns.get(dest)) {
+                let mut best = 0.4;
+                for g in 0..GOODS { let spare = u.stock[g] - u.people.len() as f32 * KEEP[g]; if spare < 4.0 { continue; } let gain = self.price(h, g) - self.price(u, g); if gain > best { best = gain; back = Some((g, spare.min(if g == 0 { 46.0 } else { 16.0 }))); } }
+            }
+            if let Some((g, n)) = back { self.towns[dest].stock[g] -= n; }
+            let sail = self.towns.get(home).is_some_and(|t| self.knows(t.state, Tech::Sailing));
+            let path = self.town_route(dest, home, false).or_else(|| if sail { self.town_route(dest, home, true) } else { None });
+            let now = self.tick;
+            let p = &mut self.people[id];
+            p.load = back.map(|(g, n)| (Good::ALL[g], n));
+            p.stage = 1;
+            p.until = now + 40;
+            p.act = Act::Talk;
+            match path { Some(path) => { p.cell = path.first().copied().unwrap_or(0); p.path = path; } None => p.path.clear() }
+        } else {
+            if let Some((g, n)) = load && let Some(t) = self.towns.get_mut(home) { t.stock[g as usize] += n; if g == Good::Food { t.food_in[0] += n; } }
+            let now = self.tick;
+            let p = &mut self.people[id];
+            p.load = None; p.plan = Plan::None; p.until = now + 20;
+        }
+    }
+    /// How much livestock a town wants to keep.
+    pub fn herd_goal(&self, id: Id) -> f32 {
+        let Some(t) = self.towns.get(id) else { return 0.0 };
+        let n = t.people.len() as f32;
+        if t.culture == Culture::Tazgar { 9.0 + n * 0.62 } else if self.knows(t.state, Tech::Herding) { 2.0 + n * 0.10 } else { 0.0 }
+    }
+    /// People who came to an end are, with luck, replaced by strangers from beyond the sea.
+    pub(crate) fn newcomers(&mut self) {
+        let empty = self.people.is_empty();
+        for k in 0..4 {
+            if !self.gone[k] || !self.rng.chance(if empty { 0.20 } else { 0.018 }) { continue; }
+            let c = Culture::from_u8(k as u8);
+            if let Some(i) = self.birthplace(c) { let p = self.map.center(i); self.found_tribe(c, p, 18, true); self.gone[k] = false; return; }
+        }
+    }
+}

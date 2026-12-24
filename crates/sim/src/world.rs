@@ -1,0 +1,497 @@
+//! The world and its heartbeat. Behaviour lives in the sibling modules as further `impl World` blocks.
+use crate::chronicle::*;
+use crate::culture::*;
+use crate::map::*;
+use crate::model::*;
+use crate::path::{Pather, label_land};
+use crate::util::*;
+use glam::{Vec2, vec2};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorldCfg {
+    pub map: MapCfg,
+    pub name: String,
+    /// Tribes of each people placed at the start.
+    pub tribes: [u8; 4],
+    /// Natural disasters: 0 never, 1 rare, 2 often.
+    pub disasters: u8,
+    /// When a people dies out, a boat of strangers may one day land.
+    pub newcomers: bool,
+}
+impl Default for WorldCfg {
+    fn default() -> Self { WorldCfg { map: MapCfg::default(), name: "Mundarium".into(), tribes: [2, 2, 2, 2], disasters: 1, newcomers: true } }
+}
+
+/// Buckets of nearby creatures, rebuilt every tick.
+#[derive(Default)]
+pub struct Grid { cols: usize, rows: usize, start: Vec<u32>, items: Vec<(u32, Vec2)>, tmp: Vec<(u32, Vec2)> }
+impl Grid {
+    const SIDE: f32 = 6.0;
+    pub fn build(&mut self, w: usize, h: usize, it: impl Iterator<Item = (u32, Vec2)>) {
+        self.cols = (w as f32 / Self::SIDE) as usize + 1;
+        self.rows = (h as f32 / Self::SIDE) as usize + 1;
+        self.tmp.clear();
+        self.tmp.extend(it);
+        self.start.clear();
+        self.start.resize(self.cols * self.rows + 1, 0);
+        let bucket = |p: Vec2| ((p.y / Self::SIDE) as usize).min(self.rows - 1) * self.cols + ((p.x / Self::SIDE) as usize).min(self.cols - 1);
+        for &(_, p) in &self.tmp { self.start[bucket(p) + 1] += 1; }
+        for i in 1..self.start.len() { self.start[i] += self.start[i - 1]; }
+        self.items.clear();
+        self.items.resize(self.tmp.len(), (0, Vec2::ZERO));
+        let mut at = self.start.clone();
+        for &(s, p) in &self.tmp { let b = bucket(p); self.items[at[b] as usize] = (s, p); at[b] += 1; }
+    }
+    /// Slots within `r` of `p` together with the squared distance.
+    pub fn near(&self, p: Vec2, r: f32) -> Vec<(u32, f32)> {
+        let mut out = vec![];
+        if self.start.is_empty() { return out; }
+        let lo = |v: f32| (v / Self::SIDE).max(0.0) as usize;
+        for y in lo(p.y - r)..=lo(p.y + r).min(self.rows - 1) {
+            for x in lo(p.x - r)..=lo(p.x + r).min(self.cols - 1) {
+                let b = y * self.cols + x;
+                for &(s, q) in &self.items[self.start[b] as usize..self.start[b + 1] as usize] {
+                    let d = q.distance_squared(p);
+                    if d <= r * r { out.push((s, d)); }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct YearStat { pub year: u32, pub people: [u32; 4], pub towns: u16, pub states: u16, pub wars: u16, pub beasts: u16, pub trees: u32, pub epoch: u8, pub births: u32, pub deaths: u32 }
+
+/// Totals since the beginning, for the statistics page and for balancing.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Tally {
+    pub births: u32, pub deaths: u32, pub by_age: u32, pub by_hunger: u32, pub by_illness: u32, pub by_battle: u32, pub by_peril: u32, pub by_beast: u32,
+    pub wars: u32, pub battles: u32, pub raids: u32, pub taken: u32, pub sacked: u32, pub revolts: u32, pub splits: u32, pub fallen: u32, pub dark: u32,
+    pub founded: u32, pub lost: u32, pub plagues: u32, pub famines: u32, pub unions: u32, pub alliances: u32, pub trades: u32, pub moves: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct World {
+    pub cfg: WorldCfg,
+    pub tick: u64,
+    pub rng: Rng,
+    pub map: Map,
+    pub people: Pool<Person>,
+    pub beasts: Pool<Animal>,
+    pub buildings: Pool<Building>,
+    pub fields: Pool<Field>,
+    pub towns: Pool<Town>,
+    pub states: Pool<State>,
+    pub parties: Pool<Party>,
+    pub wars: Vec<War>,
+    pub clouds: Vec<Cloud>,
+    pub hazards: Vec<Hazard>,
+    pub wind: Vec2,
+    /// Slow swings of the climate, each about `-1..1`.
+    pub warm: f32,
+    pub wet: f32,
+    /// Ash and soot in the air: dims the sun and chills the world.
+    pub gloom: f32,
+    /// Time of day, 0 midnight, 0.5 noon. Advances with real time, see [`World::set_pace`].
+    pub day: f32,
+    pub pace: f32,
+    pub chronicle: Chronicle,
+    pub years: Vec<YearStat>,
+    pub tally: Tally,
+    pub plague: Option<Plague>,
+    pub plagued_until: u64,
+    pub best_epoch: u8,
+    pub gone: [bool; 4],
+    pub herds: u32,
+    pub burning: Vec<u32>,
+    pub flooded: Vec<u32>,
+    pub molten: Vec<u32>,
+    pub gassed: Vec<u32>,
+    pub land: Vec<u16>,
+    pub land_stale: bool,
+    pub routes: BTreeMap<(u32, u32, bool), (u64, Vec<u32>)>,
+    pub scars: Vec<(Vec2, f32, u64)>,
+    #[serde(skip)]
+    pub pather: Pather,
+    #[serde(skip)]
+    pub crowd: Grid,
+    #[serde(skip)]
+    pub herd: Grid,
+    #[serde(skip)]
+    pub fx: Vec<Fx>,
+    /// What is currently destroying things, so that those buried under a roof are counted to the right cause.
+    #[serde(skip)]
+    pub peril: Option<Peril>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Plague { pub since: u64, pub dead: u32, pub deadly: f32, pub catch: f32, pub cases: u32, pub divine: bool }
+
+impl World {
+    pub fn new(cfg: WorldCfg) -> World {
+        let map = crate::worldgen::generate(&cfg.map);
+        let mut w = World {
+            rng: Rng::new(cfg.map.seed ^ 0x5eed_0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
+            towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
+            day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
+            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],
+            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, map, cfg,
+        };
+        w.land = label_land(&w.map);
+        w.stock_beasts();
+        for (k, n) in w.cfg.tribes.into_iter().enumerate() {
+            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 16, true); } }
+        }
+        w.index();
+        w.record_year();
+        w
+    }
+
+    /// Puts back what saves leave out.
+    pub fn after_load(&mut self) {
+        self.map.after_load();
+        self.index();
+    }
+
+    #[inline] pub fn year(&self) -> u32 { (self.tick / YEAR) as u32 }
+    /// Position in the year: 0 start of spring, 0.25 summer, 0.5 autumn, 0.75 winter.
+    #[inline] pub fn season(&self) -> f32 { (self.tick % YEAR) as f32 / YEAR as f32 }
+    /// Warmth of the season relative to the yearly mean, in degrees.
+    pub fn season_heat(&self) -> f32 { 9.5 * m::cos((self.season() - 0.40) * std::f32::consts::TAU) + self.warm * 1.6 - self.gloom * 9.0 }
+    #[inline] pub fn celsius_now(&self, c: usize) -> f32 { self.map.celsius(c) + self.season_heat() }
+    /// 1 at deep night, 0 by day. Fades out at high speeds, when a night would last for years.
+    pub fn night(&self) -> f32 { let sun = -m::cos(self.day * std::f32::consts::TAU); smooth(0.05, -0.25, sun) / self.pace.max(1.0) }
+    /// Tells the simulation how fast it is being played, so that days keep their length in real time.
+    pub fn set_pace(&mut self, pace: f32) { self.pace = pace.max(0.1); }
+
+    pub fn tick(&mut self) {
+        self.tick += 1;
+        self.day = (self.day + 1.0 / (DAY_SECONDS * TICKS_PER_SEC * self.pace)).fract();
+        self.index();
+        self.sky_step();
+        self.hazard_step();
+        self.element_step();
+        self.ecology_step();
+        self.people_step();
+        self.beast_step();
+        self.party_step();
+        self.town_step();
+        self.state_step();
+        if self.land_stale && self.tick % 64 == 0 { self.land = label_land(&self.map); self.land_stale = false; self.routes.clear(); }
+        if self.tick % YEAR == 0 { self.record_year(); }
+        if self.fx.len() > 4000 { self.fx.drain(..2000); }
+    }
+
+    fn index(&mut self) {
+        let (w, h) = (self.map.w, self.map.h);
+        self.crowd.build(w, h, self.people.iter().filter(|(_, p)| !p.inside).map(|(i, p)| (i.slot() as u32, p.pos)));
+        self.herd.build(w, h, self.beasts.iter().map(|(i, a)| (i.slot() as u32, a.pos)));
+    }
+
+    fn record_year(&mut self) {
+        let mut s = YearStat { year: self.year(), towns: self.towns.len() as u16, states: self.states.len() as u16, wars: self.wars.len() as u16, epoch: self.best_epoch, births: self.tally.births, deaths: self.tally.deaths, ..Default::default() };
+        for (_, p) in self.people.iter() { s.people[p.culture as usize] += 1; }
+        s.beasts = self.beasts.iter().filter(|(_, b)| b.town.none()).count() as u16;
+        s.trees = self.map.tree.iter().filter(|&&t| t != 0 && t != Tree::Dead as u8).count() as u32;
+        for k in 0..4 {
+            if s.people[k] > 0 { self.gone[k] = false; }
+            else if !self.gone[k] && self.years.last().is_some_and(|y| y.people[k] > 0) {
+                self.gone[k] = true;
+                self.note(vec2(self.map.w as f32, self.map.h as f32) * 0.5, 5, Id::NONE, Fact::PeopleGone { culture: Culture::from_u8(k as u8) });
+            }
+        }
+        self.years.push(s);
+        if self.years.len() > 2400 { let mut k = 0; self.years.retain(|_| { k += 1; k % 2 == 0 || k > 2000 }); }
+        self.scars.retain(|s| s.2 > self.tick);
+        if self.cfg.newcomers { self.newcomers(); }
+    }
+
+    pub fn note(&mut self, pos: Vec2, weight: u8, state: Id, fact: Fact) { self.chronicle.add(Entry { tick: self.tick, pos, weight, fact, state }); }
+    pub fn town_name(&self, id: Id) -> String { self.towns.get(id).map(|t| t.name.clone()).unwrap_or_default() }
+    pub fn state_name(&self, id: Id) -> String { self.states.get(id).map(|s| s.name.clone()).unwrap_or_default() }
+    #[inline] pub fn state_of(&self, p: &Person) -> Id { self.towns.get(p.town).map_or(Id::NONE, |t| t.state) }
+    pub fn at_war(&self, a: Id, b: Id) -> bool { a != b && self.wars.iter().any(|w| (w.a == a && w.b == b) || (w.a == b && w.b == a)) }
+    pub fn knows(&self, state: Id, t: Tech) -> bool { self.states.get(state).is_some_and(|s| s.known.has(t)) }
+
+    /// Closest town to a point, optionally within a distance.
+    pub fn nearest_town(&self, p: Vec2, max: f32) -> Option<Id> {
+        self.towns.iter().map(|(i, t)| (i, t.pos.distance_squared(p))).filter(|x| x.1 <= max * max).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+    }
+    pub fn near_name(&self, p: Vec2) -> String { self.nearest_town(p, 1e9).map(|t| self.town_name(t)).unwrap_or_default() }
+
+    /// Path between cells, or `None` when the way is blocked. `far` allows long searches.
+    pub fn route(&mut self, from: Vec2, to: usize, sail: bool, far: bool) -> Option<Vec<u32>> {
+        let a = self.map.cell(from);
+        if !sail && self.land[a] != 0 && self.land[to] != 0 && self.land[a] != self.land[to] { return None; }
+        self.pather.find(&self.map, a, to, sail, if far { 90_000 } else { 2600 })
+    }
+    /// Path between two towns, remembered for a few years because caravans reuse it.
+    pub fn town_route(&mut self, a: Id, b: Id, sail: bool) -> Option<Vec<u32>> {
+        let k = (a.0, b.0, sail);
+        if let Some((t, p)) = self.routes.get(&k) && self.tick - t < YEAR * 4 { return if p.is_empty() { None } else { Some(p.clone()) }; }
+        let (pa, pb) = (self.towns.get(a)?.pos, self.map.cell(self.towns.get(b)?.pos));
+        let p = self.route(pa, pb, sail, true);
+        if self.routes.len() > 500 { let old = self.tick.saturating_sub(YEAR * 2); self.routes.retain(|_, v| v.0 > old); }
+        self.routes.insert(k, (self.tick, p.clone().unwrap_or_default()));
+        p
+    }
+
+    // ---- births and deaths -------------------------------------------------------------------------------
+
+    pub fn person(&mut self, culture: Culture, pos: Vec2, age: f32, female: bool) -> Person {
+        let seed = self.rng.next() as u32;
+        let mut traits = 0u16;
+        for _ in 0..self.rng.int(1, 3) { self.add_trait(&mut traits); }
+        Person {
+            pos, prev: pos, dir: vec2(0.0, 1.0), born: self.tick as i64 - (age * YEAR as f32) as i64, seed, line: self.rng.next() as u32, female, culture, town: Id::NONE, home: Id::NONE, mother: Id::NONE, father: Id::NONE,
+            spouse: Id::NONE, kids: vec![], born_kids: 0, job: Job::None, traits, hp: 100.0, hunger: 0.0, tired: self.rng.f() * 0.6, mood: 0.6, sick: 0, immune_until: 0, dose: 0.0, plan: Plan::None, stage: 0, cell: 0, goal: Id::NONE,
+            until: self.tick + self.rng.below(30) as u64, path: vec![], load: None, party: Id::NONE, inside: false, act: Act::Stand, renown: 0, kills: 0, purse: 0.0, story: vec![(self.year(), Life::Born)], favourite: false,
+        }
+    }
+    pub fn add_trait(&mut self, traits: &mut u16) {
+        let t = 1u16 << self.rng.below(16);
+        if tr::OPPOSED.iter().any(|&(a, b)| (t == a && *traits & b != 0) || (t == b && *traits & a != 0)) { return; }
+        *traits |= t;
+    }
+
+    pub fn kill(&mut self, id: Id, fate: Fate) {
+        let Some(p) = self.people.get(id) else { return };
+        let (pos, town, spouse, party, age) = (p.pos, p.town, p.spouse, p.party, p.age(self.tick));
+        let (name, female, home, kids) = (p.name(), p.female, p.home, p.kids.clone());
+        let year = self.year();
+        if let Some(s) = self.people.get_mut(spouse) { s.spouse = Id::NONE; s.mood *= 0.4; s.story.push((year, Life::Widowed)); }
+        for k in kids { if let Some(k) = self.people.get_mut(k) { k.mood *= 0.6; } }
+        if let Some(b) = self.buildings.get_mut(home) { b.tenants = b.tenants.saturating_sub(1); }
+        if let Some(q) = self.parties.get_mut(party) { q.men.retain(|&m| m != id); if fate == Fate::Battle { q.lost += 1; } }
+        self.tally.deaths += 1;
+        match fate { Fate::Age | Fate::Birth => self.tally.by_age += 1, Fate::Hunger => self.tally.by_hunger += 1, Fate::Illness => self.tally.by_illness += 1, Fate::Battle | Fate::Wound => self.tally.by_battle += 1, Fate::Peril(_) => self.tally.by_peril += 1, Fate::Beast => self.tally.by_beast += 1 }
+        if fate == Fate::Illness && let Some(p) = &mut self.plague { p.dead += 1; }
+        if let Some(t) = self.towns.get_mut(town) {
+            if let Some(i) = t.people.iter().position(|&x| x == id) { t.people.swap_remove(i); }
+            t.stats_dead += 1;
+            let state = t.state;
+            if self.states.get(state).is_some_and(|s| s.leader == id) {
+                let st = self.state_name(state);
+                self.note(pos, 3, state, Fact::LeaderDied { name, female, state: st, age: age as u16, fate });
+            }
+        }
+        if !matches!(fate, Fate::Age) { self.fx.push(Fx::Death(pos)); }
+        self.people.remove(id);
+    }
+
+    /// Hurts someone; returns true if they died of it.
+    pub fn hurt(&mut self, id: Id, dmg: f32, fate: Fate) -> bool {
+        let Some(p) = self.people.get_mut(id) else { return false };
+        p.hp -= dmg * if p.is(tr::HARDY) { 0.8 } else if p.is(tr::FRAIL) { 1.25 } else { 1.0 };
+        if p.hp <= 0.0 { self.kill(id, fate); return true; }
+        false
+    }
+    /// Makes everyone near a place run away from it.
+    pub fn scare(&mut self, from: Vec2, r: f32, ticks: u64) {
+        for (s, _) in self.crowd.near(from, r) {
+            let Some(id) = self.people.id_at(s as usize) else { continue };
+            let p = &self.people[id];
+            if p.party.some() || matches!(p.plan, Plan::Fight | Plan::Douse) || (p.plan == Plan::Flee && p.until > self.tick) { continue; }
+            self.flee(id, from, ticks);
+        }
+        for (s, _) in self.herd.near(from, r) {
+            if let Some(a) = self.beasts.at_mut(s as usize) { let d = (a.pos - from).normalize_or(Vec2::X); a.goal = a.pos + d * 12.0; a.run = true; a.until = self.tick + ticks; }
+        }
+    }
+    pub fn flee(&mut self, id: Id, from: Vec2, ticks: u64) {
+        let pos = self.people[id].pos;
+        let away = (pos - from).normalize_or(Vec2::X);
+        let turn = self.rng.range(-0.7, 0.7);
+        let d = vec2(away.x - away.y * turn, away.y + away.x * turn).normalize_or(away);
+        let mut goal = None;
+        for k in [11.0, 7.0, 4.0] {
+            let c = self.map.cell(pos + d * k);
+            if self.map.depth(c) < 0.5 && self.map.occ[c] == 0 { goal = Some(c); break; }
+        }
+        let path = goal.and_then(|g| self.route(pos, g, false, false)).unwrap_or_default();
+        let now = self.tick;
+        let p = &mut self.people[id];
+        p.inside = false; p.load = None; p.plan = Plan::Flee; p.stage = 0; p.path = path; p.until = now + ticks; p.act = Act::Run;
+    }
+
+    // ---- land --------------------------------------------------------------------------------------------
+
+    /// Changes the ground height and keeps water, plants, fields and buildings consistent with it.
+    pub fn set_height(&mut self, c: usize, h: f32) {
+        let h = h.clamp(-16.0, 52.0);
+        self.map.height[c] = h;
+        self.map.mark_wide(c, DIRTY_SHAPE | DIRTY_GROUND);
+        self.land_stale = true;
+    }
+    /// Lets the sea in or out after the ground moved. `cells` are the cells that changed.
+    pub fn resettle_water(&mut self, cells: &[usize]) {
+        let mut open = vec![];
+        let mut breached = vec![];
+        for &c in cells {
+            let h = self.map.height[c];
+            if self.map.water[c] > NO_WATER && h >= self.map.water[c] - 0.02 { self.map.water[c] = NO_WATER; self.map.flow[c] = [0; 2]; self.after_water(c); }
+            if self.map.water[c] == NO_WATER {
+                let around: Vec<usize> = self.map.neighbors4(c).collect();
+                if h < -0.05 && around.iter().any(|&n| self.map.water[n] == 0.0) { open.push(c); }
+                else if let Some(&n) = around.iter().find(|&&n| self.map.water[n] > 0.02 && self.map.flow[n] == [0, 0] && self.map.water[n] > h + 0.25) { breached.push(n); }
+            }
+        }
+        while let Some(c) = open.pop() {
+            if self.map.water[c] == 0.0 || self.map.height[c] >= -0.02 { continue; }
+            self.map.water[c] = 0.0; self.map.flow[c] = [0; 2]; self.map.flood[c] = 0.0;
+            self.after_water(c);
+            open.extend(self.map.neighbors4(c).filter(|&n| self.map.water[n] != 0.0 && self.map.height[n] < -0.05));
+        }
+        // A broken lake shore turns the standing water into a flood that finds its own way.
+        for s in breached {
+            let level = self.map.water[s];
+            if level <= NO_WATER { continue; }
+            let (mut stack, mut n) = (vec![s], 0);
+            while let Some(c) = stack.pop() {
+                if self.map.water[c] != level || self.map.flow[c] != [0, 0] { continue; }
+                n += 1;
+                if n > 2600 { break; }
+                let d = level - self.map.height[c];
+                self.map.water[c] = NO_WATER;
+                self.add_flood(c, d.max(0.0));
+                self.after_water(c);
+                stack.extend(self.map.neighbors4(c).filter(|&i| self.map.water[i] == level));
+            }
+        }
+    }
+    /// Refreshes everything that depends on whether a cell is wet.
+    pub fn after_water(&mut self, c: usize) {
+        self.land_stale = true;
+        self.map.classify(c);
+        if self.map.is_water(c) { self.clear_cell(c); }
+        self.map.mark_wide(c, 0xff);
+    }
+    /// Removes plants, crops and roads, for instance under water or lava.
+    pub fn clear_cell(&mut self, c: usize) {
+        if self.map.tree[c] != 0 { self.map.tree[c] = 0; self.map.tree_size[c] = 0; }
+        self.map.grass[c] = 0; self.map.crop[c] = 0; self.map.wear[c] = 0; self.map.road[c] = 0; self.map.fire[c] = 0;
+        self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+    }
+
+    /// Finds the way downhill from a spring, filling hollows on the way, and lets a river run there.
+    pub fn dig_river(&mut self, from: usize, flow: f32) -> bool {
+        use std::cmp::Reverse;
+        let mut heap = std::collections::BinaryHeap::new();
+        let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
+        let salt = (from as u32).wrapping_mul(7919);
+        let key = |m: &Map, c: usize| { let (x, y) = m.xy(c); ((m.height[c] + fbm(x as f32 / 9.0, y as f32 / 9.0, 2, salt) * 0.5) * 1024.0) as i64 };
+        heap.push(Reverse((key(&self.map, from), 0u32, from)));
+        parent.insert(from, from);
+        let (mut end, mut n) = (None, 0u32);
+        while let Some(Reverse((_, _, c))) = heap.pop() {
+            n += 1;
+            if n > 24_000 { return false; }
+            let (x, y) = self.map.xy(c);
+            if c != from && (self.map.water[c] > NO_WATER || x == 0 || y == 0 || x as usize == self.map.w - 1 || y as usize == self.map.h - 1) { end = Some(c); break; }
+            let next: Vec<usize> = self.map.neighbors8(c).filter(|i| !parent.contains_key(i)).collect();
+            for i in next { parent.insert(i, c); heap.push(Reverse((key(&self.map, i), n, i))); }
+        }
+        let Some(end) = end else { return false };
+        let mut path = vec![end as u32];
+        let mut c = end;
+        while c != from { c = parent[&c]; path.push(c as u32); }
+        path.reverse();
+        // The bed must fall all the way: cut through whatever stands higher downstream.
+        let mut bed: Vec<f32> = path.iter().map(|&c| self.map.height[c as usize]).collect();
+        for i in 1..bed.len() { bed[i] = bed[i].min(bed[i - 1]); }
+        let base: BTreeMap<usize, f32> = path.iter().map(|&c| c as usize).zip(bed).collect();
+        let before: Vec<usize> = path.iter().flat_map(|&c| self.map.disc(self.map.center(c as usize), 6.0)).map(|x| x.0).collect();
+        crate::worldgen::carve(&mut self.map, &path, |_| flow, |c| base[&c]);
+        self.map.rivers.push(River { path, flow });
+        let mut cells = before;
+        cells.sort_unstable();
+        cells.dedup();
+        for &c in &cells {
+            self.map.classify(c);
+            if self.map.is_water(c) { self.clear_cell(c); self.break_building_at(c); }
+            else { self.map.moist[c] = self.map.moist[c].max(150); self.map.fert[c] = self.map.fert[c].saturating_add(25); }
+            self.map.mark(c, 0xff);
+        }
+        self.land_stale = true;
+        true
+    }
+
+    // ---- structures --------------------------------------------------------------------------------------
+
+    pub fn footprint(&self, kind: Kind, pos: Vec2) -> Vec<usize> {
+        let h = kind.half();
+        if h < 0.7 { return vec![self.map.cell(pos)]; }
+        self.map.disc(pos, h + 0.12).into_iter().map(|x| x.0).collect()
+    }
+    pub fn add_building(&mut self, kind: Kind, town: Id, pos: Vec2, angle: f32, culture: Culture, epoch: u8, done: f32) -> Id {
+        let cells = self.footprint(kind, pos);
+        // Level the ground so that nothing hovers or sinks.
+        if kind.half() > 0.7 && kind != Kind::Dock {
+            let avg = cells.iter().map(|&c| self.map.height[c]).sum::<f32>() / cells.len().max(1) as f32;
+            for &c in &cells { let h = lerp(self.map.height[c], avg, 0.85); self.map.height[c] = h; self.map.mark_wide(c, DIRTY_SHAPE); }
+        }
+        for &c in &cells {
+            if self.map.crop[c] != 0 { self.unplough(c); }
+            if self.map.tree[c] != 0 { self.map.tree[c] = 0; }
+            self.map.grass[c] = self.map.grass[c].min(60);
+            self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+        }
+        let seed = self.rng.next() as u16;
+        let id = self.buildings.add(Building { kind, town, pos, angle, culture, epoch, seed, done, hp: 1.0, fire: 0.0, tenants: 0, ruin: 0, since: self.tick });
+        if kind != Kind::Gate { for c in cells { self.map.occ[c] = id.slot() as u32; } }
+        if let Some(t) = self.towns.get_mut(town) { t.buildings.push(id); }
+        id
+    }
+    pub fn remove_building(&mut self, id: Id) {
+        let Some(b) = self.buildings.get(id) else { return };
+        let (cells, town) = (self.footprint(b.kind, b.pos), b.town);
+        for c in cells { if self.map.occ[c] == id.slot() as u32 { self.map.occ[c] = 0; self.map.mark(c, DIRTY_GROUND); } }
+        if let Some(t) = self.towns.get_mut(town) { t.buildings.retain(|&x| x != id); }
+        self.buildings.remove(id);
+        for s in 1..self.people.slots() { if let Some(p) = self.people.at_mut(s) && p.home == id { p.home = Id::NONE; if p.inside { p.inside = false; p.until = 0; } } }
+    }
+    /// Damages a building; at zero it collapses with dust and debris.
+    pub fn damage(&mut self, id: Id, amount: f32) {
+        let Some(b) = self.buildings.get_mut(id) else { return };
+        b.hp -= amount;
+        if b.hp <= 0.0 {
+            let (pos, size) = (b.pos, b.kind.half());
+            self.fx.push(Fx::Crash(pos, size));
+            for c in self.map.disc(pos, size + 0.6) { let s = &mut self.map.scorch[c.0]; *s = (*s).max(70); self.map.mark(c.0, DIRTY_GROUND); }
+            // The roof comes down on whoever is inside.
+            let inside: Vec<Id> = self.people.iter().filter(|(_, p)| p.inside && (p.home == id || p.goal == id)).map(|(i, _)| i).collect();
+            self.remove_building(id);
+            let fate = Fate::Peril(self.peril.unwrap_or(Peril::Fire));
+            for p in inside { let d = self.rng.range(10.0, 95.0); self.hurt(p, d, fate); }
+        }
+    }
+    pub fn break_building_at(&mut self, c: usize) {
+        let s = self.map.occ[c] as usize;
+        if s != 0 && let Some(id) = self.buildings.id_at(s) { self.damage(id, 9.0); }
+        self.map.occ[c] = 0;
+        if self.map.crop[c] != 0 { self.unplough(c); }
+    }
+    pub fn unplough(&mut self, c: usize) {
+        let owner = self.map.owner[c];
+        self.map.crop[c] = 0;
+        self.map.mark(c, DIRTY_GROUND);
+        let Some(t) = self.towns.at(owner as usize) else { return };
+        for f in t.fields.clone() { if let Some(f) = self.fields.get_mut(f) && let Some(i) = f.cells.iter().position(|&x| x as usize == c) { f.cells.swap_remove(i); return; } }
+    }
+    /// Spot in front of the entrance.
+    pub fn door(&self, id: Id) -> Option<Vec2> {
+        let b = self.buildings.get(id)?;
+        let p = b.pos + vec2(m::cos(b.angle), m::sin(b.angle)) * (b.kind.half() + 0.75);
+        Some(if self.map.inside(p) { p } else { b.pos })
+    }
+
+    /// Fingerprint of everything that matters for the future.
+    pub fn digest(&self) -> u64 {
+        let mut f = Fnv::default();
+        f.bytes(&postcard::to_stdvec(self).expect("world is serialisable"));
+        f.0
+    }
+}

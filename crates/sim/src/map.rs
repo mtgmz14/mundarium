@@ -1,0 +1,242 @@
+//! The land itself: one array per property, one entry per cell. A cell is one world unit wide.
+use crate::util::*;
+use glam::{Vec2, vec2};
+use serde::{Deserialize, Serialize};
+
+/// Marks a cell without standing water.
+pub const NO_WATER: f32 = -1000.0;
+/// Side of a square block of cells that is reported to the renderer as one changed piece.
+pub const CHUNK: usize = 16;
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Biome { Deep, Sea, Lake, River, Beach, Meadow, Steppe, Savanna, Desert, Forest, Taiga, Jungle, Swamp, Tundra, Rock, Snow, Ash }
+impl Biome {
+    pub const ALL: [Biome; 17] = [Biome::Deep, Biome::Sea, Biome::Lake, Biome::River, Biome::Beach, Biome::Meadow, Biome::Steppe, Biome::Savanna,
+        Biome::Desert, Biome::Forest, Biome::Taiga, Biome::Jungle, Biome::Swamp, Biome::Tundra, Biome::Rock, Biome::Snow, Biome::Ash];
+    #[inline] pub fn from_u8(v: u8) -> Biome { Self::ALL[(v as usize).min(16)] }
+    #[inline] pub fn water(self) -> bool { (self as u8) <= Biome::River as u8 }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Tree { None, Oak, Birch, Pine, Palm, Jungle, Acacia, Cactus, Willow, Dead }
+impl Tree {
+    pub const ALL: [Tree; 10] = [Tree::None, Tree::Oak, Tree::Birch, Tree::Pine, Tree::Palm, Tree::Jungle, Tree::Acacia, Tree::Cactus, Tree::Willow, Tree::Dead];
+    #[inline] pub fn from_u8(v: u8) -> Tree { Self::ALL[(v as usize).min(9)] }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Ore { None, Copper, Iron, Coal, Gold, Star }
+impl Ore {
+    pub const ALL: [Ore; 6] = [Ore::None, Ore::Copper, Ore::Iron, Ore::Coal, Ore::Gold, Ore::Star];
+    #[inline] pub fn from_u8(v: u8) -> Ore { Self::ALL[(v as usize).min(5)] }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Shape { Continent, Twins, Archipelago, InnerSea, Highlands }
+impl Shape { pub const ALL: [Shape; 5] = [Shape::Continent, Shape::Twins, Shape::Archipelago, Shape::InnerSea, Shape::Highlands]; }
+
+/// Everything the player chooses before a world is made. Values are `0..1` unless noted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapCfg {
+    pub seed: u64,
+    pub size: u16,
+    pub shape: Shape,
+    pub land: f32,
+    pub relief: f32,
+    pub warmth: f32,
+    pub wet: f32,
+    pub ore: f32,
+}
+impl Default for MapCfg {
+    fn default() -> Self { MapCfg { seed: 1, size: 512, shape: Shape::Continent, land: 0.43, relief: 0.5, warmth: 0.5, wet: 0.5, ore: 0.5 } }
+}
+
+/// A watercourse, kept so that it can find a new bed when the land around it changes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct River { pub path: Vec<u32>, pub flow: f32 }
+
+pub const DIRTY_SHAPE: u8 = 1;
+pub const DIRTY_GROUND: u8 = 2;
+pub const DIRTY_TREES: u8 = 4;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Map {
+    pub w: usize,
+    pub h: usize,
+    /// Ground elevation at the cell centre; the sea lies at 0.
+    pub height: Vec<f32>,
+    /// Surface elevation of seas, lakes and rivers, or [`NO_WATER`].
+    pub water: Vec<f32>,
+    /// Depth of moving flood water lying on top of the ground.
+    pub flood: Vec<f32>,
+    /// Direction of river flow, for the renderer.
+    pub flow: Vec<[i8; 2]>,
+    pub biome: Vec<u8>,
+    /// Mean yearly temperature, see [`Map::celsius`].
+    pub temp: Vec<u8>,
+    pub moist: Vec<u8>,
+    pub fert: Vec<u8>,
+    /// Fertility the soil returns to when it is left to rest.
+    pub soil: Vec<u8>,
+    pub grass: Vec<u8>,
+    pub tree: Vec<u8>,
+    pub tree_size: Vec<u8>,
+    pub ore: Vec<u8>,
+    pub ore_left: Vec<u8>,
+    /// How trodden the cell is; high values show as paths.
+    pub wear: Vec<u8>,
+    /// 0 none, 1 dirt, 2 paved, 3 modern.
+    pub road: Vec<u8>,
+    pub scorch: Vec<u8>,
+    pub rad: Vec<u8>,
+    pub fire: Vec<u8>,
+    pub lava: Vec<f32>,
+    pub gas: Vec<f32>,
+    /// Growing crop: 0 none, 1..=250 growth stage.
+    pub crop: Vec<u8>,
+    /// Settlement slot that claims the cell, 0 for none.
+    pub owner: Vec<u16>,
+    /// Building slot standing on the cell, 0 for none.
+    pub occ: Vec<u32>,
+    pub rivers: Vec<River>,
+    #[serde(skip)]
+    pub dirty: Vec<u8>,
+}
+
+impl Map {
+    pub fn new(w: usize, h: usize) -> Map {
+        let n = w * h;
+        Map {
+            w, h, height: vec![0.0; n], water: vec![NO_WATER; n], flood: vec![0.0; n], flow: vec![[0; 2]; n], biome: vec![0; n], temp: vec![0; n],
+            moist: vec![0; n], fert: vec![0; n], soil: vec![0; n], grass: vec![0; n], tree: vec![0; n], tree_size: vec![0; n], ore: vec![0; n], ore_left: vec![0; n],
+            wear: vec![0; n], road: vec![0; n], scorch: vec![0; n], rad: vec![0; n], fire: vec![0; n], lava: vec![0.0; n], gas: vec![0.0; n],
+            crop: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)],
+        }
+    }
+    /// Restores what is not stored in saves.
+    pub fn after_load(&mut self) { self.dirty = vec![0xff; self.w.div_ceil(CHUNK) * self.h.div_ceil(CHUNK)]; }
+
+    #[inline] pub fn len(&self) -> usize { self.w * self.h }
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    #[inline] pub fn idx(&self, x: i32, y: i32) -> Option<usize> {
+        (x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h).then(|| y as usize * self.w + x as usize)
+    }
+    #[inline] pub fn xy(&self, c: usize) -> (i32, i32) { ((c % self.w) as i32, (c / self.w) as i32) }
+    #[inline] pub fn center(&self, c: usize) -> Vec2 { vec2((c % self.w) as f32 + 0.5, (c / self.w) as f32 + 0.5) }
+    /// Cell under a position; positions outside the map are clamped to its edge.
+    #[inline] pub fn cell(&self, p: Vec2) -> usize {
+        (p.y.clamp(0.0, self.h as f32 - 1.0) as usize) * self.w + p.x.clamp(0.0, self.w as f32 - 1.0) as usize
+    }
+    #[inline] pub fn inside(&self, p: Vec2) -> bool { p.x >= 0.0 && p.y >= 0.0 && p.x < self.w as f32 && p.y < self.h as f32 }
+    #[inline] pub fn mark(&mut self, c: usize, bits: u8) {
+        let (x, y) = (c % self.w, c / self.w);
+        self.dirty[(y / CHUNK) * self.w.div_ceil(CHUNK) + x / CHUNK] |= bits;
+    }
+    /// Marks the cell and, when it sits on a border, the neighbouring blocks that blend with it.
+    pub fn mark_wide(&mut self, c: usize, bits: u8) {
+        let (x, y) = self.xy(c);
+        for (dx, dy) in [(0, 0), (-2, 0), (2, 0), (0, -2), (0, 2)] {
+            if let Some(i) = self.idx(x + dx, y + dy) { self.mark(i, bits); }
+        }
+    }
+
+    /// Ground elevation at any point, interpolated between cell centres.
+    pub fn ground(&self, p: Vec2) -> f32 {
+        let (x, y) = ((p.x - 0.5).clamp(0.0, self.w as f32 - 1.001), (p.y - 0.5).clamp(0.0, self.h as f32 - 1.001));
+        let (i, j) = (x as usize, y as usize);
+        let (u, v) = (x - i as f32, y - j as f32);
+        let c = j * self.w + i;
+        lerp(lerp(self.height[c], self.height[c + 1], u), lerp(self.height[c + self.w], self.height[c + self.w + 1], u), v)
+    }
+    #[inline] pub fn is_water(&self, c: usize) -> bool { self.water[c] > self.height[c] }
+    /// Standing plus flood water above the ground.
+    #[inline] pub fn depth(&self, c: usize) -> f32 { (self.water[c] - self.height[c]).max(0.0) + self.flood[c] }
+    /// Elevation of whatever a boat or a foot would rest on.
+    #[inline] pub fn surface(&self, c: usize) -> f32 { self.height[c].max(self.water[c]) + self.flood[c] }
+    /// Steepest height difference to a direct neighbour.
+    pub fn slope(&self, c: usize) -> f32 {
+        let (x, y) = self.xy(c);
+        let h = self.height[c];
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter_map(|&(a, b)| self.idx(x + a, y + b)).map(|n| (self.height[n] - h).abs()).fold(0.0, f32::max)
+    }
+    #[inline] pub fn celsius(&self, c: usize) -> f32 { self.temp[c] as f32 * 0.25 - 22.0 }
+    #[inline] pub fn biome(&self, c: usize) -> Biome { Biome::from_u8(self.biome[c]) }
+    /// Visits cells whose centres lie within `r` of `p`, in row order. The closure gets the index and the distance.
+    pub fn disc(&self, p: Vec2, r: f32) -> Vec<(usize, f32)> {
+        let mut v = Vec::with_capacity((r * r * 3.3) as usize + 4);
+        let (x0, x1) = ((p.x - r).floor().max(0.0) as i32, (p.x + r).ceil().min(self.w as f32 - 1.0) as i32);
+        let (y0, y1) = ((p.y - r).floor().max(0.0) as i32, (p.y + r).ceil().min(self.h as f32 - 1.0) as i32);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(p);
+                if d <= r { v.push((y as usize * self.w + x as usize, d)); }
+            }
+        }
+        v
+    }
+    #[inline] pub fn neighbors4(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
+        let (x, y) = self.xy(c);
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter_map(move |(a, b)| self.idx(x + a, y + b))
+    }
+    #[inline] pub fn neighbors8(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
+        let (x, y) = self.xy(c);
+        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)].into_iter().filter_map(move |(a, b)| self.idx(x + a, y + b))
+    }
+
+    /// Recomputes the biome from climate, height and water. Called after the land changes.
+    pub fn classify(&mut self, c: usize) {
+        let (h, t, m) = (self.height[c], self.celsius(c), self.moist[c] as f32 / 255.0);
+        let (x, y) = self.xy(c);
+        let n = hash01(x, y, 77) - 0.5;
+        let near_sea = || self.disc(self.center(c), 2.3).iter().any(|&(i, _)| self.water[i] == 0.0);
+        let s = self.slope(c);
+        let b = if self.is_water(c) {
+            if self.water[c] == 0.0 { if h < -5.0 { Biome::Deep } else { Biome::Sea } }
+            else if self.flow[c] != [0, 0] { Biome::River } else { Biome::Lake }
+        } else if self.biome[c] == Biome::Ash as u8 && self.fert[c] < 60 { Biome::Ash }
+        else if h < 0.75 + n * 0.5 && s < 0.5 && t > -4.0 && near_sea() { Biome::Beach }
+        else if t < -7.0 + n * 2.0 && s < 1.6 { Biome::Snow }
+        else if s > 1.15 + n * 0.3 || h > 21.0 + n * 3.0 { Biome::Rock }
+        else if t < -0.5 + n { Biome::Tundra }
+        else if m > 0.74 + n * 0.1 && s < 0.18 && h < 6.0 && t > 3.0 { Biome::Swamp }
+        else if t < 6.0 + n { if m > 0.36 + n * 0.1 { Biome::Taiga } else { Biome::Steppe } }
+        else if t < 18.5 + n { if m > 0.52 + n * 0.1 { Biome::Forest } else if m > 0.30 + n * 0.06 { Biome::Meadow } else { Biome::Steppe } }
+        else if m > 0.64 + n * 0.1 { Biome::Jungle }
+        else if m > 0.42 + n * 0.08 { Biome::Meadow }
+        else if m > 0.25 + n * 0.06 { Biome::Savanna }
+        else { Biome::Desert };
+        self.biome[c] = b as u8;
+    }
+    /// Species that would naturally grow in the cell, with the share of cells it covers.
+    pub fn natural_tree(&self, c: usize) -> (Tree, f32) {
+        let (x, y) = self.xy(c);
+        let k = hash01(x, y, 991);
+        let near_water = self.moist[c] > 165;
+        match self.biome(c) {
+            Biome::Forest => (if near_water && k < 0.12 { Tree::Willow } else if k < 0.30 { Tree::Birch } else if k < 0.42 { Tree::Pine } else { Tree::Oak }, 0.70),
+            Biome::Taiga => (if k < 0.12 { Tree::Birch } else { Tree::Pine }, 0.66),
+            Biome::Jungle => (if k < 0.18 { Tree::Palm } else { Tree::Jungle }, 0.74),
+            Biome::Swamp => (if k < 0.6 { Tree::Willow } else { Tree::Birch }, 0.20),
+            Biome::Meadow => (if near_water && k < 0.5 { Tree::Willow } else if k < 0.7 { Tree::Oak } else { Tree::Birch }, 0.045),
+            Biome::Savanna => (Tree::Acacia, 0.05),
+            Biome::Steppe => (if k < 0.5 { Tree::Birch } else { Tree::Oak }, 0.008),
+            Biome::Tundra => (Tree::Pine, 0.02),
+            Biome::Desert => (if self.moist[c] > 60 { Tree::Palm } else { Tree::Cactus }, 0.012),
+            Biome::Beach => (if self.celsius(c) > 17.0 { Tree::Palm } else { Tree::None }, 0.035),
+            _ => (Tree::None, 0.0),
+        }
+    }
+    /// How lush the ground cover gets when left alone, `0..255`.
+    pub fn natural_grass(&self, c: usize) -> u8 {
+        let m = self.moist[c] as f32 / 255.0;
+        let f = 0.35 + 0.65 * self.fert[c] as f32 / 255.0;
+        (match self.biome(c) {
+            Biome::Meadow => 235.0, Biome::Forest => 190.0, Biome::Jungle => 215.0, Biome::Swamp => 180.0, Biome::Taiga => 135.0,
+            Biome::Savanna => 150.0, Biome::Steppe => 160.0, Biome::Tundra => 80.0, Biome::Beach => 18.0, Biome::Desert => 8.0,
+            Biome::Rock => 26.0, _ => 0.0,
+        } * (0.6 + 0.4 * m) * f) as u8
+    }
+}

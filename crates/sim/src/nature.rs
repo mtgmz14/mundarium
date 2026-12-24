@@ -1,0 +1,590 @@
+//! Weather, fire, water, lava, gas, plants and animals.
+use crate::chronicle::{Fate, Peril};
+use crate::map::*;
+use crate::model::*;
+use crate::util::*;
+use crate::world::World;
+use glam::{Vec2, vec2};
+
+impl World {
+    // ---- weather -----------------------------------------------------------------------------------------
+
+    pub(crate) fn sky_step(&mut self) {
+        let years = self.tick as f32 / YEAR as f32;
+        let s = self.cfg.map.seed as u32;
+        if self.tick % 10 == 0 {
+            self.warm = (gnoise(years / 46.0, 3.37, s ^ 0x11) * 1.25).clamp(-1.0, 1.0);
+            self.wet = (gnoise(years / 27.0, 9.13, s ^ 0x22) * 1.25).clamp(-1.0, 1.0);
+            self.gloom *= 0.9988;
+            let a = 0.35 + gnoise(years / 2.5, 5.5, s ^ 0x33) * 1.5;
+            self.wind = vec2(m::cos(a), m::sin(a)) * (0.045 + 0.02 * gnoise(years / 1.3, 1.5, s ^ 0x44));
+        }
+        if self.tick % 40 == 0 {
+            let natural = self.clouds.iter().filter(|c| !c.divine).count() as f32;
+            let want = 2.0 + self.map.len() as f32 / 38_000.0 * (1.0 + self.wet * 0.45);
+            if natural < want && self.rng.chance(0.5) {
+                let p = vec2(self.rng.f() * self.map.w as f32, self.rng.f() * self.map.h as f32);
+                let c = self.map.cell(p);
+                // Dry country sees less rain.
+                if self.rng.f() < 0.25 + self.map.moist[c] as f32 / 255.0 * 0.9 {
+                    let t = self.celsius_now(c);
+                    let kind = if t < 0.5 { Sky::Snow } else if t > 11.0 && self.rng.chance(0.24) { Sky::Storm } else { Sky::Rain };
+                    let (r, power, life) = (self.rng.range(13.0, 27.0), self.rng.range(0.35, 0.7), self.rng.int(700, 2100) as u32);
+                    self.clouds.push(Cloud { kind, pos: p, vel: self.wind, r, power, age: 0, life, divine: false });
+                }
+            }
+        }
+        let wind = self.wind;
+        for c in &mut self.clouds {
+            c.age += 1;
+            c.vel = c.vel.lerp(wind * if c.divine { 0.15 } else { 1.0 }, 0.01);
+            c.pos += c.vel;
+        }
+        let (w, h) = (self.map.w as f32, self.map.h as f32);
+        self.clouds.retain(|c| c.age < c.life && c.pos.x > -40.0 && c.pos.y > -40.0 && c.pos.x < w + 40.0 && c.pos.y < h + 40.0);
+        if self.tick % 10 == 0 { for i in 0..self.clouds.len() { let c = self.clouds[i].clone(); self.rain(&c); } }
+    }
+
+    /// Strength of rain over a point, 0 when dry.
+    pub fn rain_at(&self, p: Vec2) -> f32 {
+        self.clouds.iter().filter(|c| matches!(c.kind, Sky::Rain | Sky::Storm)).map(|c| {
+            let d = c.pos.distance(p) / c.r;
+            if d < 1.0 { c.power * smooth(1.0, 0.6, d) * smooth(0.0, 60.0, c.age as f32) } else { 0.0 }
+        }).fold(0.0, f32::max)
+    }
+
+    fn rain(&mut self, c: &Cloud) {
+        if c.age < 30 { return; }
+        for _ in 0..(c.r * c.r * 0.30) as usize {
+            let p = c.pos + self.in_disc(c.r);
+            if !self.map.inside(p) { continue; }
+            let i = self.map.cell(p);
+            match c.kind {
+                Sky::Rain | Sky::Storm => {
+                    if self.map.rad[i] > 0 {
+                        // Rain washes fallout down the slope.
+                        let h = self.map.height[i];
+                        if let Some(n) = self.map.neighbors4(i).min_by(|&a, &b| self.map.height[a].total_cmp(&self.map.height[b])).filter(|&n| self.map.height[n] < h) {
+                            let k = (self.map.rad[i] / 12).max(1);
+                            self.map.rad[i] -= k;
+                            if !self.map.is_water(n) { self.map.rad[n] = self.map.rad[n].saturating_add(k / 2); }
+                        } else { self.map.rad[i] -= 1; }
+                        self.map.mark(i, DIRTY_GROUND);
+                    }
+                    if c.divine { self.add_flood(i, 0.030 * c.power); }
+                    if self.map.scorch[i] > 0 && self.rng.chance(0.2) { self.map.scorch[i] = self.map.scorch[i].saturating_sub(3); }
+                }
+                Sky::Ash => {
+                    self.map.grass[i] = self.map.grass[i].saturating_sub(12);
+                    if !self.map.is_water(i) { self.map.scorch[i] = self.map.scorch[i].max(60).saturating_add(4); self.map.soil[i] = self.map.soil[i].saturating_add(1); }
+                    self.map.mark(i, DIRTY_GROUND);
+                }
+                Sky::Snow => {}
+            }
+        }
+        if c.kind == Sky::Storm && self.rng.chance(if c.divine { 0.55 } else { 0.13 }) {
+            let p = c.pos + self.in_disc(c.r * 0.9);
+            if self.map.inside(p) { self.lightning(p, c.divine); }
+        }
+    }
+    /// Random offset evenly spread over a disc.
+    pub fn in_disc(&mut self, r: f32) -> Vec2 {
+        let (a, k) = (self.rng.f() * std::f32::consts::TAU, self.rng.f().sqrt() * r);
+        vec2(m::cos(a), m::sin(a)) * k
+    }
+
+    pub fn lightning(&mut self, p: Vec2, divine: bool) {
+        self.fx.push(Fx::Lightning(p));
+        let c = self.map.cell(p);
+        for (s, _) in self.crowd.near(p, 1.3) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 85.0, Fate::Peril(Peril::Storm)); } }
+        for (s, _) in self.herd.near(p, 1.3) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 90.0; } }
+        if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.25); }
+        if divine || self.rng.chance(0.5) { self.ignite(c, 1.0); }
+        if !self.map.is_water(c) { self.map.scorch[c] = self.map.scorch[c].max(120); self.map.mark(c, DIRTY_GROUND); }
+    }
+
+    // ---- fire --------------------------------------------------------------------------------------------
+
+    /// How eagerly the cell burns, 0 when it cannot.
+    pub fn fuel(&self, c: usize) -> f32 {
+        if self.map.depth(c) > 0.05 || self.map.lava[c] > 0.05 { return 0.0; }
+        let mut f: f32 = match Tree::from_u8(self.map.tree[c]) { Tree::None => 0.0, Tree::Pine | Tree::Dead => 1.25, Tree::Cactus => 0.15, Tree::Jungle => 0.65, _ => 0.95 };
+        if self.map.crop[c] > 60 { f = f.max(0.8); }
+        let o = self.map.occ[c] as usize;
+        if o != 0 && let Some(b) = self.buildings.at(o) { f = f.max(if b.kind == Kind::Monument { 0.0 } else { [1.1, 0.85, 0.55, 0.45, 0.4][b.epoch as usize & 7] * if b.culture == crate::culture::Culture::Skarn { 0.6 } else { 1.0 } }); }
+        f.max(self.map.grass[c] as f32 / 255.0 * if matches!(self.map.biome(c), Biome::Steppe | Biome::Savanna) { 0.72 } else { 0.42 })
+    }
+    pub fn dryness(&self, c: usize) -> f32 {
+        let t = self.celsius_now(c);
+        if t < -1.0 { return 0.10; }
+        (1.02 - self.map.moist[c] as f32 / 255.0 * 0.92 + (t - 15.0) * 0.014 - self.wet * 0.14).clamp(0.05, 1.3)
+    }
+    pub fn ignite(&mut self, c: usize, heat: f32) -> bool {
+        if self.map.fire[c] != 0 || self.map.scorch[c] > 190 || self.burning.len() > 9000 { return false; }
+        let f = self.fuel(c);
+        if f <= 0.02 { return false; }
+        self.map.fire[c] = (70.0 + 185.0 * (f * heat).min(1.0)) as u8;
+        self.burning.push(c as u32);
+        let p = self.map.center(c);
+        self.fx.push(Fx::Ignite(p));
+        if self.rng.chance(0.4) { self.scare(p, 3.5, 40); }
+        true
+    }
+
+    pub(crate) fn element_step(&mut self) {
+        if self.tick % 4 == 0 && !self.burning.is_empty() { self.fire_step(); }
+        if self.tick % 2 == 0 && !self.flooded.is_empty() { self.flood_step(); }
+        if self.tick % 3 == 0 && !self.molten.is_empty() { self.lava_step(); }
+        if self.tick % 3 == 1 && !self.gassed.is_empty() { self.gas_step(); }
+    }
+
+    fn fire_step(&mut self) {
+        let list = std::mem::take(&mut self.burning);
+        let wind = self.wind.normalize_or_zero() * (self.wind.length() / 0.045).min(1.5);
+        let call = self.tick % 20 == 0;
+        for c in list {
+            let c = c as usize;
+            let f = self.map.fire[c];
+            if f == 0 { continue; }
+            let p = self.map.center(c);
+            let rain = self.rain_at(p);
+            for n in self.map.neighbors8(c).collect::<Vec<_>>() {
+                if self.map.fire[n] != 0 || self.map.scorch[n] > 190 { continue; }
+                let dir = (self.map.center(n) - p).normalize();
+                let k = 0.075 * self.fuel(n) * self.dryness(n) * (1.0 + 0.85 * wind.dot(dir)).max(0.1) * (0.35 + f as f32 / 255.0) * (1.0 - rain * 1.4).max(0.02);
+                if self.rng.chance(k) { self.ignite(n, 1.0); }
+            }
+            let o = self.map.occ[c] as usize;
+            if o != 0 && let Some(b) = self.buildings.id_at(o) {
+                self.buildings[b].fire = 1.0;
+                self.damage(b, 0.011 * self.fuel(c));
+            }
+            if self.tick % 8 == 0 {
+                for (s, _) in self.crowd.near(p, 0.8) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 9.0, Fate::Peril(Peril::Fire)); } }
+                for (s, _) in self.herd.near(p, 0.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 12.0; } }
+            }
+            if call && self.map.owner[c] != 0 && self.rng.chance(0.30) { self.call_buckets(c); }
+            let burn = 4.0 + rain * 90.0 + if self.map.depth(c) > 0.05 { 255.0 } else { 0.0 };
+            let left = f as i32 - self.rng.round(burn);
+            if left > 0 { self.map.fire[c] = left as u8; self.burning.push(c as u32); } else { self.burn_out(c, rain > 0.05); }
+        }
+    }
+    /// The fire on this cell ends; what it consumed depends on whether it was put out early.
+    pub fn burn_out(&mut self, c: usize, doused: bool) {
+        self.map.fire[c] = 0;
+        let o = self.map.occ[c] as usize;
+        if o != 0 && let Some(b) = self.buildings.at_mut(o) { b.fire = 0.0; }
+        if doused { self.map.scorch[c] = self.map.scorch[c].max(90); }
+        else {
+            if self.map.tree[c] != 0 && self.map.tree[c] != Tree::Dead as u8 { if self.map.tree_size[c] > 90 { self.map.tree[c] = Tree::Dead as u8; } else { self.map.tree[c] = 0; } }
+            else if self.map.tree[c] == Tree::Dead as u8 { self.map.tree[c] = 0; }
+            if self.map.crop[c] != 0 { self.unplough(c); }
+            self.map.grass[c] = 0;
+            self.map.scorch[c] = self.map.scorch[c].max(210);
+            self.map.fert[c] = self.map.fert[c].saturating_add(10);
+        }
+        self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+    }
+
+    // ---- flood water -------------------------------------------------------------------------------------
+
+    pub fn add_flood(&mut self, c: usize, d: f32) {
+        if self.map.is_water(c) || d <= 0.0 { return; }
+        if self.map.flood[c] == 0.0 { self.flooded.push(c as u32); }
+        self.map.flood[c] += d;
+    }
+    fn flood_step(&mut self) {
+        let list = std::mem::take(&mut self.flooded);
+        let mut moves: Vec<(u32, f32)> = Vec::with_capacity(list.len() * 2);
+        for &c in &list {
+            let c = c as usize;
+            let w = self.map.flood[c];
+            if self.map.is_water(c) { self.map.flood[c] = 0.0; continue; }
+            let s = self.map.height[c] + w;
+            let mut low = [(0usize, 0.0f32); 4];
+            let (mut n, mut sum) = (0, 0.0);
+            for i in self.map.neighbors4(c) {
+                let d = s - self.map.surface(i);
+                if d > 0.004 { low[n] = (i, d); n += 1; sum += d; }
+            }
+            if n > 0 {
+                let out = (sum * 0.24).min(w * 0.92);
+                for &(i, d) in &low[..n] { moves.push((i as u32, out * d / sum)); }
+                moves.push((c as u32, -out));
+            } else if w > 0.42 && self.rng.chance(0.0025) { self.pool(c); }
+        }
+        for (c, d) in moves { let c = c as usize; if d > 0.0 { self.add_flood(c, d); } else { self.map.flood[c] = (self.map.flood[c] + d).max(0.0); } }
+        let effects = self.tick % 10 == 0;
+        for &c in &list { if self.map.flood[c as usize] > 0.0 { self.flooded.push(c); } }
+        self.flooded.sort_unstable();
+        self.flooded.dedup();
+        let mut keep = std::mem::take(&mut self.flooded);
+        keep.retain(|&c| {
+            let c = c as usize;
+            let w = self.map.flood[c] - 0.0011 - self.map.flood[c] * 0.0012;
+            self.map.mark(c, DIRTY_SHAPE);
+            if w < 0.012 || self.map.is_water(c) { self.map.flood[c] = 0.0; return false; }
+            self.map.flood[c] = w;
+            if self.map.fire[c] != 0 && w > 0.05 { self.burn_out(c, true); }
+            if effects && w > 0.12 {
+                if self.map.crop[c] != 0 { self.unplough(c); }
+                if self.map.fert[c] < 235 { self.map.fert[c] += 1; }
+                let o = self.map.occ[c] as usize;
+                if w > 0.3 && o != 0 && let Some(b) = self.buildings.id_at(o) { let soft = [2.2, 1.3, 0.8, 0.6, 0.5][self.buildings[b].epoch as usize & 7]; if self.buildings[b].kind != Kind::Dock { self.damage(b, 0.010 * w.min(2.5) * soft); } }
+                if w > 0.45 {
+                    let p = self.map.center(c);
+                    for (s, _) in self.crowd.near(p, 0.7) { if let Some(id) = self.people.id_at(s as usize) { if !self.hurt(id, 11.0 * w.min(2.0), Fate::Peril(Peril::Flood)) && self.rng.chance(0.3) { self.flee(id, p, 50); } } }
+                    for (s, _) in self.herd.near(p, 0.7) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 9.0 * w.min(2.0); } }
+                }
+            }
+            true
+        });
+        keep.append(&mut self.flooded);
+        self.flooded = keep;
+    }
+    /// Turns a settled puddle into a lasting lake.
+    fn pool(&mut self, c: usize) {
+        let level = self.map.height[c] + self.map.flood[c];
+        let (mut stack, mut cells) = (vec![c], vec![]);
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert(c);
+        while let Some(k) = stack.pop() {
+            cells.push(k);
+            if cells.len() > 1500 { return; }
+            let next: Vec<usize> = self.map.neighbors4(k).filter(|&n| self.map.flood[n] > 0.02 && (self.map.height[n] + self.map.flood[n] - level).abs() < 0.07 && !seen.contains(&n)).collect();
+            for n in next { seen.insert(n); stack.push(n); }
+        }
+        if cells.len() < 7 { return; }
+        for k in cells {
+            self.map.flood[k] = 0.0;
+            self.break_building_at(k);
+            self.map.height[k] = self.map.height[k].min(level - 0.06);
+            self.map.water[k] = level;
+            self.map.flow[k] = [0; 2];
+            self.after_water(k);
+        }
+    }
+
+    // ---- lava and gas ------------------------------------------------------------------------------------
+
+    pub fn add_lava(&mut self, c: usize, d: f32) {
+        if self.map.lava[c] <= 0.0 { self.molten.push(c as u32); }
+        self.map.lava[c] = self.map.lava[c].max(0.0) + d;
+    }
+    fn lava_step(&mut self) {
+        let list = std::mem::take(&mut self.molten);
+        let mut changed = vec![];
+        for &c in &list {
+            let c = c as usize;
+            let mut l = self.map.lava[c];
+            if l <= 0.0 { continue; }
+            let p = self.map.center(c);
+            if self.map.depth(c) > 0.04 {
+                // Water turns it to stone at once; enough of it makes new land.
+                self.map.lava[c] = 0.0;
+                self.map.flood[c] = 0.0;
+                self.set_height(c, self.map.height[c] + l * 1.1);
+                changed.push(c);
+                if self.rng.chance(0.5) { self.fx.push(Fx::Steam(p)); }
+                continue;
+            }
+            let s = self.map.height[c] + l;
+            for n in self.map.neighbors4(c).collect::<Vec<_>>() {
+                let d = s - (self.map.height[n].max(self.map.water[n]) + self.map.lava[n]);
+                if d > 0.05 && l > 0.06 { let k = (d * 0.13).min(l * 0.22); l -= k; self.add_lava(n, k); }
+                if self.rng.chance(0.10) { self.ignite(n, 1.0); }
+            }
+            let hard = (0.0035 + l * 0.0035).min(l);
+            l -= hard;
+            self.map.height[c] = (self.map.height[c] + hard * 0.9).min(52.0);
+            self.map.mark_wide(c, DIRTY_SHAPE | DIRTY_GROUND);
+            if self.map.tree[c] != 0 || self.map.grass[c] != 0 || self.map.crop[c] != 0 || self.map.road[c] != 0 { if self.map.crop[c] != 0 { self.unplough(c); } self.clear_cell(c); }
+            let o = self.map.occ[c] as usize;
+            if o != 0 && let Some(b) = self.buildings.id_at(o) { self.damage(b, 0.12); }
+            for (s, _) in self.crowd.near(p, 0.8) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 34.0, Fate::Peril(Peril::Volcano)); } }
+            for (s, _) in self.herd.near(p, 0.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 40.0; } }
+            if l < 0.035 {
+                self.map.lava[c] = 0.0;
+                self.map.scorch[c] = 230;
+                self.map.fert[c] = 20;
+                self.map.soil[c] = 235;
+                self.map.biome[c] = Biome::Ash as u8;
+                changed.push(c);
+            } else { self.map.lava[c] = l; self.molten.push(c as u32); }
+        }
+        self.molten.sort_unstable();
+        self.molten.dedup();
+        if !changed.is_empty() { self.land_stale = true; self.resettle_water(&changed); }
+    }
+
+    pub fn add_gas(&mut self, c: usize, d: f32) {
+        if self.map.gas[c] <= 0.0 { self.gassed.push(c as u32); }
+        self.map.gas[c] = (self.map.gas[c].max(0.0) + d).min(3.0);
+    }
+    fn gas_step(&mut self) {
+        let list = std::mem::take(&mut self.gassed);
+        let mut moves: Vec<(u32, f32)> = Vec::with_capacity(list.len() * 3);
+        let wind = self.wind / 0.045;
+        for &c in &list {
+            let c = c as usize;
+            let g = self.map.gas[c];
+            let p = self.map.center(c);
+            // Heavier than air: it runs into valleys and lies there.
+            let top = self.map.surface(c) + g;
+            let mut out = 0.0;
+            for n in self.map.neighbors4(c) {
+                let d = top - (self.map.surface(n) + self.map.gas[n].max(0.0)) + wind.dot(self.map.center(n) - p) * 0.22;
+                if d > 0.0 { let k = (d * 0.10).min(g * 0.17); moves.push((n as u32, k)); out += k; }
+            }
+            moves.push((c as u32, -(out + g * (0.007 + self.rain_at(p) * 0.09) + 0.0008)));
+            if g > 0.06 {
+                if self.tick % 9 == 1 {
+                    for (s, _) in self.crowd.near(p, 0.75) { if let Some(id) = self.people.id_at(s as usize) { if !self.hurt(id, 7.0 + 16.0 * g.min(1.0), Fate::Peril(Peril::Gas)) && self.rng.chance(0.25) { self.flee(id, p, 60); } } }
+                    for (s, _) in self.herd.near(p, 0.75) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 18.0; } }
+                }
+                if self.rng.chance(0.03) {
+                    self.map.grass[c] = self.map.grass[c].saturating_sub(60);
+                    if self.map.tree[c] != 0 && self.rng.chance(0.2) { self.map.tree[c] = Tree::Dead as u8; }
+                    if self.map.crop[c] != 0 && self.rng.chance(0.3) { self.unplough(c); }
+                    self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
+                }
+            }
+        }
+        for (c, d) in moves { let c = c as usize; if d > 0.0 { self.add_gas(c, d); } else { self.map.gas[c] = (self.map.gas[c] + d).max(0.0); } }
+        self.gassed.extend(&list);
+        self.gassed.sort_unstable();
+        self.gassed.dedup();
+        let gas = &mut self.map.gas;
+        self.gassed.retain(|&c| { if gas[c as usize] < 0.012 { gas[c as usize] = 0.0; false } else { true } });
+    }
+
+    // ---- plants and soil ---------------------------------------------------------------------------------
+
+    /// Visits every cell four times a year, one strip per tick.
+    pub(crate) fn ecology_step(&mut self) {
+        const PARTS: usize = 150;
+        let n = self.map.len();
+        let i = self.tick as usize % PARTS;
+        for c in i * n / PARTS..(i + 1) * n / PARTS {
+            let mut dirty = 0u8;
+            if self.map.rad[c] > 0 {
+                let k = self.rng.round(0.05 + self.map.rad[c] as f32 * 0.0125);
+                self.map.rad[c] = self.map.rad[c].saturating_sub(k as u8);
+                dirty |= DIRTY_GROUND;
+            }
+            if self.map.is_water(c) { if dirty != 0 { self.map.mark(c, dirty); } continue; }
+            let wear = self.map.wear[c];
+            if wear > 0 {
+                let k = self.rng.round(0.6 + wear as f32 * 0.045) as u8;
+                self.map.wear[c] = wear.saturating_sub(k);
+                if wear > 95 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
+                if self.map.road[c] == 1 && self.map.wear[c] < 6 && self.rng.chance(0.12) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
+                if (wear / 16) != (self.map.wear[c] / 16) { dirty |= DIRTY_GROUND; }
+            }
+            if self.map.scorch[c] > 0 {
+                let k = if self.map.biome[c] == Biome::Ash as u8 { 1 } else { 5 };
+                self.map.scorch[c] = self.map.scorch[c].saturating_sub(k);
+                dirty |= DIRTY_GROUND;
+            }
+            if self.map.biome[c] == Biome::Ash as u8 {
+                if self.map.lava[c] <= 0.0 { self.map.fert[c] = self.map.fert[c].saturating_add(2); if self.map.fert[c] >= 60 { self.map.classify(c); dirty |= DIRTY_GROUND; } }
+            } else if self.map.crop[c] == 0 && self.map.fert[c] < self.map.soil[c] { self.map.fert[c] += 1; }
+            else if self.map.fert[c] > self.map.soil[c] && self.rng.chance(0.3) { self.map.fert[c] -= 1; }
+            let t = self.celsius_now(c);
+            let blight = self.map.scorch[c] as f32 * 0.8 + self.map.rad[c] as f32;
+            if t > 3.0 && self.map.crop[c] == 0 && self.map.occ[c] == 0 {
+                let want = (self.map.natural_grass(c) as f32 * (1.0 - blight / 255.0).max(0.0) * (1.0 - self.map.wear[c] as f32 / 300.0)) as i32;
+                let g = self.map.grass[c] as i32;
+                let v = g + ((want - g) as f32 * 0.22) as i32 + (want > g) as i32;
+                if (v - g).abs() > 5 { dirty |= DIRTY_GROUND; }
+                self.map.grass[c] = v.clamp(0, 255) as u8;
+            }
+            self.grow_tree(c, t, blight, &mut dirty);
+            if dirty != 0 { self.map.mark(c, dirty); }
+        }
+    }
+    fn grow_tree(&mut self, c: usize, t: f32, blight: f32, dirty: &mut u8) {
+        let kind = self.map.tree[c];
+        if kind == Tree::Dead as u8 {
+            let s = self.map.tree_size[c];
+            if s < 16 { self.map.tree[c] = 0; self.map.tree_size[c] = 0; *dirty |= DIRTY_TREES; } else { self.map.tree_size[c] = s - 4; }
+        } else if kind != 0 {
+            if self.map.rad[c] > 90 && self.rng.chance(0.16) || self.rng.chance(0.0011) { self.map.tree[c] = Tree::Dead as u8; *dirty |= DIRTY_TREES; return; }
+            if t < 2.0 { return; }
+            let s = self.map.tree_size[c];
+            let v = s.saturating_add(self.rng.int(2, 6) as u8);
+            if v / 32 != s / 32 { *dirty |= DIRTY_TREES; }
+            self.map.tree_size[c] = v;
+            // Seeds fall close by and take root where the species belongs.
+            if s > 140 && self.rng.chance(0.030) {
+                let p = self.map.center(c) + self.in_disc(3.4);
+                if self.map.inside(p) { let n = self.map.cell(p); self.sprout(n, 1.0); }
+            }
+        } else if t > 5.0 && blight < 120.0 && self.rng.chance(0.0005) { self.sprout(c, 1.0); }
+    }
+    /// Plants a sapling if the place suits it. `luck` above 1 overrides the natural density.
+    pub fn sprout(&mut self, c: usize, luck: f32) -> bool {
+        if self.map.tree[c] != 0 || self.map.occ[c] != 0 || self.map.road[c] != 0 || self.map.crop[c] != 0 || self.map.wear[c] > 60 || self.map.is_water(c) || self.map.scorch[c] > 150 || self.map.flood[c] > 0.1 { return false; }
+        let (kind, cover) = self.map.natural_tree(c);
+        if kind == Tree::None || !self.rng.chance(cover * luck) { return false; }
+        self.map.tree[c] = kind as u8;
+        self.map.tree_size[c] = 12;
+        self.map.mark(c, DIRTY_TREES);
+        true
+    }
+
+    // ---- animals -----------------------------------------------------------------------------------------
+
+    /// Species at home in a biome.
+    fn fauna(b: Biome, k: f32) -> Option<Beast> {
+        Some(match b {
+            Biome::Forest => if k < 0.62 { Beast::Deer } else if k < 0.86 { Beast::Boar } else if k < 0.95 { Beast::Wolf } else { Beast::Bear },
+            Biome::Taiga => if k < 0.68 { Beast::Deer } else if k < 0.88 { Beast::Wolf } else { Beast::Bear },
+            Biome::Meadow => if k < 0.55 { Beast::Deer } else if k < 0.9 { Beast::Bison } else { Beast::Wolf },
+            Biome::Steppe | Biome::Savanna => if k < 0.66 { Beast::Bison } else if k < 0.88 { Beast::Deer } else { Beast::Wolf },
+            Biome::Rock | Biome::Tundra => if k < 0.9 { Beast::Goat } else { Beast::Wolf },
+            Biome::Jungle | Biome::Swamp => if k < 0.85 { Beast::Boar } else { Beast::Deer },
+            _ => return None,
+        })
+    }
+    pub fn spawn_beast(&mut self, kind: Beast, pos: Vec2, herd: u32, town: Id, young: bool) -> Id {
+        let age = if young { 0.0 } else { self.rng.range(1.0, 7.0) };
+        let seed = self.rng.next() as u32;
+        self.beasts.add(Animal { kind, pos, prev: pos, dir: Vec2::X, goal: pos, born: self.tick as i64 - (age * YEAR as f32) as i64, food: self.rng.range(0.5, 1.0), hp: 100.0, seed, town, herd, until: self.tick + self.rng.below(60) as u64, run: false, act: Act::Stand })
+    }
+    pub fn spawn_herd(&mut self, kind: Beast, pos: Vec2, n: usize, town: Id) {
+        self.herds += 1;
+        for _ in 0..n {
+            let p = pos + self.in_disc(2.8);
+            let c = self.map.cell(p);
+            if self.map.inside(p) && self.map.depth(c) < 0.3 { let h = self.herds; self.spawn_beast(kind, p, h, town, false); }
+        }
+    }
+    pub(crate) fn stock_beasts(&mut self) {
+        for _ in 0..self.map.len() / 1500 {
+            let c = self.rng.below(self.map.len());
+            let k = self.rng.f();
+            if let Some(kind) = Self::fauna(self.map.biome(c), k) { let n = if kind.hunter() { self.rng.int(1, 3) } else { self.rng.int(3, 7) }; self.spawn_herd(kind, self.map.center(c), n as usize, Id::NONE); }
+        }
+    }
+
+    pub(crate) fn beast_step(&mut self) {
+        let now = self.tick;
+        let mut think = vec![];
+        for slot in 1..self.beasts.slots() {
+            let Some(a) = self.beasts.at_mut(slot) else { continue };
+            a.prev = a.pos;
+            if a.hp <= 0.0 { think.push(slot); continue; }
+            let d = a.goal - a.pos;
+            let l = d.length();
+            if l > 0.25 {
+                let v = a.kind.speed() * if a.run { 1.0 } else { 0.34 };
+                let dir = d / l;
+                let p = a.pos + dir * v.min(l);
+                let c = self.map.cell(p);
+                if !self.map.inside(p) || self.map.depth(c) > 0.55 || self.map.occ[c] != 0 { a.goal = a.pos; }
+                else { a.pos = p; a.dir = dir; a.act = if a.run { Act::Run } else { Act::Walk }; }
+            } else if a.act != Act::Graze { a.act = if a.food < 0.95 && !a.kind.hunter() { Act::Graze } else { Act::Stand }; }
+            if now >= a.until { think.push(slot); }
+        }
+        for s in think { self.beast_think(s); }
+        if now % YEAR == 300 {
+            let wild = self.beasts.iter().filter(|(_, a)| a.town.none()).count();
+            if wild < self.map.len() / 1400 {
+                // Wildlife wanders back in from beyond the map.
+                for _ in 0..3 { let c = self.rng.below(self.map.len()); let k = self.rng.f() * 0.8; if self.map.owner[c] == 0 && let Some(kind) = Self::fauna(self.map.biome(c), k) { self.spawn_herd(kind, self.map.center(c), 4, Id::NONE); } }
+            }
+        }
+    }
+    fn beast_think(&mut self, slot: usize) {
+        let id = self.beasts.id_at(slot).unwrap();
+        let a = &self.beasts[id];
+        if a.hp <= 0.0 { self.beasts.remove(id); return; }
+        let (kind, pos, town, herd) = (a.kind, a.pos, a.town, a.herd);
+        let age = (self.tick as i64 - a.born) as f32 / YEAR as f32;
+        let wait = self.rng.int(35, 75) as u64;
+        let old = age > 13.0 && self.rng.chance(0.035);
+        let c = self.map.cell(pos);
+        let a = &mut self.beasts[id];
+        a.until = self.tick + wait;
+        a.run = false;
+        a.food -= wait as f32 * if kind.hunter() { 0.0011 } else { 0.0030 };
+        a.hp = (a.hp + 8.0).min(100.0);
+        if a.food <= 0.0 { a.food = 0.0; a.hp -= 34.0; }
+        if old || a.hp <= 0.0 { self.beasts.remove(id); return; }
+        if kind.hunter() { self.hunter_think(id, pos, herd, age); return; }
+
+        if let Some(&(w, _)) = self.herd.near(pos, 6.5).iter().find(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter() && b.food < 0.6)) {
+            let away = (pos - self.beasts.at(w as usize).unwrap().pos).normalize_or(Vec2::X);
+            let side = self.rng.range(-0.6, 0.6);
+            let a = &mut self.beasts[id];
+            a.goal = pos + (away + vec2(-away.y, away.x) * side) * 11.0; a.run = true; a.until = self.tick + 28;
+            return;
+        }
+        let g = self.map.grass[c];
+        if g > 22 {
+            let bite = g.min(if town.some() { 7 } else { 9 });
+            self.map.grass[c] -= bite;
+            self.beasts[id].food = (self.beasts[id].food + bite as f32 * 0.028).min(1.0);
+            if g / 32 != (g - bite) / 32 { self.map.mark(c, DIRTY_GROUND); }
+        }
+        // Owned herds stay on the town's pasture and yield milk and wool.
+        let home = if town.some() {
+            match self.towns.get_mut(town) {
+                Some(t) => { let fed = if g > 30 { 1.0 } else { 0.35 }; t.milk = (t.milk + 0.050 * wait as f32 * fed).min(400.0); Some((t.pos, t.radius)) }
+                None => { self.beasts[id].town = Id::NONE; None }
+            }
+        } else { None };
+        let mut goal = pos;
+        if let Some((tp, r)) = home {
+            let d = tp.distance(pos);
+            goal = if d > r * 0.95 + 3.0 { tp.lerp(pos, 0.6) } else if d < r * 0.45 { pos + (pos - tp).normalize_or(Vec2::X) * 4.0 } else { pos + self.in_disc(4.0) };
+        } else {
+            let mates: Vec<Vec2> = self.herd.near(pos, 16.0).iter().filter_map(|&(s, _)| self.beasts.at(s as usize)).filter(|b| b.herd == herd).map(|b| b.pos).collect();
+            let mid = mates.iter().sum::<Vec2>() / mates.len().max(1) as f32;
+            if pos.distance(mid) > 4.5 { goal = mid + self.in_disc(2.0); } else if self.rng.chance(0.75) { goal = pos + self.in_disc(5.0); }
+            // Keep a distance from villages.
+            if self.map.owner[c] != 0 && let Some(t) = self.towns.at(self.map.owner[c] as usize) { goal = pos + (pos - t.pos).normalize_or(Vec2::X) * 6.0; }
+        }
+        if g < 45 { let mut best = 0; for _ in 0..7 { let p = pos + self.in_disc(8.0); if self.map.inside(p) { let v = self.map.grass[self.map.cell(p)]; if v > best { best = v; goal = p; } } } }
+        self.beasts[id].goal = goal;
+        if self.beasts[id].food > 0.7 && age > 1.4 {
+            let crowd = self.herd.near(pos, 11.0).len() as f32;
+            let (rate, cap) = if town.some() { (0.34, 60.0) } else { (0.30, 11.0) };
+            let full = if let Some(t) = self.towns.get(town) { let want = self.herd_goal(town); t.herd as f32 >= want || t.people.is_empty() } else { self.beasts.len() > self.map.len() / 120 };
+            if !full && self.rng.chance(rate * wait as f32 / YEAR as f32 * (1.0 - crowd / cap).max(0.0)) { let p = pos + self.in_disc(0.8); self.spawn_beast(kind, p, herd, town, true); if let Some(t) = self.towns.get_mut(town) { t.herd += 1; } }
+        }
+    }
+    fn hunter_think(&mut self, id: Id, pos: Vec2, herd: u32, age: f32) {
+        let food = self.beasts[id].food;
+        if food < 0.62 {
+            let prey = self.herd.near(pos, 17.0).into_iter().filter(|&(s, _)| self.beasts.at(s as usize).is_some_and(|b| !b.kind.hunter() && b.hp > 0.0)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            if let Some((s, d)) = prey {
+                let q = self.beasts.at(s as usize).unwrap().pos;
+                let seed = self.beasts[id].seed;
+                let a = &mut self.beasts[id];
+                a.goal = q; a.run = true; a.until = self.tick + 7;
+                if d < 1.2 {
+                    a.until = self.tick + 60;
+                    a.act = Act::Fight;
+                    let meat = { let b = self.beasts.at_mut(s as usize).unwrap(); b.hp -= 38.0 + (seed % 30) as f32; b.hp <= 0.0 };
+                    if meat { self.beasts[id].food = 1.0; self.fx.push(Fx::Death(q)); }
+                }
+                return;
+            }
+            if food < 0.2 && let Some(&(s, d)) = self.crowd.near(pos, 7.0).iter().min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) && let Some(v) = self.people.id_at(s as usize) {
+                let q = self.people[v].pos;
+                let a = &mut self.beasts[id];
+                a.goal = q; a.run = true; a.until = self.tick + 9;
+                if d < 1.2 { a.food += 0.15; if self.hurt(v, 24.0, Fate::Beast) { self.beasts[id].food = 0.9; } else if self.rng.chance(0.4) { self.beasts[id].hp -= 45.0; } else { self.flee(v, pos, 40); } }
+                return;
+            }
+        }
+        let goal = pos + self.in_disc(9.0);
+        self.beasts[id].goal = goal;
+        let pack = self.herd.near(pos, 24.0).iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter())).count();
+        if food > 0.6 && age > 1.8 && pack < 4 && self.rng.chance(0.028) { let k = self.beasts[id].kind; self.spawn_beast(k, pos, herd, Id::NONE, true); }
+    }
+    /// Livestock belonging to a town.
+    pub fn owned(&self, town: Id) -> usize { self.beasts.iter().filter(|(_, a)| a.town == town).count() }
+}

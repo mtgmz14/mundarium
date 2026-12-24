@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/lab"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/mtgmz14/mundarium"
+
+[workspace.dependencies]
+mundarium-sim = { path = "crates/sim" }
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+lz4_flex = "0.14"
+libm = "0.2"
+png = "0.18"
+
+# The simulation is unusable without optimisation, even while debugging.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = "debuginfo"
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
