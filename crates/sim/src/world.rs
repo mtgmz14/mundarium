@@ -126,6 +126,9 @@ pub struct World {
     /// What is currently destroying things, so that those buried under a roof are counted to the right cause.
     #[serde(skip)]
     pub peril: Option<Peril>,
+    /// When a power that is held down last showed its sign.
+    #[serde(skip)]
+    pub signed: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -153,7 +156,7 @@ impl World {
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
             burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],
-            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, map, cfg,
+            pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, signed: None, map, cfg,
         };
         w.land = label_land(&w.map);
         w.stock_beasts();

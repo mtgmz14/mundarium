@@ -63,7 +63,8 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-15
+    # Machines with an Intel processor are easier to get than those with Apple's own; the program is built for both.
+    runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -81,6 +82,8 @@ jobs:
 
   publish:
     needs: [version, windows, linux, macos]
+    # The macOS package is a bonus: when no machine is free, the release goes out without it and it is added later.
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -99,10 +102,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" parts/* --verify-tag --title "Mundarium ${{ needs.version.outputs.version }}" --notes-file notes.md $PRE
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" parts/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" parts/* --verify-tag --title "Mundarium ${{ needs.version.outputs.version }}" --notes-file notes.md $PRE
+          fi
 
   verify:
     needs: [version, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     uses: ./.github/workflows/verify.yml
     with:
       tag: ${{ github.ref_name }}

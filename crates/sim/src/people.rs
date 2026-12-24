@@ -658,9 +658,11 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let d = aim - p.pos;
     let l = d.length();
     let wet = map.depth(here);
+    // Boats wait on rivers and seas; whom a flood takes by surprise has to swim.
+    let sails = map.water[here] - map.height[here] > FORD;
     let mut v = PACE * p.culture.traits().walk;
     v *= match map.road[here] { 0 => if map.tree[here] != 0 { 0.82 } else { 0.95 }, 1 => 1.12, 2 => 1.28, _ => 1.5 };
-    if wet > FORD { v *= 1.35; } else if wet > 0.1 { v *= 0.6; }
+    if sails { v *= 1.35; } else if wet > FORD { v *= 0.42; } else if wet > 0.1 { v *= 0.6; }
     if p.load.is_some() { v *= 0.88; }
     if matches!(p.plan, Plan::Flee | Plan::Douse) { v *= 1.6; }
     if p.hp < 40.0 { v *= 0.75; }
@@ -671,7 +673,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     }
     p.dir = d / l;
     p.pos += p.dir * v;
-    p.act = if wet > FORD { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
+    p.act = if sails { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
     let c = map.cell(p.pos);
     if c != here {
         if map.depth(c) > FORD + 0.35 && p.plan != Plan::Trade && map.road[c] == 0 && map.depth(here) <= FORD { p.pos = p.prev; p.path.clear(); return true; }

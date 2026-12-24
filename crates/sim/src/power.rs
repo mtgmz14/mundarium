@@ -65,6 +65,9 @@ impl Power {
 }
 
 impl World {
+    /// The sign of a power that is held down: at once, then about once a second.
+    fn sign(&mut self, f: Fx) { if self.signed.is_none_or(|t| self.tick >= t + 9) { self.signed = Some(self.tick); self.fx.push(f); } }
+
     /// Uses a power at a point. `to` is the end of the drag for aimed powers.
     pub fn cast(&mut self, power: Power, pos: Vec2, to: Vec2, size: u8) -> Result<(), Refusal> {
         if !self.map.inside(pos) { return Err(Refusal::NoWay); }
@@ -167,7 +170,7 @@ impl World {
                     if self.map.tree[c] != 0 && self.rng.chance(0.06) { self.map.tree[c] = Tree::Dead as u8; }
                     self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
                 }
-                if self.rng.chance(0.2) { self.fx.push(Fx::Curse(pos, r, 1)); }
+                self.sign(Fx::Curse(pos, r, 1));
             }
             Power::Plague => {
                 let folk = self.folk(pos, r);
@@ -184,7 +187,7 @@ impl World {
             }
             Power::Lightning => self.lightning(pos, true),
             Power::Fire => { let mut any = false; for (c, _) in self.map.disc(pos, r) { if self.rng.chance(0.6) { any |= self.ignite(c, 1.2); } } if !any && self.map.is_water(c) { return Err(Refusal::Water); } }
-            Power::Flood => { for (c, d) in self.map.disc(pos, r) { self.add_flood(c, 0.20 * smooth(r, r * 0.4, d)); } if self.rng.chance(0.3) { self.fx.push(Fx::Splash(pos, 1.0)); } }
+            Power::Flood => { for (c, d) in self.map.disc(pos, r) { self.add_flood(c, 0.25 * smooth(r, r * 0.4, d)); } self.sign(Fx::Splash(pos, 1.0)); }
             Power::Tornado => self.start_tornado(pos, if to.distance(pos) > 1.0 { to - pos } else { self.wind }, k),
             Power::Quake => { let a = if to.distance(pos) > 1.0 { to - pos } else { self.in_disc(1.0) }; self.start_quake(pos, a, 0.35 + 0.49 * size as f32); }
             Power::Volcano => {
@@ -253,7 +256,7 @@ impl World {
                 if self.map.tree[c] != 0 && self.map.tree[c] != Tree::Dead as u8 { self.map.tree_size[c] = self.map.tree_size[c].max(70); }
             }
         }
-        if self.rng.chance(0.12) { self.fx.push(Fx::Bless(pos, r, 6)); }
+        self.sign(Fx::Bless(pos, r, 6));
     }
     fn cleanse(&mut self, pos: Vec2, r: f32) {
         for (c, d) in self.map.disc(pos, r) {
@@ -271,6 +274,6 @@ impl World {
         }
         for id in self.folk(pos, r) { self.people[id].dose *= 0.7; }
         for t in self.towns_in(pos, r * 0.6) { let t = &mut self.towns[t]; if t.scar == Some(Peril::Radiation) || t.scar == Some(Peril::Atom) { t.dread *= 0.9; } }
-        if self.rng.chance(0.15) { self.fx.push(Fx::Bless(pos, r, 7)); }
+        self.sign(Fx::Bless(pos, r, 7));
     }
 }

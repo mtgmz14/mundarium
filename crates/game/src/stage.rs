@@ -36,11 +36,18 @@ pub struct Stage {
     pub fresh: u32,
     pub layer: Layer,
     pub veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_on: f32,
-    late: f32,
     pub env: Env,
     /// The view in points of the window, and the same view in points of the drawn picture.
     pub view: View,
     pub drawn: View,
+}
+
+/// Steps per second at which the picture walks after the world, which is `behind` steps ahead of it and makes `rate` of
+/// them a second. One and a half pictures on the way are enough for an even walk; whatever is over that, after a long
+/// frame or a loaded world, is caught up at a run, so that a power never shows late.
+pub fn gait(behind: f32, rate: f32) -> f32 {
+    let late = behind / rate - BEAT * 1.5;
+    rate * (1.0 + (late * 2.0).clamp(-0.3, 5.0))
 }
 
 /// Smooth flight that rises on long ways and dives at the end (after van Wijk and Nuij).
@@ -86,7 +93,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, late: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -100,10 +107,10 @@ impl Stage {
         if let Some(p) = &self.parcel {
             let span = (p.frame.tick - p.from) as f32;
             if span > 0.0 && speed > 0.0 {
-                // A picture that is already waiting makes the walk a little brisker, so that the delay never grows.
-                self.late += ((waiting as u8 as f32) - self.late) * (dt * 2.0).min(1.0);
-                let secs = (span / (10.0 * speed)).max(BEAT * 0.5);
-                self.alpha += dt / secs * lerp(0.94, 1.10, self.late);
+                // Steps really made count, not those asked for: a big world at the highest speed may fall short.
+                let rate = p.rate.clamp(1.0 * speed, 10.0 * speed);
+                let behind = link.tick().saturating_sub(p.from) as f32 - span * self.alpha;
+                self.alpha += dt * gait(behind, rate) / span;
             }
         }
         let time = dt * speed.min(3.0);
@@ -112,11 +119,11 @@ impl Stage {
         self.fx.step(time, wind);
         let due = waiting && (self.alpha >= 1.0 || speed == 0.0 || self.parcel.is_none());
         if !due { self.alpha = self.alpha.min(1.0); return false; }
-        let left = (self.alpha - 1.0).clamp(0.0, 0.9);
+        let left = self.parcel.as_ref().map_or(0.0, |p| (self.alpha - 1.0).max(0.0) * (p.frame.tick - p.from) as f32);
         let p = match link.take(self.parcel.take()) { Ok(p) => p, Err(old) => { self.parcel = old; return false; } };
         if p.era != self.era { self.parcel = None; return false; }
         // A picture of the same moment (someone was chosen, say) has no way to go.
-        self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { left };
+        self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { (left / (p.frame.tick - p.from) as f32).min(0.9) };
         let f = &p.frame;
         self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
         if self.fresh == 0 { self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
@@ -276,6 +283,33 @@ impl Default for Stage { fn default() -> Self { Self::new() } }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The world and the picture side by side, without threads: how far behind the picture is and how evenly it walks.
+    fn race(asked: f32, made: f32, ahead: u64, secs: f32) -> (f32, f32) {
+        let (mut t, mut world, mut sent, mut published) = (0.0f32, ahead, 0u64, 0.0f32);
+        let (mut slot, mut now, mut alpha): (Option<(u64, u64)>, (u64, u64), f32) = (None, (0, 0), 1.0);
+        let (mut frame, mut owed, mut last, mut slowest) = (0.0f32, 0.0f32, 0.0f32, f32::MAX);
+        while t < secs {
+            t += 0.001; owed += 0.001 * made; frame += 0.001;
+            while owed >= 1.0 { owed -= 1.0; world += 1; }
+            if slot.is_none() && t - published >= BEAT && world > sent { slot = Some((sent, world)); sent = world; published = t; }
+            if frame < 1.0 / 60.0 { continue; }
+            let span = (now.1 - now.0) as f32;
+            if span > 0.0 { alpha += frame * gait(world as f32 - now.0 as f32 - span * alpha, made.clamp(asked * 0.1, asked)) / span; }
+            if alpha >= 1.0 { match slot.take() { Some(n) => { let left = (alpha - 1.0) * span; now = n; alpha = (left / (n.1 - n.0) as f32).min(0.9); } None => alpha = 1.0 } }
+            let shown = now.0 as f32 + (now.1 - now.0) as f32 * alpha;
+            if t > secs * 0.6 { slowest = slowest.min((shown - last) / frame); }
+            (last, frame) = (shown, 0.0);
+        }
+        ((world as f32 - last) / made, slowest / made)
+    }
+    #[test]
+    fn the_picture_catches_up_and_walks_evenly() {
+        for (asked, made, ahead) in [(10.0, 10.0, 0), (10.0, 10.0, 36), (20.0, 20.0, 60), (50.0, 50.0, 0), (100.0, 100.0, 300), (100.0, 57.0, 40)] {
+            let (behind, slowest) = race(asked, made, ahead, 5.0);
+            assert!(behind < 0.32, "{made} steps a second, {ahead} ahead: the picture is {behind} s late");
+            assert!(slowest > 0.6, "{made} steps a second, {ahead} ahead: the picture nearly stands still ({slowest})");
+        }
+    }
     #[test]
     fn flights_start_and_end_where_they_should() {
         let a = Camera { at: vec2(20.0, 30.0), dist: 40.0, yaw: 0.1, ..Camera::new(vec2(256.0, 256.0)) };

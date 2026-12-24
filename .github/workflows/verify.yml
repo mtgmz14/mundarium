@@ -53,6 +53,8 @@ jobs:
 
   macos:
     runs-on: ${{ matrix.os }}
+    # Machines of this kind are often taken; their absence says nothing about the game.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

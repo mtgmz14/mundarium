@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        # Processors of both kinds: x86-64 and ARM.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -57,4 +58,4 @@ jobs:
       - run: |
           head -v prints-*/prints.txt
           for f in prints-*/prints.txt; do tr -d '\r' < "$f" | cmp - <(tr -d '\r' < prints-ubuntu-24.04/prints.txt); done
-          echo "The three systems agree."
+          echo "All systems and processors agree."

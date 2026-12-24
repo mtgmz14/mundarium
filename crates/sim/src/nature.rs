@@ -134,7 +134,11 @@ impl World {
 
     pub(crate) fn element_step(&mut self) {
         if self.tick % 4 == 0 && !self.burning.is_empty() { self.fire_step(); }
-        if self.tick % 2 == 0 && !self.flooded.is_empty() { self.flood_step(); }
+        if !self.flooded.is_empty() {
+            // Two short steps a tick: with one the water would stand like a dome before it runs off.
+            for _ in 0..2 { self.flood_flow(); }
+            if self.tick % 2 == 0 { self.flood_wear(); }
+        }
         if self.tick % 3 == 0 && !self.molten.is_empty() { self.lava_step(); }
         if self.tick % 3 == 1 && !self.gassed.is_empty() { self.gas_step(); }
     }
@@ -204,7 +208,7 @@ impl World {
         if self.map.flood[c] == 0.0 { self.flooded.push(c as u32); }
         self.map.flood[c] += d;
     }
-    fn flood_step(&mut self) {
+    fn flood_flow(&mut self) {
         let list = std::mem::take(&mut self.flooded);
         let mut moves: Vec<(u32, f32)> = Vec::with_capacity(list.len() * 2);
         for &c in &list {
@@ -222,23 +226,30 @@ impl World {
                 let out = (sum * 0.24).min(w * 0.92);
                 for &(i, d) in &low[..n] { moves.push((i as u32, out * d / sum)); }
                 moves.push((c as u32, -out));
-            } else if w > 0.42 && self.rng.chance(0.0025) { self.pool(c); }
+            }
         }
-        // The picture follows in small steps of depth; redrawing the land for every drop would cost more than the flood itself.
-        let mark = |v: f32| (v * 25.0) as i32;
+        let mark = World::flood_mark;
         for (c, d) in moves {
             let c = c as usize;
             let was = mark(self.map.flood[c]);
             if d > 0.0 { self.add_flood(c, d); } else { self.map.flood[c] = (self.map.flood[c] + d).max(0.0); }
             if mark(self.map.flood[c]) != was { self.map.mark(c, DIRTY_SHAPE); }
         }
-        let effects = self.tick % 10 == 0;
         for &c in &list { if self.map.flood[c as usize] > 0.0 { self.flooded.push(c); } }
         self.flooded.sort_unstable();
         self.flooded.dedup();
+    }
+    /// The picture follows in small steps of depth; redrawing the land for every drop would cost more than the flood itself.
+    fn flood_mark(v: f32) -> i32 { (v * 25.0) as i32 }
+    /// What the water does to the land, and how it dries up.
+    fn flood_wear(&mut self) {
+        let mark = World::flood_mark;
+        let effects = self.tick % 10 == 0;
         let mut keep = std::mem::take(&mut self.flooded);
         keep.retain(|&c| {
             let c = c as usize;
+            let deep = self.map.flood[c];
+            if deep > 0.42 && self.rng.chance(0.0025) && !self.map.neighbors4(c).any(|i| self.map.surface(i) < self.map.height[c] + deep - 0.004) { self.pool(c); }
             let w = self.map.flood[c] - 0.0011 - self.map.flood[c] * 0.0012;
             if w < 0.012 || self.map.is_water(c) { self.map.flood[c] = 0.0; self.map.mark(c, DIRTY_SHAPE); return false; }
             if mark(w) != mark(self.map.flood[c]) { self.map.mark(c, DIRTY_SHAPE); }
