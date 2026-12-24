@@ -1,8 +1,8 @@
 # Postęp
 
 ## Teraz
-Etap 6 zaczęty wcześniej, niż przewidywał plan: tylko maszyny GitHub Actions mają Windows i macOS, więc wydanie beta służy do
-sprawdzenia paczek na prawdziwych systemach. Równolegle trwa etap 5: seria 20+ światów, godzinny test, rundy krytyki.
+Etap 5: rundy krytyki, seria światów i godzinny test. Etap 6 idzie równolegle, bo tylko maszyny GitHub Actions mają Windows i
+macOS: wydania beta sprawdzają paczki na prawdziwych systemach.
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.
@@ -13,18 +13,19 @@ sprawdzenia paczek na prawdziwych systemach. Równolegle trwa etap 5: seria 20+ 
   dźwięk i muzyka.
 - Wydajność: 58,5–59,8 klatki na sekundę w 1080p przy 5,5 tys. mieszkańców na maszynie bez karty graficznej; w tle zużycie
   procesora spada o 64 %.
+- Beta 1 na prawdziwych systemach: instalator i wersja przenośna na Windows 2022 i 2025, Linux i macOS. Wykryła awarię przy
+  przejściu do mniejszego świata (naprawiona, z testem) i błędne modele na wirtualnych Macach (naprawione w becie 2).
+- Pierwsza seria 24 światów po 400 lat: żaden nie wymarł i żaden nie zastygł, za słabi byli tylko Skarnowie.
 
 ## Do zrobienia
-- Końcowa seria 20+ światów przez setki lat i raport z balansu.
-- Godzinny test prawdziwej gry z pomiarem pamięci i klatek.
+- Końcowa seria światów po zamrożeniu symulacji i raport z balansu.
+- Godzinny test prawdziwej gry (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`).
 - Co najmniej pięć rund krytyki przez osobnego subagenta.
-- Interfejs w 4K i angielska kronika obejrzane na zrzutach.
-- Sprawdzenie instalatora pobranego z Releases, potem 1.0.0.
+- Świeże zrzuty do README, budowanie z czystego klona, wydanie 1.0.0 i sprawdzenie jego instalatora.
 
 ## Znane problemy
-- Mosty złożone z dwóch części stykają się pod kątem.
 - Przy najniższej ostrości (45 % na słabym procesorze) krawędzie z bliska są miękkie.
-- W mieście płytki strumień zaczyna się ciemną smugą.
+- Dwie równoległe drogi przez rzekę dają dwa mosty obok siebie.
 
 ## Lokalne środowisko (nie trafia do repo)
 - `.tools/xvfb.sh :91 1920x1080` uruchamia wirtualny ekran do testów okna, `.tools/xorg.sh :92` i `two.sh` dwa monitory z

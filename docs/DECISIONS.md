@@ -132,3 +132,33 @@ zmniejsza rozdzielczość świata, po dłuższym spokoju próbuje ją podnieść
 ## D29. Wczesna beta
 Wydanie 0.9.0-beta.1 powstaje przed rundami krytyki, bo instalator i wersje na Windows i macOS można uruchomić tylko na
 maszynach GitHub Actions. Lepiej dowiedzieć się wcześnie, co tam nie działa.
+
+## D30. Obraz sam mierzy opóźnienie i nadrabia
+Symulacja liczy się w osobnym wątku, a obraz pokazuje ją z małym opóźnieniem, żeby ruch był płynny. Gdy opóźnienie rośnie
+(na przykład po rzuceniu mocy przy dużym świecie), obraz przyspiesza o kilka procent, aż je odrobi, zamiast skakać. Dzięki
+temu skutek mocy widać od razu (test `a_power_shows_within_moments`).
+
+## D31. Serie światów na maszynach GitHuba
+Seria 24 światów po 400 lat trwa tu godzinami i zagłusza pomiary wydajności. Symulacja jest deterministyczna i daje te same
+odciski na czterech systemach, więc serię liczy zadanie `balance` na sześciu maszynach, w około kwadrans.
+
+## D32. macOS budowany na maszynach z procesorem Intel i bez wstrzymywania wydania
+Maszyny z Apple Silicon są w GitHub Actions często zajęte. Obie wersje dla macOS powstają więc na maszynie z Intelem, a brak
+wolnej maszyny do ich sprawdzenia nie blokuje Windowsa i Linuksa.
+
+## D33. Modele bez osobnego przesunięcia wierzchołków
+Na wirtualnych Macach w miejscu ludzi i drzew pojawiały się domy: tamtejszy sterownik bierze tylko 16 bitów przesunięcia, a
+wspólny bufor modeli ma więcej niż 65 535 wierzchołków. Numery wierzchołków liczą się teraz od początku bufora, więc
+przesunięcie nie jest potrzebne na żadnym systemie.
+
+## D34. Drogi planowane razem z mostami
+Szukanie drogi zna trzy sposoby: pieszo, łodzią i budując. Budowniczy wolą obejść głęboką wodę, ale mogą ją przeciąć mostem
+do czterech pól, a most powstaje od razu cały, bo niedokończone wyglądały jak błąd.
+
+## D35. Złota godzina i zmierzch
+Światło gasło równomiernie i najbrzydszy był moment tuż przed nocą. Niskie słońce jest teraz mocniejsze i cieplejsze, a po
+zachodzie niebo świeci jeszcze chwilę na niebiesko.
+
+## D36. Jak gra krytyk
+Krytyk jest osobnym agentem. Nie widział kodu ani tych dokumentów, dostaje tylko grę, kryteria z zadania i skrypty, które
+klikają, przewijają i robią zdjęcia. Po każdej rundzie dostaje nową wersję i sprawdza także to, co zgłosił poprzednio.
