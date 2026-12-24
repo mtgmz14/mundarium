@@ -90,7 +90,7 @@ pub fn run() {
             gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, true, None, None).unwrap();
             gpu.pixels()
         };
-        println!("{i} {v}: scene {:.1} ms, all {:.0} ms, {:?}", t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
+        println!("{i} {v} at {:.0},{:.0}: scene {:.1} ms, all {:.0} ms, {:?}", cam.at.x, cam.at.y, t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
         if grid > 0 { cells.push(px); } else { save_png(&format!("{out}/{i:02}.png"), sw, sh, &px); }
         frame.fx.clear(); frame.news.clear();
     }

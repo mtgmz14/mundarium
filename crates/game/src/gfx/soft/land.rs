@@ -325,7 +325,7 @@ impl Land {
         }
         let next = self.next.as_ref().unwrap();
         let (ready, id) = (next.ready, next.light.id);
-        if !ready { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } if next.light.near.w > 1 && !next.light.near.done() { desks.push(desk(0, Job::Near)); } }
+        if !ready { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.w > 1 && !next.light.near.done() { desks.push(desk(0, Job::Near)); } }
         let mut time = spare - if ready { 0.0 } else { 3.0 };
         // Most urgent pictures first; what is already on the screen can wait a little.
         let mut want = std::mem::take(&mut self.wanted);
@@ -378,9 +378,9 @@ impl Land {
         let t = Instant::now();
         let over = self.over.as_deref();
         match d.job {
-            // Two tables of one moment are never touched by the same work.
-            Job::Wide => unsafe { next.at(0).0.light.wide.advance(shop.g, shop.casters, most) },
-            Job::Near => unsafe { next.at(0).0.light.near.advance(shop.g, shop.casters, most) },
+            // The sharp table needs the finished wide one, so they are never worked on at the same time.
+            Job::Wide => unsafe { next.at(0).0.light.wide.advance(shop.g, shop.casters, None, most) },
+            Job::Near => { let l = unsafe { &mut next.at(0).0.light }; l.near.advance(shop.g, shop.casters, Some(&l.wide), most) }
             Job::Paint => {
                 let now = &self.now.as_ref().unwrap().light;
                 let painter = Painter { g: shop.g, art: shop.art, pal: &shop.pal };

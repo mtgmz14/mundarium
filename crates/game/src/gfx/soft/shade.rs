@@ -41,14 +41,14 @@ impl Shade {
         (self.row, self.stage) = (0, 0);
     }
     pub fn done(&self) -> bool { self.stage > 2 }
-    /// Works on the table for some milliseconds.
-    pub fn advance(&mut self, g: &Ground, casters: &(dyn Fn(&mut Shade) + Sync), most: f32) {
+    /// Works on the table for some milliseconds. `outer` is a finished table that knows what stands beyond the edge of this one.
+    pub fn advance(&mut self, g: &Ground, casters: &(dyn Fn(&mut Shade) + Sync), outer: Option<&Shade>, most: f32) {
         let t = std::time::Instant::now();
         while t.elapsed().as_secs_f32() * 1000.0 < most {
             match self.stage {
                 0 => { let a = self.row; self.land(g, a, a + 16); self.row += 16; if self.row >= self.h { (self.row, self.stage) = (0, 1); } }
                 1 => { casters(self); self.stage = 2; }
-                2 => if self.sweep(32) { self.stage = 3; },
+                2 => if self.sweep(32, outer) { self.stage = 3; },
                 _ => return,
             }
         }
@@ -118,8 +118,17 @@ impl Shade {
             if d < 1.0 { let k = (1.0 - d).sqrt(); let f = k + ((1.0 - d.sqrt()) - k) * sharp; let o = &mut self.top[y * self.w + x]; *o = o.max(p.y + tall * (0.30 + 0.70 * f)); }
         } }
     }
+    /// Height of the shade over a point given in the order of the table.
+    fn over(&self, u: f32, v: f32) -> f32 {
+        let (x, y) = (((u - self.at.x) * self.res).clamp(0.0, self.w as f32 - 1.001), ((v - self.at.y) * self.res).clamp(0.0, self.h as f32 - 1.001));
+        let (ix, iy) = (x as usize, y as usize);
+        let (fx, fy) = (x - ix as f32, y - iy as f32);
+        let o = iy * self.w + ix;
+        let (l, r) = (self.s[o] + (self.s[o + 1] - self.s[o]) * fx, self.s[o + self.w] + (self.s[o + self.w + 1] - self.s[o + self.w]) * fx);
+        l + (r - l) * fy
+    }
     /// Carries the shade on by some rows. Returns true when the table is complete.
-    pub fn sweep(&mut self, rows: usize) -> bool {
+    pub fn sweep(&mut self, rows: usize, outer: Option<&Shade>) -> bool {
         let (sx, sz) = if self.swap { (self.sun.z, self.sun.x) } else { (self.sun.x, self.sun.z) };
         let flat = (sx * sx + sz * sz).sqrt().max(1e-4);
         let w = self.w;
@@ -131,25 +140,28 @@ impl Shade {
         let k = dx.floor();
         let f = dx - k;
         let k = k as isize;
+        // A mountain outside throws its shadow into the table over the edge that faces the sun.
+        let (at, res) = (self.at, self.res);
+        let edge = |y: usize, i: usize, top: f32| outer.map_or(top, |t| top.max(t.over(at.x + i as f32 / res, at.y + y as f32 / res)));
         for _ in 0..rows {
             if self.row >= self.h { break; }
             // Work away from the sun.
             let (y, up) = if sz > 0.0 { let y = self.h - 1 - self.row; (y, y + 1) } else { (self.row, self.row.wrapping_sub(1)) };
             let top = &self.top[y * w..(y + 1) * w];
-            if self.row == 0 { let r = y * w..(y + 1) * w; self.s[r.clone()].copy_from_slice(&self.top[r]); self.row += 1; continue; }
+            if self.row == 0 { for i in 0..w { self.s[y * w + i] = edge(y, i, top[i]); } self.row += 1; continue; }
             let (a, b) = self.s.split_at_mut(y.max(up) * w);
             let (line, prev): (&mut [f32], &[f32]) = if up > y { (&mut a[y * w..(y + 1) * w], &b[..w]) } else { (&mut b[..w], &a[up * w..(up + 1) * w]) };
             let lo = (-k).max(0) as usize;
             let hi = (w as isize - 1 - k.max(0)).clamp(0, w as isize) as usize;
             let hi = hi.min((w as isize - 1 - k).max(0) as usize).min(w);
-            line[..lo.min(w)].copy_from_slice(&top[..lo.min(w)]);
+            for i in 0..lo.min(w) { line[i] = edge(y, i, top[i]); }
             if lo < hi {
                 let n = hi - lo;
                 let p = (lo as isize + k) as usize;
                 let (o, t, p0, p1) = (&mut line[lo..hi], &top[lo..hi], &prev[p..p + n], &prev[p + 1..p + n + 1]);
                 for i in 0..n { o[i] = t[i].max(p0[i] + (p1[i] - p0[i]) * f - drop); }
             }
-            line[hi.max(lo).min(w)..].copy_from_slice(&top[hi.max(lo).min(w)..]);
+            for i in hi.max(lo).min(w)..w { line[i] = edge(y, i, top[i]); }
             self.row += 1;
         }
         self.row >= self.h
@@ -196,7 +208,7 @@ mod tests {
             s.begin(Vec2::ZERO, vec2(64.0, 64.0), 4.0, sun);
             s.land(&g, 0, s.h);
             s.crown(vec3(32.0, 0.0, 32.0), 2.0, 4.0, 0.0);
-            while !s.sweep(50) {}
+            while !s.sweep(50, None) {}
             let away = -vec2(sun.x, sun.z).normalize();
             let len = 4.0 * vec2(sun.x, sun.z).length() / sun.y;
             let lit = |d: f32| s.sun(vec3(32.0 + away.x * d, 0.0, 32.0 + away.y * d)).unwrap();
@@ -207,6 +219,32 @@ mod tests {
             assert!(s.line(20.0, 32.0, 1.0, &mut row));
             let one = s.sun(vec3(24.0, row[4] - 0.05, 32.0)).unwrap();
             assert!(one > 0.9, "{sun} {one}");
+        }
+    }
+    /// A small table knows about a tower that stands outside of it.
+    #[test]
+    fn shadows_from_outside() {
+        let g = Ground::new(64, 64);
+        for sun in [vec3(0.0, 0.3, 1.0), vec3(0.1, 0.3, -1.0), vec3(1.0, 0.3, 0.0), vec3(-1.0, 0.3, 0.2), vec3(0.6, 0.3, 0.7), vec3(-0.6, 0.3, 0.7)] {
+            let sun = sun.normalize();
+            let away = -vec2(sun.x, sun.z).normalize();
+            let tower = vec2(32.0, 32.0) - away * 12.0;
+            let table = |at: Vec2, size: f32, res: f32, outer: Option<&Shade>| {
+                let mut s = Shade::default();
+                s.begin(at, Vec2::splat(size), res, sun);
+                s.land(&g, 0, s.h);
+                s.crown(vec3(tower.x, 0.0, tower.y), 2.5, 8.0, 0.0);
+                while !s.sweep(7, outer) {}
+                s
+            };
+            let wide = table(Vec2::ZERO, 64.0, 2.0, None);
+            let near = table(vec2(26.0, 26.0), 12.0, 8.0, Some(&wide));
+            let alone = table(vec2(26.0, 26.0), 12.0, 8.0, None);
+            let p = vec3(32.0, 0.0, 32.0);
+            assert!(near.sun(p).unwrap() < 0.1, "{sun} {:?}", near.sun(p));
+            assert!(alone.sun(p).unwrap() > 0.9, "the tower should be outside, {sun}");
+            let beside = vec2(32.0, 32.0) + away.perp() * 5.0;
+            assert!(near.sun(vec3(beside.x, 0.0, beside.y)).unwrap() > 0.9, "{sun}");
         }
     }
 }
