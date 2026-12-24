@@ -456,33 +456,101 @@ pub fn person_far(c: Culture, fighter: bool) -> Mesh {
 
 // ---- animals -----------------------------------------------------------------------------------------------
 
-/// An animal; `simple` as with people.
-pub fn beast(k: Beast, simple: bool) -> Mesh {
-    // length, height at the shoulder, girth, neck, head, colours of coat, belly/mane
-    let (l, h, g, neck, head, coat, second): (f32, f32, f32, f32, f32, u32, u32) = match k {
-        Beast::Deer => (0.46, 0.44, 0.15, 0.20, 0.10, 0x9a6b3f, 0xd8c3a0), Beast::Bison => (0.68, 0.52, 0.29, 0.02, 0.17, 0x4f3a28, 0x35261a), Beast::Goat => (0.36, 0.32, 0.14, 0.10, 0.09, 0xc9bda6, 0x8d7f6a),
-        Beast::Boar => (0.42, 0.28, 0.17, 0.00, 0.13, 0x54443a, 0x3a2e27), Beast::Wolf => (0.42, 0.30, 0.12, 0.08, 0.10, 0x7f7c78, 0xb8b2a8), Beast::Bear => (0.60, 0.42, 0.25, 0.02, 0.16, 0x4a3425, 0x3a281c),
-        Beast::Sheep => (0.36, 0.28, 0.18, 0.05, 0.09, 0xe6dfcf, 0x3b332c), Beast::Cattle => (0.58, 0.44, 0.22, 0.05, 0.13, 0x8d5a3a, 0xe6d9c4), Beast::Horse => (0.56, 0.50, 0.17, 0.26, 0.12, 0x7a4f30, 0x2b1d14),
+/// Colour of the coat of an animal. No herd looks as if all of it had come out of one mould.
+pub fn coat(k: Beast, seed: u32) -> [u8; 3] {
+    let all: &[u32] = match k {
+        Beast::Horse => &[0x7a4f30, 0x8a5a34, 0x5a3a26, 0x9c6236, 0x33281f, 0xb3aa9c, 0xddd4c4, 0xa98a5c],
+        Beast::Cattle => &[0x8d5a3a, 0x7b4b30, 0x3d312a, 0xc4b295, 0xa36f42],
+        Beast::Sheep => &[0xe6dfcf, 0xded5c2, 0xece7da, 0xe6dfcf, 0xd8ccb4, 0xe6dfcf, 0x5e5046],
+        Beast::Goat => &[0xc9bda6, 0xb09c7c, 0x8c7558, 0xdad2c2],
+        Beast::Deer => &[0x9a6b3f, 0x8d5f37, 0xa87a4a],
+        Beast::Bison => &[0x74543a, 0x674830, 0x826044],
+        Beast::Boar => &[0x5c4a3e, 0x4f3f34, 0x6e5848],
+        Beast::Wolf => &[0x7f7c78, 0x8e8678, 0x64615f, 0xa39a8b],
+        Beast::Bear => &[0x553c2a, 0x463223, 0x6b4e36],
     };
+    let c = all[(seed as usize >> 3) % all.len()];
+    [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+}
+
+/// An animal; `simple` as with people. The neck grows out of the chest and narrows towards a long head: that outline, more
+/// than anything else, tells from afar what it is.
+pub fn beast(k: Beast, simple: bool) -> Mesh {
+    // length, height at the shoulder, girth, thickness of a hoof and of a thigh, colour of belly or mane
+    let (l, h, g, hoof, thigh, second): (f32, f32, f32, f32, f32, u32) = match k {
+        Beast::Deer => (0.46, 0.44, 0.15, 0.032, 0.080, 0xe2d2b4), Beast::Bison => (0.64, 0.50, 0.27, 0.056, 0.115, 0x452f20), Beast::Goat => (0.36, 0.32, 0.14, 0.038, 0.080, 0x8d7f6a),
+        Beast::Boar => (0.42, 0.28, 0.17, 0.038, 0.090, 0x33281f), Beast::Wolf => (0.42, 0.30, 0.12, 0.036, 0.078, 0xb8b2a8), Beast::Bear => (0.60, 0.42, 0.25, 0.085, 0.140, 0x3a281c),
+        Beast::Sheep => (0.36, 0.28, 0.18, 0.040, 0.060, 0x3b332c), Beast::Cattle => (0.58, 0.44, 0.22, 0.052, 0.110, 0xe6d9c4), Beast::Horse => (0.56, 0.50, 0.17, 0.042, 0.105, 0x2b1d14),
+    };
+    // where the neck ends, seen from the chest; its thickness there and here; the muzzle, seen from the end of the neck; thickness of the head
+    let (neck, n0r, n1r, nose, head): (Vec3, f32, f32, Vec3, f32) = match k {
+        Beast::Deer => (vec3(0.10, 0.17, 0.0), 0.062, 0.036, vec3(0.12, -0.045, 0.0), 0.042), Beast::Horse => (vec3(0.15, 0.20, 0.0), 0.100, 0.054, vec3(0.15, -0.115, 0.0), 0.054),
+        Beast::Bison => (vec3(0.15, -0.05, 0.0), 0.165, 0.110, vec3(0.055, -0.085, 0.0), 0.092), Beast::Cattle => (vec3(0.14, 0.05, 0.0), 0.105, 0.072, vec3(0.13, -0.075, 0.0), 0.066),
+        Beast::Goat => (vec3(0.08, 0.11, 0.0), 0.055, 0.036, vec3(0.09, -0.040, 0.0), 0.040), Beast::Sheep => (vec3(0.07, 0.05, 0.0), 0.070, 0.045, vec3(0.09, -0.055, 0.0), 0.044),
+        Beast::Boar => (vec3(0.08, -0.02, 0.0), 0.125, 0.085, vec3(0.15, -0.070, 0.0), 0.074), Beast::Wolf => (vec3(0.10, 0.07, 0.0), 0.070, 0.048, vec3(0.12, -0.030, 0.0), 0.048),
+        Beast::Bear => (vec3(0.12, 0.03, 0.0), 0.150, 0.100, vec3(0.14, -0.045, 0.0), 0.088),
+    };
+    // The coat takes the colour of the single animal, see `coat`.
+    let (coat, second) = ((BANNER, mat::BANNER), (second, mat::PLAIN));
     mesh_for(simple, |b| {
         let leg = h * 0.62;
-        for (x, z, bn) in [(l * 0.34, 1.0f32, bone::FORE_L), (l * 0.34, -1.0, bone::FORE_R), (-l * 0.34, 1.0, bone::HIND_L), (-l * 0.34, -1.0, bone::HIND_R)] { b.bone(bn, vec3(x, leg + g * 0.25, z * g * 0.52)).col(if k == Beast::Sheep { second } else { coat }).block(vec3(x, 0.0, z * g * 0.52), vec3(0.055, leg + g * 0.34, 0.055), vec2(1.9, 1.5)); }
-        b.rest().col(coat).blob(vec3(0.0, leg + g * 0.62, 0.0), vec3(l * 0.55, g * 0.78, g * 0.70), 6, 9, if k == Beast::Sheep { 0.16 } else { 0.04 });
-        if k == Beast::Bison { b.col(second).blob(vec3(l * 0.26, leg + g * 0.95, 0.0), vec3(l * 0.28, g * 0.80, g * 0.62), 5, 8, 0.18); }
-        if matches!(k, Beast::Deer | Beast::Cattle) { b.col(second).blob(vec3(-0.02, leg + g * 0.42, 0.0), vec3(l * 0.42, g * 0.60, g * 0.60), 4, 7, 0.0); }
-        b.col(if k == Beast::Horse { second } else { coat }).beam(vec3(-l * 0.52, leg + g * 0.85, 0.0), vec3(-l * 0.66, leg * if k == Beast::Horse { 0.55 } else { 0.95 }, 0.0), if k == Beast::Horse { 0.06 } else { 0.035 });
-        b.bone(bone::NECK, vec3(l * 0.40, leg + g * 0.75, 0.0));
-        let n0 = vec3(l * 0.42, leg + g * 0.80, 0.0);
-        let n1 = n0 + vec3(neck * 0.55 + 0.05, neck, 0.0);
-        b.col(if k == Beast::Horse || k == Beast::Bison { second } else { coat }).beam(n0 - vec3(0.05, 0.05, 0.0), n1, head * if k == Beast::Horse { 0.8 } else { 0.9 });
-        b.col(if k == Beast::Sheep { second } else { coat }).blob(n1 + vec3(head * 0.55, head * 0.15, 0.0), vec3(head * 1.05, head * 0.66, head * 0.58), 4, 7, 0.0).col(0x2a211b).boxy(n1 + vec3(head * 1.35, -head * 0.15, 0.0), vec3(head * 0.35, head * 0.35, head * 0.45));
-        for s in [1.0f32, -1.0] {
-            b.col(coat).block(n1 + vec3(head * 0.05, head * 0.60, s * head * 0.42), vec3(0.03, head * 0.5, 0.045), vec2(0.4, 0.3));
-            match k { Beast::Deer => { let p = n1 + vec3(0.02, head * 0.65, s * 0.03); b.col(0xcdb48a).beam(p, p + vec3(-0.05, 0.17, s * 0.09), 0.018).beam(p + vec3(-0.03, 0.10, s * 0.055), p + vec3(0.07, 0.19, s * 0.08), 0.014).beam(p + vec3(-0.05, 0.17, s * 0.09), p + vec3(0.03, 0.27, s * 0.12), 0.014); }
-                Beast::Bison | Beast::Cattle => { let p = n1 + vec3(head * 0.3, head * 0.45, s * head * 0.5); b.col(0xd8cdb4).beam(p, p + vec3(0.01, 0.03, s * 0.09), 0.03).beam(p + vec3(0.01, 0.03, s * 0.09), p + vec3(0.03, 0.11, s * 0.10), 0.02); }
-                Beast::Goat => { let p = n1 + vec3(0.0, head * 0.6, s * 0.03); b.col(0x6d6252).beam(p, p + vec3(-0.06, 0.11, s * 0.02), 0.026).beam(p + vec3(-0.06, 0.11, s * 0.02), p + vec3(-0.14, 0.10, s * 0.04), 0.018); }
-                Beast::Boar => { b.col(0xe8dfc8).beam(n1 + vec3(head * 1.25, -head * 0.05, s * head * 0.28), n1 + vec3(head * 1.45, head * 0.35, s * head * 0.34), 0.016); } _ => {} }
+        let dark = 0x2a211b;
+        for (x, z, bn) in [(l * 0.34, 1.0f32, bone::FORE_L), (l * 0.34, -1.0, bone::FORE_R), (-l * 0.36, 1.0, bone::HIND_L), (-l * 0.36, -1.0, bone::HIND_R)] {
+            let t = thigh * if x < 0.0 { 1.12 } else { 0.95 };
+            b.bone(bn, vec3(x, leg + g * 0.25, z * g * 0.46)).col(if k == Beast::Sheep { second } else { coat }).block(vec3(x, 0.0, z * g * 0.46), vec3(hoof, leg + g * 0.40, hoof), vec2(t / hoof, t * 0.85 / hoof));
+            if matches!(k, Beast::Horse | Beast::Deer | Beast::Cattle | Beast::Goat) && !simple { b.col(dark).block(vec3(x, -0.002, z * g * 0.46), vec3(hoof * 1.18, 0.035, hoof * 1.18), vec2(0.96, 0.96)); }
         }
+        b.rest().col(coat);
+        match k {
+            // Wool hides every shape.
+            Beast::Sheep => { b.blob(vec3(0.0, leg + g * 0.62, 0.0), vec3(l * 0.55, g * 0.80, g * 0.74), 6, 9, 0.16); }
+            // The mass of a bison sits over its shoulders, a boar and a bear are round.
+            Beast::Bison => { b.blob(vec3(-l * 0.10, leg + g * 0.58, 0.0), vec3(l * 0.46, g * 0.68, g * 0.60), 6, 9, 0.04).col(second).blob(vec3(l * 0.20, leg + g * 0.86, 0.0), vec3(l * 0.33, g * 0.92, g * 0.68), 6, 9, 0.12); }
+            Beast::Boar | Beast::Bear => { b.blob(vec3(0.0, leg + g * 0.62, 0.0), vec3(l * 0.55, g * 0.80, g * 0.72), 6, 9, 0.05); }
+            // Others have a chest, a slimmer belly and a rump.
+            _ => { b.limb(vec3(-l * 0.30, leg + g * 0.72, 0.0), vec3(l * 0.28, leg + g * 0.70, 0.0), g * 0.67, g * 0.69, 0.84, 8).blob(vec3(-l * 0.32, leg + g * 0.70, 0.0), vec3(l * 0.21, g * 0.70, g * 0.60), 5, 8, 0.0).blob(vec3(l * 0.28, leg + g * 0.66, 0.0), vec3(l * 0.20, g * 0.74, g * 0.60), 5, 8, 0.0); }
+        }
+        // Markings: a pale belly and rump, a patch, bristles.
+        match k {
+            Beast::Deer => { b.col(second).blob(vec3(-l * 0.02, leg + g * 0.34, 0.0), vec3(l * 0.34, g * 0.36, g * 0.44), 4, 7, 0.0).blob(vec3(-l * 0.50, leg + g * 0.80, 0.0), vec3(0.030, 0.055, 0.055), 4, 6, 0.0); }
+            Beast::Cattle => { b.col(second).blob(vec3(-0.02, leg + g * 0.36, 0.0), vec3(l * 0.38, g * 0.44, g * 0.50), 4, 7, 0.0).blob(vec3(-l * 0.10, leg + g * 0.74, 0.0), vec3(l * 0.17, g * 0.73, g * 0.63), 5, 8, 0.0); }
+            Beast::Boar => { b.col(second).limb(vec3(-l * 0.36, leg + g * 1.10, 0.0), vec3(l * 0.40, leg + g * 1.24, 0.0), 0.030, 0.060, 0.50, 6); }
+            Beast::Wolf => { b.col(second).blob(vec3(0.0, leg + g * 0.36, 0.0), vec3(l * 0.36, g * 0.40, g * 0.42), 4, 7, 0.0); }
+            _ => {}
+        }
+        let rump = vec3(-l * 0.50, leg + g * 0.92, 0.0);
+        match k {
+            Beast::Horse => { b.col(second).limb(rump, rump + vec3(-0.075, -0.09, 0.0), 0.026, 0.040, 0.8, 5).limb(rump + vec3(-0.075, -0.09, 0.0), rump + vec3(-0.090, -leg * 0.80, 0.0), 0.040, 0.014, 0.8, 5); }
+            Beast::Wolf => { b.col(coat).limb(rump, rump + vec3(-0.17, -0.10, 0.0), 0.024, 0.034, 0.9, 5); }
+            Beast::Cattle | Beast::Bison => { b.col(coat).beam(rump, rump + vec3(-0.05, -leg * 0.62, 0.0), 0.018).col(second).limb(rump + vec3(-0.05, -leg * 0.58, 0.0), rump + vec3(-0.055, -leg * 0.80, 0.0), 0.022, 0.012, 1.0, 5); }
+            Beast::Boar => { b.col(second).beam(rump, rump + vec3(-0.05, -0.07, 0.0), 0.014); }
+            _ => { b.col(if k == Beast::Deer { second } else { coat }).limb(rump, rump + vec3(-0.045, -0.02, 0.0), 0.024, 0.016, 0.9, 5); }
+        }
+        let (coat, face) = (if k == Beast::Bison { second } else { coat }, if matches!(k, Beast::Sheep | Beast::Bison) { second } else { coat });
+        b.bone(bone::NECK, vec3(l * 0.38, leg + g * 0.75, 0.0));
+        let n0 = vec3(l * 0.34, leg + g * 0.82, 0.0);
+        let n1 = n0 + neck;
+        b.col(coat).limb(n0, n1, n0r, n1r, 0.72, 8);
+        // The mane of a horse stands on the crest of its neck.
+        if k == Beast::Horse { let up = vec3(-neck.y, neck.x, 0.0).normalize(); b.col(second).limb(n0 + up * n0r * 0.70 - neck * 0.05, n1 + up * n1r * 0.95, 0.052, 0.040, 0.36, 6).limb(n1 + up * 0.050, n1 + nose * 0.38 + up * 0.030, 0.030, 0.012, 0.6, 5); }
+        b.col(face).limb(n1, n1 + nose, head, head * if k == Beast::Bison { 0.80 } else { 0.58 }, 0.80, 7).blob(n1, Vec3::new(head * 1.02, head * 1.04, head * 0.86), 4, 7, 0.0);
+        let tip = n1 + nose;
+        b.col(dark).blob(tip + nose * 0.06, vec3(head * 0.42, head * 0.44, head * 0.44), 4, 6, 0.0);
+        if k == Beast::Bison { b.col(0x2c1d14).limb(n1 + vec3(-0.01, -0.07, 0.0), n1 + vec3(-0.01, -0.21, 0.0), 0.055, 0.016, 0.8, 5).blob(n1 + vec3(-0.035, head * 0.75, 0.0), vec3(0.075, 0.060, 0.080), 4, 7, 0.2); }
+        let top = n1 + vec3(0.0, head * 0.80, 0.0);
+        for s in [1.0f32, -1.0] {
+            // Ears of those that listen for danger stand up, the others hang to the side.
+            let (from, ear) = (top + vec3(-head * 0.20, -head * 0.10, s * head * 0.45), match k { Beast::Horse | Beast::Wolf => vec3(0.0, 0.055, s * 0.012), Beast::Deer => vec3(-0.012, 0.050, s * 0.050), Beast::Bear => vec3(0.0, 0.030, s * 0.022), Beast::Boar => vec3(-0.01, 0.050, s * 0.022), _ => vec3(-0.01, 0.004, s * 0.060) });
+            b.col(face).limb(from, from + ear, if k == Beast::Bear { 0.026 } else { 0.019 }, 0.006, 0.8, 4);
+            match k {
+                Beast::Deer => { let p = top + vec3(-0.004, 0.0, s * 0.018); let (m, e) = (p + vec3(-0.075, 0.115, s * 0.080), p + vec3(-0.030, 0.235, s * 0.110)); b.col(0xb59a70).beam(p, m, 0.019).beam(m, e, 0.016).beam(p + vec3(-0.02, 0.035, s * 0.024), p + vec3(0.075, 0.105, s * 0.050), 0.014).beam(m, m + vec3(0.075, 0.070, s * 0.010), 0.013); }
+                Beast::Bison | Beast::Cattle => { let p = top + vec3(-0.01, -head * 0.25, s * head * 0.55); let m = p + vec3(0.015, 0.020, s * 0.070); b.col(0xd8cdb4).beam(p, m, 0.026).beam(m, m + vec3(0.020, 0.065, s * 0.004), 0.018); }
+                Beast::Goat => { let p = top + vec3(-0.005, -0.004, s * 0.018); let m = p + vec3(-0.055, 0.105, s * 0.018); b.col(0x6d6252).beam(p, m, 0.024).beam(m, m + vec3(-0.080, 0.000, s * 0.022), 0.017); }
+                Beast::Boar => { b.col(0xe8dfc8).beam(tip + vec3(-0.03, -0.012, s * 0.030), tip + vec3(-0.012, 0.040, s * 0.044), 0.015); }
+                _ => {}
+            }
+        }
+        if k == Beast::Goat { b.col(second).limb(tip + vec3(-0.045, -0.02, 0.0), tip + vec3(-0.055, -0.085, 0.0), 0.018, 0.004, 0.7, 4); }
     })
 }
 

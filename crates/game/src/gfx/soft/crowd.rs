@@ -85,7 +85,7 @@ impl Sketch {
         let kind = slot % 6;
         // Those who fight carry the arms of their age, everybody else a tool when at work.
         let tool = if beast { 0 } else if kind > 3 { bone::GUN } else if kind > 0 { bone::BLADE } else if step == 3 || step == 4 { bone::HOE } else { 0 };
-        let dyed = if beast { u8::MAX } else if kind > 0 { mat::BANNER } else { mat::CLOTH };
+        let dyed = if beast || kind > 0 { mat::BANNER } else { mat::CLOTH };
         let a = turn as f32 / TURNS as f32 * std::f32::consts::TAU;
         self.picture = Some(paint(&lib.meshes[lib.folk_mesh(slot)], art, self.pitch, a, act as u8, phase, tool, dyed, SIZES[size], self.at));
     }

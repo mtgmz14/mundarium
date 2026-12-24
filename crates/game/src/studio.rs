@@ -149,25 +149,28 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
     let env = Env::new(100.0, num("--day", 0.45), num("--season", 0.35), 0.0, 0.0, 0.0, vec2(0.02, 0.01), Vec2::ZERO, 0.0);
     let mut cam = Camera::new(vec2(96.0, 64.0));
     cam.at = vec2(48.0, 33.0); cam.dist = 74.0; cam.tilt = -0.02;
-    if page > 0.0 { cam.dist = 15.0; cam.at = vec2(48.0, 32.0); }
+    if page > 0.0 { cam.dist = if page > 1.0 { 6.5 } else { 15.0 }; cam.at = vec2(48.0, 32.0); }
     for _ in 0..60 { cam.settle(&g, 0.2); }
     let view = cam.view(vec2(size.0 as f32, size.1 as f32));
     let mut s = Scene::default();
     s.clear(lib);
-    let mut put = |id: usize, x: f32, z: f32, yaw: f32, scale: f32, act: Act, tool: u8, hue_: u8| { let k = hue(hue_); let h = g.height(vec2(x, z)); s.lists[id].push(Inst { pos: [x, h, z], scale, rot: [yaw.cos(), yaw.sin()], cut: 1e6, phase: x * 0.7 + z, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (x * 37.0) as u8, 1], extra: [0, (z * 53.0 + x * 11.0) as u8, 0, 0] }); };
+    let mut put = |id: usize, x: f32, z: f32, yaw: f32, scale: f32, act: Act, tool: u8, k: [u8; 3]| { let h = g.height(vec2(x, z)); s.lists[id].push(Inst { pos: [x, h, z], scale, rot: [yaw.cos(), yaw.sin()], cut: 1e6, phase: x * 0.7 + z, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (x * 37.0) as u8, 1], extra: [0, (z * 53.0 + x * 11.0) as u8, 0, 0] }); };
     if page == 0.0 {
-        for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() { put(lib.building(*k, c, epoch, 0), 8.0 + (i % 9) as f32 * 10.0 - if i >= 9 { -4.0 } else { 0.0 }, 8.0 + c as u8 as f32 * 14.0 + (i / 9) as f32 * 6.0, 1.2, 1.7, Act::Stand, 0, c as u8 * 3); } }
+        for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() { put(lib.building(*k, c, epoch, 0), 8.0 + (i % 9) as f32 * 10.0 - if i >= 9 { -4.0 } else { 0.0 }, 8.0 + c as u8 as f32 * 14.0 + (i / 9) as f32 * 6.0, 1.2, 1.7, Act::Stand, 0, hue(c as u8 * 3)); } }
+    } else if page > 1.0 {
+        // Animals alone: from nearby standing, walking and grazing, then the plainer ones used from afar.
+        for (i, b) in Beast::ALL.iter().enumerate() { for (r, (act, px)) in [(Act::Stand, 200.0), (Act::Walk, 200.0), (Act::Graze, 200.0), (Act::Stand, 5.0)].into_iter().enumerate() { put(lib.beast(*b, px), 44.7 + i as f32 * 0.86 - r as f32 * 0.10, 30.3 + r as f32 * 1.05, 0.35, 1.0, act, 0, crate::gfx::models::coat(*b, r as u32 * 8)); } }
     } else {
         use crate::gfx::mesh::bone::*;
         for c in Culture::ALL {
             let y = 28.6 + c as u8 as f32 * 1.0;
             for (i, (act, tool, f)) in [(Act::Stand, 0, false), (Act::Walk, 0, false), (Act::Carry, SACK, false), (Act::Chop, AXE, false), (Act::Hoe, HOE, false), (Act::Hammer, HAMMER, false), (Act::Fish, ROD, false), (Act::Talk, STAFF, false), (Act::Pray, 0, false), (Act::Stand, BLADE, true), (Act::Fight, BLADE, true), (Act::Shoot, BOW, true), (Act::Shoot, GUN, true)].into_iter().enumerate() {
-                put(lib.person(c, i % 2 == 1, f, epoch, 200.0), 43.0 + i as f32 * 0.82, y, 0.9, 1.0, act, tool, c as u8 * 5);
+                put(lib.person(c, i % 2 == 1, f, epoch, 200.0), 43.0 + i as f32 * 0.82, y, 0.9, 1.0, act, tool, hue(c as u8 * 5));
             }
         }
-        for (i, b) in Beast::ALL.iter().enumerate() { put(lib.beast(*b, 200.0), 43.2 + i as f32 * 1.15, 33.2, 0.7, 1.0, if i % 3 == 0 { Act::Graze } else { Act::Walk }, 0, 0); }
-        for i in 0..4 { put(lib.misc + i, 43.6 + i as f32 * 1.5, 34.7, 0.5, 1.0, Act::Stand, 0, 2); }
-        for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, 0); }
+        for (i, b) in Beast::ALL.iter().enumerate() { put(lib.beast(*b, 200.0), 43.2 + i as f32 * 1.15, 33.2, 0.7, 1.0, if i % 3 == 0 { Act::Graze } else { Act::Walk }, 0, crate::gfx::models::coat(*b, 0)); }
+        for i in 0..4 { put(lib.misc + i, 43.6 + i as f32 * 1.5, 34.7, 0.5, 1.0, Act::Stand, 0, hue(2)); }
+        for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, hue(0)); }
     }
     gpu.sync(&mut g, &mut s, None);
     gpu.draw(size, &g, &s, lib, &env, &view, 0.1, 0.0, true, None, None).unwrap();

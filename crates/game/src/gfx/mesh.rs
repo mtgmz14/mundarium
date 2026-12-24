@@ -101,6 +101,14 @@ impl Builder {
         let m = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a);
         self.with(m, |s| { s.boxy(Vec3::ZERO, vec3(w, l, w)); })
     }
+    /// Limb between two points that grows thinner from `r0` to `r1`; `flat` is its width sideways compared with its height.
+    pub fn limb(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, flat: f32, n: usize) -> &mut Self {
+        let d = b - a;
+        let l = d.length();
+        if l < 1e-4 { return self; }
+        let m = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a) * Affine3A::from_scale(vec3(1.0, 1.0, flat));
+        self.with(m, |s| { s.lathe(Vec3::ZERO, n, &[(r0 * 0.75, -r0 * 0.35), (r0, 0.0), (r1, l), (r1 * 0.6, l + r1 * 0.45), (0.0, l + r1 * 0.6)], true); })
+    }
     /// Roof with a ridge along z. The gable ends are filled with `wall`.
     pub fn gable(&mut self, c: Vec3, w: f32, l: f32, h: f32, eave: f32, roof: impl Paint, wall: impl Paint) -> &mut Self {
         let (x, z) = (w * 0.5, l * 0.5);

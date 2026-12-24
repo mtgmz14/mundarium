@@ -20,8 +20,11 @@ pub struct Model {
     tris: Vec<[u16; 3]>, sizes: Vec<f32>, upto: Vec<u16>, /** Which surface a triangle belongs to. */ tags: Vec<u8>,
     /** Planes of the triangles, facing out. */ planes: Vec<Vec4>, /** Corners that always look alike share a number. */ same: Vec<u16>, looks: usize,
     pub height: f32, pub radius: f32,
-    /// Mean colour of the lower and the upper part.
-    pub mean: [Vec3A; 2],
+    /// Mean colour of the lower and the upper part, as far as it is always the same, and how much of them takes the colour
+    /// of a banner or a coat.
+    pub mean: [Vec3A; 2], pub tinted: [f32; 2],
+    /// It goes on four legs.
+    pub beast: bool,
     pub tris_total: usize,
     /// Some part of it turns or swings.
     pub lively: bool,
@@ -32,7 +35,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 
 impl Model {
     pub fn new(m: &Mesh) -> Model {
-        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tris_total: m.index.len() / 3 , lively: false, body: false};
+        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tinted: [0.0; 2], beast: false, tris_total: m.index.len() / 3 , lively: false, body: false};
         if m.index.is_empty() { return o; }
         // Pieces that share corners form one part.
         let key = |p: [f32; 3]| p.map(|v| (v * 400.0).round() as i32);
@@ -77,7 +80,8 @@ impl Model {
             }
             let a = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length();
             let top = (at(t[0]).y + at(t[1]).y + at(t[2]).y) / 3.0 > m.height * 0.62;
-            sum[top as usize] += o.base[tri[0] as usize] * a; weight[top as usize] += a;
+            if m.verts[t[0] as usize].color[3] == mat::BANNER { o.tinted[top as usize] += a; } else { sum[top as usize] += o.base[tri[0] as usize] * a; }
+            weight[top as usize] += a;
             let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).normalize_or(Vec3::Y) * 3.0;
             o.tags.push((n.x.round() as i32 * 7 + n.y.round() as i32 * 19 + n.z.round() as i32 * 43 + m.verts[t[0] as usize].color[3] as i32 * 11 + part[i] as i32 * 29) as u8);
             o.tris.push(tri);
@@ -98,7 +102,10 @@ impl Model {
         o.looks = looks.len();
         o.lively = o.joints.iter().any(|j| j.0 != 0);
         o.body = o.joints.iter().any(|j| matches!(j.0, bone::LEG_L | bone::FORE_L));
-        o.mean = std::array::from_fn(|i| if weight[i] > 0.0 { sum[i] / weight[i] } else { sum[1 - i] / weight[1 - i].max(1e-6) });
+        let from: [usize; 2] = std::array::from_fn(|i| if weight[i] > 0.0 { i } else { 1 - i });
+        o.mean = from.map(|i| sum[i] / weight[i].max(1e-6));
+        o.tinted = from.map(|i| o.tinted[i] / weight[i].max(1e-6));
+        o.beast = o.joints.iter().any(|j| j.0 == bone::FORE_L);
         o
     }
 }
@@ -406,7 +413,9 @@ impl Sun<'_> {
         let e = self.env;
         let light = Vec3A::from(e.sun_col) * (0.42 * spot.sun[1] * spot.shade) + Vec3A::from(e.sky) * 0.85 + spot.lamps * 0.9;
         let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
-        let cloth = dye(seed) * (0.78 + two * 0.44);
+        let cloth = if m.beast { Vec3A::ONE } else { dye(seed) * (0.78 + two * 0.44) };
+        let tint = vec3a(lin(k.tint[0]), lin(k.tint[1]), lin(k.tint[2]));
+        let own = [m.mean[0] * cloth + tint * m.tinted[0], m.mean[1] + tint * m.tinted[1]];
         let mist = self.mist_at(c.w, at.y);
         let dim = self.corner(x, y);
         let pack = |v: Vec3A| { let s = self.show(v); let s: [u32; 3] = std::array::from_fn(|i| ((s[i] as f32 + (self.fog[i] - s[i] as f32) * mist) * dim) as u32); s[0] << 16 | s[1] << 8 | s[2] };
@@ -415,7 +424,7 @@ impl Sun<'_> {
         let half = (wide * px * 0.5).max(0.8);
         let z = w * 1.0008;
         let lying = k.anim[0] == Act::Fall as u8 || k.anim[0] == Act::Lie as u8;
-        let parts: [(f32, f32, f32, u32); 2] = if lying { [(half * 2.2, 0.0, h * 0.26, pack(m.mean[0] * cloth * light)), (0.0, 0.0, 0.0, 0)] } else { [(half, h * step, h * 0.68, pack(m.mean[0] * cloth * light)), (half * 0.72, h * 0.62, h, pack(m.mean[1] * light))] };
+        let parts: [(f32, f32, f32, u32); 2] = if lying { [(half * 2.2, 0.0, h * 0.26, pack(own[0] * light)), (0.0, 0.0, 0.0, 0)] } else { [(half, h * step, h * 0.68, pack(own[0] * light)), (half * 0.72, h * 0.62, h, pack(own[1] * light))] };
         for (hw, lo, hi, c) in parts {
             if hw <= 0.0 { continue; }
             let id = out.late.len() as u32;
