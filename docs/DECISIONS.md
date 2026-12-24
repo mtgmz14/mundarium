@@ -47,3 +47,16 @@ Osobna biblioteka bez zależności od okna i GPU. Stały krok 0,1 s, jeden ziarn
 
 ## D7. Czcionka: Aileron (CC0)
 Komplet polskich znaków w 16 odmianach, licencja CC0 potwierdzona na stronie autora. Większość popularnych krojów ma OFL, która jest dopuszczalna, ale zadanie prosi o CC0 lub własne zasoby.
+
+## D8. Budowa renderera na procesor
+Wirtualka z D3 daje w praktyce moc około dwóch pełnych rdzeni (ten sam test liczbowy: 1,10 ns na krok w jednym wątku, 2,13 ns w czterech). Dlatego liczy się koszt pojedynczego piksela, a nie samo dzielenie pracy na wątki. Renderer oszczędza, zapamiętując:
+- **Ziemia** to obrazy 130×130 tekseli w ośmiu skalach (1–128 tekseli na pole). Materiał i światło są osobno, więc zmiana pory dnia nie wymaga malowania od nowa.
+- **Siatka terenu** ma dla każdego kawałka 16×16 własną gęstość i płynnie przechodzi między gęstościami, bez pęknięć i przeskoków.
+- **Drzewa** są obrazami malowanymi z prawdziwych modeli dla bieżącego kąta kamery i światła.
+- **Praca w tle** (nowe obrazy, przeliczanie światła, cienie) idzie w tej samej puli wątków co rysowanie i ma limit czasu na klatkę, więc nie powoduje zacięć.
+- **Wygładzanie krawędzi** działa tylko tam, gdzie zmienia się numer powierzchni.
+
+Odrzucone: rozdzielczość dynamiczna jako podstawowy sposób na płynność (rozmywa obraz; zostaje jako ostateczność), pełne MSAA (za drogie na procesorze).
+
+## D9. Zestaw instrukcji x86-64-v2
+`.cargo/config.toml` ustawia `target-cpu=x86-64-v2` (SSE4.2), bo ma go każdy procesor od około 2009 roku i ta wirtualka. Celowo bez AVX i FMA: FMA zmienia zaokrąglenia, a symulacja ma dawać ten sam świat na każdym komputerze.

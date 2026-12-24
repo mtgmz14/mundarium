@@ -8,9 +8,9 @@ Stan: `[ ]` do zrobienia, `[x]` działa i sprawdzone, `[-]` wycięte (powód w D
 - [x] Wybór stacku, nazwy, stylu
 
 ## Etap 2. Wycinek gry w docelowej jakości
-- [ ] Generator świata: kontynenty, erozja, rzeki, klimat, biomy, surowce
-- [ ] Rysowanie terenu, wody, drzew, światła, cieni, dnia i nocy
-- [ ] Jedna cywilizacja: ludzie, domy, pola, drogi
+- [x] Generator świata: kontynenty, erozja, rzeki, klimat, biomy, surowce
+- [x] Rysowanie terenu, wody, drzew, światła, cieni, dnia i nocy
+- [x] Jedna cywilizacja: ludzie, domy, pola, drogi
 - [ ] Trzy moce: kształtowanie terenu, deszcz, meteoryt
 - [ ] Zrzuty obejrzane i ocenione
 
@@ -54,6 +54,9 @@ Moce
 ## Etap 5. Balans, wydajność, dopracowanie
 - [ ] 20+ seedów przez setki lat bez grafiki, raport
 - [ ] 60 FPS w 1080p przy 5000+ mieszkańców, pomiar trybu oszczędnego
+  - domy i większe postacie jako zapamiętane obrazy (malowane w tle dla bieżącego kąta i światła, jak drzewa)
+  - zmarszczki wody co drugi piksel, wyższy próg szczegółów dla ludzi, mniej wybudzeń puli wątków
+  - pomiar na profilu `release`; skala renderowania zmieniana tylko w ostateczności
 - [ ] Godzinny test z pomiarem pamięci i FPS
 - [ ] Minimum 5 rund krytyki przez osobnego subagenta
 
