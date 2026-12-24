@@ -13,9 +13,14 @@ pub struct Camera {
     pub yaw: f32,
     /// Player's own change of the angle, added to the natural one.
     pub tilt: f32,
+    /// Extra angle with which the eye looks over a hill that stands too close.
+    pub rise: f32,
     pub size: Vec2,
 }
 pub struct View { pub vp: Mat4, pub inv: Mat4, pub eye: Vec3, pub fwd: Vec3, pub right: Vec3, pub up: Vec3, pub size: Vec2, pub near: f32, pub far: f32, pub scale: f32, pub planes: [Vec4; 6] }
+
+/// A view that will be needed in a moment, so that the ground can be painted before the eye gets there.
+pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool }
 
 pub fn persp(fov: f32, aspect: f32, n: f32, f: f32) -> Mat4 {
     let k = 1.0 / (fov * 0.5).tan();
@@ -31,20 +36,22 @@ pub fn ortho(w: f32, h: f32, n: f32, f: f32) -> Mat4 { Mat4::from_cols(vec3(2.0 
 
 impl Camera {
     pub const NEAR: f32 = 9.0;
-    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, size: map }; c.dist = c.farthest(); c }
+    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, rise: 0.0, size: map }; c.dist = c.farthest(); c }
     /// Distance from which the whole cabinet fits into the picture.
     pub fn farthest(&self) -> f32 { self.size.max_element() * 2.30 }
     /// 0 close to the ground, 1 above the whole continent.
     pub fn zoom(&self) -> f32 { ((self.dist / Self::NEAR).ln() / (self.farthest() / Self::NEAR).ln()).clamp(0.0, 1.0) }
-    pub fn pitch(&self) -> f32 { (lerp(0.56, 1.02, smooth(0.0, 1.0, self.zoom())) + self.tilt).clamp(0.30, 1.45) }
-    pub fn view(&self, screen: Vec2) -> View {
+    pub fn pitch(&self) -> f32 { (lerp(0.56, 1.02, smooth(0.0, 1.0, self.zoom())) + self.tilt + self.rise).clamp(0.30, 1.45) }
+    pub fn view(&self, screen: Vec2) -> View { self.wide(screen, 1.0) }
+    /// The same view with a wider rim: what lies just outside the picture belongs to it as well.
+    pub fn wide(&self, screen: Vec2, rim: f32) -> View {
         let (p, y) = (self.pitch(), self.yaw);
         let fwd = vec3(y.sin() * p.cos(), -p.sin(), -y.cos() * p.cos());
         let eye = vec3(self.at.x, self.lift, self.at.y) - fwd * self.dist;
         let right = vec3(y.cos(), 0.0, y.sin());
         let up = right.cross(fwd);
-        let (near, far) = ((self.dist * 0.12).clamp(0.6, 60.0), self.dist * 2.6 + 160.0);
-        let vp = persp(FOV, screen.x / screen.y, near, far) * look(eye, fwd, Vec3::Y);
+        let (near, far) = ((self.dist * 0.045).clamp(0.5, 40.0), self.dist * 2.6 + 160.0);
+        let vp = persp(FOV * rim, screen.x / screen.y, near, far) * look(eye, fwd, Vec3::Y);
         let m = vp.transpose();
         let (r0, r1, r2, r3) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis);
         let planes = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2].map(|p| p / p.truncate().length());
@@ -58,10 +65,29 @@ impl Camera {
         if self.zoom() > 0.93 { self.at = self.at.lerp(self.size * 0.5, (dt * 2.5).min(1.0) * smooth(0.93, 1.0, self.zoom())); }
         let want = g.mean_level(self.at, (self.dist * 0.08).min(12.0)).max(0.0) * smooth(1.0, 0.6, self.zoom()) + 0.25 - self.size.y * 0.055 * smooth(0.86, 1.0, self.zoom());
         self.lift += (want - self.lift) * (1.0 - (-dt * 3.0).exp());
-        // Do not fly through hills.
+        // Do not fly through hills, nor so close to one that it would be cut open: look down more steeply, and only if that is
+        // not enough go higher. Land may rise under the hand of the player while they watch.
+        let mut rise = 0.0;
+        while rise < 0.9 && (Camera { rise, ..*self }).short(g) > 0.0 { rise += 0.06; }
+        self.rise += (rise - self.rise) * (1.0 - (-dt * 5.0).exp());
+        self.lift += self.short(g).max(0.0);
+    }
+    /// How much too low the eye is for the land in front of it, which has to stay beyond the nearest plane.
+    fn short(&self, g: &Ground) -> f32 {
         let v = self.view(vec2(16.0, 9.0));
-        let e = vec2(v.eye.x, v.eye.z);
-        if e.x > 0.0 && e.y > 0.0 && e.x < self.size.x && e.y < self.size.y { let over = v.eye.y - g.height(e); if over < 2.0 { self.lift += 2.0 - over; } }
+        let (sp, cp) = self.pitch().sin_cos();
+        let (eye, ahead, side) = (vec2(v.eye.x, v.eye.z), vec2(self.yaw.sin(), -self.yaw.cos()), vec2(self.yaw.cos(), self.yaw.sin()));
+        let room = v.near * 1.1 + 0.6;
+        let mut worst = f32::MIN;
+        for i in 0..=8 {
+            let s = room * (i as f32 / 8.0 * (1.0 / cp.max(0.3) + 0.3) - 0.3);
+            for u in [-0.6, 0.0, 0.6] {
+                let q = eye + ahead * s + side * (u * room);
+                if q.x < 0.0 || q.y < 0.0 || q.x > self.size.x || q.y > self.size.y { continue; }
+                worst = worst.max(g.height(q) + ((room - s * cp) / sp).max(0.0) - v.eye.y);
+            }
+        }
+        worst
     }
 }
 impl View {

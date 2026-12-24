@@ -89,7 +89,7 @@ pub fn run() {
             // Pictures of the ground arrive bit by bit; wait for the last one.
             let mut n = 0;
             let mut px = vec![0u32; (sw * sh) as usize];
-            loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
+            loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
             if let Some(n) = arg("--bench").and_then(|n| n.parse::<usize>().ok()) { bench(r, &mut ground, &mut scene, &mut fx, &frame, &lib, cam, (sw, sh), time, n); }
             px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect()
@@ -131,7 +131,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);
-        r.draw(&mut px, size, ground, scene, lib, &env, &view, cam.zoom(), 16.6, 0.0);
+        r.draw(&mut px, size, ground, scene, lib, &env, &view, None, cam.zoom(), 16.6, 0.0);
         all.push(t0.elapsed().as_secs_f32() * 1000.0);
         for (s, v) in sum.iter_mut().zip([t1, r.times.land, r.times.trees, r.times.things, r.times.puffs, r.times.raster, r.land.stats.painted as f32, r.times.parts[0], r.times.parts[1], r.times.parts[2], r.times.parts[3], r.times.parts[4], r.land.stats.ms[0], r.land.stats.ms[1], r.land.stats.ms[2], r.land.stats.ms[3], r.times.parts[5]]) { *s += v; }
     }

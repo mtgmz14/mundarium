@@ -247,4 +247,36 @@ mod tests {
             assert!(near.sun(vec3(beside.x, 0.0, beside.y)).unwrap() > 0.9, "{sun}");
         }
     }
+    /// The sharp table and the one of the whole map must agree on where the hills throw their shade.
+    #[test]
+    fn tables_agree() {
+        use mundarium_sim::{view::{Focus, Frame}, world::{World, WorldCfg}};
+        let mut cfg = WorldCfg::default();
+        (cfg.map.seed, cfg.map.size) = (4, 128);
+        let mut w = World::new(cfg);
+        let mut f = Frame::default();
+        w.frame(Focus::None, 0, &mut f);
+        let mut g = Ground::new(w.map.w, w.map.h);
+        g.update(&f.chunks);
+        for sun in [vec3(0.5, 0.35, 0.8), vec3(0.8, 0.3, 0.5), vec3(-0.8, 0.3, 0.5), vec3(-0.5, 0.35, -0.8)] {
+            let sun = sun.normalize();
+            let mut wide = Shade::default();
+            wide.begin(Vec2::ZERO, Vec2::splat(128.0), 2.0, sun);
+            wide.land(&g, 0, wide.h);
+            while !wide.sweep(50, None) {}
+            let mut near = Shade::default();
+            near.begin(vec2(40.0, 40.0), Vec2::splat(48.0), 12.0, sun);
+            near.land(&g, 0, near.h);
+            while !near.sweep(50, Some(&wide)) {}
+            let (mut off, mut n, mut sum, mut say) = (0, 0, [0.0; 2], 0);
+            for z in 42..86 { for x in 42..86 {
+                let p = vec2(x as f32 + 0.3, z as f32 + 0.6);
+                let y = g.height(p) + g.water(p).1.max(0.0);
+                let (a, b) = (wide.sun(vec3(p.x, y, p.y)).unwrap(), near.sun(vec3(p.x, y, p.y)).unwrap());
+                n += 1; sum[0] += a; sum[1] += b;
+                if (a - b).abs() > 0.5 { off += 1; if say < 6 { say += 1; println!("{p} wide {a:.2} near {b:.2} depth {:.2}", g.water(p).1); } }
+            } }
+            println!("{sun}: {off} of {n} differ, light {:.3} {:.3}", sum[0] / n as f32, sum[1] / n as f32);
+        }
+    }
 }

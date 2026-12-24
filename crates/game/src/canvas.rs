@@ -52,6 +52,8 @@ impl Canvas {
     pub fn inner(&self) -> (u32, u32) { let k = if self.card() { 1.0 } else { self.craft.sharpness }; (((self.size.0 as f32 * k) as u32).max(16), ((self.size.1 as f32 * k) as u32).max(16)) }
     /// Forgets the pictures of the old world.
     pub fn reset(&mut self) { if let Back::Mill { soft, .. } = &mut self.back { soft.reset(); } }
+    /// How many pictures of the ground the view still lacks; a card needs none.
+    pub fn missing(&self) -> usize { if let Back::Mill { soft, .. } = &self.back { soft.land.stats.missing } else { 0 } }
     pub fn times(&self) -> Option<&crate::gfx::soft::Times> { if let Back::Mill { soft, .. } = &self.back { Some(&soft.times) } else { None } }
 
     /// Brings changes of the land and of the map laid over it.
@@ -86,10 +88,10 @@ impl Canvas {
                 let mut done = false;
                 self.laps[3] = lap();
                 if !world { out.fill(0x0a0706); }
-                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_goal()); self.laps[0] = lap(); }
+                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.ahead), zoom, aim, s.veil_goal()); self.laps[0] = lap(); }
                 else {
                     low.resize((inner.0 * inner.1) as usize, 0);
-                    soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, aim, s.veil_goal());
+                    soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.ahead), zoom, aim, s.veil_goal());
                     self.laps[0] = lap();
                     // The interface goes over every band at once, unless a picture without it is wanted.
                     done = snap != Some(false);
@@ -113,7 +115,7 @@ impl Canvas {
     /// Uses the time until the next picture for work that can be done at any time.
     pub fn rest(&mut self, s: &Stage, until: std::time::Instant) {
         if s.parcel.is_none() { return; }
-        if let Back::Mill { soft, .. } = &mut self.back { soft.rest(&s.ground, &s.scene, &s.lib, &s.env, &s.drawn, s.veil_goal(), until); }
+        if let Back::Mill { soft, .. } = &mut self.back { soft.rest(&s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.ahead), s.veil_goal(), until); }
     }
     pub fn shot(&mut self) -> Option<(u32, u32, Vec<u8>)> { self.shot.take() }
 }

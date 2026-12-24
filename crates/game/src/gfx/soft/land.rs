@@ -1,5 +1,5 @@
 //! Keeps pictures of the ground at eight levels of sharpness, chooses which to show and turns them into a net of squares.
-use super::super::cam::View;
+use super::super::cam::{Ahead, View};
 use super::super::env::Env;
 use super::super::ground::*;
 use super::super::scene::Scene;
@@ -23,6 +23,8 @@ const TOPE: usize = SIDE.trailing_zeros() as usize;
 /// How many changes of light the coarsest pictures may miss, and for how many frames slow changes of the land are gathered.
 const OLD: u32 = 12;
 const PATIENCE: u64 = 75;
+/// Urgency of work that has to be done at once, whatever time there is.
+const URGENT: f32 = -10.0;
 
 #[derive(Default)]
 struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, next: Vec<u32>, next_id: u32, used: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Frame from which the changed part should be painted. */ due: u64 }
@@ -32,7 +34,7 @@ struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_i
 pub struct Item { slot: u16, x: usize, z: usize, size: usize, n: usize, first: usize, bbox: [i32; 4], px: f32 }
 
 /// Moment for which pictures are lit, with everything needed to do it.
-struct Moment { light: Light, ready: bool }
+struct Moment { light: Light, ready: bool, /** Another map lies over the land: nothing lit before may be shown any more. */ recast: bool }
 
 /// Work on the ground that may go on while a frame is being put together.
 pub struct Desk { slot: usize, lv: usize, tx: usize, tz: usize, job: Job, paint: Paint, lit: Vec<u32>, next: Vec<u32>, rect: [usize; 4], both: bool, pub ms: f32 }
@@ -46,7 +48,7 @@ pub struct Land {
     index: Vec<Vec<u16>>,
     pub items: Vec<Item>,
     pub nodes: Vec<Knot>,
-    /// Pictures asked for and not ready: urgency, level, column, row.
+    /// Pictures asked for and not ready: urgency, level, column, row, and whether the eye misses them now.
     wanted: Vec<(f32, usize, usize, usize, bool)>,
     /// How many pictures the view needs, and how much of the usual sharpness they get so that all fit in memory.
     needed: usize,
@@ -60,6 +62,10 @@ pub struct Land {
     /// When the light last changed, and where the eye was when its shadows were laid.
     turned: Instant,
     eye: (Vec2, f32),
+    /// The land has moved since the last shadows were begun. They fall far beyond the place that moved.
+    shifted: bool,
+    /// Number of the first moment with the map that lies over the land now. Pictures lit before it must not be shown.
+    since: u32, recast: bool,
     /// Something laid over the land has changed and has to be shown; the second is set while the player waits for it.
     asked: bool,
     pub hasty: bool,
@@ -84,13 +90,13 @@ pub struct Land {
     cost: [f32; 2],
 }
 #[derive(Default, Clone, Copy, Debug)]
-pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** The light has just changed. */ pub turned: bool, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
+pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
 
 fn stream(x: f32) -> f32 { x - x.floor() }
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -98,7 +104,7 @@ impl Land {
         // Places of the old world may not exist in the new one.
         (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
         (self.now, self.next, self.past, self.over) = (None, None, None, None);
-        (self.asked, self.hasty) = (false, false);
+        (self.asked, self.hasty, self.shifted, self.recast) = (false, false, false, false);
     }
     /// The coarse pictures, which stand in for all others, are not there yet.
     pub fn blank(&self, g: &Ground) -> bool { self.now.is_none() || (0..2).any(|lv| (0..g.map.h.div_ceil(span(lv))).any(|tz| (0..Self::cols(g, lv)).any(|tx| self.ready(g, lv, tx, tz).is_none()))) }
@@ -109,10 +115,10 @@ impl Land {
         if self.over.as_ref().is_some_and(|v| v[..] == *o) { return; }
         self.over = Some(Arc::new(o.to_vec()));
         self.asked = true;
-        if other { self.drop_next(); }
+        if other { self.recast = true; self.drop_next(); }
     }
     /// Gives up the light that is being prepared: something else is wanted by now.
-    fn drop_next(&mut self) { self.hasty = true; if let Some(n) = self.next.take() { self.past.get_or_insert(n); } }
+    fn drop_next(&mut self) { self.hasty = true; if let Some(n) = self.next.take() { self.recast |= n.recast; self.past.get_or_insert(n); } }
     /// Notes which pictures no longer agree with the land.
     pub fn soil(&mut self, g: &mut Ground) {
         let chunks = g.cols() * g.rows();
@@ -134,6 +140,7 @@ impl Land {
                 if let Some(m) = &mut self.now { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
                 if let Some(m) = &mut self.next { m.light.wide.mend(g, cx, cz, CHUNK); m.light.near.mend(g, cx, cz, CHUNK); }
                 self.moved.push(i as u32);
+                self.shifted = true;
             }
             for lv in 0..LEVELS {
                 let (s, t) = (span(lv), texels(lv));
@@ -257,11 +264,12 @@ impl Land {
         let id = self.now.as_ref()?.light.id;
         if k == NONE { return None; }
         let lit = self.slots[k as usize].lit_id;
-        // The coarsest pictures only stand in for others; it does no harm if their light is a few seconds old.
-        (lit != 0 && (lit == id || (lv < 2 && id - lit <= OLD))).then_some(k)
+        // Light that is a few seconds old does less harm than a blurred picture; it is renewed as soon as the eye comes back.
+        (lit != 0 && (lit == id || (lit >= self.since && id - lit <= OLD))).then_some(k)
     }
-    /// Whether a picture needs the light with this number: those in view always, the coarsest ones now and then.
-    fn wants(s: &Pic, id: u32, frame: u64) -> bool { s.full && s.next_id != id && (s.used + 2 > frame || (s.lv < 2 && id - s.lit_id > OLD / 2 + (s.tx + s.tz) as u32 % (OLD / 2))) }
+    /// Whether a picture needs the light with this number: those in view always, the coarsest ones now and then or when
+    /// `all` have to follow.
+    fn wants(s: &Pic, id: u32, frame: u64, all: bool) -> bool { s.full && s.next_id != id && (s.used + 2 > frame || (s.lv < 2 && (all || id - s.lit_id > OLD / 2 + (s.tx + s.tz) as u32 % (OLD / 2)))) }
     fn seen(v: &View, a: Vec3, b: Vec3) -> bool { v.planes.iter().all(|p| p.x * if p.x > 0.0 { b.x } else { a.x } + p.y * if p.y > 0.0 { b.y } else { a.y } + p.z * if p.z > 0.0 { b.z } else { a.z } + p.w > 0.0) }
     fn visit(&mut self, g: &Ground, v: &View, lv: usize, tx: usize, tz: usize, over: Option<(u16, usize)>) {
         let s = span(lv) as f32;
@@ -271,19 +279,22 @@ impl Land {
         let (a, b) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
         if !Self::seen(v, a, b) { return; }
         let mid = (a + b) * 0.5;
-        let deep = |p: Vec3| (p - v.eye).dot(v.fwd);
-        let close = [vec3(a.x, mid.y, a.z), vec3(b.x, mid.y, a.z), vec3(a.x, mid.y, b.z), vec3(b.x, mid.y, b.z)].into_iter().map(deep).fold(1e9f32, f32::min).max(v.near);
-        let px = v.scale / ((close + deep(mid)) * 0.5).max(v.near);
+        let px = Self::near(v, a, b);
         let have = self.ready(g, lv, tx, tz).map(|k| (k, lv)).or(over);
         if texels(lv) < px * 0.62 * self.ease && lv < LEVELS - 1 {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.visit(g, v, lv + 1, tx * 2 + dx, tz * 2 + dz, have); }
             return;
         }
         self.needed += 1;
-        if have.is_none_or(|h| h.1 != lv) || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.frame } {
+        let id = self.now.as_ref().map_or(0, |m| m.light.id);
+        let new = have.is_none_or(|h| h.1 != lv);
+        // Light of another hour beside that of this one makes an ugly seam, and it is soon laid: that comes before everything.
+        let stale = !new && self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize].lit_id != id;
+        if new || stale || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.frame } {
             let c = vec2(mid.x, mid.z).distance(self.seen.0) / (self.seen.1 + 1.0);
-            let new = have.is_none_or(|h| h.1 != lv);
-            self.wanted.push((c + if new { 0.0 } else { 0.6 }, lv, tx, tz, new));
+            self.wanted.push((if stale { URGENT + c.min(4.0) } else if new { c } else { c + 0.6 }, lv, tx, tz, new));
+            // Where there is nothing but the coarsest, one of middling sharpness comes first: it covers sixteen of these.
+            if new && have.map_or(0, |h| h.1) + 2 < lv { self.wanted.push((c - 2.0, lv - 2, tx / 4, tz / 4, false)); }
         }
         let Some((slot, shown)) = have else { return };
         self.slots[slot as usize].used = self.frame;
@@ -301,9 +312,45 @@ impl Land {
         for z in z0 / 4..((z0 + span(lv)).div_ceil(4)).min(g.map.h / 4) { for x in x0 / 4..((x0 + span(lv)).div_ceil(4)).min(bw) { self.cover[z * bw + x] = shown as u8; } }
     }
 
+    /// Asks for the pictures that the next view will need, and keeps those that are there already.
+    fn foresee(&mut self, g: &Ground, a: &Ahead, lv: usize, tx: usize, tz: usize, room: &mut usize) {
+        let v = &a.view;
+        let s = span(lv) as f32;
+        let (x, z) = (tx as f32 * s, tz as f32 * s);
+        if x >= g.map.w as f32 || z >= g.map.h as f32 { return; }
+        let [lo, hi] = self.range(g, lv, tx, tz);
+        let (p, q) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
+        if !Self::seen(v, p, q) { return; }
+        let px = Self::near(v, p, q);
+        if texels(lv) < px * 0.62 * self.ease && lv < LEVELS - 1 {
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.foresee(g, a, lv + 1, tx * 2 + dx, tz * 2 + dz, room); }
+            return;
+        }
+        if *room == 0 { return; }
+        *room -= 1;
+        let k = self.index[lv][tz * Self::cols(g, lv) + tx];
+        let id = self.now.as_ref().map_or(0, |m| m.light.id);
+        if k != NONE {
+            let frame = self.frame;
+            let s = &mut self.slots[k as usize];
+            if s.used == frame { return; }
+            s.used = frame;
+            if s.full && s.lit_id == id && s.dirty.is_none() { return; }
+        }
+        self.stats.coming += 1;
+        self.wanted.push((0.5 + vec2(x + s * 0.5, z + s * 0.5).distance(a.at) / (a.dist * 0.35 + 1.0), lv, tx, tz, false));
+    }
+    /// Points for one cell in the middle of a box and its closest corner.
+    fn near(v: &View, a: Vec3, b: Vec3) -> f32 {
+        let mid = (a + b) * 0.5;
+        let deep = |p: Vec3| (p - v.eye).dot(v.fwd);
+        let close = [vec3(a.x, mid.y, a.z), vec3(b.x, mid.y, a.z), vec3(a.x, mid.y, b.z), vec3(b.x, mid.y, b.z)].into_iter().map(deep).fold(1e9f32, f32::min).max(v.near);
+        v.scale / ((close + deep(mid)) * 0.5).max(v.near)
+    }
+
     /// Everything about the ground that has to be known before things are placed on it.
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, focus: Vec2, dist: f32, fog: (f32, f32)) {
+    pub fn prepare(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, ahead: Option<&Ahead>, art: &Art, pool: &Pool, focus: Vec2, dist: f32, fog: (f32, f32)) {
         let mut last = Instant::now();
         let mut lap = || { let n = Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         self.frame += 1;
@@ -317,6 +364,7 @@ impl Land {
         // A very large window would need more pictures than there is room for: then all of them get a little less sharp.
         if self.needed > SLOTS * 86 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < SLOTS * 60 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
         self.stats = LandStats { items: self.items.len(), missing: self.wanted.iter().filter(|w| w.4).count(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
+        if let Some(a) = ahead { let mut room = (SLOTS * 92 / 100).saturating_sub(self.needed); for tz in 0..rows { for tx in 0..cols { self.foresee(g, a, 0, tx, tz, &mut room); } } }
         self.stats.ms[1] = lap();
         self.weave(g, scene, env, view, art, pool, fog);
         self.stats.ms[2] = lap();
@@ -331,6 +379,7 @@ impl Land {
         let Some(now) = &self.now else { return true };
         let (l, since) = (&now.light, self.turned.elapsed().as_secs_f32());
         if self.asked || (l.over - over).abs() > 0.01 { return true; }
+        if self.shifted && since > 0.25 { return true; }
         let (at, was) = self.eye;
         if at.distance(focus) > was * 0.22 + 2.0 || !(0.75..1.33).contains(&(dist / was.max(0.1))) { return since > 0.2; }
         let e = &l.env;
@@ -345,9 +394,11 @@ impl Land {
         self.next_id += 1;
         self.eye = (focus, dist);
         self.asked = false;
+        self.shifted = false;
         self.moved.clear();
         // Large tables of the moment gone by are used again.
         let (wide, near) = old.map(|m| (m.light.wide, m.light.near)).unwrap_or_default();
+        let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
         let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.steady().to_vec(), dark: env.night > 0.02 || scene.steady().iter().any(|l| l[0] > 0.02), wide, near, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
         // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
@@ -357,7 +408,7 @@ impl Land {
         let a = (c - half).max(Vec2::ZERO).floor();
         let b = (c + half).min(vec2(g.map.w as f32, g.map.h as f32)).ceil();
         if half < 127.0 && b.x > a.x + 4.0 && b.y > a.y + 4.0 { light.near.begin(a, b - a, res, env.sun); } else { light.near.w = 0; }
-        Moment { light, ready: false }
+        Moment { light, ready: false, recast }
     }
     /// Decides what the workers should do besides drawing. `spare` is processor time in milliseconds, `longest` the most
     /// that a single piece may take.
@@ -378,8 +429,9 @@ impl Land {
         }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
-        if let Some(id) = self.next.as_ref().filter(|n| n.ready).map(|n| n.light.id) {
-            if !self.slots.iter().any(|s| Self::wants(s, id, frame)) {
+        if let Some((id, all)) = self.next.as_ref().filter(|n| n.ready).map(|n| (n.light.id, n.recast)) {
+            if !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) {
+                if all { self.since = id; }
                 for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.next_id = 0; } }
                 self.past = std::mem::replace(&mut self.now, self.next.take());
                 self.turned = Instant::now();
@@ -387,15 +439,17 @@ impl Land {
                 if self.now.as_ref().is_some_and(|n| n.light.over == over) && !self.asked { self.hasty = false; }
             }
         }
-        let (ready, id) = self.next.as_ref().map_or((false, 0), |n| (n.ready, n.light.id));
+        let (ready, id, all) = self.next.as_ref().map_or((false, 0, false), |n| (n.ready, n.light.id, n.recast));
         if let Some(next) = self.next.as_ref().filter(|n| !n.ready && spare > 0.0) { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.w > 1 && !next.light.near.done() { desks.push(desk(0, Job::Near)); } }
         let mut time = spare - if desks.is_empty() { 0.0 } else { 3.0 };
         // Most urgent pictures first; what is already on the screen can wait a little.
         let mut want = self.wanted.clone();
         for lv in 0..2 { for tz in 0..g.map.h.div_ceil(span(lv)) { for tx in 0..Self::cols(g, lv) { if self.ready(g, lv, tx, tz).is_none() { want.push((-1.0, lv, tx, tz, true)); } } } }
         want.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if self.now.is_some() { for (_, lv, tx, tz, _) in want {
-            if time <= 0.0 { break; }
+        let mut must = 12;
+        if self.now.is_some() { for (urgency, lv, tx, tz, _) in want {
+            if time <= 0.0 && (urgency > URGENT + 5.0 || must == 0) { break; }
+            must = (must - 1).max(0);
             let i = tz * Self::cols(g, lv) + tx;
             let mut k = self.index[lv][i];
             if k == NONE { let Some(free) = self.take(g, lv, tx, tz) else { break }; k = free; self.index[lv][i] = k; }
@@ -422,7 +476,7 @@ impl Land {
             for k in 0..self.slots.len() {
                 if time <= 0.0 { break; }
                 let s = &mut self.slots[k];
-                if s.busy || !Self::wants(s, id, frame) { continue; }
+                if s.busy || !Self::wants(s, id, frame, all) { continue; }
                 let mut d = desk(k, Job::Relight);
                 (d.lv, d.tx, d.tz) = (s.lv, s.tx, s.tz);
                 d.paint = std::mem::take(&mut s.paint);

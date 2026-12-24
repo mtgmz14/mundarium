@@ -67,3 +67,33 @@ fn a_power_shows_within_moments() {
         t.turn(p, 40.0, 16.0);
     }
 }
+
+/// Land that rises under the pointer comes ever closer to the eye. It must not be cut open: whatever the eye meets first
+/// has to lie beyond the nearest plane, or a hole would show the empty dark behind it.
+#[test]
+fn a_mountain_raised_before_the_eye_has_no_holes() {
+    let mut t = Table::new();
+    t.begin(4, 128);
+    let p = vec2(76.0, 60.0);
+    for (dist, hand) in [(25.0, vec2(330.0, 150.0)), (14.0, vec2(250.0, 200.0)), (60.0, vec2(300.0, 190.0))] {
+        while !t.turn(p, dist, 16.0) {}
+        let (mut cut, mut worst, mut top) = (0, f32::MAX, 0.0f32);
+        for i in 0..330 {
+            if i < 260 && let Some(q) = t.stage.under(hand) { t.link.send(Cmd::Cast { power: Power::Raise, pos: q, to: q, size: 2 }); top = top.max(t.stage.ground.height(q)); }
+            t.turn(p, dist, 16.0);
+            t.canvas.rest(&t.stage, Instant::now() + Duration::from_millis(5));
+            let v = &t.stage.view;
+            for y in 0..12 { for x in 0..20 {
+                let ray = v.ray(vec2(x as f32 / 19.0 * 480.0, y as f32 / 11.0 * 270.0));
+                let Some(h) = t.stage.ground.hit(v.eye, ray) else { continue };
+                let deep = (h - v.eye).dot(v.fwd);
+                worst = f32::min(worst, deep / v.near);
+                cut += (deep < v.near) as u32;
+            } }
+            if i % 10 == 9 && let Ok(d) = std::env::var("SEE") { let s = t.picture(); std::fs::write(format!("{d}/{dist}-{i:03}.raw"), &s).unwrap(); }
+        }
+        println!("from {dist}: land up to {top}, closest at {worst} of the nearest plane");
+        assert!(top > 6.0, "the land did not rise ({top})");
+        assert!(cut == 0, "from {dist}: {cut} rays meet land that is cut away, the closest at {worst} of the nearest plane");
+    }
+}

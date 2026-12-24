@@ -70,6 +70,10 @@ pub struct Stage {
     /// The view in points of the window, and the same view in points of the drawn picture.
     pub view: View,
     pub drawn: View,
+    /// What will be seen next, for renderers that have to prepare it.
+    pub ahead: Ahead,
+    /// The camera of the last picture and its movement: across, along, nearer (as a logarithm) and round, all per second.
+    trail: Camera, motion: [f32; 4],
 }
 
 /// Steps per second at which the picture walks after the world, which is `behind` steps ahead of it and makes `rate` of
@@ -94,6 +98,8 @@ impl Flight {
         let turn = (b.yaw - a.yaw).abs() * 0.8;
         Flight { a, b, t: 0.0, time: ((s * 1.05 + turn).max(0.5) / pace).clamp(0.5, 7.0), r0, s }
     }
+    /// The view at the end, and how much of the way is still to go.
+    fn goal(&self) -> (Camera, f32) { (self.b, 1.0 - (self.t / self.time).clamp(0.0, 1.0)) }
     /// Bends the flight towards a goal that moves.
     pub fn follow(&mut self, p: Vec2) { let k = 1.0 - (self.t / self.time).clamp(0.0, 1.0); self.b.at = self.b.at.lerp(p, 0.08 * k.max(0.15)); }
     fn at(&self) -> Camera {
@@ -123,7 +129,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)) }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -175,9 +181,9 @@ impl Stage {
             f.t += dt;
             let c = f.at();
             let done = f.t >= f.time;
-            let lift = self.cam.lift;
-            self.cam = Camera { lift, ..c };
-            self.want = Camera { lift, ..if done { f.b } else { c } };
+            let (lift, rise) = (self.cam.lift, self.cam.rise);
+            self.cam = Camera { lift, rise, ..c };
+            self.want = Camera { lift, rise, ..if done { f.b } else { c } };
             if done { self.flight = None; }
         } else {
             let k = 1.0 - (-dt * 11.0).exp();
@@ -190,6 +196,10 @@ impl Stage {
         self.want.tilt = self.want.tilt.clamp(-0.45, 0.5);
         self.want.settle(&self.ground, dt);
         self.cam.settle(&self.ground, dt);
+        // How the eye moves within a second, evened out.
+        let (c, k) = (&self.cam, 1.0 - (-dt * 9.0).exp());
+        let old = std::mem::replace(&mut self.trail, *c);
+        if dt > 1e-4 { let v = [(c.at.x - old.at.x) / dt, (c.at.y - old.at.y) / dt, (c.dist / old.dist).ln() / dt, (c.yaw - old.yaw) / dt]; for (m, v) in self.motion.iter_mut().zip(v) { *m += (v - *m) * k; } }
     }
     pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) {
         let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt: 0.0, ..self.cam };
@@ -223,6 +233,16 @@ impl Stage {
         if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
         self.view = cam.view(size);
         self.drawn = cam.view(inner);
+        // What will be seen next: the end of a flight, or else the way things are moving now, with a rim around the picture.
+        self.ahead = match self.flight.as_ref().map(Flight::goal) {
+            Some((goal, left)) => Ahead { view: goal.view(inner), at: goal.at, dist: goal.dist, soon: left < 0.7 },
+            None => {
+                let (c, m, s) = (self.cam, self.motion, 0.55);
+                let by = (vec2(m[0], m[1]) * s).clamp_length_max(c.dist * 0.8);
+                let to = Camera { at: c.at + by, dist: (c.dist * (m[2] * s).clamp(-0.7, 0.7).exp()).clamp(Camera::NEAR, c.farthest()), yaw: c.yaw + (m[3] * s).clamp(-0.5, 0.5), ..c };
+                Ahead { view: to.wide(inner, 1.12), at: to.at, dist: to.dist, soon: false }
+            }
+        };
         let Some(p) = &self.parcel else { return };
         let f = &p.frame;
         let day = (self.day - self.day_step * (1.0 - self.alpha.min(1.0))).rem_euclid(1.0);

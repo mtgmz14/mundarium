@@ -11,7 +11,7 @@ pub mod things;
 pub mod finish;
 mod stand;
 
-use super::cam::View;
+use super::cam::{Ahead, View};
 use super::env::Env;
 use super::ground::Ground;
 use super::scene::{Library, Scene, Sort, Sprite};
@@ -79,9 +79,9 @@ impl Soft {
 
     pub fn pool(&self) -> &Pool { &self.pool }
     /// Draws one picture into `frame`. `aim` is the time a frame should take, in milliseconds (0: as long as it needs);
-    /// `veil` the strength of the map laid over the land.
+    /// `veil` the strength of the map laid over the land, `ahead` what will be seen next.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, frame: &mut [u32], size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, aim: f32, veil: f32) {
+    pub fn draw(&mut self, frame: &mut [u32], size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, ahead: Option<&Ahead>, zoom: f32, aim: f32, veil: f32) {
         let t0 = std::time::Instant::now();
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         let (w, h) = (size.0 as usize, size.1 as usize);
@@ -90,6 +90,7 @@ impl Soft {
         let fog = (env.air(zoom), env.dawn(zoom));
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
+        let (lamp_at, lamp_dist, lamp_view) = ahead.filter(|a| a.soon).map_or((focus, k, view), |a| (a.at, a.dist, &a.view));
         let (casts, sorts) = (&self.casts, &self.sorts);
         let caster = casters(casts, sorts, scene);
         // The coarsest pictures have to be there before anything can be shown.
@@ -99,17 +100,17 @@ impl Soft {
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(next.pop(), desks);
         }
-        self.land.prepare(g, scene, env, view, &self.art, &self.pool, focus, k, fog);
+        self.land.prepare(g, scene, env, view, ahead, &self.art, &self.pool, focus, k, fog);
         // Work in the background belongs between frames, see `rest`. Beside drawing only what cannot wait any longer is done:
         // places seen for the first time are blurred until they are painted, which is worth a few slower frames.
         // After a jump almost everything is missing, and then a second of slower frames is better than three of blur.
         let missing = self.land.stats.missing;
-        let (fresh, blurred) = (missing > 60, missing > 5);
+        let (fresh, blurred) = (missing > 60, missing + self.land.stats.coming > 5);
         self.owed = (self.owed + if blurred { 9.0 } else { 5.0 }).min(30.0);
         // Somebody who has just laid a map over the land is waiting for it.
         let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh { 26.0 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
         let mut seedlings = if spare > 0.0 { self.grove.plan(&calm, view, spare * 0.35) } else { vec![] };
-        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
+        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
         let mut next = shop.moment();
         for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
         self.times.land = ms(t0);
@@ -261,20 +262,21 @@ impl Soft {
     /// Work in the background while nothing has to be drawn: new light, changed ground, trees seen from another side.
     /// Returns before `until`, or a little later if a piece of work took longer than expected.
     #[allow(clippy::too_many_arguments)]
-    pub fn rest(&mut self, g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, veil: f32, until: std::time::Instant) {
+    pub fn rest(&mut self, g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, ahead: Option<&Ahead>, veil: f32, until: std::time::Instant) {
         let calm = env.calm();
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
+        let (lamp_at, lamp_dist, lamp_view) = ahead.filter(|a| a.soon).map_or((focus, k, view), |a| (a.at, a.dist, &a.view));
         let threads = self.pool.hands() as f32;
         let share = if self.pool.hands() < self.pool.size() { 0.9 } else { 0.6 };
         for _ in 0..12 {
             let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
-            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing <= 5 { return; }
+            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 { return; }
             // Two threads often share one core, so four of them do the work of a little more than two.
             let spare = (left * threads * share).min(24.0);
             let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
             let caster = casters(&self.casts, &self.sorts, scene);
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
             let mut next = shop.moment();
             for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
             let n = desks.len() + seedlings.len();

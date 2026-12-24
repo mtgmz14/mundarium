@@ -65,7 +65,7 @@ pub struct App {
     file: Option<PathBuf>, name: String,
     keep: Option<Keep>, picture: Option<(PathBuf, bool)>, leaving: Option<Instant>, exit: bool,
     since_auto: f32,
-    waiting: bool, curtain: f32,
+    waiting: bool, curtain: f32, /** Seconds since a new world stands ready behind the curtain. */ behind: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
     pace: Pace, /** Time since the last new picture. */ lately: f32,
@@ -110,7 +110,7 @@ impl App {
         let file = args.load.as_ref().and_then(|p| store.own(p));
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
-            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0,
+            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, slow: 0.0, fast: 0.0, work: 0.0, stray: 2.0, points: 5.0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
@@ -225,7 +225,7 @@ impl App {
             Order::Quit => self.leave(),
         }
     }
-    fn wait_for(&mut self, c: Cmd) { self.waiting = true; self.curtain = 1.0; self.stage.parcel = None; self.link.send(c); }
+    fn wait_for(&mut self, c: Cmd) { self.waiting = true; self.curtain = 1.0; self.behind = 0.0; self.stage.parcel = None; self.link.send(c); }
     fn leave(&mut self) { if self.playing && self.stage.parcel.is_some() && self.leaving.is_none() { self.keep = Some(Keep::Leave); self.leaving = Some(Instant::now()); } else { self.exit = true; } }
     fn wish(&mut self, w: Wish) {
         match w {
@@ -437,7 +437,8 @@ impl App {
         let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
         if (speed - self.sent).abs() > 0.02 || (speed == 0.0) != (self.sent == 0.0) { self.sent = speed; self.link.send(Cmd::Speed(speed)); }
         if self.stage.follow(&self.link, dt, speed) { self.hud.feed(&self.stage); if self.stage.fresh == 1 { self.first_look(); } }
-        if self.stage.parcel.is_some() && !self.waiting { self.curtain = (self.curtain - dt * 1.6).max(0.0); }
+        // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
+        if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
         if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0); }
         if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
@@ -495,7 +496,8 @@ impl App {
         let print = self.fingerprint();
         if print == self.drawn && snap.is_none() && new_veil.is_none() && !self.stale { return Ok(false); }
         self.drawn = print; self.stale = false;
-        let aim = 1000.0 / self.wanted_fps().clamp(20.0, 60.0);
+        // Behind the closed curtain a picture may take as long as it needs.
+        let aim = if self.curtain >= 1.0 { 0.0 } else { 1000.0 / self.wanted_fps().clamp(20.0, 60.0) };
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
         if world { self.stage.compose(focus, craft.detail(), c.halo()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
