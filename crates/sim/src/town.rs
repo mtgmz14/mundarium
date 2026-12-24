@@ -389,11 +389,13 @@ impl World {
         }
         if cells.len() < 5 { return; }
         let mut mid = Vec2::ZERO;
+        let plot = self.rng.next() as u8;
         for &c in &cells {
             let c = c as usize;
             mid += self.map.center(c);
             if self.map.tree[c] != 0 { self.map.tree[c] = 0; self.towns[id].stock[Good::Wood as usize] += 1.5; let st = self.towns[id].state; self.anger_forest(c, st); }
             self.map.crop[c] = 1;
+            self.map.plot[c] = plot;
             self.map.grass[c] = 0;
             self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
         }

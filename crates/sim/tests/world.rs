@@ -1,0 +1,194 @@
+//! Whole-world tests: repeatability, saving, the effects of powers.
+use glam::{Vec2, vec2};
+use mundarium_sim::{map::*, power::*, save, view::*, world::*};
+
+fn cfg(seed: u64, size: u16) -> WorldCfg { WorldCfg { map: MapCfg { seed, size, ..Default::default() }, ..Default::default() } }
+fn run(w: &mut World, ticks: u64) { for _ in 0..ticks { w.tick(); w.fx.clear(); } }
+/// Uses powers in the middle of the run, so that player input is covered as well.
+fn play(w: &mut World, ticks: u64) {
+    for _ in 0..ticks {
+        if w.tick % 97 == 40 {
+            let k = (w.tick / 97) as usize;
+            let p = Power::ALL[k % Power::ALL.len()];
+            let at = w.towns.iter().nth(k % w.towns.len().max(1)).map_or(vec2(64.0, 64.0), |t| t.1.pos) + vec2((k % 9) as f32 - 4.0, (k % 7) as f32 - 3.0);
+            let _ = w.cast(p, at, at + vec2(9.0, 4.0), (k % 2) as u8);
+        }
+        w.tick();
+        w.fx.clear();
+    }
+}
+
+#[test]
+fn same_seed_same_history() {
+    let (mut a, mut b) = (World::new(cfg(7, 160)), World::new(cfg(7, 160)));
+    assert_eq!(a.digest(), b.digest());
+    play(&mut a, 6000);
+    // Taking snapshots must not influence anything.
+    let mut f = Frame::default();
+    for _ in 0..60 {
+        play(&mut b, 100);
+        let focus = b.people.iter().next().map_or(Focus::None, |(id, _)| Focus::Person(id));
+        b.frame(focus, 0, &mut f);
+        assert_eq!(f.total as usize, b.people.len());
+        f.chunks.clear();
+        f.fx.clear();
+    }
+    assert_eq!(a.tick, b.tick);
+    assert_eq!(a.digest(), b.digest());
+}
+#[test]
+fn identical_calls_give_identical_digests() {
+    let mut d = vec![];
+    for _ in 0..2 { let mut w = World::new(cfg(11, 160)); play(&mut w, 5000); d.push(w.digest()); }
+    assert_eq!(d[0], d[1]);
+}
+#[test]
+fn loading_continues_the_same_history() {
+    let mut a = World::new(cfg(3, 160));
+    play(&mut a, 4000);
+    let mut file = vec![];
+    let head = save::header_of(&a);
+    save::write(&a, &head, &mut file).unwrap();
+    let (h, mut b) = save::read(&mut file.as_slice()).unwrap();
+    assert_eq!(h, head);
+    assert_eq!(a.digest(), b.digest(), "a loaded world equals the saved one");
+    play(&mut a, 4000);
+    play(&mut b, 4000);
+    assert_eq!(a.digest(), b.digest(), "and goes on exactly as the original would");
+}
+#[test]
+fn damaged_and_foreign_files_are_refused() {
+    let w = World::new(cfg(1, 128));
+    let mut f = vec![];
+    save::write(&w, &save::header_of(&w), &mut f).unwrap();
+    assert!(matches!(save::read(&mut &b"PNG and so on"[..]), Err(save::SaveError::NotASave)));
+    let mut broken = f.clone();
+    let n = broken.len();
+    broken[n - 100] ^= 0x55;
+    assert!(matches!(save::read(&mut broken.as_slice()), Err(save::SaveError::Broken)));
+    assert!(matches!(save::read(&mut &f[..n / 2]), Err(save::SaveError::Broken)));
+    let mut newer = f.clone();
+    newer[4..8].copy_from_slice(&(save::VERSION + 1).to_le_bytes());
+    assert!(matches!(save::read(&mut newer.as_slice()), Err(save::SaveError::TooNew(_))));
+    assert_eq!(save::read_header(&mut f.as_slice()).unwrap().size, 128);
+}
+
+fn land(w: &World) -> Vec2 { let t = w.towns.iter().next().unwrap().1; t.pos }
+fn free_land(w: &World) -> Vec2 {
+    (0..w.map.len()).map(|c| w.map.center(c)).filter(|p| p.x > 20.0 && p.y > 20.0 && p.x < w.map.w as f32 - 20.0 && p.y < w.map.h as f32 - 20.0)
+        .find(|&p| w.map.disc(p, 7.0).iter().all(|x| !w.map.is_water(x.0) && w.map.owner[x.0] == 0) && w.towns.iter().all(|(_, t)| t.pos.distance(p) > 16.0)).expect("some free land")
+}
+
+#[test]
+fn an_atom_bomb_scars_the_land_and_drives_people_away() {
+    let mut w = World::new(cfg(5, 192));
+    run(&mut w, 600 * 25);
+    let p = land(&w);
+    let before = w.people.iter().filter(|(_, q)| q.pos.distance(p) < 15.0).count();
+    let h = w.map.ground(p);
+    w.cast(Power::Atom, p, p, 1).unwrap();
+    run(&mut w, 200);
+    let after = w.people.iter().filter(|(_, q)| q.pos.distance(p) < 15.0).count();
+    assert!(before >= 8 && after * 3 < before, "{before} -> {after}");
+    assert!(w.map.ground(p) < h - 1.0, "a crater remains");
+    assert!(w.map.rad[w.map.cell(p + vec2(6.0, 0.0))] > 60, "the ground is poisoned");
+    assert!(w.states.iter().all(|(_, s)| s.horror > 0.8), "the world is shocked");
+    run(&mut w, 600 * 4);
+    assert!(w.map.rad[w.map.cell(p + vec2(6.0, 0.0))] > 20, "poison stays for years");
+}
+#[test]
+fn rain_puts_out_fire_and_fire_spreads_without_it() {
+    let burn = |rain: bool| {
+        let mut w = World::new(cfg(9, 160));
+        w.clouds.clear();
+        // The densest wood on the map.
+        let p = (0..w.map.len()).step_by(7).max_by_key(|&c| w.map.disc(w.map.center(c), 8.0).iter().filter(|x| w.map.tree[x.0] != 0).count()).map(|c| w.map.center(c)).unwrap();
+        w.cast(Power::Fire, p, p, 2).unwrap();
+        run(&mut w, 40);
+        let start = w.map.fire.iter().filter(|&&f| f > 0).count();
+        assert!(start > 5);
+        if rain { w.cast(Power::Rain, p, p, 2).unwrap(); }
+        run(&mut w, 260);
+        (0..w.map.len()).filter(|&c| w.map.scorch[c] > 80).count()
+    };
+    let (dry, wet) = (burn(false), burn(true));
+    assert!(dry as f32 > wet as f32 * 1.5, "burnt {dry} without rain, {wet} with it");
+}
+#[test]
+fn flood_ruins_fields() {
+    let mut w = World::new(WorldCfg { tribes: [4, 0, 0, 0], ..cfg(4, 192) });
+    run(&mut w, 600 * 12);
+    let (id, f) = w.fields.iter().map(|(i, f)| (i, f.pos)).next().expect("farmers have fields");
+    let n = w.fields[id].cells.len();
+    for _ in 0..30 { w.cast(Power::Flood, f, f, 1).unwrap(); }
+    run(&mut w, 40);
+    assert!(w.fields.get(id).is_none_or(|g| g.cells.len() < n), "water must take crops away");
+}
+#[test]
+fn raising_the_sea_floor_makes_land_and_lowering_lets_the_sea_in() {
+    let mut w = World::new(cfg(2, 160));
+    let sea = (0..w.map.len()).map(|c| w.map.center(c)).find(|&p| p.x > 20.0 && p.y > 20.0 && p.x < 140.0 && p.y < 140.0 && w.map.disc(p, 6.0).iter().all(|x| w.map.water[x.0] == 0.0 && w.map.height[x.0] > -7.0)).expect("shallow sea");
+    for _ in 0..70 { w.cast(Power::Raise, sea, sea, 1).unwrap(); }
+    assert!(!w.map.is_water(w.map.cell(sea)));
+    for _ in 0..90 { w.cast(Power::Lower, sea, sea, 1).unwrap(); }
+    assert!(w.map.is_water(w.map.cell(sea)), "a hole next to the sea fills with water");
+}
+#[test]
+fn blessings_help_and_curses_harm() {
+    let mut w = World::new(cfg(6, 160));
+    run(&mut w, 600 * 8);
+    let p = land(&w);
+    let id = w.nearest_town(p, 5.0).unwrap();
+    let folk = w.towns[id].people.clone();
+    for &f in &folk { w.people[f].hp = 40.0; }
+    w.cast(Power::Heal, p, p, 1).unwrap();
+    assert!(folk.iter().filter(|&&f| w.people[f].hp == 100.0).count() * 2 > folk.len());
+    assert!(w.towns[id].awe > 0.2);
+    w.cast(Power::Plague, p, p, 1).unwrap();
+    assert!(w.plague.is_some() && w.people.iter().any(|(_, p)| p.sick > 0));
+    w.cast(Power::Discord, p, p, 1).unwrap();
+    assert!(w.towns[id].unrest > 0.2);
+    w.cast(Power::Reconcile, p, p, 1).unwrap();
+    assert!(w.towns[id].unrest < 0.05);
+}
+#[test]
+fn peoples_can_be_placed_only_where_they_can_live() {
+    let mut w = World::new(cfg(8, 192));
+    let p = free_land(&w);
+    let n = w.people.len();
+    w.cast(Power::Skarn, p, p, 0).unwrap();
+    assert!(w.people.len() > n);
+    assert_eq!(w.cast(Power::Halmar, p, p, 0), Err(Refusal::Crowded));
+    let sea = (0..w.map.len()).find(|&c| w.map.depth(c) > 2.0).map(|c| w.map.center(c)).unwrap();
+    assert_eq!(w.cast(Power::Halmar, sea, sea, 0), Err(Refusal::Water));
+    assert_eq!(w.cast(Power::Heal, sea, sea, 0), Err(Refusal::Nobody));
+}
+#[test]
+fn a_rebel_town_leaves_and_an_empty_state_disappears() {
+    let mut w = World::new(cfg(12, 192));
+    run(&mut w, 600 * 5);
+    let s = w.states.iter().next().unwrap().0;
+    let folk: Vec<_> = w.states[s].towns.iter().flat_map(|&t| w.towns[t].people.clone()).collect();
+    for f in folk { w.kill(f, mundarium_sim::chronicle::Fate::Age); }
+    run(&mut w, 600);
+    assert!(!w.states.has(s));
+    assert!(w.states.iter().all(|(_, x)| x.relations.iter().all(|r| r.with != s)));
+}
+#[test]
+fn every_power_runs_without_breaking_the_world() {
+    let mut w = World::new(cfg(13, 192));
+    run(&mut w, 600 * 10);
+    for (i, p) in Power::ALL.into_iter().enumerate() {
+        for size in 0..3 {
+            let at = w.towns.iter().nth(i % w.towns.len().max(1)).map_or(vec2(90.0, 90.0), |t| t.1.pos);
+            let _ = w.cast(p, at, at + vec2(12.0, 3.0), size);
+            run(&mut w, 25);
+            // The very edge of the map must be safe as well.
+            let _ = w.cast(p, vec2(0.2, 0.2), vec2(5.0, 5.0), size);
+            run(&mut w, 5);
+        }
+    }
+    run(&mut w, 1500);
+    for (_, p) in w.people.iter() { assert!(p.pos.is_finite() && w.map.inside(p.pos)); }
+    for c in 0..w.map.len() { assert!(w.map.height[c].is_finite() && w.map.flood[c] >= 0.0 && w.map.lava[c] >= 0.0 && w.map.gas[c] >= 0.0); }
+}

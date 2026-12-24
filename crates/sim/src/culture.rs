@@ -90,6 +90,18 @@ impl Culture {
         format!("{}{}{}", a[r.below(a.len())], b[r.below(b.len())], end[r.below(end.len())])
     }
 
+    /// Surname carried by everyone of one line.
+    pub fn family_name(self, line: u32) -> String {
+        let mut r = Rng::new(line as u64 ^ 0x1234_5678);
+        let (a, b): (&[&str], &[&str]) = match self {
+            Culture::Halmar => (&["Ald", "Bram", "Cor", "Dorn", "Esk", "Fair", "Hol", "Lin", "Mar", "Nor", "Oak", "Red", "Sel", "Thor", "Wal", "Wick"], &["bury", "combe", "er", "field", "ley", "low", "man", "mere", "ric", "son", "well"]),
+            Culture::Tazgar => (&["Ar", "Bor", "Chag", "Dar", "Ils", "Kar", "Mon", "Nog", "Or", "Sul", "Tem", "Ulus", "Yag"], &["agat", "bai", "chin", "dan", "gol", "jin", "lar", "tai", "ur"]),
+            Culture::Yrven => (&["Ash", "Brook", "Dew", "Elder", "Fern", "Hazel", "Leaf", "Moss", "Rain", "Rowan", "Silver", "Thorn", "Willow"], &["bough", "fall", "glade", "light", "root", "shade", "song", "wake", "whisper"]),
+            Culture::Skarn => (&["Black", "Bronze", "Coal", "Deep", "Flint", "Grey", "Hammer", "Iron", "Rune", "Salt", "Slate", "Stone", "Under"], &["anvil", "beard", "brow", "delve", "fist", "forge", "gate", "hand", "helm", "vein"]),
+        };
+        format!("{}{}", a[r.below(a.len())], b[r.below(b.len())])
+    }
+
     pub fn place_name(self, seed: u32) -> String {
         let mut r = Rng::new(seed as u64 ^ 0x77aa);
         let (a, m, b): (&[&str], &[&str], &[&str]) = match self {

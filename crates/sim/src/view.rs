@@ -1,0 +1,216 @@
+//! Snapshots of the world for whoever draws it. Copies only what can be seen or read, so the simulation may run
+//! on its own thread and never waits for the picture.
+use crate::chronicle::{Cause, Entry, Peril};
+use crate::culture::*;
+use crate::map::*;
+use crate::model::*;
+use crate::util::*;
+use crate::world::{Tally, World, YearStat};
+use glam::Vec2;
+
+#[derive(Clone, Copy, Debug)]
+pub struct PersonView { pub id: Id, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub seed: u32, pub culture: Culture, pub epoch: u8, pub hue: u8, pub job: Job, pub act: Act, pub plan: Plan, pub load: u8, pub flags: u16, pub age: u8, pub hp: u8 }
+pub mod pf { pub const FEMALE: u16 = 1; pub const CHILD: u16 = 2; pub const SICK: u16 = 4; pub const LEADER: u16 = 8; pub const FAVOURITE: u16 = 16; pub const PARTY: u16 = 32; pub const OLD: u16 = 64; pub const AFLOAT: u16 = 128; pub const GLOW: u16 = 256; pub const FIGHTER: u16 = 512; pub const INSIDE: u16 = 1024; }
+
+#[derive(Clone, Copy, Debug)]
+pub struct BeastView { pub id: Id, pub kind: Beast, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub act: Act, pub seed: u32, pub size: f32, pub owned: bool }
+#[derive(Clone, Copy, Debug)]
+pub struct BuildingView { pub id: Id, pub kind: Kind, pub pos: Vec2, pub angle: f32, pub culture: Culture, pub epoch: u8, pub seed: u16, pub done: f32, pub hp: f32, pub burning: bool, pub ruin: u8, pub hue: u8, pub lit: bool }
+#[derive(Clone, Debug)]
+pub struct TownView { pub id: Id, pub name: String, pub pos: Vec2, pub state: Id, pub hue: u8, pub emblem: u16, pub culture: Culture, pub epoch: u8, pub people: u32, pub radius: f32, pub capital: bool, pub famine: bool, pub sick: bool, pub held: bool, pub unrest: f32, pub moving: bool }
+#[derive(Clone, Debug)]
+pub struct StateView { pub id: Id, pub name: String, pub culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub people: u32, pub towns: u16, pub capital: Id, pub leader: String, pub founded: u32, pub wars: u8 }
+#[derive(Clone, Debug)]
+pub struct PartyView { pub id: Id, pub errand: Errand, pub pos: Vec2, pub dir: Vec2, pub n: u16, pub state: Id, pub hue: u8, pub emblem: u16, pub culture: Culture, pub epoch: u8, pub afloat: bool, pub fighting: bool, pub ready: bool, pub loot: bool }
+
+/// Copy of one 16x16 piece of the map.
+#[derive(Clone)]
+pub struct Chunk { pub index: u32, pub what: u8, pub shape: Vec<[f32; 2]>, pub flow: Vec<[i8; 2]>, pub owner: Vec<u16>, pub bytes: Vec<[u8; 14]> }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Focus { #[default] None, Person(Id), Town(Id), State(Id), Building(Id), Beast(Id) }
+
+#[derive(Clone, Debug)]
+pub struct Kin { pub id: Id, pub name: String, pub alive: bool }
+#[derive(Clone, Debug)]
+pub struct PersonDetail {
+    pub id: Id, pub name: String, pub family: String, pub female: bool, pub culture: Culture, pub age: f32, pub job: Job, pub plan: Plan, pub act: Act, pub town: Option<(Id, String)>, pub state: Option<(Id, String, u8, u16)>, pub traits: u16, pub hp: f32,
+    pub hunger: f32, pub mood: f32, pub tired: f32, pub sick: bool, pub dose: f32, pub spouse: Option<Kin>, pub parents: Vec<Kin>, pub kids: Vec<Kin>, pub born_kids: u8, pub story: Vec<(u32, Life)>, pub kills: u16, pub renown: u16, pub leader: bool, pub favourite: bool, pub load: Option<(Good, f32)>, pub errand: Option<Errand>, pub seed: u32,
+}
+#[derive(Clone, Debug)]
+pub struct TownDetail {
+    pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
+    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, pub buildings: Vec<(Kind, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Tie { pub id: Id, pub name: String, pub hue: u8, pub emblem: u16, pub culture: Culture, pub opinion: f32, pub pact: Pact, pub war: bool, pub cause: Option<(Cause, f32)>, pub trade: bool }
+#[derive(Clone, Debug)]
+pub struct StateDetail {
+    pub id: Id, pub name: String, pub culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub people: u32, pub leader: Option<(Id, String, u16, u16, bool)>, pub reign: u32, pub towns: Vec<(Id, String, u32, bool)>, pub known: Known, pub learning: Option<(Tech, f32)>, pub ties: Vec<Tie>, pub weariness: f32, pub stability: f32, pub horror: f32,
+}
+#[derive(Clone, Debug)]
+pub struct BuildingDetail { pub id: Id, pub kind: Kind, pub culture: Culture, pub epoch: u8, pub town: Option<(Id, String)>, pub hp: f32, pub done: f32, pub ruin: u8, pub tenants: Vec<Kin>, pub since: u32, pub room: u8 }
+#[derive(Clone, Debug)]
+pub struct BeastDetail { pub id: Id, pub kind: Beast, pub age: f32, pub food: f32, pub hp: f32, pub owner: Option<(Id, String)>, pub herd: u32 }
+#[derive(Clone, Debug, Default)]
+pub enum Detail { #[default] None, Person(Box<PersonDetail>), Town(Box<TownDetail>), State(Box<StateDetail>), Building(Box<BuildingDetail>), Beast(Box<BeastDetail>), Gone }
+
+#[derive(Clone, Default)]
+pub struct Frame {
+    pub tick: u64, pub day: f32, pub season: f32, pub heat: f32, pub night: f32, pub wind: Vec2, pub warm: f32, pub wet: f32, pub gloom: f32,
+    pub people: Vec<PersonView>, pub beasts: Vec<BeastView>, pub buildings: Vec<BuildingView>, pub towns: Vec<TownView>, pub states: Vec<StateView>, pub parties: Vec<PartyView>,
+    pub clouds: Vec<Cloud>, pub hazards: Vec<Hazard>, pub fx: Vec<Fx>, pub fires: Vec<(u32, u8)>, pub gas: Vec<(u32, f32)>, pub lava: Vec<(u32, f32)>, pub chunks: Vec<Chunk>,
+    pub news: Vec<Entry>, pub news_count: u64, pub detail: Detail, pub total: u32, pub inside: u32, pub wars: Vec<(Id, Id)>, pub plague: bool, pub epoch: u8,
+}
+
+/// Numbers for the statistics page.
+#[derive(Clone, Debug, Default)]
+pub struct Records { pub years: Vec<YearStat>, pub tally: Tally }
+
+impl World {
+    /// Fills `out` with the current picture of the world. `seen` is the number of chronicle entries already delivered.
+    pub fn frame(&mut self, focus: Focus, seen: u64, out: &mut Frame) {
+        out.tick = self.tick; out.day = self.day; out.season = self.season(); out.heat = self.season_heat(); out.night = self.night();
+        out.wind = self.wind; out.warm = self.warm; out.wet = self.wet; out.gloom = self.gloom; out.epoch = self.best_epoch;
+        let now = self.tick;
+        let look = |t: Id| self.towns.get(t).and_then(|t| self.states.get(t.state)).map_or((0, 0), |s| (s.hue, s.epoch));
+        // Resolve colours per town once; most people live in a few dozen towns.
+        let looks: Vec<(u8, u8)> = (0..self.towns.slots()).map(|s| self.towns.id_at(s).map_or((255, 0), look)).collect();
+        out.people.clear();
+        out.inside = 0;
+        for (id, p) in self.people.iter() {
+            if p.inside { out.inside += 1; continue; }
+            let (mut hue, epoch) = if self.towns.has(p.town) { looks[p.town.slot()] } else { (255, 0) };
+            let age = p.age(now);
+            let mut f = 0u16;
+            if p.female { f |= pf::FEMALE; }
+            if age < 14.0 { f |= pf::CHILD; }
+            if age > 60.0 { f |= pf::OLD; }
+            if p.sick > 0 { f |= pf::SICK; }
+            if p.job == Job::Leader { f |= pf::LEADER; }
+            if p.favourite { f |= pf::FAVOURITE; }
+            if p.dose > 0.5 { f |= pf::GLOW; }
+            let mut epoch = epoch;
+            if let Some(q) = self.parties.get(p.party) {
+                f |= pf::PARTY;
+                if q.afloat && matches!(p.plan, Plan::Party | Plan::Fight) { f |= pf::AFLOAT; }
+                if matches!(q.errand, Errand::Conquer | Errand::Raid | Errand::Defend) || (q.errand == Errand::Home && p.job == Job::Soldier) { f |= pf::FIGHTER; }
+                if let Some(s) = self.states.get(q.state) { hue = s.hue; epoch = s.epoch; }
+            }
+            if p.job == Job::Soldier { f |= pf::FIGHTER; }
+            out.people.push(PersonView { id, pos: p.pos, prev: p.prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
+        }
+        out.total = self.people.len() as u32;
+        out.beasts.clear();
+        out.beasts.extend(self.beasts.iter().map(|(id, a)| BeastView { id, kind: a.kind, pos: a.pos, prev: a.prev, dir: a.dir, act: a.act, seed: a.seed, size: 0.55 + 0.45 * smooth(0.0, 1.6, (now as i64 - a.born) as f32 / YEAR as f32), owned: a.town.some() }));
+        out.buildings.clear();
+        out.buildings.extend(self.buildings.iter().map(|(id, b)| BuildingView { id, kind: b.kind, pos: b.pos, angle: b.angle, culture: b.culture, epoch: b.epoch, seed: b.seed, done: b.done, hp: b.hp, burning: b.fire > 0.0, ruin: b.ruin, hue: if self.towns.has(b.town) { looks[b.town.slot()].0 } else { 255 }, lit: b.ready() && (b.kind != Kind::House || b.tenants > 0) }));
+        out.towns.clear();
+        out.towns.extend(self.towns.iter().map(|(id, t)| { let s = self.states.get(t.state); TownView { id, name: t.name.clone(), pos: t.pos, state: t.state, hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), culture: t.culture, epoch: t.epoch, people: t.people.len() as u32, radius: t.radius, capital: s.is_some_and(|s| s.capital == id), famine: t.famine, sick: t.sick as usize * 8 > t.people.len(), held: t.held > 0 || t.alarm > now, unrest: t.unrest, moving: t.moving } }));
+        out.states.clear();
+        out.states.extend(self.states.iter().map(|(id, s)| StateView { id, name: s.name.clone(), culture: s.culture, hue: s.hue, emblem: s.emblem, epoch: s.epoch, people: s.people, towns: s.towns.len() as u16, capital: s.capital, leader: self.people.get(s.leader).map(|p| p.name()).unwrap_or_default(), founded: (s.founded / YEAR) as u32, wars: self.wars.iter().filter(|w| w.a == id || w.b == id).count() as u8 }));
+        out.parties.clear();
+        out.parties.extend(self.parties.iter().map(|(id, p)| { let s = self.states.get(p.state); PartyView { id, errand: p.errand, pos: p.pos, dir: p.dir, n: p.men.len() as u16, state: p.state, hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), culture: s.map_or(Culture::Halmar, |s| s.culture), epoch: s.map_or(0, |s| s.epoch), afloat: p.afloat, fighting: p.fighting > 0, ready: p.mustered, loot: p.loot > 1.0 } }));
+        out.clouds.clone_from(&self.clouds);
+        out.hazards.clone_from(&self.hazards);
+        out.fx.append(&mut self.fx);
+        let (fire, gas, lava) = (&self.map.fire, &self.map.gas, &self.map.lava);
+        out.fires.clear(); out.fires.extend(self.burning.iter().filter(|&&c| fire[c as usize] > 0).map(|&c| (c, fire[c as usize])));
+        out.gas.clear(); out.gas.extend(self.gassed.iter().map(|&c| (c, gas[c as usize])));
+        out.lava.clear(); out.lava.extend(self.molten.iter().map(|&c| (c, lava[c as usize])));
+        out.wars.clear(); out.wars.extend(self.wars.iter().map(|w| (w.a, w.b)));
+        out.plague = self.plague.is_some();
+        for i in 0..self.map.dirty.len() { let d = self.map.dirty[i]; if d != 0 { self.map.dirty[i] = 0; out.chunks.push(self.map.chunk(i as u32, d)); } }
+        let fresh = (self.chronicle.count.saturating_sub(seen) as usize).min(self.chronicle.entries.len());
+        out.news.extend_from_slice(&self.chronicle.entries[self.chronicle.entries.len() - fresh..]);
+        out.news_count = self.chronicle.count;
+        out.detail = self.detail(focus);
+    }
+
+    fn kin(&self, id: Id) -> Option<Kin> { self.people.get(id).map(|p| Kin { id, name: p.name(), alive: true }) }
+
+    pub fn detail(&self, focus: Focus) -> Detail {
+        let now = self.tick;
+        let year = |t: u64| (t / YEAR) as u32;
+        match focus {
+            Focus::None => Detail::None,
+            Focus::Person(id) => {
+                let Some(p) = self.people.get(id) else { return Detail::Gone };
+                let t = self.towns.get(p.town);
+                let s = t.and_then(|t| self.states.get(t.state).map(|s| (t.state, s)));
+                Detail::Person(Box::new(PersonDetail {
+                    id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
+                    tired: p.tired, sick: p.sick > 0, dose: p.dose, spouse: self.kin(p.spouse), parents: [p.mother, p.father].into_iter().filter_map(|k| self.kin(k)).collect(), kids: p.kids.iter().filter_map(|&k| self.kin(k)).collect(), born_kids: p.born_kids, story: p.story.clone(), kills: p.kills, renown: p.renown, leader: s.is_some_and(|(_, s)| s.leader == id),
+                    favourite: p.favourite, load: p.load, errand: self.parties.get(p.party).map(|q| q.errand), seed: p.seed,
+                }))
+            }
+            Focus::Town(id) => {
+                let Some(t) = self.towns.get(id) else { return Detail::Gone };
+                let s = self.states.get(t.state);
+                let mut mix = [0; 4];
+                let mut children = 0;
+                for p in t.people.iter().filter_map(|&p| self.people.get(p)) { mix[p.culture as usize] += 1; children += (p.age(now) < 14.0) as u32; }
+                let mut kinds = [0u16; 17];
+                for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.ready()) { kinds[b.kind as usize] += 1; }
+                Detail::Town(Box::new(TownDetail {
+                    id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
+                    years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds[Kind::House as usize] as u32, rooms: self.free_rooms(id),
+                    buildings: Kind::ALL.iter().filter(|&&k| kinds[k as usize] > 0).map(|&k| (k, kinds[k as usize])).collect(), blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine,
+                }))
+            }
+            Focus::State(id) => {
+                let Some(s) = self.states.get(id) else { return Detail::Gone };
+                let mut ties: Vec<Tie> = s.relations.iter().filter(|r| r.border > 0.0 || r.pact != Pact::None || r.opinion.abs() > 6.0).filter_map(|r| self.states.get(r.with).map(|o| Tie { id: r.with, name: o.name.clone(), hue: o.hue, emblem: o.emblem, culture: o.culture, opinion: r.opinion, pact: r.pact, war: self.at_war(id, r.with), cause: r.memory.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).copied(), trade: r.trade > 1.5 })).collect();
+                ties.sort_by(|a, b| b.war.cmp(&a.war).then(b.opinion.abs().total_cmp(&a.opinion.abs())));
+                let mut towns: Vec<(Id, String, u32, bool)> = s.towns.iter().filter_map(|&t| self.towns.get(t).map(|u| (t, u.name.clone(), u.people.len() as u32, s.capital == t))).collect();
+                towns.sort_by(|a, b| b.3.cmp(&a.3).then(b.2.cmp(&a.2)));
+                Detail::State(Box::new(StateDetail {
+                    id, name: s.name.clone(), culture: s.culture, hue: s.hue, emblem: s.emblem, epoch: s.epoch, founded: year(s.founded), people: s.people, leader: self.people.get(s.leader).map(|p| (s.leader, p.name(), p.age(now) as u16, p.traits, p.female)), reign: year(s.reign), towns, known: s.known,
+                    learning: s.learning.map(|t| (t, sat(s.study / self.price_of(id, &TECHS[t as usize])))), ties, weariness: s.weariness, stability: s.stability, horror: s.horror,
+                }))
+            }
+            Focus::Building(id) => {
+                let Some(b) = self.buildings.get(id) else { return Detail::Gone };
+                let t = self.towns.get(b.town);
+                let tenants = t.map(|t| t.people.iter().filter(|&&p| self.people.get(p).is_some_and(|p| p.home == id)).filter_map(|&p| self.kin(p)).collect()).unwrap_or_default();
+                Detail::Building(Box::new(BuildingDetail { id, kind: b.kind, culture: b.culture, epoch: b.epoch, town: t.map(|t| (b.town, t.name.clone())), hp: b.hp, done: b.done, ruin: b.ruin, tenants, since: year(b.since), room: b.room() }))
+            }
+            Focus::Beast(id) => {
+                let Some(a) = self.beasts.get(id) else { return Detail::Gone };
+                Detail::Beast(Box::new(BeastDetail { id, kind: a.kind, age: (now as i64 - a.born) as f32 / YEAR as f32, food: a.food, hp: a.hp, owner: self.towns.get(a.town).map(|t| (a.town, t.name.clone())), herd: a.herd }))
+            }
+        }
+    }
+    pub fn records(&self) -> Records { Records { years: self.years.clone(), tally: self.tally.clone() } }
+}
+
+impl Map {
+    pub fn chunk(&self, index: u32, what: u8) -> Chunk {
+        let cols = self.w.div_ceil(CHUNK);
+        let (cx, cy) = (index as usize % cols * CHUNK, index as usize / cols * CHUNK);
+        let mut o = Chunk { index, what, shape: Vec::with_capacity(CHUNK * CHUNK), flow: Vec::with_capacity(CHUNK * CHUNK), owner: Vec::with_capacity(CHUNK * CHUNK), bytes: Vec::with_capacity(CHUNK * CHUNK) };
+        for y in cy..(cy + CHUNK).min(self.h) { for x in cx..(cx + CHUNK).min(self.w) {
+            let c = y * self.w + x;
+            // Flood water is folded into the water level; the picture does not care where water came from.
+            let wet = if self.flood[c] > 0.03 { self.water[c].max(self.height[c] + self.flood[c]) } else { self.water[c] };
+            o.shape.push([self.height[c], wet]);
+            o.flow.push(self.flow[c]);
+            o.owner.push(self.owner[c]);
+            o.bytes.push([self.biome[c], self.temp[c], self.moist[c], self.fert[c], self.grass[c], self.tree[c], self.tree_size[c], self.ore[c] * (self.ore_left[c] > 0) as u8, self.wear[c], self.road[c], self.scorch[c], self.rad[c], self.crop[c], self.plot[c]]);
+        } }
+        o
+    }
+    /// Writes a chunk into a mirror of the map.
+    pub fn apply(&mut self, k: &Chunk) {
+        let cols = self.w.div_ceil(CHUNK);
+        let (cx, cy) = (k.index as usize % cols * CHUNK, k.index as usize / cols * CHUNK);
+        let mut i = 0;
+        for y in cy..(cy + CHUNK).min(self.h) { for x in cx..(cx + CHUNK).min(self.w) {
+            let c = y * self.w + x;
+            let ([h, w], b) = (k.shape[i], k.bytes[i]);
+            self.height[c] = h; self.water[c] = w; self.flow[c] = k.flow[i]; self.owner[c] = k.owner[i];
+            self.biome[c] = b[0]; self.temp[c] = b[1]; self.moist[c] = b[2]; self.fert[c] = b[3]; self.grass[c] = b[4]; self.tree[c] = b[5]; self.tree_size[c] = b[6]; self.ore[c] = b[7]; self.wear[c] = b[8]; self.road[c] = b[9]; self.scorch[c] = b[10]; self.rad[c] = b[11]; self.crop[c] = b[12]; self.plot[c] = b[13];
+            i += 1;
+        } }
+    }
+}

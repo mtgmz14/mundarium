@@ -97,6 +97,8 @@ pub struct Map {
     pub gas: Vec<f32>,
     /// Growing crop: 0 none, 1..=250 growth stage.
     pub crop: Vec<u8>,
+    /// Random number shared by the cells of one field: direction of the furrows and kind of crop.
+    pub plot: Vec<u8>,
     /// Settlement slot that claims the cell, 0 for none.
     pub owner: Vec<u16>,
     /// Building slot standing on the cell, 0 for none.
@@ -113,7 +115,7 @@ impl Map {
             w, h, height: vec![0.0; n], water: vec![NO_WATER; n], flood: vec![0.0; n], flow: vec![[0; 2]; n], biome: vec![0; n], temp: vec![0; n],
             moist: vec![0; n], fert: vec![0; n], soil: vec![0; n], grass: vec![0; n], tree: vec![0; n], tree_size: vec![0; n], ore: vec![0; n], ore_left: vec![0; n],
             wear: vec![0; n], road: vec![0; n], scorch: vec![0; n], rad: vec![0; n], fire: vec![0; n], lava: vec![0.0; n], gas: vec![0.0; n],
-            crop: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)],
+            crop: vec![0; n], plot: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)],
         }
     }
     /// Restores what is not stored in saves.
