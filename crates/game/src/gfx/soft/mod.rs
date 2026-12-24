@@ -408,10 +408,11 @@ impl Slight<'_> {
     /// Takes a particle if it is small enough.
     fn take(&mut self, s: &Sprite, at: Vec3, art: &Art) -> bool {
         if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
-        // The bright part of a picture is less than half as wide as the whole.
-        let half = s.size * self.view.px(at) * 0.385;
+        // The bright part of a picture is less than half as wide as the whole. A leaf is broader and much shorter.
+        let (wide, long) = if s.pic as u8 == crate::gfx::noise::Pic::Leaf as u8 { if s.mode < 0.5 { (0.48, 0.0) } else { (0.62, 0.33) } } else { (0.385, 0.92) };
+        let half = s.size * self.view.px(at) * wide;
         if half > 3.0 { return false; }
-        let d = if s.mode < 0.5 { Vec3::ZERO } else { Vec3::from_array(s.dir) * (s.size * s.long * 0.92) };
+        let d = if s.mode < 0.5 { Vec3::ZERO } else { Vec3::from_array(s.dir) * (s.size * s.long * long) };
         let (Some((a, wa)), Some((b, wb))) = (self.view.project(at - d), self.view.project(at + d)) else { return true };
         let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32);
         let d = Dash { a: a.to_array(), b: b.to_array(), z: [1.0 / wa, 1.0 / wb], half: half.max(0.4), col: [c[0], c[1], c[2], s.col[3].min(1.0)], add: s.add };

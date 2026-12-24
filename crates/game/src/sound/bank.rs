@@ -7,13 +7,14 @@ pub enum Snd {
     Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust,
     Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide,
     Tine, Glass, Harp, Strings, Flute,
+    Crow, Flies, Shower, Wings,
 }
 use Snd::*;
-pub const SOUNDS: usize = Flute as usize + 1;
+pub const SOUNDS: usize = Wings as usize + 1;
 impl Snd {
-    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute];
+    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute, Crow, Flies, Shower, Wings];
     /// How many different versions there are. For instruments: how many notes.
-    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
+    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop | Crow => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise | Wings => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
     /// Lowest note and distance between the notes of an instrument.
     fn zone(self) -> Option<(f32, f32)> { match self { Tine => Some((67.0, 4.0)), Harp => Some((45.0, 5.0)), Glass => Some((60.0, 5.0)), Strings => Some((36.0, 4.0)), Flute => Some((60.0, 5.0)), _ => None } }
     /// Which take plays a note, and how much faster it has to run.
@@ -150,6 +151,53 @@ fn make(s: Snd, take: usize) -> Vec<i16> {
         }
         Gust => { let mut t = Tape::new(3.0); t.add(0.0, 3.0, |x| f.run(n.n(), tune(260.0 + 620.0 * (x * 1.05).sin().max(0.0)), 0.45)[1] * (x * 1.047).sin().max(0.0).powi(2)); t.done(0.5, 0.6) }
         Bird => bird(take, seed),
+        Crow => {
+            let mut t = Tape::new(2.0);
+            let mut at = 0.0;
+            for i in 0..2 + take % 2 {
+                let (len, base) = (r.range(0.28, 0.42), r.range(430.0, 520.0));
+                let (mut ph, mut a, mut b) = (0.0f32, Svf::default(), Svf::default());
+                let (ka, kb) = (tune(r.range(1120.0, 1380.0)), tune(r.range(1900.0, 2300.0)));
+                t.add(at, len, |x| {
+                    let k = x / len;
+                    ph = (ph + base * (1.06 - 0.22 * k) / SR).fract();
+                    // The throat rattles.
+                    let v = (ph * 2.0 - 1.0 + n.n() * 0.5) * (0.55 + 0.45 * (x * TAU * 78.0).sin());
+                    (a.run(v, ka, 0.35)[1] + b.run(v, kb, 0.30)[1] * 0.6) * (k * 14.0).min(1.0) * (1.0 - k).sqrt() * (1.0 - 0.12 * i as f32)
+                });
+                at += len + r.range(0.10, 0.22);
+            }
+            t.done(0.5, 0.2)
+        }
+        Flies => {
+            let mut t = Tape::new(4.2);
+            for _ in 0..7 {
+                let (hz, slow, quick, off) = (r.range(165.0, 245.0), r.range(0.8, 2.4), r.range(15.0, 35.0), r.range(0.0, TAU));
+                let mut ph = r.f();
+                t.add(0.0, 4.2, |x| { ph = (ph + hz * (1.0 + 0.05 * (x * slow * 3.0 + off).sin() + 0.02 * (x * quick).sin()) / SR).fract(); (ph * 2.0 - 1.0) * (0.5 + 0.5 * (x * slow * 2.2 + off).sin()).powi(3) });
+            }
+            t.shape(|x, v| f.run(v, tune(750.0), 0.8)[1] * (x * 1.2).min(1.0) * ((4.2 - x) * 0.8).min(1.0));
+            t.done(0.4, 0.8)
+        }
+        Shower => {
+            let mut t = Tape::new(4.6);
+            const NOTES: [f32; 8] = [86.0, 88.0, 90.0, 93.0, 95.0, 98.0, 100.0, 102.0];
+            for i in 0..110 {
+                let at = 3.7 * r.f();
+                let (hz, a) = (pitch(NOTES[r.below(8)]) * r.range(0.998, 1.002), r.range(0.2, 1.0) * (at * 2.0 + 0.3).min(1.0) * (1.0 - at / 4.6));
+                t.strike(at, &[(hz, a, r.range(0.05, 0.16)), (hz * 2.76, a * 0.3, 0.03)], 0.8, seed + i);
+            }
+            t.done(0.5, 0.8)
+        }
+        Wings => {
+            let mut t = Tape::new(2.6);
+            for _ in 0..9 {
+                let (at, rate, len, k) = (r.range(0.0, 0.45), r.range(8.5, 12.5), r.range(1.2, 2.0), tune(r.range(700.0, 1300.0)));
+                let mut g = Svf::default();
+                t.add(at, len, |x| g.run(n.n(), k, 0.9)[1] * blow((x * rate).fract() / rate, 0.012, 0.028) * (1.0 - x / len));
+            }
+            t.done(0.5, 0.6)
+        }
         Gull => {
             let mut t = Tape::new(2.2);
             let (mut at, calls) = (0.0, 2 + take);

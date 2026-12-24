@@ -128,8 +128,23 @@ impl Sound {
                 Fx::Impact(p, r) => self.from(ear, p, 200.0 + 60.0 * r, Snd::Blast, 1.35, (1.15 - r * 0.04).max(0.7), 0.0, 0.2),
                 Fx::Flash(p, r) => self.from(ear, p, 120.0 + 25.0 * r, Snd::Boom, 1.05, (1.15 - r * 0.04).max(0.75), 0.0, 0.08),
                 Fx::Atom(p, _) => if let Some((near, far, pan)) = ear.hear(p, 1500.0) { let d = p.distance(ear.at).max(ear.dist * 0.5); self.play(Snd::Atom, 1.6 * near.max(0.3), pan * 0.4, far, 1.0, 0.25 + (d * 0.012).min(2.5), 0.5); },
-                Fx::Bless(p, _, k) => self.from(ear, p, 150.0, Snd::Bless, 0.34, [1.0, 1.0, 1.122, 0.891, 1.335, 1.189, 1.26, 0.944][k.min(7) as usize], 0.0, 0.7),
-                Fx::Curse(p, _, k) => self.from(ear, p, 150.0, Snd::Curse, 0.42, [1.0, 0.84, 1.12][k.min(2) as usize], 0.0, 1.3),
+                Fx::Bless(p, _, k) => {
+                    let mut also = |snd, loud, rate, wait, rest| self.from(ear, p, 150.0, snd, loud, rate, wait, rest);
+                    also(Snd::Bless, 0.30, [1.0, 1.0, 1.122, 0.891, 1.335, 1.189, 1.26, 0.944][k.min(7) as usize], 0.0, 0.7);
+                    match k {
+                        0 | 7 => also(Snd::Splash, 0.30, 1.2, 0.05, 0.4),
+                        3 => also(Snd::Shower, 0.34, 1.0, 0.1, 2.0),
+                        4 => { also(Snd::Gust, 0.30, 1.7, 0.0, 1.0); also(Snd::Bell, 0.16, 1.5, 0.75, 3.0); }
+                        5 => also(Snd::Wings, 0.40, 1.0, 0.1, 1.5),
+                        6 => also(Snd::Gust, 0.20, 1.3, 0.0, 0.8),
+                        _ => {}
+                    }
+                }
+                Fx::Curse(p, _, k) => {
+                    let mut also = |snd, loud, rate, wait, rest| self.from(ear, p, 150.0, snd, loud, rate, wait, rest);
+                    also(Snd::Curse, 0.36, [1.0, 0.84, 1.12][k.min(2) as usize], 0.0, 1.3);
+                    match k { 0 => { also(Snd::Crow, 0.34, 1.0, 0.4, 0.0); also(Snd::Crow, 0.24, 0.9, 1.7, 2.5); } 1 => also(Snd::Crash, 0.24, 0.62, 0.05, 0.5), _ => also(Snd::Flies, 0.36, 1.0, 0.3, 2.5) }
+                }
                 Fx::Cheer(p) => self.from(ear, p, 40.0, Snd::Cheer, 0.26, 1.0, next(), 1.2),
                 Fx::LavaBomb(p, _) => self.from(ear, p, 150.0, Snd::Boom, 0.32, 0.8, next(), 0.22),
                 Fx::Wed(p) => self.from(ear, p, 34.0, Snd::Bell, 0.10, 1.5, next(), 9.0),
