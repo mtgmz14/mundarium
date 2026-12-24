@@ -62,6 +62,7 @@ impl Sprite {
 
 // ---- library of meshes -------------------------------------------------------------------------------------
 
+#[derive(Default)]
 pub struct Library { pub meshes: Vec<Mesh>, house: usize, far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
 /// What a mesh of the library shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

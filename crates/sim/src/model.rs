@@ -53,6 +53,9 @@ pub enum Life { Born, Married, Child, Moved, Founded, Crowned, Fought, Slew, Sur
 pub struct Person {
     pub pos: Vec2,
     pub prev: Vec2,
+    /// Where the last picture showed them; lets the viewer glide between pictures.
+    #[serde(skip)]
+    pub seen: Vec2,
     pub dir: Vec2,
     pub born: i64,
     pub seed: u32,
@@ -117,6 +120,8 @@ pub struct Animal {
     pub kind: Beast,
     pub pos: Vec2,
     pub prev: Vec2,
+    #[serde(skip)]
+    pub seen: Vec2,
     pub dir: Vec2,
     pub goal: Vec2,
     pub born: i64,

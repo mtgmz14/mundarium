@@ -450,7 +450,7 @@ impl World {
     pub fn spawn_beast(&mut self, kind: Beast, pos: Vec2, herd: u32, town: Id, young: bool) -> Id {
         let age = if young { 0.0 } else { self.rng.range(1.0, 7.0) };
         let seed = self.rng.next() as u32;
-        self.beasts.add(Animal { kind, pos, prev: pos, dir: Vec2::X, goal: pos, born: self.tick as i64 - (age * YEAR as f32) as i64, food: self.rng.range(0.5, 1.0), hp: 100.0, seed, town, herd, until: self.tick + self.rng.below(60) as u64, run: false, act: Act::Stand })
+        self.beasts.add(Animal { kind, pos, prev: pos, seen: Vec2::ZERO, dir: Vec2::X, goal: pos, born: self.tick as i64 - (age * YEAR as f32) as i64, food: self.rng.range(0.5, 1.0), hp: 100.0, seed, town, herd, until: self.tick + self.rng.below(60) as u64, run: false, act: Act::Stand })
     }
     pub fn spawn_herd(&mut self, kind: Beast, pos: Vec2, n: usize, town: Id) {
         self.herds += 1;

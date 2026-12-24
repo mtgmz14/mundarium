@@ -26,6 +26,7 @@ pub fn world() -> World {
 }
 
 pub fn run() {
+    if std::env::args().any(|a| a == "--icons") { return icons(); }
     let mut w = world();
     let (sw, sh): (u32, u32) = (num("--w", 1600), num("--h", 900));
     let lib = Library::new();
@@ -76,14 +77,15 @@ pub fn run() {
         let px: Vec<u8> = if let Some(r) = &mut soft {
             // Pictures of the ground arrive bit by bit; wait for the last one.
             let mut n = 0;
-            loop { r.sync(&mut ground, None); r.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, Dressing::default()); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
+            let mut px = vec![0u32; (sw * sh) as usize];
+            loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
             if let Some(n) = arg("--bench").and_then(|n| n.parse::<usize>().ok()) { bench(r, &mut ground, &mut scene, &mut fx, &frame, &lib, cam, (sw, sh), time, n); }
-            r.frame.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect()
+            px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect()
         } else {
             let gpu = gpu.as_mut().unwrap();
             gpu.sync(&mut ground, &mut scene, None);
-            gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), Dressing::default()).unwrap();
+            gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, None, None).unwrap();
             gpu.pixels()
         };
         println!("{i} {v}: scene {:.1} ms, all {:.0} ms, {:?}", t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
@@ -103,6 +105,7 @@ pub fn run() {
 #[allow(clippy::too_many_arguments)]
 fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, frame: &Frame, lib: &Library, mut cam: Camera, size: (u32, u32), time: f32, n: usize) {
     let mut all = vec![];
+    let mut px = vec![0u32; (size.0 * size.1) as usize];
     let mut sum = [0.0f32; 17];
     for i in 0..n {
         let t = time + i as f32 / 60.0;
@@ -117,7 +120,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);
-        r.draw(size, ground, scene, lib, &env, &view, cam.zoom(), 16.6, Dressing::default());
+        r.draw(&mut px, size, ground, scene, lib, &env, &view, cam.zoom(), 16.6, 0.0);
         all.push(t0.elapsed().as_secs_f32() * 1000.0);
         for (s, v) in sum.iter_mut().zip([t1, r.times.land, r.times.trees, r.times.things, r.times.puffs, r.times.raster, r.land.stats.painted as f32, r.times.parts[0], r.times.parts[1], r.times.parts[2], r.times.parts[3], r.times.parts[4], r.land.stats.ms[0], r.land.stats.ms[1], r.land.stats.ms[2], r.land.stats.ms[3], r.times.parts[5]]) { *s += v; }
     }
@@ -156,6 +159,52 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
         for t in 1..10u8 { put(lib.tree(t, 0, false), 42.0 + t as f32 * 1.3, 26.6, 0.0, 1.0, Act::Stand, 0, 0); }
     }
     gpu.sync(&mut g, &mut s, None);
-    gpu.draw(size, &g, &s, lib, &env, &view, 0.1, Dressing::default()).unwrap();
+    gpu.draw(size, &g, &s, lib, &env, &view, 0.1, 0.0, None, None).unwrap();
     save_png(path, size.0, size.1, &gpu.pixels());
+}
+
+/// All icons in two sizes, coats of arms and samples of text.
+fn icons() {
+    use crate::ui::*;
+    let (w, h) = (1600usize, 1000usize);
+    let mut u = Ui::new();
+    u.start(vec2(w as f32, h as f32), 1.0, 0.016);
+    u.p.fill(rect(0.0, 0.0, w as f32, h as f32), 0.0, INK);
+    for (i, icon) in Icon::ALL.iter().enumerate() {
+        let (x, y) = (14.0 + (i % 18) as f32 * 88.0, 12.0 + (i / 18) as f32 * 96.0);
+        u.p.icon(*icon, rect(x, y, 52.0, 52.0), IVORY, BRASS);
+        u.p.icon(*icon, rect(x + 56.0, y + 26.0, 22.0, 22.0), IVORY, BRASS);
+        u.write(rect(x, y + 56.0, 80.0, 16.0), Face::Text, 11.0, MUTED, Align::Left, &format!("{icon:?}"));
+    }
+    for e in 0..32u16 { let b = hue(e as u8); u.p.shield(rect(300.0 + e as f32 * 40.0, 610.0, 36.0, 36.0), e * 9 + 3, [b[0], b[1], b[2], 255], if e % 2 == 0 { IVORY } else { rgb(0x1a1d24) }, if e % 2 == 0 { rgb(0x20222a) } else { GOLD }); }
+    u.panel(rect(20.0, 680.0, 420.0, 290.0));
+    u.caps(rect(40.0, 694.0, 300.0, 20.0), 12.0, BRASS, Align::Left, "Kronika świata");
+    u.write(rect(40.0, 716.0, 380.0, 40.0), Face::Light, 30.0, IVORY, Align::Left, "Belamar, Rok 214");
+    u.para(rect(40.0, 764.0, 380.0, 0.0), Face::Text, 14.5, IVORY, "Zażółć gęślą jaźń. Belamar wypowiada wojnę państwu Kargan z powodu spalonego lasu; AVATAR, Ty, Wola, To, LT.");
+    u.para(rect(40.0, 844.0, 380.0, 0.0), Face::Text, 13.0, MUTED, "The quick brown fox jumps over the lazy dog 0123456789. „Cudzysłów” – półpauza… 12 °C, 45%");
+    u.button(id("a", 0), rect(40.0, 912.0, 130.0, 36.0), Look::Brass, Some(Icon::Play), "Zagraj");
+    u.button(id("a", 1), rect(180.0, 912.0, 120.0, 36.0), Look::Plain, Some(Icon::Folder), "Wczytaj");
+    u.button(id("a", 2), rect(310.0, 912.0, 110.0, 36.0), Look::Danger, None, "Usuń");
+    u.panel(rect(470.0, 680.0, 420.0, 290.0));
+    let mut v = 0.4; u.slider(id("s", 0), rect(490.0, 700.0, 240.0, 30.0), &mut v, 0.0, 1.0, 0.0);
+    let mut b = true; u.switch(id("s", 1), rect(490.0, 740.0, 240.0, 30.0), &mut b);
+    b = false; u.switch(id("s", 2), rect(490.0, 772.0, 240.0, 30.0), &mut b);
+    let mut c = 1; u.choice(id("s", 3), rect(490.0, 812.0, 380.0, 34.0), &["Mała", "Średnia", "Duża", "Wielka"], &mut c);
+    let mut t = String::from("Halmarford"); u.field(id("s", 4), rect(490.0, 860.0, 380.0, 36.0), &mut t, 30, "nazwa");
+    for (i, k) in [Icon::Pause, Icon::Play, Icon::Fast, Icon::Faster, Icon::Eye, Icon::Gear].into_iter().enumerate() { u.icon_button(id("i", i as u64), rect(490.0 + i as f32 * 42.0, 916.0, 38.0, 38.0), k, i == 1, "", ""); }
+    u.plate(rect(920.0, 680.0, 300.0, 84.0));
+    u.write_tracked(rect(920.0, 690.0, 300.0, 40.0), Face::Bold, 22.0, 0.1, rgb(0x2a1f0c), Align::Mid, "MUNDARIUM");
+    for i in 0..5 { u.p.arc(vec2(1300.0, 760.0), 30.0 + i as f32 * 9.0, 5.0, 0.1 * i as f32, 0.3 + 0.1 * i as f32, [BRASS, MOSS, SEA, RUST, IVORY][i]); u.p.line(vec2(1400.0, 700.0 + i as f32 * 20.0), vec2(1580.0, 690.0 + i as f32 * 47.0), 1.0 + i as f32 * 0.8, IVORY); }
+    u.finish();
+    let mut out = vec![0u32; w * h];
+    let pool = crate::pool::Pool::new(4);
+    for _ in 0..3 { crate::ui::soft::paint(&u.p.list, &u.p.masks, &u.p.images, &mut out, w, h, &pool); }
+    for k in 0..7 {
+        let part: Vec<_> = u.p.list.iter().filter(|q| q.kind == k as f32).copied().collect();
+        let mut o = out.clone();
+        let t = std::time::Instant::now();
+        for _ in 0..20 { crate::ui::soft::paint(&part, &u.p.masks, &u.p.images, &mut o, w, h, &pool); }
+        println!("kind {k}: {} shapes, {:.3} ms", part.len(), t.elapsed().as_secs_f32() * 50.0);
+    }
+    save_png(&format!("{}/icons.png", arg("--out").unwrap_or(".".into())), w as u32, h as u32, &out.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect::<Vec<u8>>());
 }

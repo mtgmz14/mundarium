@@ -11,8 +11,7 @@ struct Globals {
   fog: vec4<f32>,      // density
   map: vec4<f32>,      // size, 1 / size
   wind: vec4<f32>,     // wind, drift of the sky
-  ring: vec4<f32>,     // position, radius, strength
-  ring_col: vec4<f32>, // colour, overlay strength
+  veil: vec4<f32>,     // strength of the map laid over the land
   opts: vec4<f32>,     // shadows, texel of the shadow map, detail, trees fade
   pal: array<vec4<f32>, 20>,
 };

@@ -126,14 +126,6 @@ fn soil(p: vec2<f32>, n0: vec3<f32>, ao: f32) -> Soil {
   out.glow = glow;
   return out;
 }
-fn cursor(p: vec2<f32>) -> vec3<f32> {
-  if (g.ring.w <= 0.0) { return vec3(0.0); }
-  let d = distance(p, g.ring.xy) - g.ring.z;
-  let w = max(g.low.w * 1.4, 0.035);
-  let dash = 0.75 + 0.25 * sin(atan2(p.y - g.ring.y, p.x - g.ring.x) * 24.0 + g.eye.w * 1.5);
-  return g.ring_col.rgb * g.ring.w * (sm(w * 1.8, w * 0.4, abs(d)) * dash + 0.10 * sm(0.0, -0.4 - w, d));
-}
-
 @fragment fn land_fs(in: LandV) -> @location(0) vec4<f32> {
   let p = in.pos.xz;
   let t = textureSample(t_norm, s_lin, fine_uv(p));
@@ -145,8 +137,8 @@ fn cursor(p: vec2<f32>) -> vec3<f32> {
   let h = normalize(v + g.sun.xyz);
   c += g.sun_col.rgb * pow(max(dot(s.n, h), 0.0), 26.0) * s.gloss * 0.10;
   let o = textureSample(t_over, s_lin, p * g.map.zw);
-  c = mix(c, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.ring_col.w);
-  return vec4(haze(c, in.pos) + cursor(p), 1.0);
+  c = mix(c, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.veil.x);
+  return vec4(haze(c, in.pos), 1.0);
 }
 
 @fragment fn water_fs(in: LandV) -> @location(0) vec4<f32> {
@@ -211,6 +203,6 @@ fn cursor(p: vec2<f32>) -> vec3<f32> {
   col = mix(col, white, foam);
   alpha = max(alpha, foam) * sm(0.0, 0.045, d);
   let o = textureSample(t_over, s_lin, p * g.map.zw);
-  col = mix(col, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.ring_col.w * 0.6);
-  return vec4(haze(col, in.pos) + cursor(p), alpha);
+  col = mix(col, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.veil.x * 0.6);
+  return vec4(haze(col, in.pos), alpha);
 }

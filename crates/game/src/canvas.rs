@@ -1,0 +1,136 @@
+//! Where pictures end up: a window drawn by the graphics card, a window drawn by the processor, or memory.
+use crate::gfx::{gpu::{Gpu, Quality}, soft::Soft};
+use crate::stage::Stage;
+use crate::store::Renderer;
+use crate::ui::paint::Paint;
+use glam::vec2;
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use winit::window::Window;
+
+/// Settings that decide how a picture is made.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Craft { pub quality: u8, pub sharpness: f32, pub vsync: bool }
+impl Craft {
+    fn card(self) -> Quality {
+        let q = match self.quality { 0 => Quality { msaa: 1, shadow: 0, bloom: false, detail: 0.0, scale: 1.0 }, 1 => Quality { msaa: 4, shadow: 1024, bloom: true, detail: 0.6, scale: 1.0 }, 2 => Quality { msaa: 4, shadow: 2048, bloom: true, detail: 1.0, scale: 1.0 }, _ => Quality { msaa: 4, shadow: 4096, bloom: true, detail: 1.5, scale: 1.0 } };
+        Quality { scale: self.sharpness, ..q }
+    }
+    pub fn detail(self) -> f32 { [0.0, 0.6, 1.0, 1.5][self.quality.min(3) as usize] }
+}
+
+/// What the processor's window shows its pictures with.
+struct Easel { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, size: (u32, u32) }
+enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, low: Vec<u32>, keep: Vec<u32> } }
+
+pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)> }
+
+impl Canvas {
+    /// Opens the wanted renderer; without a usable graphics card the processor takes over.
+    pub fn open(window: Option<Arc<Window>>, size: (u32, u32), want: Renderer, craft: Craft, stage: &Stage, threads: usize) -> Result<Canvas, String> {
+        let mut why = None;
+        if want != Renderer::Processor {
+            let target = window.clone().map(wgpu::SurfaceTarget::from);
+            // A broken driver may also panic; that must not take the game down with it.
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Gpu::new(target, size, craft.card(), &stage.lib, want == Renderer::Card))).unwrap_or_else(|_| Err("the graphics driver failed".into()));
+            match made {
+                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, shot: None }); }
+                Err(e) => why = Some(e),
+            }
+        }
+        let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
+        let soft = Soft::new(threads, &stage.lib);
+        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, low: vec![], keep: vec![] }, craft, size, why, shot: None })
+    }
+    pub fn card(&self) -> bool { matches!(self.back, Back::Card(_)) }
+    /// Brightness of drawn halos: the card adds a glow of its own.
+    pub fn halo(&self) -> f32 { if self.card() { 0.45 } else { 1.0 } }
+    pub fn craft(&self) -> Craft { self.craft }
+    pub fn size(&self) -> (u32, u32) { self.size }
+    pub fn set(&mut self, c: Craft) { if c == self.craft { return; } let v = c.vsync != self.craft.vsync; self.craft = c; if let Back::Card(g) = &mut self.back { g.set_quality(c.card()); if v { g.vsync(c.vsync); } } }
+    pub fn resize(&mut self, w: u32, h: u32) { self.size = (w.max(1), h.max(1)); if let Back::Card(g) = &mut self.back { g.resize(w, h); } }
+    /// Size at which the world is drawn, which is also the size the camera has to know.
+    pub fn inner(&self) -> (u32, u32) { let k = if self.card() { 1.0 } else { self.craft.sharpness }; (((self.size.0 as f32 * k) as u32).max(16), ((self.size.1 as f32 * k) as u32).max(16)) }
+    /// Forgets the pictures of the old world.
+    pub fn reset(&mut self) { if let Back::Mill { soft, .. } = &mut self.back { soft.reset(); } }
+    pub fn times(&self) -> Option<&crate::gfx::soft::Times> { if let Back::Mill { soft, .. } = &self.back { Some(&soft.times) } else { None } }
+
+    /// Brings changes of the land and of the map laid over it.
+    pub fn sync(&mut self, s: &mut Stage, over: bool) {
+        let veil = if over { Some(s.veil()) } else { None };
+        match &mut self.back { Back::Card(g) => g.sync(&mut s.ground, &mut s.scene, veil.as_deref()), Back::Mill { soft, .. } => soft.sync(&mut s.ground, veil.as_deref()) }
+    }
+    /// Draws the world and the interface over it. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
+    /// copy of the picture for [`Canvas::shot`], with or without the interface. `world` is false while there is nothing to show.
+    pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<(), String> {
+        let (w, h) = self.size;
+        let zoom = s.cam.zoom();
+        let inner = self.inner();
+        match &mut self.back {
+            Back::Card(g) => {
+                g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, s.veil_on, Some(ui), snap)?;
+                if snap.is_some() { self.shot = Some((w, h, g.pixels())); }
+            }
+            Back::Mill { soft, easel, low, keep } => {
+                let n = (w * h) as usize;
+                let mut buffer = match easel {
+                    Some(e) => {
+                        if e.size != (w, h) { let (Some(a), Some(b)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else { return Ok(()) }; e.surface.resize(a, b).map_err(|e| e.to_string())?; e.size = (w, h); }
+                        Some(e.surface.buffer_mut().map_err(|e| e.to_string())?)
+                    }
+                    None => { keep.resize(n, 0); None }
+                };
+                let out: &mut [u32] = match &mut buffer { Some(b) => b, None => keep };
+                if !world { out.fill(0x0a0706); }
+                else if inner == (w, h) { soft.draw(out, (w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, aim, s.veil_on); }
+                else {
+                    low.resize((inner.0 * inner.1) as usize, 0);
+                    soft.draw(low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.view, zoom, aim, s.veil_on);
+                    crate::gfx::soft::finish::enlarge(low, inner, out, (w, h), soft.pool());
+                }
+                if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }
+                crate::ui::soft::paint(&ui.list, &ui.masks, &ui.images, out, w as usize, h as usize, soft.pool());
+                if snap == Some(true) { self.shot = Some((w, h, bytes(out))); }
+                ui.masks.dirty = None; ui.images.dirty = None;
+                if let Some(b) = buffer { b.present().map_err(|e| e.to_string())?; }
+            }
+        }
+        Ok(())
+    }
+    pub fn shot(&mut self) -> Option<(u32, u32, Vec<u8>)> { self.shot.take() }
+}
+fn bytes(p: &[u32]) -> Vec<u8> { p.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect() }
+
+/// Shrinks a picture to a small one for the list of saved worlds, keeping the middle.
+pub fn thumbnail((w, h, px): &(u32, u32, Vec<u8>), tw: usize, th: usize) -> (u16, u16, Vec<u8>) {
+    let (w, h) = (*w as usize, *h as usize);
+    let k = (w as f32 / tw as f32).min(h as f32 / th as f32);
+    let (ox, oy) = ((w as f32 - tw as f32 * k) * 0.5, (h as f32 - th as f32 * k) * 0.5);
+    let mut o = Vec::with_capacity(tw * th * 3);
+    for y in 0..th { for x in 0..tw {
+        let (x0, y0) = ((ox + x as f32 * k) as usize, (oy + y as f32 * k) as usize);
+        let (x1, y1) = (((ox + (x + 1) as f32 * k) as usize).clamp(x0 + 1, w.max(x0 + 1)), ((oy + (y + 1) as f32 * k) as usize).clamp(y0 + 1, h.max(y0 + 1)));
+        let (mut s, mut n) = ([0u32; 3], 0);
+        for j in y0..y1.min(h) { for i in x0..x1.min(w) { let q = (j * w + i) * 4; for c in 0..3 { s[c] += px[q + c] as u32; } n += 1; } }
+        o.extend(s.map(|v| (v / n.max(1)) as u8));
+    } }
+    (tw as u16, th as u16, o)
+}
+pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    e.set_color(png::ColorType::Rgba); e.set_depth(png::BitDepth::Eight);
+    e.write_header().and_then(|mut wr| wr.write_image_data(rgba)).map_err(|e| e.to_string())
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn small_picture_keeps_the_middle() {
+        // Left half red, right half blue, in a wide picture.
+        let (w, h) = (400u32, 100u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < 200 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+        let (tw, th, o) = super::thumbnail(&(w, h, px), 64, 36);
+        assert_eq!((tw, th, o.len()), (64, 36, 64 * 36 * 3));
+        assert_eq!((&o[0..3], &o[63 * 3..64 * 3]), (&[255u8, 0, 0][..], &[0u8, 0, 255][..]));
+    }
+}

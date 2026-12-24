@@ -1,0 +1,286 @@
+//! The world as the window sees it: the newest picture from the simulation, the camera and everything drawn between
+//! two pictures.
+use crate::gfx::{cam::*, env::Env, fx::Fx, ground::Ground, scene::*};
+use crate::link::{BEAT, Link, Parcel};
+use glam::{Vec2, vec2, vec3};
+use mundarium_sim::chronicle::Entry;
+use mundarium_sim::map::*;
+use mundarium_sim::model::*;
+use mundarium_sim::util::{Id, lerp, smooth};
+use mundarium_sim::view::*;
+use mundarium_sim::world::WorldCfg;
+
+/// Maps that can be laid over the land.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Layer { #[default] None, Realms, Fertility, Warmth, Wet, Ore, Radiation }
+impl Layer { pub const ALL: [Layer; 7] = [Layer::None, Layer::Realms, Layer::Fertility, Layer::Warmth, Layer::Wet, Layer::Ore, Layer::Radiation]; }
+
+pub struct Stage {
+    pub lib: Library,
+    pub ground: Ground,
+    pub scene: Scene,
+    pub parcel: Option<Box<Parcel>>,
+    pub fx: Fx,
+    /// What is shown, and where the hand of the player or the observer wants it.
+    pub cam: Camera,
+    pub want: Camera,
+    pub flight: Option<Flight>,
+    pub cfg: WorldCfg,
+    pub era: u32,
+    /// Share of the way between the last two pictures.
+    pub alpha: f32,
+    clock: f32,
+    day: f32, day_step: f32,
+    pub news: Vec<Entry>,
+    /// Pictures seen since the world was opened.
+    pub fresh: u32,
+    pub layer: Layer,
+    veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_new: bool, pub veil_on: f32,
+    late: f32,
+    pub env: Env,
+    pub view: View,
+}
+
+/// Smooth flight that rises on long ways and dives at the end (after van Wijk and Nuij).
+#[derive(Clone, Copy, Debug)]
+pub struct Flight { a: Camera, b: Camera, t: f32, time: f32, r0: f32, s: f32 }
+const RHO: f32 = 1.35;
+impl Flight {
+    fn new(a: Camera, b: Camera, pace: f32) -> Flight {
+        let u = a.at.distance(b.at).max(0.01);
+        let (w0, w1) = (a.dist, b.dist);
+        let r = |w0: f32, w1: f32, k: f32| { let v = (w1 * w1 - w0 * w0 + k * RHO.powi(4) * u * u) / (2.0 * if k > 0.0 { w0 } else { w1 } * RHO * RHO * u); ((v * v + 1.0).sqrt() - v).max(1e-9).ln() };
+        let (r0, r1) = (r(w0, w1, 1.0), r(w0, w1, -1.0));
+        let s = if u < 0.5 { (w1 / w0).ln().abs() / RHO } else { (r1 - r0) / RHO };
+        let turn = (b.yaw - a.yaw).abs() * 0.8;
+        Flight { a, b, t: 0.0, time: ((s * 1.05 + turn).max(0.5) / pace).clamp(0.5, 7.0), r0, s }
+    }
+    fn at(&self) -> Camera {
+        // Slow at both ends.
+        let k = (self.t / self.time).clamp(0.0, 1.0);
+        let k = k * k * k * (k * (k * 6.0 - 15.0) + 10.0);
+        let (a, b) = (self.a, self.b);
+        let u = a.at.distance(b.at);
+        let s = k * self.s;
+        let (go, dist) = if u < 0.5 { (k, a.dist * (b.dist / a.dist).powf(k)) } else {
+            let w = a.dist * self.r0.cosh() / (RHO * s + self.r0).cosh();
+            ((a.dist / (RHO * RHO) * (self.r0.cosh() * (RHO * s + self.r0).tanh() - self.r0.sinh()) / u).clamp(0.0, 1.0), w)
+        };
+        Camera { at: a.at.lerp(b.at, go), dist, yaw: lerp(a.yaw, b.yaw, k), tilt: lerp(a.tilt, b.tilt, k), ..b }
+    }
+}
+
+impl Stage {
+    pub fn new() -> Stage { Stage { lib: Library::new(), ..Self::bare() } }
+    /// Clears the table for another world.
+    pub fn open(&mut self, era: u32, w: usize, h: usize, cfg: WorldCfg) {
+        let lib = std::mem::take(&mut self.lib);
+        *self = Stage { lib, ground: Ground::new(w, h), cfg, era, layer: self.layer, ..Stage::bare() };
+        self.cam = Camera::new(vec2(w as f32, h as f32));
+        self.want = self.cam;
+    }
+    /// An empty table, still without models.
+    fn bare() -> Stage {
+        let cam = Camera::new(vec2(64.0, 64.0));
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_new: false, veil_on: 0.0, late: 0.0, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)) }
+    }
+    pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
+    pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
+    pub fn year(&self) -> u32 { (self.tick() / YEAR) as u32 }
+
+    /// Moves between pictures and takes the next one when the last has been reached. Returns true when one came.
+    pub fn follow(&mut self, link: &Link, dt: f32, speed: f32) -> bool {
+        let waiting = link.waiting();
+        if let Some(p) = &self.parcel {
+            let span = (p.frame.tick - p.from) as f32;
+            if span > 0.0 && speed > 0.0 {
+                // A picture that is already waiting makes the walk a little brisker, so that the delay never grows.
+                self.late += ((waiting as u8 as f32) - self.late) * (dt * 2.0).min(1.0);
+                let secs = (span / (10.0 * speed)).max(BEAT * 0.5);
+                self.alpha += dt / secs * lerp(0.94, 1.10, self.late);
+            }
+        }
+        let time = dt * speed.min(3.0);
+        self.clock += time;
+        let wind = self.frame().map_or(Vec2::ZERO, |f| f.wind);
+        self.fx.step(time, wind);
+        let due = waiting && (self.alpha >= 1.0 || speed == 0.0 || self.parcel.is_none());
+        if !due { self.alpha = self.alpha.min(1.0); return false; }
+        let left = (self.alpha - 1.0).clamp(0.0, 0.9);
+        let p = match link.take(self.parcel.take()) { Ok(p) => p, Err(old) => { self.parcel = old; return false; } };
+        if p.era != self.era { self.parcel = None; return false; }
+        self.alpha = if speed == 0.0 || self.fresh == 0 { 1.0 } else { left };
+        let f = &p.frame;
+        self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
+        if self.fresh == 0 { self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
+        self.day = f.day;
+        self.ground.update(&f.chunks);
+        self.ground.molten(&f.lava);
+        self.fx.feed(&f.fx);
+        self.news.extend_from_slice(&f.news);
+        if self.news.len() > 2400 { let n = self.news.len() - 2000; self.news.drain(..n); }
+        self.fresh += 1;
+        self.parcel = Some(p);
+        true
+    }
+
+    // Camera
+    /// Lets the picture glide towards the wanted view.
+    pub fn move_camera(&mut self, dt: f32) {
+        if let Some(f) = &mut self.flight {
+            f.t += dt;
+            let c = f.at();
+            let done = f.t >= f.time;
+            let lift = self.cam.lift;
+            self.cam = Camera { lift, ..c };
+            self.want = Camera { lift, ..if done { f.b } else { c } };
+            if done { self.flight = None; }
+        } else {
+            let k = 1.0 - (-dt * 11.0).exp();
+            let (c, w) = (&mut self.cam, &self.want);
+            c.at = c.at.lerp(w.at, k);
+            c.dist *= (w.dist / c.dist).powf(k);
+            c.yaw += (w.yaw - c.yaw) * k;
+            c.tilt += (w.tilt - c.tilt) * k;
+        }
+        self.want.tilt = self.want.tilt.clamp(-0.45, 0.5);
+        self.want.settle(&self.ground, dt);
+        self.cam.settle(&self.ground, dt);
+    }
+    pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) {
+        let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt: 0.0, ..self.cam };
+        // The shorter way round.
+        b.yaw = self.cam.yaw + ((yaw - self.cam.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI);
+        b.settle(&self.ground, 0.0);
+        self.flight = Some(Flight::new(self.cam, b, pace));
+    }
+    /// Pans by a distance on the screen.
+    pub fn pan(&mut self, by: Vec2) {
+        self.flight = None;
+        let (s, c) = self.want.yaw.sin_cos();
+        let k = self.want.dist * 2.0 * (FOV * 0.5).tan() / self.view.size.y;
+        let d = vec2(by.x, by.y / self.want.pitch().sin()) * k;
+        self.want.at += vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+    }
+    /// Zooms so that the place under the pointer stays where it is.
+    pub fn zoom(&mut self, steps: f32, under: Option<Vec2>) {
+        self.flight = None;
+        let old = self.want.dist;
+        self.want.dist = (old * (-steps * 0.18).exp()).clamp(Camera::NEAR, self.want.farthest());
+        if let Some(p) = under { let k = 1.0 - self.want.dist / old; self.want.at += (p - self.want.at) * k; }
+    }
+    pub fn turn(&mut self, yaw: f32, tilt: f32) { self.flight = None; self.want.yaw += yaw; self.want.tilt += tilt; }
+    /// Place on the ground under a pixel.
+    pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
+
+    /// Light, air and the final position of the camera for this picture.
+    pub fn look(&mut self, size: Vec2, shake: bool) {
+        let mut cam = self.cam;
+        if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
+        self.view = cam.view(size);
+        let Some(p) = &self.parcel else { return };
+        let f = &p.frame;
+        let day = (self.day - self.day_step * (1.0 - self.alpha.min(1.0))).rem_euclid(1.0);
+        let gloom = (f.gloom + Fx::overcast(&f.clouds, cam.at, cam.dist)).min(0.8);
+        self.env = Env::new(self.clock, day, f.season, f.heat, f.warm, gloom, f.wind, self.fx.drift, self.fx.flash);
+    }
+    pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32) {
+        self.scene.clear(&self.lib);
+        let Some(p) = &self.parcel else { return };
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, view: &self.view, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
+        self.scene.build(&shot, &self.fx);
+    }
+
+    // Maps over the land
+    /// Repaints the chosen map now and then. Returns its colours when they are new.
+    pub fn lay(&mut self, dt: f32) -> Option<&[[u8; 4]]> {
+        let to = if self.layer == Layer::None { 0.0 } else { 0.72 };
+        self.veil_on += (to - self.veil_on) * (1.0 - (-dt * 7.0).exp());
+        if (self.veil_on - to).abs() < 0.004 { self.veil_on = to; }
+        if self.layer == Layer::None { self.veil_for = Layer::None; return None; }
+        self.veil_age += dt;
+        if self.veil_for == self.layer && self.veil_age < 1.6 { return None; }
+        self.veil_for = self.layer; self.veil_age = 0.0;
+        let Some(p) = &self.parcel else { return None };
+        let m = &self.ground.map;
+        let f = &p.frame;
+        let mut hues = vec![255u8; 4096];
+        for t in &f.towns { if t.id.slot() < hues.len() { hues[t.id.slot()] = t.hue; } }
+        let realm = |c: usize| hues.get(m.owner[c] as usize).copied().filter(|_| m.owner[c] != 0).unwrap_or(255);
+        let ramp = |v: f32, k: &[[f32; 3]]| -> [u8; 3] { let x = v.clamp(0.0, 1.0) * (k.len() - 1) as f32; let i = (x as usize).min(k.len() - 2); std::array::from_fn(|j| (lerp(k[i][j], k[i + 1][j], x - i as f32)) as u8) };
+        self.veil = (0..m.len()).map(|c| {
+            let wet = m.is_water(c);
+            match self.layer {
+                Layer::None => [0; 4],
+                Layer::Realms => { let h = realm(c); if h == 255 { return [40, 38, 36, if wet { 0 } else { 70 }]; } let k = hue(h); let edge = m.neighbors8(c).any(|n| realm(n) != h); [k[0], k[1], k[2], if edge { 255 } else { 130 }] }
+                Layer::Fertility => { if wet { return [0; 4]; } let k = ramp(m.fert[c] as f32 / 220.0, &[[120.0, 70.0, 40.0], [200.0, 170.0, 80.0], [70.0, 170.0, 60.0]]); [k[0], k[1], k[2], 215] }
+                Layer::Warmth => { let k = ramp((m.celsius(c) + 14.0) / 48.0, &[[70.0, 110.0, 220.0], [120.0, 200.0, 220.0], [140.0, 190.0, 90.0], [235.0, 190.0, 70.0], [210.0, 60.0, 40.0]]); [k[0], k[1], k[2], 205] }
+                Layer::Wet => { if wet { return [0; 4]; } let k = ramp(m.moist[c] as f32 / 230.0, &[[205.0, 170.0, 110.0], [130.0, 180.0, 150.0], [30.0, 90.0, 190.0]]); [k[0], k[1], k[2], 215] }
+                Layer::Ore => { let o = Ore::from_u8(m.ore[c]); let k: [u8; 3] = match o { Ore::None => return [24, 22, 22, if wet { 60 } else { 150 }], Ore::Copper => [235, 125, 70], Ore::Iron => [190, 90, 80], Ore::Coal => [150, 150, 165], Ore::Gold => [255, 215, 70], Ore::Star => [130, 220, 255] }; [k[0], k[1], k[2], 255] }
+                Layer::Radiation => { let v = m.rad[c]; if v < 3 { return [20, 20, 22, if wet { 50 } else { 130 }]; } let k = ramp(v as f32 / 200.0, &[[120.0, 160.0, 40.0], [220.0, 230.0, 40.0], [255.0, 90.0, 30.0]]); [k[0], k[1], k[2], 235] }
+            }
+        }).collect();
+        Some(&self.veil)
+    }
+
+    // Finding things
+    /// The person, animal or building closest to a pixel.
+    pub fn pick(&self, px: Vec2, k: f32) -> Focus {
+        let Some(f) = self.frame() else { return Focus::None };
+        let a = self.alpha.min(1.0);
+        let mut best = (f32::MAX, Focus::None);
+        let mut test = |p: Vec2, tall: f32, reach: f32, bias: f32, what: Focus| {
+            let w = vec3(p.x, self.ground.surface(p) + tall * 0.5, p.y);
+            let Some((q, _)) = self.view.project(w) else { return };
+            let r = (self.view.px(w) * reach).max(9.0 * k);
+            let d = q.distance(px) / r;
+            if d < 1.0 && d * bias < best.0 { best = (d * bias, what); }
+        };
+        if self.cam.dist < 130.0 {
+            for p in &f.people { test(p.prev.lerp(p.pos, a), 0.6, 0.45, 0.6, Focus::Person(p.id)); }
+            for b in &f.beasts { test(b.prev.lerp(b.pos, a), 0.5, 0.5, 0.8, Focus::Beast(b.id)); }
+        }
+        if self.cam.dist < 170.0 { for b in &f.buildings { if !matches!(b.kind, Kind::Wall) { test(b.pos, 1.0, b.kind.half() * 1.15, 1.0, Focus::Building(b.id)); } } }
+        best.1
+    }
+    /// Where a chosen thing is now.
+    pub fn place(&self, what: Focus) -> Option<Vec2> {
+        let f = self.frame()?;
+        let a = self.alpha.min(1.0);
+        match what {
+            Focus::None => None,
+            Focus::Person(i) => f.people.iter().find(|p| p.id == i).map(|p| p.prev.lerp(p.pos, a)),
+            Focus::Beast(i) => f.beasts.iter().find(|p| p.id == i).map(|p| p.prev.lerp(p.pos, a)),
+            Focus::Building(i) => f.buildings.iter().find(|p| p.id == i).map(|p| p.pos),
+            Focus::Town(i) => f.towns.iter().find(|p| p.id == i).map(|p| p.pos),
+            Focus::State(i) => f.states.iter().find(|s| s.id == i).and_then(|s| f.towns.iter().find(|t| t.id == s.capital)).map(|t| t.pos),
+        }
+    }
+    pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
+    pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
+    /// The town whose land this is, or the closest one within `r`.
+    pub fn town_at(&self, p: Vec2, r: f32) -> Option<&TownView> { self.frame()?.towns.iter().filter(|t| t.pos.distance(p) < r).min_by(|a, b| a.pos.distance_squared(p).total_cmp(&b.pos.distance_squared(p))) }
+    /// How close the eye is, 1 near the ground, 0 above the continent.
+    pub fn nearness(&self) -> f32 { smooth(140.0, 14.0, self.cam.dist) }
+}
+impl Default for Stage { fn default() -> Self { Self::new() } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flights_start_and_end_where_they_should() {
+        let a = Camera { at: vec2(20.0, 30.0), dist: 40.0, yaw: 0.1, ..Camera::new(vec2(256.0, 256.0)) };
+        for (at, dist) in [(vec2(220.0, 200.0), 25.0), (vec2(20.1, 30.0), 300.0), (vec2(60.0, 31.0), 40.0), (vec2(21.0, 200.0), 12.0)] {
+            let b = Camera { at, dist, yaw: -0.4, ..a };
+            let mut f = Flight::new(a, b, 1.0);
+            let s = f.at();
+            assert!(s.at.distance(a.at) < 0.05 && (s.dist / a.dist - 1.0).abs() < 0.01, "start {s:?}");
+            let mut top: f32 = 0.0;
+            let mut last = s;
+            for i in 1..=100 { f.t = f.time * i as f32 / 100.0; let c = f.at(); assert!(c.dist.is_finite() && c.dist > 1.0); assert!(c.at.distance(last.at) / last.dist < 0.4, "jump at {i}"); top = top.max(c.dist); last = c; }
+            assert!(last.at.distance(b.at) < 0.3 && (last.dist / b.dist - 1.0).abs() < 0.02, "end {last:?} wanted {b:?}");
+            if at.distance(a.at) > 150.0 { assert!(top > 60.0, "long ways should rise, {top}"); }
+        }
+    }
+}

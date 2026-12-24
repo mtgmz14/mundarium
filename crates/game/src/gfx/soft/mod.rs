@@ -13,7 +13,6 @@ mod stand;
 
 use super::cam::View;
 use super::env::Env;
-use super::gpu::Dressing;
 use super::ground::Ground;
 use super::scene::{Library, Scene, Sort, Sprite};
 use crate::pool::{Pool, Split};
@@ -39,8 +38,6 @@ pub struct Soft {
     tiles: Vec<Tile>,
     puffs: Vec<Puff>,
     puff_bins: Vec<Vec<u32>>,
-    pub frame: Vec<u32>,
-    pub size: (u32, u32),
     pub smooth_edges: bool,
     pub times: Times,
     /// Milliseconds a frame takes without work in the background, smoothed.
@@ -70,7 +67,7 @@ impl Soft {
         }).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], frame: vec![], size: (0, 0), smooth_edges: true, times: Times::default(), busy: 10.0 }
+        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), busy: 10.0 }
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); }
@@ -80,13 +77,16 @@ impl Soft {
         self.land.soil(g);
     }
 
+    pub fn pool(&self) -> &Pool { &self.pool }
+    /// Draws one picture into `frame`. `aim` is the time a frame should take, in milliseconds (0: as long as it needs);
+    /// `veil` the strength of the map laid over the land.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, aim: f32, dress: Dressing) {
+    pub fn draw(&mut self, frame: &mut [u32], size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, aim: f32, veil: f32) {
         let t0 = std::time::Instant::now();
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         let (w, h) = (size.0 as usize, size.1 as usize);
         let calm = env.calm();
-        if self.size != size { self.size = size; self.frame = vec![0; w * h]; }
+        assert_eq!(frame.len(), w * h);
         let mist = smooth(0.17, 0.25, env.day) * smooth(0.36, 0.27, env.day) * 0.42 * (1.0 - env.gloom * 0.4) * smooth(1.0, 0.7, zoom);
         let fog = (env.haze * 3.0, mist);
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
@@ -107,17 +107,17 @@ impl Soft {
         };
         // The coarsest pictures have to be there before anything can be shown.
         while self.land.blank(g) {
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, dress.overlay, 1e6);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(next.pop(), desks);
         }
-        self.land.prepare(g, scene, env, view, &self.art, &self.pool, focus, k, fog, 1.0 - dress.fade);
+        self.land.prepare(g, scene, env, view, &self.art, &self.pool, focus, k, fog);
         // Painting goes on beside drawing, as far as time allows.
         let threads = self.pool.size() as f32;
         let spare = if aim <= 0.0 { 1e6 } else { ((aim * 0.80 - self.busy) * threads * 0.8).clamp(4.0, 14.0) };
         let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
-        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, dress.overlay, if seedlings.is_empty() { spare } else { spare * 0.65 });
+        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, if seedlings.is_empty() { spare } else { spare * 0.65 });
         let mut next = shop.moment();
         self.times.land = ms(t0);
 
@@ -132,7 +132,7 @@ impl Soft {
             for a in (0..l.len()).step_by(part) { jobs.push((i, a, (a + part).min(l.len()))); }
         }
         let foggy = self.art.show(env.fog);
-        let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: env.autumn(), bare: env.bare(), clock: env.time, fade: 1.0 - dress.fade };
+        let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: env.autumn(), bare: env.bare(), clock: env.time };
         let clouds = &scene.cloud;
         let size_ = vec2(g.map.w as f32, g.map.h as f32);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
@@ -204,21 +204,21 @@ impl Soft {
                 }
             }
         });
-        self.stand.draw(g, env, view, &self.art, &sun_room(env), 1.0 - dress.fade, &grid, &mut self.outs[0]);
+        self.stand.draw(g, env, view, &self.art, &sun_room(env), &grid, &mut self.outs[0]);
         self.times.things = ms(t);
         self.times.tris = self.outs.iter().map(|o| o.tris.len()).sum();
         self.times.late = self.outs.iter().map(|o| o.late.len()).sum();
 
         let t = std::time::Instant::now();
-        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid, 1.0 - dress.fade);
+        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid);
         self.times.puffs = ms(t);
 
         // Put everything together, tile by tile.
         let t = std::time::Instant::now();
-        let back = dimmed(0x0a0706, 1.0 - dress.fade);
+        let back = 0x0a0706;
         let (outs, land, art, grove, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.puffs, &self.puff_bins);
         let tiles = Split::new(&mut self.tiles);
-        let frame = Split::new(&mut self.frame);
+        let frame = Split::new(frame);
         let edges = self.smooth_edges;
         let patience = if aim <= 0.0 { 1e6 } else { 3.0 };
         let chores = desks.len() + seedlings.len();
@@ -266,7 +266,7 @@ impl Soft {
         self.busy += (self.times.all - self.times.parts[5] / threads - self.busy) * 0.08;
     }
 }
-fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid, fade: f32) {
+fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid) {
     puffs.clear();
     puff_bins.resize_with(grid.tiles(), Vec::new);
     for b in &mut *puff_bins { b.clear(); }
@@ -288,7 +288,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let far = (at - view.eye).dot(view.fwd);
         let soft = if s.mode < 0.5 { s.size * 0.75 } else if s.mode < 1.5 || s.mode > 2.5 { far * 0.0004 } else { (s.size * 0.5).min(0.4) } / (far * far);
         if !ok { continue; }
-        let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32 * fade);
+        let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32);
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
@@ -297,7 +297,6 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }
 }
-fn dimmed(c: u32, k: f32) -> u32 { let f = |s: u32| ((c >> s & 255) as f32 * k) as u32; f(16) << 16 | f(8) << 8 | f(0) }
 fn pool_run(p: &Pool, n: usize, f: impl Fn(usize, usize) + Sync) { p.run(n, f); }
 /// The room with the cabinet has its own lamp.
 fn sun_room(e: &Env) -> [Vec3; 2] { [e.sun_col * 0.35, e.sky * 0.6] }

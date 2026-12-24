@@ -101,7 +101,7 @@ impl Stand {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, g: &Ground, env: &Env, view: &View, art: &Art, day: &[Vec3; 2], fade: f32, grid: &Grid, out: &mut Out) {
+    pub fn draw(&mut self, g: &Ground, env: &Env, view: &View, art: &Art, day: &[Vec3; 2], grid: &Grid, out: &mut Out) {
         // Close to the land the cabinet cannot be seen at all.
         let (w, h) = (g.map.w as f32, g.map.h as f32);
         let beyond = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.0)].iter().any(|(x, y)| { let d = view.ray(vec2(*x, *y) * view.size); if d.y > -0.03 { return true; } let p = view.eye - d * (view.eye.y / d.y); p.x < 2.0 || p.z < 2.0 || p.x > w - 2.0 || p.z > h - 2.0 });
@@ -119,7 +119,7 @@ impl Stand {
             let (y0, y1) = (p[0].y.min(p[1].y).min(p[2].y).min(p[3].y), p[0].y.max(p[1].y).max(p[2].y).max(p[3].y));
             if x1 < 0.0 || y1 < 0.0 || x0 > view.size.x || y0 > view.size.y { continue; }
             let light = room * (0.30 + 0.95 * f.n.dot(lamp).max(0.0)) + Vec3A::from(day[0]) * f.n.dot(env.sun).max(0.0) + Vec3A::from(day[1]);
-            let c: [[u8; 3]; 4] = std::array::from_fn(|i| { let k = super::finish::corner(p[i].x / view.size.x, p[i].y / view.size.y) * fade; art.show(Vec3::from(f.c[i] * light + f.c[i] * f.own)).map(|v| (v as f32 * k) as u8) });
+            let c: [[u8; 3]; 4] = std::array::from_fn(|i| { let k = super::finish::corner(p[i].x / view.size.x, p[i].y / view.size.y); art.show(Vec3::from(f.c[i] * light + f.c[i] * f.own)).map(|v| (v as f32 * k) as u8) });
             for t in [[0usize, 1, 2], [0, 2, 3]] {
                 let id = out.tris.len() as u32;
                 out.tris.push(Tri { p: t.map(|i| p[i]), c: t.map(|i| c[i]), uv: t.map(|i| f.uv[i]), tex: f.tex, mip: 0, mark: if f.smooth { 128 | (f.own.to_bits() >> 16) as u8 | f.tex & 1 } else { 0 } });

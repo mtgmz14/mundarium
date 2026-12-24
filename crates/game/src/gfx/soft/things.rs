@@ -120,7 +120,7 @@ impl Grid {
 }
 
 /// Light of the moment, prepared for many small questions.
-pub struct Sun<'a> { pub env: &'a Env, pub art: &'a Art, pub view: &'a View, pub fog: Vec3A, pub fogk: (f32, f32), pub autumn: f32, pub bare: f32, pub clock: f32, pub fade: f32 }
+pub struct Sun<'a> { pub env: &'a Env, pub art: &'a Art, pub view: &'a View, pub fog: Vec3A, pub fogk: (f32, f32), pub autumn: f32, pub bare: f32, pub clock: f32 }
 
 /// Arm of a body in motion; the same movement is written in the shader.
 fn arm(act: u8, ph: f32, left: bool) -> f32 {
@@ -178,7 +178,7 @@ impl Sun<'_> {
         [self.art.tone[v.x as usize], self.art.tone[v.y as usize], self.art.tone[v.z as usize]]
     }
     /// Darkness of the corners at a place on the screen.
-    pub fn corner(&self, x: f32, y: f32) -> f32 { super::finish::corner(x / self.view.size.x, y / self.view.size.y) * self.fade }
+    pub fn corner(&self, x: f32, y: f32) -> f32 { super::finish::corner(x / self.view.size.x, y / self.view.size.y) }
     pub fn mist_at(&self, w: f32, y: f32) -> f32 { ((1.0 - (-w * self.fogk.0 * 0.0011).exp()) + self.fogk.1 * (-y.max(0.0) * 0.55).exp()).clamp(0.0, 0.85) }
 
     /// Lights one instance and hands out its triangles.

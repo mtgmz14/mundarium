@@ -246,7 +246,7 @@ impl World {
         let mut traits = 0u16;
         for _ in 0..self.rng.int(1, 3) { self.add_trait(&mut traits); }
         Person {
-            pos, prev: pos, dir: vec2(0.0, 1.0), born: self.tick as i64 - (age * YEAR as f32) as i64, seed, line: self.rng.next() as u32, female, culture, town: Id::NONE, home: Id::NONE, mother: Id::NONE, father: Id::NONE,
+            pos, prev: pos, seen: Vec2::ZERO, dir: vec2(0.0, 1.0), born: self.tick as i64 - (age * YEAR as f32) as i64, seed, line: self.rng.next() as u32, female, culture, town: Id::NONE, home: Id::NONE, mother: Id::NONE, father: Id::NONE,
             spouse: Id::NONE, kids: vec![], born_kids: 0, job: Job::None, traits, hp: 100.0, hunger: 0.0, tired: self.rng.f() * 0.6, mood: 0.6, sick: 0, immune_until: 0, dose: 0.0, plan: Plan::None, stage: 0, cell: 0, goal: Id::NONE,
             until: self.tick + self.rng.below(30) as u64, path: vec![], load: None, party: Id::NONE, inside: false, act: Act::Stand, renown: 0, kills: 0, purse: 0.0, story: vec![(self.year(), Life::Born)], favourite: false,
         }

@@ -262,7 +262,7 @@ impl Land {
 
     /// Everything about the ground that has to be known before things are placed on it.
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, focus: Vec2, dist: f32, fog: (f32, f32), fade: f32) {
+    pub fn prepare(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, focus: Vec2, dist: f32, fog: (f32, f32)) {
         let mut last = Instant::now();
         let mut lap = || { let n = Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         self.frame += 1;
@@ -274,7 +274,7 @@ impl Land {
         for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
         self.stats = LandStats { items: self.items.len(), missing: self.wanted.len(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
         self.stats.ms[1] = lap();
-        self.weave(g, scene, env, view, art, pool, fog, fade);
+        self.weave(g, scene, env, view, art, pool, fog);
         self.stats.ms[2] = lap();
         self.water(env, art, pool);
         self.stats.ms[3] = lap();
@@ -429,7 +429,7 @@ impl Land {
     // ---- the net -----------------------------------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
-    fn weave(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, fog: (f32, f32), fade: f32) {
+    fn weave(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, fog: (f32, f32)) {
         let mut total = 0;
         for it in &mut self.items { it.first = total; total += (it.n + 1) * (it.n + 1); }
         let mut nodes_ = std::mem::take(&mut self.nodes);
@@ -482,7 +482,7 @@ impl Land {
                 if lamps_now { a += Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z)); if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); } }
                 let far = 1.0 - (-c.w * fog.0 * 0.0011).exp();
                 let m = (far + fog.1 * (-p.y.max(0.0) * 0.55).exp()).clamp(0.0, 0.85);
-                let dim = super::finish::corner(sx / view.size.x, sy / view.size.y) * fade;
+                let dim = super::finish::corner(sx / view.size.x, sy / view.size.y);
                 let gain = |i: usize| (curve(b[i]) / curve(a[i]).max(0.004)).min(7.0) * (1.0 - m) * dim * GAIN;
                 *o = Knot { a: [sx, w, (x - px) * tpc, (z - pz) * tpc], b: [gain(2), gain(1), gain(0), m * dim * GAIN], y: sy };
             } }

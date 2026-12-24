@@ -6,6 +6,7 @@ use super::ground::{self, Ground};
 use super::mesh::Vertex;
 use super::noise;
 use super::scene::{Inst, Library, Misc, Scene, Sprite};
+use crate::ui::paint::{Paint, Quad};
 use bytemuck::{Pod, Zeroable, cast_slice};
 use glam::{Mat4, Vec3, vec2, vec3};
 use mundarium_sim::map::CHUNK;
@@ -16,15 +17,11 @@ use wgpu::util::DeviceExt;
 pub struct Quality { pub scale: f32, pub msaa: u32, pub shadow: u32, pub bloom: bool, pub detail: f32 }
 impl Default for Quality { fn default() -> Self { Quality { scale: 1.0, msaa: 4, shadow: 2048, bloom: true, detail: 1.0 } } }
 
-/// Things that belong to the picture but not to the world.
-#[derive(Clone, Copy, Default)]
-pub struct Dressing { pub ring: Option<(glam::Vec2, f32, Vec3)>, pub overlay: f32, /** 1 hides the picture completely. */ pub fade: f32 }
-
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
     vp: [[f32; 4]; 4], inv: [[f32; 4]; 4], lvp: [[f32; 4]; 4], eye: [f32; 4], right: [f32; 4], up: [f32; 4], fwd: [f32; 4], sun: [f32; 4], sun_col: [f32; 4], sky: [f32; 4], low: [f32; 4], fog: [f32; 4],
-    map: [f32; 4], wind: [f32; 4], ring: [f32; 4], ring_col: [f32; 4], opts: [f32; 4], pal: [[f32; 4]; ground::PALETTE],
+    map: [f32; 4], wind: [f32; 4], veil: [f32; 4], opts: [f32; 4], pal: [[f32; 4]; ground::PALETTE],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -60,7 +57,7 @@ pub struct Gpu {
     grids: wgpu::Buffer, grid_ranges: [(u32, u32); 3],
     inst: Grow, puffs: Grow, patches: Grow, water: Grow, casters: Grow,
     shadow: wgpu::TextureView, shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
-    land: Option<Land>, targets: Option<Targets>,
+    land: Option<Land>, targets: Option<Targets>, ui: Board,
 }
 pub const CLOUD: u32 = 128;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -153,7 +150,8 @@ impl Gpu {
         let (shadow, shadow_bind) = Self::shadow_map(&dev, &shade, quality.shadow.max(64));
         let (_, no_shadow) = Self::shadow_map(&dev, &shade, 16);
         let vtx = wgpu::BufferUsages::VERTEX;
-        Ok(Gpu { name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None })
+        let ui = Board::new(&dev, out_fmt, &s_lin);
+        Ok(Gpu { ui, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None })
     }
 
     fn shadow_map(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, side: u32) -> (wgpu::TextureView, wgpu::BindGroup) {
@@ -290,8 +288,11 @@ impl Gpu {
         Targets { size, inner, msaa: q.msaa, colour, depth, hdr, bloom, binds, looks, out }
     }
 
-    /// Draws one picture. Without a window it stays in memory for [`Gpu::pixels`].
-    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, dress: Dressing) -> Result<(), String> {
+    /// Draws one picture; `veil` is the strength of the map laid over the land. Without a window, or when `snap` asks for
+    /// it (with or without the interface), the picture also stays in memory for [`Gpu::pixels`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, veil: f32, mut ui: Option<&mut Paint>, snap: Option<bool>) -> Result<(), String> {
+        if let Some(p) = &mut ui { self.ui.load(&self.dev, &self.queue, p, size); }
         if self.targets.as_ref().is_none_or(|t| t.size != size || t.msaa != self.quality.msaa) { self.targets = Some(self.make_targets(size)); }
         let frame = match &self.surf {
             None => None,
@@ -322,10 +323,9 @@ impl Gpu {
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
         let upx = 1.0 / view.px(vec3(view.eye.x, 0.0, view.eye.z) + vec3(view.fwd.x, 0.0, view.fwd.z) * (view.eye.y / -view.fwd.y));
         let mist = smooth(0.17, 0.25, env.day) * smooth(0.36, 0.27, env.day) * 0.42 * (1.0 - env.gloom * 0.4) * smooth(1.0, 0.7, zoom);
-        let ring = dress.ring.unwrap_or((glam::Vec2::ZERO, 0.0, Vec3::ZERO));
         let glob = Globals {
             vp: m4(view.vp), inv: m4(view.inv), lvp: m4(lvp), eye: v4(view.eye, env.time), right: v4(view.right, env.night), up: v4(view.up, env.heat), fwd: v4(view.fwd, zoom), sun: v4(env.sun, env.autumn()), sun_col: v4(env.sun_col, env.bare()), sky: v4(env.sky, mist), low: v4(env.low, upx), fog: v4(env.fog, env.haze * 3.0),
-            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], ring: [ring.0.x, ring.0.y, ring.1, dress.ring.is_some() as u8 as f32], ring_col: v4(ring.2, dress.overlay), opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
+            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, 0.0, 0.0, 0.0], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&glob));
         self.queue.write_buffer(&t.looks[0], 0, bytemuck::bytes_of(&Look { texel: [1.0 / t.inner.0 as f32, 1.0 / t.inner.1 as f32, if self.quality.bloom { 0.16 } else { 0.0 }, 0.42], grade: [0.37, 1.00, 0.18, (env.time * 7.13).fract() * 100.0] }));
@@ -397,8 +397,11 @@ impl Gpu {
             for i in 1..n { full(&t.bloom[i], &self.down, &t.binds[1 + i], false); }
             for i in (0..n - 1).rev() { full(&t.bloom[i], &self.up, &t.binds[n + (n - 1 - i)], true); }
         }
-        let out = match &frame { Some(f) => f.texture.create_view(&Default::default()), None => t.out.create_view(&Default::default()) };
-        full(&out, &self.grade, &t.binds[0], false);
+        let mut outs = vec![];
+        if let Some(f) = &frame { outs.push((f.texture.create_view(&Default::default()), true)); }
+        if frame.is_none() || snap.is_some() { outs.push((t.out.create_view(&Default::default()), snap.unwrap_or(true))); }
+        for (out, _) in &outs { full(out, &self.grade, &t.binds[0], false); }
+        if ui.is_some() { for (out, _) in outs.iter().filter(|o| o.1) { self.ui.draw(&mut enc, out); } }
         self.queue.submit([enc.finish()]);
         if let Some(f) = frame { self.queue.present(f); }
         Ok(())
@@ -429,4 +432,52 @@ fn wet_chunk(g: &Ground, cx: usize, cy: usize) -> bool {
 }
 fn desc2(w: u32, h: u32, mips: u32, samples: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::TextureDescriptor<'static> {
     wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: mips, sample_count: samples, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[], texture_binding_view_dimension: None }
+}
+
+/// Draws the interface over the finished picture.
+struct Board { pipe: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, bind: Option<wgpu::BindGroup>, size: wgpu::Buffer, masks: Option<wgpu::Texture>, images: Option<wgpu::Texture>, lin: wgpu::Sampler, quads: Grow, n: u32 }
+impl Board {
+    fn new(dev: &wgpu::Device, format: wgpu::TextureFormat, lin: &wgpu::Sampler) -> Board {
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui"), source: wgpu::ShaderSource::Wgsl(include_str!("wgsl/ui.wgsl").into()) });
+        let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let tex = |b: u32| wgpu::BindGroupLayoutEntry { binding: b, visibility: vf, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
+        let layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: vf, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }, tex(1), tex(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: vf, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }] });
+        let pl = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x4, 5 => Float32x4];
+        let pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ui"), layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("ui_vs"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Quad>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &attrs })] },
+            primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("ui_fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+            multiview_mask: None, cache: None,
+        });
+        let size = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        Board { pipe, layout, bind: None, size, masks: None, images: None, lin: lin.clone(), quads: Grow::new(dev, wgpu::BufferUsages::VERTEX), n: 0 }
+    }
+    fn load(&mut self, dev: &wgpu::Device, q: &wgpu::Queue, p: &mut Paint, size: (u32, u32)) {
+        for (at, atlas, format) in [(&mut self.masks, &mut p.masks, wgpu::TextureFormat::R8Unorm), (&mut self.images, &mut p.images, wgpu::TextureFormat::Rgba8Unorm)] {
+            let side = atlas.side as u32;
+            let t = at.get_or_insert_with(|| { atlas.dirty = Some((0, atlas.side)); dev.create_texture(&desc2(side, side, 1, 1, format, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST)) });
+            if let Some((a, b)) = atlas.dirty.take() {
+                let row = atlas.side * atlas.deep;
+                q.write_texture(wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: 0, y: a as u32, z: 0 }, ..t.as_image_copy() }, &atlas.px[a * row..b * row], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: None }, wgpu::Extent3d { width: side, height: (b - a) as u32, depth_or_array_layers: 1 });
+            }
+        }
+        if self.bind.is_none() {
+            let v = |t: &Option<wgpu::Texture>| t.as_ref().unwrap().create_view(&Default::default());
+            self.bind = Some(dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.size.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v(&self.masks)) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v(&self.images)) }, wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.lin) }] }));
+        }
+        q.write_buffer(&self.size, 0, cast_slice(&[size.0 as f32, size.1 as f32, 0.0, 0.0]));
+        self.quads.fill(dev, q, cast_slice(&p.list));
+        self.n = p.list.len() as u32;
+    }
+    fn draw(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let Some(bind) = &self.bind else { return };
+        if self.n == 0 { return; }
+        let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("ui"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })], ..Default::default() });
+        p.set_pipeline(&self.pipe);
+        p.set_bind_group(0, bind, &[]);
+        p.set_vertex_buffer(0, self.quads.buf.slice(..));
+        p.draw(0..6, 0..self.n);
+    }
 }

@@ -78,7 +78,10 @@ impl World {
         let looks: Vec<(u8, u8)> = (0..self.towns.slots()).map(|s| self.towns.id_at(s).map_or((255, 0), look)).collect();
         out.people.clear();
         out.inside = 0;
-        for (id, p) in self.people.iter() {
+        for (id, p) in self.people.iter_mut() {
+            // A person who was out of sight appears on the spot; nobody slides across half the map.
+            let prev = if p.seen == Vec2::ZERO || p.seen.distance_squared(p.pos) > 64.0 { p.pos } else { p.seen };
+            p.seen = if p.inside { Vec2::ZERO } else { p.pos };
             if p.inside { out.inside += 1; continue; }
             let (mut hue, epoch) = if self.towns.has(p.town) { looks[p.town.slot()] } else { (255, 0) };
             let age = p.age(now);
@@ -98,11 +101,11 @@ impl World {
                 if let Some(s) = self.states.get(q.state) { hue = s.hue; epoch = s.epoch; }
             }
             if p.job == Job::Soldier { f |= pf::FIGHTER; }
-            out.people.push(PersonView { id, pos: p.pos, prev: p.prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
+            out.people.push(PersonView { id, pos: p.pos, prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
         }
         out.total = self.people.len() as u32;
         out.beasts.clear();
-        out.beasts.extend(self.beasts.iter().map(|(id, a)| BeastView { id, kind: a.kind, pos: a.pos, prev: a.prev, dir: a.dir, act: a.act, seed: a.seed, size: 0.55 + 0.45 * smooth(0.0, 1.6, (now as i64 - a.born) as f32 / YEAR as f32), owned: a.town.some() }));
+        out.beasts.extend(self.beasts.iter_mut().map(|(id, a)| { let prev = if a.seen == Vec2::ZERO || a.seen.distance_squared(a.pos) > 64.0 { a.pos } else { a.seen }; a.seen = a.pos; BeastView { id, kind: a.kind, pos: a.pos, prev, dir: a.dir, act: a.act, seed: a.seed, size: 0.55 + 0.45 * smooth(0.0, 1.6, (now as i64 - a.born) as f32 / YEAR as f32), owned: a.town.some() } }));
         out.buildings.clear();
         out.buildings.extend(self.buildings.iter().map(|(id, b)| BuildingView { id, kind: b.kind, pos: b.pos, angle: b.angle, culture: b.culture, epoch: b.epoch, seed: b.seed, done: b.done, hp: b.hp, burning: b.fire > 0.0, ruin: b.ruin, hue: if self.towns.has(b.town) { looks[b.town.slot()].0 } else { 255 }, lit: b.ready() && (b.kind != Kind::House || b.tenants > 0) }));
         out.towns.clear();
