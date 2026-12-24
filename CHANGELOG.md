@@ -1,5 +1,16 @@
 # Changelog / Historia zmian
 
+## 0.9.0-beta.2
+
+What the first beta showed on other computers. / Co pierwsza beta pokazała na innych komputerach.
+
+- Going from a large world to a smaller one no longer ends the game. / Przejście z dużego świata do mniejszego nie kończy gry.
+- On virtual Macs people and trees are no longer drawn as houses. / Na wirtualnych Macach ludzie i drzewa nie wyglądają jak domy.
+- Narrow streams keep their water, bridges reach both banks, evenings have a golden hour, snowfall can be seen. / Wąskie
+  strumienie mają wodę, mosty sięgają obu brzegów, wieczorem jest złota godzina, a śnieg widać.
+- Mountain towns keep their goats, and crowded towns send out families. / Górskie osady nie tracą kóz, a z przeludnionych
+  miast odchodzą rodziny.
+
 ## 0.9.0-beta.1
 
 First public version, made to try the packages on real systems. / Pierwsza publiczna wersja, do sprawdzenia paczek na
