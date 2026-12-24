@@ -255,7 +255,7 @@ impl Stage {
         let mut hues = vec![255u8; 4096];
         for t in &f.towns { if t.id.slot() < hues.len() { hues[t.id.slot()] = t.hue; } }
         let realm = |c: usize| hues.get(m.owner[c] as usize).copied().filter(|_| m.owner[c] != 0).unwrap_or(255);
-        let realms: Vec<([u8; 3], [u8; 3])> = (0..=255).map(|h| realm_colours(h)).collect();
+        let realms: Vec<([u8; 3], [u8; 3])> = (0..=255).map(realm_colours).collect();
         let scale = self.layer.scale();
         self.tainted = m.rad.iter().any(|&v| v >= 3);
         self.veil = (0..m.len()).map(|c| {
