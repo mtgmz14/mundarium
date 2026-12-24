@@ -2,6 +2,7 @@
 //! gets its speed from remembering: the ground and the trees are painted rarely and only put together in every frame.
 pub mod art;
 pub mod bake;
+pub mod crowd;
 pub mod grove;
 pub mod land;
 pub mod raster;
@@ -17,6 +18,7 @@ use super::ground::Ground;
 use super::scene::{Library, Scene, Sort, Sprite};
 use crate::pool::{Pool, Split};
 use art::*;
+use crowd::Crowd;
 use glam::{Vec3, Vec3A, vec2, vec3};
 use grove::Grove;
 use land::Land;
@@ -32,6 +34,7 @@ pub struct Soft {
     casts: Vec<Cast>,
     pub land: Land,
     grove: Grove,
+    crowd: Crowd,
     stand: stand::Stand,
     outs: Vec<Out>,
     tiles: Vec<Tile>,
@@ -41,12 +44,14 @@ pub struct Soft {
     pub times: Times,
     /// Milliseconds of processor time that work in the background still has to get.
     owed: f32,
+    /// How many usual frames the last one took. Slow pictures must not hold up the light and the season.
+    pace: f32,
 }
 /// Shape of a thing for its shadow.
 enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32 } }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
+pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, and with ground less sharp than it should be. */ pub flaws: [usize; 2], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
 
 impl Soft {
     pub fn new(lib: &Library, threads: usize) -> Soft {
@@ -66,7 +71,7 @@ impl Soft {
         }).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0 }
+        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); }
@@ -105,11 +110,18 @@ impl Soft {
         // places seen for the first time are blurred until they are painted, which is worth a few slower frames.
         // After a jump almost everything is missing, and then a second of slower frames is better than three of blur.
         let missing = self.land.stats.missing;
+        self.times.flaws[0] += (self.land.stats.stale > 0) as usize;
+        self.times.flaws[1] += (missing > 0) as usize;
         let (fresh, blurred) = (missing > 60, missing + self.land.stats.coming > 5);
-        self.owed = (self.owed + if blurred { 9.0 } else { 5.0 }).min(30.0);
+        let slow = self.pace;
+        self.owed = (self.owed + (if blurred { 9.0 } else { 5.0 }) * slow).min(30.0 * slow);
         // Somebody who has just laid a map over the land is waiting for it.
-        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh { 26.0 } else if self.owed > 14.0 { if blurred { 9.0 } else { 4.0 } } else { 0.0 };
-        let mut seedlings = if spare > 0.0 { self.grove.plan(&calm, view, spare * 0.35) } else { vec![] };
+        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh { 26.0 } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
+        let leafy = self.leafy(&calm);
+        let mut seedlings = if spare > 0.0 { self.grove.plan(&leafy, view, spare * 0.35) } else { vec![] };
+        // Nobody should be a mere patch of colour for longer than a moment.
+        let pitch = (-view.fwd.y).clamp(-1.0, 1.0).asin();
+        let mut sketches = self.crowd.plan(pitch, if aim <= 0.0 { 1e6 } else { 3.0 });
         let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
         let mut next = shop.moment();
         for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
@@ -126,7 +138,7 @@ impl Soft {
             for a in (0..l.len()).step_by(part) { jobs.push((i, a, (a + part).min(l.len()))); }
         }
         let foggy = self.art.show(env.fog);
-        let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: env.autumn(), bare: env.bare(), clock: env.time };
+        let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: leafy.autumn(), bare: leafy.bare(), clock: env.time };
         let clouds = &scene.cloud;
         let size_ = vec2(g.map.w as f32, g.map.h as f32);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
@@ -134,7 +146,7 @@ impl Soft {
         let lamps = &scene.light;
         let lamp = |x: f32, z: f32| -> Vec3A { if lamps.len() != g.map.w * g.map.h { Vec3A::ZERO } else { Vec3A::from_array(bake::lamp_at(lamps, g.map.w, g.map.h, x, z)) } };
         let curve = |v: f32| { let t = (v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP); self.art.curve[(t as usize).min(TONE)] };
-        let (land, grove, models) = (&self.land, &self.grove, &self.models);
+        let (land, grove, models, crowd) = (&self.land, &self.grove, &self.models, &self.crowd);
         let bw = g.map.w / 4;
         let bh = g.map.h / 4;
         let outs = Split::new(&mut self.outs);
@@ -190,9 +202,8 @@ impl Soft {
                         let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else { 0.0 };
                         let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
                         let spot = Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) };
-                        let small = matches!(s, Sort::PersonFar | Sort::Person) && px < 10.0;
-                        if small { sun.speck(model, k, spot, &grid, 0.21, out); }
-                        else if s == Sort::Beast && px < 9.0 { sun.speck(model, k, spot, &grid, 0.34, out); }
+                        let small = s == Sort::PersonFar || s == Sort::Person && px < 24.0;
+                        if small || s == Sort::Beast && px < 20.0 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot, &grid, out) { sun.speck(model, k, spot, &grid, if small { 0.17 } else { 0.30 }, out); } }
                         else { sun.place(model, k, spot, &grid, px, out); }
                     }
                 }
@@ -210,13 +221,14 @@ impl Soft {
         // Put everything together, tile by tile.
         let t = std::time::Instant::now();
         let back = 0x0a0706;
-        let (outs, land, art, grove, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.puffs, &self.puff_bins);
+        let (outs, land, art, grove, crowd, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.crowd, &self.puffs, &self.puff_bins);
         let tiles = Split::new(&mut self.tiles);
         let frame = Split::new(frame);
         let edges = self.smooth_edges;
         let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
-        let chores = desks.len() + seedlings.len();
-        let (desk, moment, seedling, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop);
+        let planted = desks.len() + seedlings.len();
+        let chores = planted + sketches.len();
+        let (desk, moment, seedling, sketch, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), Split::new(&mut sketches), &shop);
         let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
         let clock = Split::new(&mut clocks);
         self.pool.run(chores + grid.tiles(), |id, j| {
@@ -225,7 +237,8 @@ impl Soft {
             let mut last = std::time::Instant::now();
             // Long jobs go first, so that no core is left with one at the end.
             if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, patience) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            if j < chores { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &calm, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < planted { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < chores { unsafe { sketch.at(j - planted) }.draw(lib, art); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
             let j = j - chores;
             let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - last).as_secs_f32() * 1000.0; last = n; };
             let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * TH as i32);
@@ -243,6 +256,7 @@ impl Soft {
                 late.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
                 for (_, w, i) in late { match &outs[w as usize].late[i as usize] {
                     Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                    Late::Figure { put, picture } => { let p = crowd.pictures[*picture as usize].as_ref().unwrap(); figure(t, put, p.w, p.h, &p.body, &p.cloth); }
                     Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h }); }
                 } }
             }
@@ -256,9 +270,13 @@ impl Soft {
         self.owed = (self.owed - self.times.parts[5]).max(-20.0);
         self.land.collect(next.pop(), desks);
         self.grove.collect(seedlings);
+        self.crowd.collect(sketches);
         self.times.raster = ms(t);
         self.times.all = ms(t0);
+        if aim > 0.0 { self.pace += ((self.times.all / 16.7).clamp(1.0, 6.0) - self.pace) * 0.2; }
     }
+    /// The light of now in the season that the ground shows.
+    fn leafy(&self, calm: &Env) -> Env { self.land.lit_for().map_or(*calm, |l| Env { season: l.season, heat: l.heat, ..*calm }) }
     /// Work in the background while nothing has to be drawn: new light, changed ground, trees seen from another side.
     /// Returns before `until`, or a little later if a piece of work took longer than expected.
     #[allow(clippy::too_many_arguments)]
@@ -274,7 +292,8 @@ impl Soft {
             if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 { return; }
             // Two threads often share one core, so four of them do the work of a little more than two.
             let spare = (left * threads * share).min(24.0);
-            let mut seedlings = self.grove.plan(&calm, view, spare * 0.35);
+            let leafy = self.leafy(&calm);
+            let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35);
             let caster = casters(&self.casts, &self.sorts, scene);
             let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
             let mut next = shop.moment();
@@ -284,7 +303,7 @@ impl Soft {
             {
                 let land = &self.land;
                 let (desk, moment, seedling, shop, art) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop, &self.art);
-                self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &calm, view); });
+                self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); });
             }
             drop(shop);
             self.land.collect(next.pop(), desks);

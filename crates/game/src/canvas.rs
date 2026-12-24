@@ -118,6 +118,8 @@ impl Canvas {
         if let Back::Mill { soft, .. } = &mut self.back { soft.rest(&s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.ahead), s.veil_goal(), until); }
     }
     pub fn shot(&mut self) -> Option<(u32, u32, Vec<u8>)> { self.shot.take() }
+    /// Light and season of the ground in the last picture, if they may lag behind the time.
+    pub fn laid(&self) -> Option<crate::gfx::env::Env> { match &self.back { Back::Mill { soft, .. } => soft.land.lit_for().copied(), _ => None } }
 }
 fn bytes(p: &[u32]) -> Vec<u8> { p.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect() }
 

@@ -72,6 +72,8 @@ pub struct Stage {
     pub drawn: View,
     /// What will be seen next, for renderers that have to prepare it.
     pub ahead: Ahead,
+    /// Light and season that the ground shows, if it does not follow the time at once.
+    pub laid: Option<Env>,
     /// The camera of the last picture and its movement: across, along, nearer (as a logarithm) and round, all per second.
     trail: Camera, motion: [f32; 4],
 }
@@ -129,7 +131,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -252,7 +254,8 @@ impl Stage {
     pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32) {
         self.scene.clear(&self.lib);
         let Some(p) = &self.parcel else { return };
-        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
+        let soil = self.laid.map_or(self.env, |l| Env { season: l.season, heat: l.heat, ..self.env });
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo };
         self.scene.build(&shot, &self.fx);
     }
 

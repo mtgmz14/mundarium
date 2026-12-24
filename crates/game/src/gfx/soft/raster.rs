@@ -504,6 +504,46 @@ pub fn stamp(t: &mut Tile, p: &Put, s: &Stamp) {
     }
 }
 
+/// Where a small figure stands: the corner of its picture, points of the screen for one of the picture, the row of the
+/// feet, inverse distance there and how it grows per row up the body and down the ground, light, colour of the clothes.
+#[derive(Clone, Copy)]
+pub struct Feet { pub x: f32, pub y: f32, pub f: f32, pub foot: f32, pub z: f32, pub up: f32, pub down: f32, pub tint: [u16; 3], pub cloth: [u16; 3] }
+/// Puts a figure on the screen, blending its points so that it glides instead of jumping from pixel to pixel.
+pub fn figure(t: &mut Tile, p: &Feet, w: usize, h: usize, body: &[u64], cloth: &[u32]) {
+    if w < 2 || h < 2 { return; }
+    let k = 1.0 / p.f;
+    let (y0, y1) = (((p.y - 0.5).ceil() as i32).max(t.y), ((p.y + h as f32 * p.f - 0.5).ceil() as i32).min(t.y + t.h));
+    let (x0, x1) = (((p.x - 0.5).ceil() as i32).max(t.x), ((p.x + w as f32 * p.f - 0.5).ceil() as i32).min(t.x + t.w));
+    if x0 >= x1 { return; }
+    let (du, last) = ((k * 65536.0) as i32, ((w - 1) << 16) as i32 - 1);
+    for y in y0..y1 {
+        let at = y as f32 + 0.5;
+        let v = ((at - p.y) * k - 0.5).clamp(0.0, (h - 1) as f32 - 0.001);
+        let (iv, fv) = (v as usize * w, (v.fract() * 8.0) as u64);
+        let z = p.z + if at < p.foot { (p.foot - at) * p.up } else { (at - p.foot) * p.down };
+        let (a, b) = (&body[iv..iv + w], &body[iv + w..iv + 2 * w]);
+        let (ca, cb) = (&cloth[iv..iv + w], &cloth[iv + w..iv + 2 * w]);
+        let mut u = (((x0 as f32 + 0.5 - p.x) * k - 0.5) * 65536.0) as i32;
+        let o = (y - t.y) as usize * PITCH + (x0 - t.x) as usize;
+        let n = (x1 - x0) as usize;
+        for (c, d) in t.col[o..o + n].iter_mut().zip(&mut t.dep[o..o + n]) {
+            let q = u.clamp(0, last);
+            u += du;
+            if z <= *d { continue; }
+            let (i, fu) = ((q >> 16) as usize, (q >> 13 & 7) as u64);
+            // Four numbers at once: none of them outgrows its sixteen bits.
+            let s = (a[i] * (8 - fu) + a[i + 1] * fu) * (8 - fv) + (b[i] * (8 - fu) + b[i + 1] * fu) * fv;
+            let cover = (s >> 54) as u32;
+            if cover < 5 { continue; }
+            let (fu, fv) = (fu as u32, fv as u32);
+            let m = ((ca[i] * (8 - fu) + ca[i + 1] * fu) * (8 - fv) + (cb[i] * (8 - fu) + cb[i + 1] * fu) * fv) >> 6;
+            let ch = |from: u32, to: u32, i: usize| { let v = (((s >> from) as u32 & 0xffff) >> 6) * p.tint[i] as u32 + m * p.cloth[i] as u32; ((v >> 8) + (*c >> to & 255) * (255 - cover) / 255).min(255) << to };
+            *c = ch(0, 16, 0) | ch(16, 8, 1) | ch(32, 0, 2);
+            if cover > 140 { *d = z; }
+        }
+    }
+}
+
 /// The same with blended texels, for pictures shown larger than they were painted.
 fn stamp_smooth(t: &mut Tile, p: &Put, s: &Stamp, du: f32, dv: f32) {
     let tall = 1.0 / (p.y1 - p.y0);

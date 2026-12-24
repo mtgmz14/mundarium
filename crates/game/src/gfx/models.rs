@@ -371,7 +371,10 @@ pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
     mesh(|b| match kind {
         Kind::Wall => { b.col(k.wall).boxy(Vec3::ZERO, vec3(1.08, 0.95, 0.5)); }
         Kind::Tower | Kind::Gate => { b.col(k.wall).boxy(Vec3::ZERO, vec3(0.95, h * 0.85, 0.8)).col(k.roof).hip(Vec3::Y * h * 0.85, 0.95, 0.8, h * 0.2, 0.1); }
-        Kind::Market => { b.col(0x9a8a68).boxy(Vec3::ZERO, vec3(2.2, 0.05, 2.2)); for (x, z) in [(0.7, 0.5), (-0.7, 0.5), (0.1, -0.8)] { b.col(BANNER).mat(mat::BANNER).boxy(vec3(x, 0.05, z), vec3(0.6, 0.5, 0.6)); } }
+        Kind::Market => {
+            b.col(0x9a8a68).cyl(Vec3::ZERO, 1.15, 1.10, 0.05, 10);
+            for i in 0..6 { let a = i as f32 / 6.0 * TAU + 0.3; let p = vec3(a.cos() * 0.78, 0.0, a.sin() * 0.78); b.col(DARKWOOD).boxy(p + Vec3::Y * 0.05, vec3(0.30, 0.17, 0.30)).col(0xd9cfb6).boxy(p + Vec3::Y * 0.42, vec3(0.50, 0.05, 0.44)); if i % 2 == 0 { b.col(BANNER).mat(mat::BANNER).boxy(p + Vec3::Y * 0.46, vec3(0.24, 0.03, 0.44)); } }
+        }
         Kind::Dock => { b.col(PALEWOOD).boxy(vec3(0.55, 0.1, 0.0), vec3(2.1, 0.1, 0.52)).col(k.wall).boxy(vec3(-0.6, 0.0, -0.6), vec3(0.8, 0.6, 0.8)).col(k.roof).hip(vec3(-0.6, 0.6, -0.6), 0.95, 0.95, 0.4, 0.3); }
         Kind::Mine => { b.col(0x7f776c).block(vec3(-0.3, 0.0, 0.0), vec3(1.5, 0.95, 1.7), vec2(0.45, 0.5)); }
         Kind::Mill => { b.col(k.wall).block(Vec3::ZERO, vec3(1.0, 1.6, 1.0), vec2(0.66, 0.66)).col(k.roof).hip(Vec3::Y * 1.6, 0.9, 0.9, 0.55, 0.05); b.bone(bone::SAILS, vec3(0.64, 1.58, 0.0)); for i in 0..4 { let a = i as f32 * FRAC_PI_2 + 0.4; let d = vec3(0.0, a.cos(), a.sin()); b.col(0xe9dfc8).beam(vec3(0.64, 1.58, 0.0) + d * 0.2, vec3(0.64, 1.58, 0.0) + d * 1.04, 0.15); } }
@@ -380,7 +383,9 @@ pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
         _ => {
             let s = r * 1.35;
             let wall = h * if c == Culture::Yrven { 0.42 } else { 0.55 };
-            if c == Culture::Tazgar && e < 2 { b.col(k.wall).cyl(Vec3::ZERO, s * 0.52, s * 0.52, wall, 6).col(k.roof).cyl(Vec3::Y * wall, s * 0.56, 0.05, h - wall, 6); }
+            if c == Culture::Tazgar && e < 2 { b.col(k.trim).cyl(Vec3::Y * wall * 0.78, s * 0.53, s * 0.53, wall * 0.16, 6).col(k.wall).cyl(Vec3::ZERO, s * 0.52, s * 0.52, wall, 6).col(k.roof).cyl(Vec3::Y * wall, s * 0.56, 0.05, h - wall, 6); }
+            // Flat roofs with a dome in the middle.
+            else if c == Culture::Tazgar { let r = s * 0.29; let wall = (h - 0.30 - r * 1.25).max(h * 0.4); b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)).col(k.trim).boxy(Vec3::Y * (wall - 0.13), vec3(s * 0.93, 0.07, s * 1.01)).col(k.wall2).boxy(Vec3::Y * wall, vec3(s * 0.80, 0.06, s * 0.88)).col(if e == 2 { k.roof } else { k.roof2 }).lathe(Vec3::Y * (wall + 0.06), 8, &[(r * 1.05, 0.0), (r * 0.88, r * 0.68), (r * 0.42, r * 1.02), (0.03, r * 1.28)], true); }
             else { b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)); b.col(k.roof); if c == Culture::Halmar { b.hip(Vec3::Y * wall, s * 1.02, s * 1.1, h - wall, s * 0.95); } else { b.hip(Vec3::Y * wall, s * 1.02, s * 1.08, (h - wall) * if c == Culture::Skarn { 0.7 } else { 1.0 }, s * 0.12); } }
         }
     })
@@ -436,9 +441,13 @@ pub fn person(c: Culture, female: bool, fighter: bool, e: u8) -> Mesh {
 /// Minimal figure for the middle distance.
 pub fn person_far(c: Culture, fighter: bool) -> Mesh {
     mesh(|b| {
-        let cloth = match c { Culture::Halmar => 0xb08a5e, Culture::Tazgar => 0xb56a3a, Culture::Yrven => 0x6f8a52, Culture::Skarn => 0x6a6470 };
-        b.col(0x4a3a2c).boxy(vec3(0., 0., 0.), vec3(0.08, 0.14, 0.11)); if fighter { b.col(BANNER).mat(mat::BANNER); } else { b.col(cloth).mat(mat::CLOTH); }
-        b.block(vec3(0., 0.13, 0.), vec3(0.11, 0.21, 0.16), vec2(0.9, 1.0)).col(if fighter { 0x9aa0a6 } else { 0xd8ac84 }).mat(if fighter { mat::METAL } else { mat::SKIN }).block(vec3(0., 0.34, 0.), vec3(0.10, 0.10, 0.10), vec2(0.8, 0.8));
+        let (cloth, legs, hat) = match c { Culture::Halmar => (0x9c7f5c, 0x5a4634, 0xb49a5e), Culture::Tazgar => (0x9c6640, 0x6b4a30, 0x5b3a26), Culture::Yrven => (0x68794f, 0x4c4a34, 0x8a744c), Culture::Skarn => (0x645f69, 0x45403f, 0x6e4530) };
+        b.col(legs).block(vec3(0., 0., 0.), vec3(0.085, 0.17, 0.125), vec2(0.95, 0.85));
+        if fighter { b.col(BANNER).mat(mat::BANNER); } else { b.col(cloth).mat(mat::CLOTH); }
+        b.block(vec3(0., 0.16, 0.), vec3(0.090, 0.18, 0.155), vec2(0.78, 0.70));
+        b.col(0xd0a680).mat(mat::SKIN).lathe(vec3(0., 0.33, 0.), 6, &[(0.030, 0.0), (0.050, 0.03), (0.050, 0.07)], true);
+        if fighter { b.col(0x8d9298).mat(mat::METAL); } else { b.col(hat).mat(mat::PLAIN); }
+        b.lathe(vec3(0., 0.385, 0.), 6, &[(0.060, 0.0), (0.046, 0.035), (0.0, 0.065)], true);
     })
 }
 

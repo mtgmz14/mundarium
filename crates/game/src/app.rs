@@ -77,7 +77,7 @@ pub struct App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], rest: f32, tris: usize }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 2], rest: f32, tris: usize }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -507,6 +507,7 @@ impl App {
             return Ok(true);
         }
         mark(&mut self.log, 4);
+        self.stage.laid = c.laid();
         for i in 0..4 { self.log.draw[i] += c.laps[i]; }
         if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } self.log.tris += t.tris; }
         if let Some(shot) = c.shot() { self.take(shot); mark(&mut self.log, 5); }
@@ -706,7 +707,7 @@ impl App {
     /// Numbers for long tests: one line every ten seconds.
     fn note(&mut self, real: f32, work: f32, new: bool) {
         use std::io::Write;
-        let (done, rest) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0), |t| (t.done, t.rest));
+        let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 2]), |t| (t.done, t.rest, t.flaws));
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
@@ -718,8 +719,8 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} triangles={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1));
-        l.done = done; l.rest = rest; l.tris = 0;
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={}", l.total, n as f32 / l.age, (self.set.sharpness * if self.set.adapt { self.scale } else { 1.0 }).clamp(0.3, 1.0), memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1));
+        l.done = done; l.rest = rest; l.flaws = flaws; l.tris = 0;
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11];
     }
 }

@@ -5,6 +5,7 @@ use super::super::env::Env;
 use super::super::mesh::{Mesh, bone, mat};
 use super::super::scene::{Inst, fl};
 use super::art::*;
+use super::crowd::Crowd;
 use super::raster::*;
 use super::simd::F4;
 use glam::{Affine3A, Mat4, Quat, Vec3, Vec3A, Vec4, vec3, vec3a};
@@ -99,7 +100,7 @@ impl Model {
 pub struct Tri { pub p: [P; 3], pub c: [[u8; 3]; 3], pub uv: [[f32; 2]; 3], pub tex: u8, pub mip: u8, /** Which surface it is; edges between surfaces are smoothed at the end. Nothing for none. */ pub mark: u8 }
 /// Things drawn after the ground because their edges are soft.
 #[derive(Clone, Copy)]
-pub enum Late { Dot { x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32 }, Stamp { put: Put, image: u32 } }
+pub enum Late { Dot { x0: f32, y0: f32, x1: f32, y1: f32, z: f32, c: u32 }, Stamp { put: Put, image: u32 }, Figure { put: Feet, picture: u32 } }
 
 /// What one worker has prepared in this frame.
 #[derive(Default)]
@@ -140,7 +141,7 @@ fn tool(act: u8, ph: f32, b: u8) -> f32 {
     match act { 4 => -0.75 + 1.05 * s, 5 => -2.55 + 0.30 * s, 6 => -0.70 + 0.90 * s, 7 => -1.75 + 0.55 * s, 11 => -0.70 + 0.95 * s, _ => -0.22 }
 }
 /// Movement of one bone, or `None` if the part is not shown.
-fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3A> {
+pub(super) fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3A> {
     let around = |a: f32| Affine3A::from_translation(j) * Affine3A::from_quat(Quat::from_rotation_z(a)) * Affine3A::from_translation(-j);
     let s = ph.sin();
     let walk = act == Act::Walk as u8 || act == Act::Carry as u8;
@@ -313,7 +314,43 @@ impl Sun<'_> {
             grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
         }
     }
-    /// A person or an animal only a few pixels tall: soft patches of colour.
+    fn curve(&self, v: f32) -> f32 { self.art.curve[(((v.max(0.0) * 0.18).sqrt() * (TONE as f32 / TONE_TOP)) as usize).min(TONE)] }
+    /// A person or an animal seen from afar, as a small picture. Returns false as long as there is none like it.
+    pub fn figure(&self, crowd: &Crowd, slot: usize, k: &Inst, spot: Spot, grid: &Grid, out: &mut Out) -> bool {
+        let (v, e) = (self.view, self.env);
+        let at = Vec3::from_array(k.pos);
+        let c = v.vp * at.extend(1.0);
+        if c.w < v.near { return true; }
+        let iw = 1.0 / c.w;
+        let (x, y) = ((c.x * iw * 0.5 + 0.5) * v.size.x, (0.5 - c.y * iw * 0.5) * v.size.y);
+        let px = v.scale * iw * k.scale;
+        let flat = (1.0 - v.fwd.y * v.fwd.y).sqrt().max(0.05);
+        let ahead = (k.rot[0] * v.fwd.x + k.rot[1] * v.fwd.z) / flat;
+        let Some(i) = crowd.find(slot, k.rot[0] * v.right.x + k.rot[1] * v.right.z, ahead, k.anim[0], k.phase, px) else { return false };
+        let p = crowd.pictures[i].as_ref().unwrap();
+        let f = px / p.ppu;
+        let (seed, two, flags) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0, k.anim[3]);
+        let here = e.sun_col * (0.62 * spot.sun[1] * spot.shade) + e.sky * 0.85 + Vec3::from(spot.lamps);
+        let m = (1.0 - self.mist_at(c.w, at.y) * 0.6) * self.corner(x, y);
+        let mut own = if flags & fl::SICK != 0 { vec3(0.72, 1.02, 0.66) } else { Vec3::ONE };
+        if flags & fl::PICKED != 0 { own *= 1.35; }
+        if flags & fl::GLOW != 0 { own *= vec3(0.8, 1.45, 0.7); }
+        let white = self.curve(super::crowd::WHITE);
+        let tint = std::array::from_fn(|i| (self.curve(here[i]) / white * own[i] * m * 256.0).clamp(0.0, 1600.0) as u16);
+        // From afar all dyes look a little more alike.
+        let dress = if p.dyed { mix(dye(seed), Vec3A::ONE, 0.30) * p.own * (0.72 + two * 0.40) } else { vec3a(lin(k.tint[0]), lin(k.tint[1]), lin(k.tint[2])) };
+        let dress = self.show(dress * Vec3A::from(here * own) * 1.15);
+        let cloth = dress.map(|v| (v as f32 * m * 1.004) as u16);
+        let step = if matches!(k.anim[0], 1..=3) { k.phase.cos().abs() * 0.02 * px } else { 0.0 };
+        let (x0, y0) = (x - p.foot.0 * f, y - p.foot.1 * f - step);
+        let put = Feet { x: x0, y: y0, f, foot: y, z: iw * 1.0006, up: -v.fwd.y / flat * iw / v.scale, down: flat / (-v.fwd.y).max(0.1) * iw / v.scale * 1.06, tint, cloth };
+        let id = out.late.len() as u32;
+        out.late.push(Late::Figure { put, picture: i as u32 });
+        let bins = &mut out.late_bins;
+        grid.touch(x0, y0, x0 + p.w as f32 * f, y0 + p.h as f32 * f, |b| bins[b].push((iw, id)));
+        true
+    }
+    /// The same while its picture is still being painted: soft patches of colour.
     pub fn speck(&self, m: &Model, k: &Inst, spot: Spot, grid: &Grid, wide: f32, out: &mut Out) {
         let at = Vec3::from_array(k.pos);
         let c = self.view.vp * at.extend(1.0);

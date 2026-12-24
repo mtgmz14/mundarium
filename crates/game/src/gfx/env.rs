@@ -54,8 +54,10 @@ impl Env {
     pub fn air(&self, zoom: f32) -> f32 { self.haze * 3.0 * lerp(1.0, 0.30, smooth(0.62, 0.98, zoom)) }
     /// Mist of the early morning, thinner for a high eye.
     pub fn dawn(&self, zoom: f32) -> f32 { smooth(0.17, 0.25, self.day) * smooth(0.36, 0.27, self.day) * 0.42 * (1.0 - self.gloom * 0.4) * smooth(1.0, 0.7, zoom) }
-    pub fn snow(&self, celsius: f32) -> f32 { smooth(1.0, -3.0, celsius + self.heat) }
-    pub fn autumn(&self) -> f32 { let d = ((self.season - 0.63 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.17, 0.03, d) }
+    /// Snow on roofs and trees. It comes a little later than on the ground and melts sooner.
+    pub fn snow(&self, celsius: f32) -> f32 { smooth(0.2, -3.6, celsius + self.heat) }
+    /// Leaves turn in the autumn and keep their colour until they fall; the new ones are green.
+    pub fn autumn(&self) -> f32 { smooth(0.46, 0.60, self.season) * smooth(0.985, 0.93, self.season) }
     pub fn bare(&self) -> f32 { let d = ((self.season - 0.88 + 0.5).rem_euclid(1.0) - 0.5).abs(); smooth(0.18, 0.05, d) }
     /// Brightness of open ground, used by simple effects that need one number.
     pub fn level(&self) -> f32 { sat((self.sun_col * 0.30 + self.sky).element_sum() / 3.0) }

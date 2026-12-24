@@ -20,14 +20,14 @@ const NONE: u16 = u16::MAX;
 /// Side of a chunk in steps of the fine net, and its logarithm.
 const SIDE: usize = CHUNK * FINE;
 const TOPE: usize = SIDE.trailing_zeros() as usize;
-/// How many changes of light the coarsest pictures may miss, and for how many frames slow changes of the land are gathered.
+/// How many changes of light the coarsest pictures may miss, and for how many seconds slow changes of the land are gathered.
 const OLD: u32 = 12;
-const PATIENCE: u64 = 75;
+const PATIENCE: f32 = 1.2;
 /// Urgency of work that has to be done at once, whatever time there is.
 const URGENT: f32 = -10.0;
 
 #[derive(Default)]
-struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, next: Vec<u32>, next_id: u32, used: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Frame from which the changed part should be painted. */ due: u64 }
+struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Sun and sky for which it was lit, see `glow`. */ was: (Vec3, Vec3), next: Vec<u32>, next_id: u32, used: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32 }
 
 /// A square of land to draw with a picture that covers it. Place and size in cells, `n` squares along each side.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +54,8 @@ pub struct Land {
     needed: usize,
     ease: f32,
     frame: u64,
+    /// Seconds since the start, for changes that may wait.
+    born: Instant, clock: f32,
     now: Option<Moment>,
     next: Option<Moment>,
     next_id: u32,
@@ -90,13 +92,15 @@ pub struct Land {
     cost: [f32; 2],
 }
 #[derive(Default, Clone, Copy, Debug)]
-pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
+pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** Pictures in view that were lit for another moment. */ pub stale: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
 
 fn stream(x: f32) -> f32 { x - x.floor() }
+/// Light of the sun and of the sky on open level ground.
+fn glow(e: &Env) -> (Vec3, Vec3) { (e.sun_col * e.sun.y.max(0.0), e.sky * 0.95) }
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, born: Instant::now(), clock: 0.0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -133,7 +137,7 @@ impl Land {
             g.renew();
         }
         for (i, area, how) in g.fresh() {
-            let due = self.frame + if how & HASTE != 0 { 0 } else { PATIENCE };
+            let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else { PATIENCE };
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
             if how & MOVED != 0 && self.measure(g, i, cx, cz) {
                 // Shadows laid before the land moved would leave it in the dark.
@@ -290,7 +294,7 @@ impl Land {
         let new = have.is_none_or(|h| h.1 != lv);
         // Light of another hour beside that of this one makes an ugly seam, and it is soon laid: that comes before everything.
         let stale = !new && self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize].lit_id != id;
-        if new || stale || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.frame } {
+        if new || stale || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.clock } {
             let c = vec2(mid.x, mid.z).distance(self.seen.0) / (self.seen.1 + 1.0);
             self.wanted.push((if stale { URGENT + c.min(4.0) } else if new { c } else { c + 0.6 }, lv, tx, tz, new));
             // Where there is nothing but the coarsest, one of middling sharpness comes first: it covers sixteen of these.
@@ -354,6 +358,7 @@ impl Land {
         let mut last = Instant::now();
         let mut lap = || { let n = Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         self.frame += 1;
+        self.clock = self.born.elapsed().as_secs_f32();
         self.seen = (focus, dist * 0.35);
         self.shape(g, view);
         self.items.clear();
@@ -363,7 +368,7 @@ impl Land {
         for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
         // A very large window would need more pictures than there is room for: then all of them get a little less sharp.
         if self.needed > SLOTS * 86 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < SLOTS * 60 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
-        self.stats = LandStats { items: self.items.len(), missing: self.wanted.iter().filter(|w| w.4).count(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
+        self.stats = LandStats { items: self.items.len(), missing: self.wanted.iter().filter(|w| w.4).count(), stale: self.wanted.iter().filter(|w| w.0 < URGENT + 5.0).count(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
         if let Some(a) = ahead { let mut room = (SLOTS * 92 / 100).saturating_sub(self.needed); for tz in 0..rows { for tx in 0..cols { self.foresee(g, a, 0, tx, tz, &mut room); } } }
         self.stats.ms[1] = lap();
         self.weave(g, scene, env, view, art, pool, fog);
@@ -429,10 +434,10 @@ impl Land {
         }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
-        if let Some((id, all)) = self.next.as_ref().filter(|n| n.ready).map(|n| (n.light.id, n.recast)) {
+        if let Some((id, all, was)) = self.next.as_ref().filter(|n| n.ready).map(|n| (n.light.id, n.recast, glow(&n.light.env))) {
             if !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) {
                 if all { self.since = id; }
-                for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.next_id = 0; } }
+                for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.was = was; s.next_id = 0; } }
                 self.past = std::mem::replace(&mut self.now, self.next.take());
                 self.turned = Instant::now();
                 self.stats.turned = true;
@@ -447,8 +452,11 @@ impl Land {
         for lv in 0..2 { for tz in 0..g.map.h.div_ceil(span(lv)) { for tx in 0..Self::cols(g, lv) { if self.ready(g, lv, tx, tz).is_none() { want.push((-1.0, lv, tx, tz, true)); } } } }
         want.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut must = 12;
-        if self.now.is_some() { for (urgency, lv, tx, tz, _) in want {
+        // Changes of the land may not hold up the light: seasons and hours would stand still where much is going on.
+        let keep = if ready && self.slots.iter().any(|s| Self::wants(s, id, frame, all)) { time * 0.5 } else { 0.0 };
+        if self.now.is_some() { for (urgency, lv, tx, tz, blur) in want {
             if time <= 0.0 && (urgency > URGENT + 5.0 || must == 0) { break; }
+            if time <= keep && !blur && urgency > URGENT + 5.0 { continue; }
             must = (must - 1).max(0);
             let i = tz * Self::cols(g, lv) + tx;
             let mut k = self.index[lv][i];
@@ -522,6 +530,7 @@ impl Land {
                     let s = &mut self.slots[d.slot];
                     s.paint = d.paint; s.lit = d.lit; s.busy = false; s.full = true;
                     s.lit_id = self.now.as_ref().map_or(0, |n| n.light.id);
+                    if let Some(n) = &self.now { s.was = glow(&n.light.env); }
                     if !d.next.is_empty() { s.next = d.next; s.next_id = id; }
                     if d.rect[2] - d.rect[0] == LAND { self.cost[0] += (d.ms - self.cost[0]) * 0.1; }
                 }
@@ -554,9 +563,7 @@ impl Land {
         let mut items_ = std::mem::take(&mut self.items);
         nodes_.resize(total, Knot::default());
         let Some(now) = self.now.as_ref().map(|n| &n.light) else { return };
-        let was = &now.env;
-        let k = |e: &Env| (e.sun_col * e.sun.y.max(0.0), e.sky * 0.95);
-        let ((s0, k0), (s1, k1)) = (k(was), k(env));
+        let (s1, k1) = glow(env);
         let lamps_now = env.night > 0.02 || now.dark || scene.light.iter().step_by(7).any(|l| l[0] > 0.02);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
         let cloudy = scene.cloud.len() == 128 * 128 && scene.cloud.iter().any(|c| *c > 3);
@@ -581,6 +588,8 @@ impl Land {
             let n = it.n;
             let step = it.size * FINE / n;
             let shown = &land.slots[it.slot as usize];
+            // A picture lit a while ago gets the brightness of now; only its shadows are old.
+            let (s0, k0) = shown.was;
             let tpc = texels(shown.lv) * 65536.0;
             let (px, pz) = ((shown.tx * span(shown.lv)) as f32, (shown.tz * span(shown.lv)) as f32);
             let out = unsafe { nodes.range(it.first, (n + 1) * (n + 1)) };

@@ -1,0 +1,179 @@
+//! People and animals seen from afar: small pictures of the true models, painted once for every direction and posture and
+//! put wherever somebody stands. Clothes and banners have a channel of their own, so one picture serves all colours.
+use super::super::mesh::{Mesh, bone, mat};
+use super::super::scene::Library;
+use super::art::*;
+use super::raster::{P, spans};
+use super::things::pose;
+use glam::{Mat3A, Vec3, Vec3A, vec3, vec3a};
+use mundarium_sim::model::Act;
+use mundarium_sim::util::smooth;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Points per unit of the painted sizes.
+const SIZES: [f32; 5] = [8.0, 11.0, 15.0, 20.0, 27.0];
+/// Directions, counted from the right-hand side of the picture.
+const TURNS: usize = 8;
+/// Standing, a step with either leg, tool up, tool down (animals: grazing), lying.
+const POSES: usize = 6;
+/// The light in which the pictures are painted, and what cloth shows of it at its brightest.
+pub const WHITE: f32 = 2.0;
+const FINE: usize = 4;
+
+/// `body` holds four numbers of sixteen bits: red, green, blue, cover, all multiplied by the cover. `cloth` is what will
+/// take the colour of the clothes.
+pub struct Picture { pub w: usize, pub h: usize, /** Place of the feet. */ pub foot: (f32, f32), pub ppu: f32, pub body: Vec<u64>, pub cloth: Vec<u32>, /** Whether the clothes are dyed, and their colour before that; banners otherwise. */ pub dyed: bool, pub own: Vec3A, pitch: f32, at: u64 }
+pub struct Crowd { pub pictures: Vec<Option<Picture>>, wanted: Vec<AtomicU8>, frame: u64 }
+/// A picture on its way.
+pub struct Sketch { key: usize, pitch: f32, at: u64, picture: Option<Picture> }
+
+fn key(slot: usize, turn: usize, pose: usize, size: usize) -> usize { ((slot * TURNS + turn) * POSES + pose) * SIZES.len() + size }
+
+impl Crowd {
+    pub fn new() -> Crowd { let n = Library::FOLK * TURNS * POSES * SIZES.len(); Crowd { pictures: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0 } }
+    /// The picture of somebody, or one like it; asks for the right one if it is missing. `side` and `ahead` are the heading
+    /// as the viewer sees it, `px` the points per unit.
+    #[inline]
+    pub fn find(&self, slot: usize, side: f32, ahead: f32, act: u8, phase: f32, px: f32) -> Option<usize> {
+        let turn = ((ahead.atan2(side) * (TURNS as f32 / std::f32::consts::TAU)).round() as i32).rem_euclid(TURNS as i32) as usize;
+        let s = phase.sin();
+        let beast = slot >= Library::PERSONS;
+        let pose = match act {
+            1..=3 => if s > 0.45 { 1 } else if s < -0.45 { 2 } else { 0 },
+            _ if beast => if act == Act::Graze as u8 { 3 } else { 0 },
+            4..=7 | 11 => if s > 0.0 { 3 } else { 4 },
+            14 | 16 => 5,
+            _ => 0,
+        };
+        let size = SIZES.partition_point(|s| *s < px * 0.94).min(SIZES.len() - 1);
+        let k = key(slot, turn, pose, size);
+        self.wanted[k].store(1, Ordering::Relaxed);
+        let have = |k: usize| self.pictures[k].is_some().then_some(k);
+        have(k).or_else(|| (0..SIZES.len()).rev().find_map(|s| have(key(slot, turn, pose, s)))).or_else(|| have(key(slot, turn, 0, size))).or_else(|| (0..TURNS).find_map(|t| have(key(slot, t, 0, size))))
+    }
+    /// What to paint next: whatever was asked for in the last frame, then pictures seen from another height than now.
+    pub fn plan(&mut self, pitch: f32, spare: f32) -> Vec<Sketch> {
+        self.frame += 1;
+        let mut todo: Vec<(f32, usize)> = vec![];
+        for (k, w) in self.wanted.iter_mut().enumerate() {
+            if std::mem::take(w.get_mut()) == 0 { continue; }
+            match &self.pictures[k] {
+                None => todo.push((1e3, k)),
+                Some(p) => { let off = (p.pitch - pitch).abs(); if off > 0.05 { todo.push((off * (1.0 + (self.frame - p.at) as f32 * 0.02), k)); } }
+            }
+        }
+        todo.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut time = spare;
+        let mut out = vec![];
+        for (u, k) in todo {
+            let c = 0.03 + 0.12 * (SIZES[k % SIZES.len()] / 20.0).powi(2);
+            if time - c < if u > 500.0 { -spare } else { 0.0 } { break; }
+            time -= c;
+            out.push(Sketch { key: k, pitch, at: self.frame, picture: None });
+        }
+        out
+    }
+    pub fn collect(&mut self, done: Vec<Sketch>) { for s in done { if s.picture.is_some() { self.pictures[s.key] = s.picture; } } }
+}
+impl Default for Crowd { fn default() -> Self { Self::new() } }
+
+impl Sketch {
+    pub fn draw(&mut self, lib: &Library, art: &Art) {
+        let (size, k) = (self.key % SIZES.len(), self.key / SIZES.len());
+        let (step, k) = (k % POSES, k / POSES);
+        let (turn, slot) = (k % TURNS, k / TURNS);
+        let beast = slot >= Library::PERSONS;
+        let (act, phase) = match (step, beast) { (1, _) => (Act::Run, 1.2), (2, _) => (Act::Run, -1.2), (3, true) => (Act::Graze, 0.0), (3, _) => (Act::Hammer, 1.4), (4, _) => (Act::Hammer, -1.4), (5, false) => (Act::Fall, 0.0), _ => (Act::Stand, 0.0) };
+        let kind = slot % 6;
+        // Those who fight carry the arms of their age, everybody else a tool when at work.
+        let tool = if beast { 0 } else if kind > 3 { bone::GUN } else if kind > 0 { bone::BLADE } else if step == 3 || step == 4 { bone::HOE } else { 0 };
+        let dyed = if beast { u8::MAX } else if kind > 0 { mat::BANNER } else { mat::CLOTH };
+        let a = turn as f32 / TURNS as f32 * std::f32::consts::TAU;
+        self.picture = Some(paint(&lib.meshes[lib.folk_mesh(slot)], art, self.pitch, a, act as u8, phase, tool, dyed, SIZES[size], self.at));
+    }
+}
+
+fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
+
+/// One figure, sixteen samples to a point, lit softly from above and from the left.
+#[allow(clippy::too_many_arguments)]
+fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: u8, dyed: u8, ppu: f32, at: u64) -> Picture {
+    let blank = Picture { w: 1, h: 1, foot: (0.0, 0.0), ppu, body: vec![0], cloth: vec![0], dyed: false, own: Vec3A::ONE, pitch, at };
+    if m.index.is_empty() { return blank; }
+    let k = ppu * FINE as f32;
+    let (sp, cp) = pitch.sin_cos();
+    // The viewer looks into the picture and down; the heading is given in the same frame.
+    let (up, fwd) = (vec3a(0.0, cp, -sp), vec3a(0.0, -sp, -cp));
+    let (s, c) = turn.sin_cos();
+    let yaw = Mat3A::from_cols(vec3a(c, 0.0, -s), Vec3A::Y, vec3a(s, 0.0, c));
+    let flat = |p: Vec3A| P { x: p.x * k, y: -p.dot(up) * k, z: -p.dot(fwd) };
+    let mut pos = Vec::with_capacity(m.verts.len());
+    let mut nrm = Vec::with_capacity(m.verts.len());
+    let mut shown = Vec::with_capacity(m.verts.len());
+    let mut bones: Vec<([i8; 4], Option<glam::Affine3A>)> = vec![];
+    for v in &m.verts {
+        let id = [v.joint[0], v.joint[1], v.joint[2], v.normal[3]];
+        let b = id[3] as u8;
+        let a = match bones.iter().find(|x| x.0 == id) { Some(x) => x.1, None => { let j = vec3(v.joint[0] as f32, v.joint[1] as f32, v.joint[2] as f32) / 60.0; let a = pose(b, if b == bone::BODY { Vec3::ZERO } else { j }, act, tool, phase); bones.push((id, a)); a } };
+        let q = a.unwrap_or(glam::Affine3A::IDENTITY);
+        pos.push(yaw * q.transform_point3a(Vec3A::from_array(v.pos)));
+        nrm.push((yaw * q.transform_vector3a(vec3a(v.normal[0] as f32, v.normal[1] as f32, v.normal[2] as f32))).normalize_or(Vec3A::Y));
+        shown.push(a.is_some());
+    }
+    let scr: Vec<P> = pos.iter().map(|p| flat(*p)).collect();
+    // The soft shade under the feet, as long and as wide as the body.
+    let (mut rx, mut rz, mut mx, mut mz) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN), 0.0, 0.0);
+    for (p, ok) in pos.iter().zip(&shown) { if *ok && p.y < m.height * 0.75 { rx = (rx.0.min(p.x), rx.1.max(p.x)); rz = (rz.0.min(p.z), rz.1.max(p.z)); } }
+    if rx.0 < rx.1 { mx = (rx.0 + rx.1) * 0.5; mz = (rz.0 + rz.1) * 0.5; }
+    let (wx, wz) = ((rx.1 - rx.0).max(0.1) * 0.62, (rz.1 - rz.0).max(0.1) * 0.62);
+    let (mut x0, mut y0, mut x1, mut y1) = ((mx - wx) * k, (mz - wz) * sp * k, (mx + wx) * k, (mz + wz) * sp * k);
+    for (p, ok) in scr.iter().zip(&shown) { if *ok { x0 = x0.min(p.x); y0 = y0.min(p.y); x1 = x1.max(p.x); y1 = y1.max(p.y); } }
+    let f = FINE as f32;
+    // One empty point all round lets the edges be blended.
+    let (ox, oy) = ((x0 / f - 1.0).floor() * f, (y0 / f - 1.0).floor() * f);
+    let (w, h) = (((x1 - ox) / f + 1.0).ceil() as usize + 1, ((y1 - oy) / f + 1.0).ceil() as usize + 1);
+    let (sw, sh) = (w * FINE, h * FINE);
+    let mut dep = vec![f32::MIN; sw * sh];
+    let mut col = vec![([0u8; 3], 0u8); sw * sh];
+    let sun = vec3a(-0.50, 0.72, 0.48).normalize();
+    let tone = |v: f32| art.tone[((v.max(0.0).sqrt() * (TONE as f32 / TONE_TOP)) as usize).min(TONE)];
+    for t in m.index.chunks_exact(3) {
+        let i = [t[0] as usize, t[1] as usize, t[2] as usize];
+        if !shown[i[0]] { continue; }
+        let q = i.map(|i| P { x: scr[i].x - ox, y: scr[i].y - oy, z: scr[i].z });
+        let a = super::raster::area(&q);
+        if a > -1e-4 { continue; }
+        let (zx, zy) = super::raster::slope(&q, [q[0].z, q[1].z, q[2].z], 1.0 / a);
+        let v = &m.verts[i[0]];
+        let kind = v.color[3];
+        let n = (nrm[i[0]] + nrm[i[1]] + nrm[i[2]]).normalize_or(Vec3A::Y);
+        let high = (pos[i[0]].y + pos[i[1]].y + pos[i[2]].y) / 3.0;
+        // Small things need stronger light and shade than large ones to look round.
+        let e = 0.80 * n.dot(sun).max(0.0) + (0.20 + 0.26 * (n.y * 0.5 + 0.5)) * (0.70 + 0.30 * smooth(0.0, m.height * 0.45, high));
+        let c = if kind == dyed { ([0; 3], ((e.min(1.2) / 1.2).sqrt() * 255.0) as u8) } else {
+            let own = if kind == mat::BANNER { vec3a(0.20, 0.13, 0.07) } else { vec3a(lin(v.color[0]), lin(v.color[1]), lin(v.color[2])) };
+            // Seen from afar everything is a little greyer.
+            let own = own.lerp(Vec3A::splat(own.dot(vec3a(0.30, 0.59, 0.11))), 0.18);
+            let c = own * (e * WHITE * 1.05 + if kind == mat::METAL { 0.25 } else { 0.0 });
+            ([tone(c.x), tone(c.y), tone(c.z)], 0)
+        };
+        spans(q, [0, 0, sw as i32, sh as i32], |y, xa, xb| {
+            let mut z = q[0].z + (xa as f32 + 0.5 - q[0].x) * zx + (y as f32 + 0.5 - q[0].y) * zy;
+            for x in xa..xb { let o = y as usize * sw + x as usize; if z > dep[o] { dep[o] = z; col[o] = c; } z += zx; }
+        });
+    }
+    let (mut body, mut cloth) = (vec![0u64; w * h], vec![0u32; w * h]);
+    let all = (FINE * FINE) as u32;
+    for y in 0..h { for x in 0..w {
+        let (mut s, mut c, mut n) = ([0u32; 3], 0u32, 0u32);
+        for j in 0..FINE { for i in 0..FINE { let o = (y * FINE + j) * sw + x * FINE + i; if dep[o] > f32::MIN { n += 1; for (a, b) in s.iter_mut().zip(col[o].0) { *a += b as u32; } c += col[o].1 as u32; } } }
+        let (gx, gz) = ((((x as f32 + 0.5) * f + ox) / k - mx) / wx, (((y as f32 + 0.5) * f + oy) / k / sp - mz) / wz);
+        let shade = 0.46 * smooth(1.0, 0.30, (gx * gx + gz * gz).sqrt()) * (1.0 - n as f32 / all as f32);
+        let a = n * 255 / all + (shade * 255.0) as u32;
+        body[y * w + x] = (s[0] / all) as u64 | ((s[1] / all) as u64) << 16 | ((s[2] / all) as u64) << 32 | (a.min(255) as u64) << 48;
+        cloth[y * w + x] = c / all;
+    } }
+    let dress: Vec<Vec3A> = m.verts.iter().filter(|v| v.color[3] == mat::CLOTH && dyed == mat::CLOTH).map(|v| vec3a(lin(v.color[0]), lin(v.color[1]), lin(v.color[2]))).collect();
+    let own = if dress.is_empty() { Vec3A::ONE } else { dress.iter().sum::<Vec3A>() / dress.len() as f32 };
+    Picture { w, h, foot: (-ox / f, -oy / f), ppu, body, cloth, dyed: dyed == mat::CLOTH, own, pitch, at }
+}

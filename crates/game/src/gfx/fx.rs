@@ -372,6 +372,9 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     let px = b.view.px(mid);
     let focus = { let v = b.view; let d = if v.fwd.y < -0.02 { (v.eye.y - mid.y) / -v.fwd.y } else { 100.0 }; vec2(v.eye.x + v.fwd.x * d, v.eye.z + v.fwd.z * d) };
     let dist = b.view.eye.distance(mid).max(4.0);
+    // Whether it rains or snows is decided by the air over every place, not by where the cloud was born.
+    let frost = |q: Vec2| if c.kind == Sky::Ash { 0.0 } else { smooth(1.8, -1.2, b.g.map.celsius(b.g.map.cell(q)) + s.soil.heat) };
+    let cold = frost(p.clamp(Vec2::ONE, vec2(b.g.map.w as f32, b.g.map.h as f32) - 2.0));
     // Shafts of rain seen from afar.
     let far = smooth(17.0, 8.0, px) * k * c.power.min(1.0);
     if far > 0.02 && c.kind != Sky::Ash {
@@ -384,7 +387,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
             let tall = (y0 - g) * 0.5;
             let pulse = 0.6 + 0.4 * (b.t * (1.1 + h(i, 0, 562)) + i as f32).sin();
             let lean = vec3(b.wind.x, 0.0, b.wind.y) * 0.8;
-            let col = if c.kind == Sky::Snow { vec3(0.86, 0.90, 0.95) } else { vec3(0.42, 0.50, 0.60) };
+            let col = vec3(0.42, 0.50, 0.60).lerp(vec3(0.86, 0.90, 0.95), frost(q));
             let sp = Sprite::new(vec3(q.x, g + tall, q.y) - lean, c.r * 0.17, col * b.amb, 0.20 * far * pulse, Pic::Mist).along((Vec3::Y * tall - lean).normalize(), tall / (c.r * 0.17));
             b.put(sp);
         }
@@ -393,7 +396,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     if near < 0.02 { return; }
     // Drops, only where the eye is.
     let reach = (dist * 0.62).min(c.r);
-    let n = (match c.kind { Sky::Rain => 330.0, Sky::Storm => 480.0, Sky::Snow => 760.0, Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
+    let n = (match c.kind { Sky::Rain | Sky::Snow => lerp(330.0, 760.0, cold), Sky::Storm => lerp(480.0, 860.0, cold), Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
     let tall = (dist * 0.42).clamp(5.0, y0.max(6.0));
     let drift = vec3(b.wind.x, 0.0, b.wind.y);
     for i in 0..n {
@@ -402,7 +405,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
         if o.distance(p) > c.r || !b.g.map.inside(o) { continue; }
         let g = b.g.surface(o);
         match c.kind {
-            Sky::Rain | Sky::Storm => {
+            Sky::Rain | Sky::Storm | Sky::Snow if h(i, 5, 569) >= frost(o) => {
                 let f = (b.t * (1.5 + 0.5 * h(i, 1, 565)) + h(i, 2, 566)).fract();
                 let y = g + tall * (1.0 - f);
                 let v = (vec3(drift.x * 0.35, -1.0, drift.z * 0.35)).normalize() * (0.55 + dist * 0.010);
@@ -413,7 +416,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
                     b.put(Sprite::new(vec3(o.x, g + 0.03, o.y), 0.03 + 0.13 * f, vec3(0.85, 0.92, 1.0) * b.amb, 0.5 * (1.0 - f) * near, Pic::Ring).flat());
                 }
             }
-            Sky::Snow | Sky::Ash => {
+            _ => {
                 let ash = c.kind == Sky::Ash;
                 let f = (b.t * (0.13 + 0.07 * h(i, 1, 565)) + h(i, 2, 566)).fract();
                 let sway = vec2((b.t * 0.9 + i as f32).sin(), (b.t * 0.7 + i as f32 * 1.7).cos()) * 0.35 + b.wind * 1.2 * (f - 0.5);

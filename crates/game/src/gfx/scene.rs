@@ -25,7 +25,7 @@ pub struct Inst {
     pub tint: [u8; 4],
     /// activity, tool, random seed, flags
     pub anim: [u8; 4],
-    /// char, second random number, autumn, unused
+    /// char, second random number, autumn, for people the epoch and in the fourth bit whether it is a woman
     pub extra: [u8; 4],
 }
 pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; }
@@ -100,6 +100,17 @@ impl Library {
     pub fn person(&self, c: Culture, female: bool, fighter: bool, e: u8) -> usize { self.people + (c as usize * 2 + female as usize) * 6 + if fighter { e as usize + 1 } else { 0 } }
     pub fn person_far(&self, c: Culture, fighter: bool) -> usize { self.people_far + c as usize * 2 + fighter as usize }
     pub fn beast(&self, b: Beast) -> usize { self.beasts + b as usize }
+    /// Models of people, and of people and animals together, for those who keep pictures of them.
+    pub const PERSONS: usize = 48;
+    pub const FOLK: usize = Self::PERSONS + Beast::ALL.len();
+    /// Number of a figure among them; `look` tells what the simple model of a person leaves out, see [`Inst::extra`].
+    pub fn folk(&self, mesh: usize, look: u8) -> usize {
+        if mesh >= self.beasts { return Self::PERSONS + mesh - self.beasts; }
+        if mesh < self.people_far { return mesh - self.people; }
+        let (c, fighter) = ((mesh - self.people_far) / 2, (mesh - self.people_far) % 2 == 1);
+        (c * 2 + (look >> 3 & 1) as usize) * 6 + if fighter { (look & 7) as usize + 1 } else { 0 }
+    }
+    pub fn folk_mesh(&self, slot: usize) -> usize { if slot < Self::PERSONS { self.people + slot } else { self.beasts + slot - Self::PERSONS } }
     pub fn tree(&self, t: u8, v: usize, far: bool) -> usize { if far { self.trees_far + t as usize } else { self.trees + t as usize * 3 + v % 3 } }
     pub fn tuft(&self, k: usize) -> usize { self.tufts + k % 5 }
     pub fn ship(&self, e: u8) -> usize { self.ships + e as usize }
@@ -157,6 +168,8 @@ pub struct Shot<'a> {
     /// Clock for movement of bodies; stands still in pause.
     pub clock: f32,
     pub focus: Focus, pub zoom: f32, pub detail: f32,
+    /// Season that the ground shows. It may lag behind the time by a moment, and what stands on the ground has to agree with it.
+    pub soil: &'a Env,
     /// Strength of painted halos around lights; the renderer with real bloom needs less of them.
     pub halo: f32,
 }
@@ -204,8 +217,8 @@ impl Scene {
             let px = v.px(mid);
             if !self.trees[i].1.is_empty() {
                 let warm = g.map.celsius(g.map.cell(vec2(cx, cy)));
-                let snow = (s.env.snow(warm) * 255.0) as u8;
-                let fall = (s.env.autumn() * 255.0) as u8;
+                let snow = (s.soil.snow(warm) * 255.0) as u8;
+                let fall = (s.soil.autumn() * 255.0) as u8;
                 let far = px < far_px;
                 for (t, var, inst) in &self.trees[i].1 {
                     let mut k = *inst;
@@ -264,7 +277,7 @@ impl Scene {
     fn litter(&mut self, s: &Shot, i: usize, cols: usize) {
         let g = s.ground;
         let (cx, cy) = (i % cols * CHUNK, i / cols * CHUNK);
-        let snow = s.env;
+        let snow = s.soil;
         for y in cy..(cy + CHUNK).min(g.map.h) { for x in cx..(cx + CHUNK).min(g.map.w) {
             let c = y * g.map.w + x;
             if g.map.is_water(c) || g.map.road[c] > 0 || g.map.crop[c] > 0 || g.map.wear[c] > 90 { continue; }
@@ -297,7 +310,7 @@ impl Scene {
             let id = if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) };
             let h = s.lib.meshes[id].height;
             let c = s.ground.map.cell(b.pos);
-            let snow = (s.env.snow(s.ground.map.celsius(c)) * 255.0) as u8;
+            let snow = (s.soil.snow(s.ground.map.celsius(c)) * 255.0) as u8;
             let k = hue(b.hue);
             let mut flags = 0;
             if b.lit { flags |= fl::LIT; }
@@ -359,7 +372,7 @@ impl Scene {
             if s.focus == Focus::Person(p.id) { flags |= fl::PICKED; }
             let d = p.dir.normalize_or(Vec2::X);
             if act == Act::Sail { let boat = s.lib.misc(Misc::Boat); self.lists[boat].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
-            self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, 0] });
+            self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, p.epoch.min(4) | (p.flags & pf::FEMALE != 0) as u8 * 8] });
             if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             // Soft contact shadow keeps small figures on the ground.
             if swims {}

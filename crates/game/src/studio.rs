@@ -83,7 +83,7 @@ pub fn run() {
         let view = cam.view(vec2(sw as f32, sh as f32));
         scene.clear(&lib);
         let t = std::time::Instant::now();
-        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo }, &fx);
+        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo }, &fx);
         let t1 = t.elapsed();
         let px: Vec<u8> = if let Some(r) = &mut soft {
             // Pictures of the ground arrive bit by bit; wait for the last one.
@@ -127,7 +127,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         let view = cam.view(vec2(size.0 as f32, size.1 as f32));
         let t0 = std::time::Instant::now();
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0 }, fx);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0 }, fx);
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);
