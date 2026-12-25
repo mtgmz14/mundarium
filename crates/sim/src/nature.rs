@@ -1,5 +1,6 @@
 //! Weather, fire, water, lava, gas, plants and animals.
 use crate::chronicle::{Fate, Peril};
+use crate::culture::Culture;
 use crate::map::*;
 use crate::path::PITCH;
 use crate::model::*;
@@ -661,11 +662,12 @@ impl World {
         a.goal = q; a.run = true; a.until = self.tick + 9; a.act = Act::Run;
         if d > 1.2 { return true; }
         a.act = Act::Fight;
-        let (job, age) = { let p = &self.people[v]; (p.job, p.age(self.tick)) };
+        // Who grows up among herds learns early what to do about wolves.
+        let (job, age, herder) = { let p = &self.people[v]; let a = p.age(self.tick); (p.job, a, p.culture == Culture::Tazgar && a > 9.0) };
         // Sated or not, after an encounter like that both sides want to be elsewhere.
         let away = pos + (pos - q).normalize_or(Vec2::X) * 9.0 + self.in_disc(4.0);
-        if self.hurt(v, if bear { 58.0 } else { 34.0 }, Fate::Beast) { let a = &mut self.beasts[id]; a.food = 0.95; a.goal = away; a.until = self.tick + 90; return true; }
-        let fights = match job { Job::Soldier | Job::Hunter => 0.60, _ if age > 14.0 => 0.28, _ => 0.0 };
+        if self.hurt(v, if bear { 58.0 } else if herder { 20.0 } else { 34.0 }, Fate::Beast) { let a = &mut self.beasts[id]; a.food = 0.95; a.goal = away; a.until = self.tick + 90; return true; }
+        let fights = match job { Job::Soldier | Job::Hunter => 0.60, _ if herder => 0.55, _ if age > 14.0 => 0.28, _ => 0.0 };
         if self.rng.chance(fights) { let a = &mut self.beasts[id]; a.hp -= if bear { 34.0 } else { 52.0 }; a.goal = away; a.until = self.tick + 60; } else { self.flee(v, pos, 45); }
         true
     }

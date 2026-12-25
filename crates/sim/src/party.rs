@@ -295,7 +295,9 @@ impl World {
         let p = &self.parties[id];
         let left = p.men.len() as f32 / p.start.max(1) as f32;
         let odds = foes.iter().filter_map(|&f| self.parties.get(f)).map(|f| f.men.len()).sum::<usize>() as f32 / p.men.len().max(1) as f32;
-        let limit = match p.errand { Errand::Defend => 0.24, Errand::Raid => 0.58, _ => 0.36 } + ((odds - 2.0) * 0.06).clamp(0.0, 0.15);
+        // Riders came for grain and not for glory: once the village stands to arms they turn their horses.
+        let riders = p.errand == Errand::Raid && self.states.get(p.state).is_some_and(|s| s.culture == Culture::Tazgar);
+        let limit = match p.errand { Errand::Defend => 0.24, Errand::Raid if riders => 0.80, Errand::Raid => 0.58, _ => 0.36 } + ((odds - 2.0) * 0.06).clamp(0.0, 0.15);
         if left >= limit { return; }
         self.beaten(id);
         let Some(p) = self.parties.get(id) else { return };

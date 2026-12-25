@@ -493,3 +493,19 @@ domu. Trzy zmiany:
   mieszkańców. Gdy na plac nie da się dojść, budowniczy idzie na następny.
 - 6–9 % drzwi w starych miastach wychodziło na ścianę sąsiada i ludzie przechodzili przez cudzy dom. Nowy dom staje tak, żeby
   jego drzwi były wolne i nie zasłaniał cudzych, a mur omija wejścia. Zostało 0,3–0,8 %, i tam wchodzi się bokiem.
+- Uzupełnienie: mur też potrzebował belek, więc miasto bez lasu łatało wyłom dopiero po 14 latach mimo pełnego składu
+  kamienia. Teraz wystarcza kamień i wyłom znika w ciągu roku.
+
+## D85. Tazgarzy: zmiana zachowań zamiast mnożnika
+Seria 24 światów po 400 lat dała Tazgarom 14 % ludności, a w sześciu światach mniej niż 5 %. Pomiar pierwszych 120 lat w ośmiu
+światach wskazał trzy przyczyny (na tysiąc osób rocznie): 2,6 poległych w najazdach, 3,9 zabitych przez wilki (inni 0,6–3,3)
+i mało małżeństw w małych obozach, bo wszyscy są tam rodziną (73 % zamężnych wobec 81–85 % u innych).
+- Jeźdźcy jadą po ziarno, nie po chwałę: gdy wieś chwyci za broń, zawracają po pierwszych stratach (przy 80 % stanu, nie 58 %).
+- Kto dorasta przy stadach, umie sobie radzić z wilkami.
+- W osadach poniżej 60 osób młodzi szukają małżonka także w sąsiednich osadach swojego ludu i zamieszkują tam, gdzie jest
+  więcej miejsca. Ta zasada obowiązuje wszystkie ludy.
+Po zmianie w latach 80–120 jest średnio 444 Tazgarów zamiast 213, a śmiertelność spadła z 24 do 20 na tysiąc.
+
+## D86. Linie światła bez przerw
+Pierścienie mocy i pioruny składają się z odcinków, które bledną na końcach, więc wyglądały jak linia przerywana. Sąsiednie
+odcinki zachodzą teraz na siebie tak, że jasność jest równa. Piorun ma drobno łamany przebieg, jasny rdzeń i odnogi.

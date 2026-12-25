@@ -76,6 +76,11 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - The observer looks at people instead of empty land and points at whom it speaks about. / Obserwator patrzy na ludzi, a nie na
   pustą ziemię, i wskazuje, o kim mowa.
 - Worlds saved by earlier versions still open. / Światy zapisane we wcześniejszych wersjach dalej się otwierają.
+- Riders turn back when a raid goes wrong, know how to deal with wolves, and the young of small places marry into the next
+  town. / Jeźdźcy zawracają, gdy najazd się nie udaje, umieją radzić sobie z wilkami, a młodzi z małych osad znajdują
+  małżonków w sąsiednich.
+- Rings of light and lightning are drawn without gaps, and a bolt has arms. / Kręgi światła i pioruny nie mają już przerw,
+  a piorun ma odnogi.
 
 ## 0.9.0-beta.2
 

@@ -140,9 +140,14 @@ impl World {
         let (mother, father, town) = (p.mother, p.father, p.town);
         let Some(t) = self.towns.get(town) else { return };
         if t.people.len() < 2 { return; }
+        // In a small place everyone is a cousin, so the young also look around in the next towns of their people.
+        let small = t.people.len() < 60;
+        let from = if small && self.rng.chance(0.5) { self.kin_town(town).unwrap_or(town) } else { town };
         for _ in 0..5 {
+            let t = &self.towns[from];
             let o = t.people[self.rng.below(t.people.len())];
             let Some(q) = self.people.get(o) else { continue };
+            if from != town && (q.party.some() || q.job == Job::Leader || q.sick > 0) { continue; }
             let a = q.age(self.tick);
             if q.female == female || q.spouse.some() || a < 16.0 || (a - age).abs() > 9.0 { continue; }
             if (mother.some() && q.mother == mother) || (father.some() && q.father == father) || q.mother == id || q.father == id || mother == o || father == o { continue; }
@@ -151,8 +156,22 @@ impl World {
             for (a, b) in [(id, o), (o, id)] { let p = &mut self.people[a]; p.spouse = b; p.mood = (p.mood + 0.3).min(1.0); p.line = line; p.story.push((year, Life::Married)); }
             let pos = self.people[id].pos;
             self.fx.push(Fx::Wed(pos));
+            // They settle where there is more room.
+            if from != town {
+                let stay = self.people[id].job == Job::Leader || self.people[id].party.some() || self.free_rooms(town) >= self.free_rooms(from);
+                if stay { self.move_in(o, town); } else { self.move_in(id, from); }
+            }
             return;
         }
+    }
+    /// Another town of the same people that can be reached and is not an enemy's. Riders know each other from afar.
+    fn kin_town(&mut self, town: Id) -> Option<Id> {
+        let t = &self.towns[town];
+        let (pos, culture, state) = (t.pos, t.culture, t.state);
+        let here = self.land[self.map.cell(pos)];
+        let far = if culture == Culture::Tazgar { 110.0 } else { 55.0 };
+        let near: Vec<Id> = self.towns.iter().filter(|(i, u)| *i != town && u.culture == culture && u.people.len() > 2 && !u.moving && u.pos.distance(pos) < far && self.land[self.map.cell(u.pos)] == here && !self.at_war(state, u.state)).map(|x| x.0).collect();
+        if near.is_empty() { None } else { Some(near[self.rng.below(near.len())]) }
     }
 
     fn maybe_child(&mut self, id: Id, age: f32, town: Id, blessed: bool, dt: f32) {

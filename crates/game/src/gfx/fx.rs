@@ -56,7 +56,7 @@ impl Fx {
             let life = match e {
                 Event::Hit(_) => 0.35, Event::Arrow(..) => 0.45, Event::Shot(..) => 0.9, Event::Cannon(..) => 2.4, Event::Built(..) => 1.1, Event::Fell(..) => 1.0, Event::Splash(..) => 0.9,
                 Event::Lightning(_) => 0.70, Event::Ignite(_) => 0.7, Event::Steam(_) => 1.7, Event::Crash(..) => 1.8, Event::Impact(..) => 12.0, Event::Flash(..) => 8.5, Event::Atom(..) => 36.0,
-                Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 2.6][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6, 5.2][*k as usize & 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
+                Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 3.4][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6, 5.2][*k as usize & 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
                 Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Whirl(_) => continue,
             };
             match e {
@@ -173,7 +173,12 @@ impl Brush<'_> {
         self.put(Sprite::new(p, size, col, a * self.halo, Pic::Glow).light());
     }
     /// Line of light or shadow between two points, never thinner than a pixel.
-    fn streak(&mut self, a: Vec3, b: Vec3, width: f32, col: Vec3, alpha: f32, light: bool) {
+    fn streak(&mut self, a: Vec3, b: Vec3, width: f32, col: Vec3, alpha: f32, light: bool) { self.line(a, b, width, col, alpha, light, 1.12); }
+    /// One piece of a longer line. The ends of the picture fade, so neighbours overlap just enough to hide the joints:
+    /// lights add up to an even brightness, paint needs a little more because it covers.
+    fn link(&mut self, a: Vec3, b: Vec3, width: f32, col: Vec3, alpha: f32, light: bool) { self.line(a, b, width, col, alpha, light, if light { 1.667 } else { 2.0 }); }
+    #[allow(clippy::too_many_arguments)]
+    fn line(&mut self, a: Vec3, b: Vec3, width: f32, col: Vec3, alpha: f32, light: bool, over: f32) {
         let mid = (a + b) * 0.5;
         let d = b - a;
         let l = d.length();
@@ -182,7 +187,7 @@ impl Brush<'_> {
         let thin = 0.55 / self.view.wide_px(mid);
         let w = width.max(thin);
         let size = w * 2.6;
-        let mut s = Sprite::new(mid, size, col, (alpha * (width / w).max(0.45)).min(1.0), Pic::Spark).along(d / l, l * 0.5 / size * 1.12);
+        let mut s = Sprite::new(mid, size, col, (alpha * (width / w).max(0.45)).min(1.0), Pic::Spark).along(d / l, l * 0.5 / size * over);
         if light { s = s.light(); }
         self.put(s);
     }
@@ -204,7 +209,7 @@ impl Brush<'_> {
         let n = ((r * self.view.wide_px(mid)).sqrt() * 1.6).clamp(14.0, 72.0) as i32;
         let at = |i: i32| { let a = i as f32 / n as f32 * TAU; let q = c + vec2(a.cos(), a.sin()) * r; vec3(q.x, self.g.surface(q) + lift, q.y) };
         let pts: Vec<Vec3> = (0..=n).map(at).collect();
-        for w in pts.windows(2) { self.streak(w[0], w[1], width, col, alpha, light); }
+        for w in pts.windows(2) { self.link(w[0], w[1], width, col, alpha, light); }
     }
     /// One cloud: a handful of overlapping balls, brighter on top, with its shade on the ground.
     #[allow(clippy::too_many_arguments)]
@@ -924,16 +929,30 @@ fn beam(b: &mut Brush, from: Vec2, to: Vec2, age: f32) {
     let d = (to - from) / l;
     for i in 0..14 { let back = i as f32 * 0.85 + 0.3; if back > s { break; } let p = q - d * back; let a = b.land(p); smoke(b, a, 0.35, 1.3, 3.4, 0.30, 0.20, 0.55 * smooth(12.0, 1.0, back), 3, i, 0.6 * smooth(5.0, 0.0, back)); }
 }
+/// A crooked path: the middle of every piece is pushed aside, again and again.
+fn crooked(seed: i32, a: Vec3, b: Vec3, times: i32, sway: f32) -> Vec<Vec3> {
+    let mut pts = vec![a, b];
+    for k in 0..times {
+        pts = pts.windows(2).enumerate().flat_map(|(i, w)| {
+            let (i, l) = (i as i32 + (k << 8), w[0].distance(w[1]));
+            [w[0], (w[0] + w[1]) * 0.5 + vec3(h(seed, i, 661) - 0.5, (h(seed, i, 662) - 0.5) * 0.5, h(seed, i, 663) - 0.5) * l * sway]
+        }).chain([b]).collect();
+    }
+    pts
+}
 fn bolt(b: &mut Brush, from: Vec3, to: Vec3, seed: i32, k: f32) {
-    let n = 9;
-    let mut pts = vec![from];
     let l = from.distance(to);
-    for i in 1..n { let f = i as f32 / n as f32; let o = vec3(h(seed, i, 661) - 0.5, (h(seed, i, 662) - 0.5) * 0.4, h(seed, i, 663) - 0.5) * l * 0.17 * (1.0 - (2.0 * f - 1.0).powi(4)); pts.push(from.lerp(to, f) + o); }
-    pts.push(to);
-    for (i, w) in pts.windows(2).enumerate() {
-        b.streak(w[0], w[1], 0.34, vec3(1.8, 2.4, 5.0), 0.60 * k * b.halo.max(0.4), true);
-        b.streak(w[0], w[1], 0.085, vec3(10.0, 11.0, 15.0), k, true);
-        if i % 3 == 1 { let i = i as i32; let o = vec3(h(seed, i, 664) - 0.5, -0.45, h(seed, i, 665) - 0.5) * l * 0.30; let m = w[1] + o * 0.5 + vec3(h(seed, i, 666) - 0.5, 0.0, 0.0) * l * 0.08; b.streak(w[1], m, 0.055, vec3(6.0, 7.0, 11.0), 0.7 * k, true); b.streak(m, w[1] + o, 0.040, vec3(5.0, 6.0, 10.0), 0.5 * k, true); }
+    let path = crooked(seed, from, to, 5, 0.46);
+    // The glow follows the rough course, the white core every crook of it.
+    let rough: Vec<Vec3> = path.iter().copied().step_by(4).collect();
+    for w in rough.windows(2) { b.link(w[0], w[1], 0.36, vec3(1.8, 2.4, 5.0), 0.55 * k * b.halo.max(0.4), true); }
+    for w in path.windows(2) { b.link(w[0], w[1], 0.075, vec3(10.0, 11.0, 15.0), k, true); }
+    // Arms reach out sideways and down and die away before the ground.
+    for i in 0..4 {
+        let root = path[5 + (h(seed, i, 664) * 19.0) as usize];
+        let out = vec3(h(seed, i, 665) - 0.5, -0.30 - 0.35 * h(seed, i, 667), h(seed, i, 666) - 0.5).normalize_or(-Vec3::Y);
+        let arm = crooked(seed + 31 * i + 7, root, root + out * l * (0.12 + 0.17 * h(seed, i, 668)), 3, 0.55);
+        for (m, w) in arm.windows(2).enumerate() { let u = 1.0 - m as f32 / 8.5; b.link(w[0], w[1], 0.018 + 0.040 * u, vec3(6.0, 7.0, 11.0), 0.75 * k * u, true); }
     }
 }
 
@@ -1196,8 +1215,8 @@ fn curse(b: &mut Brush, s: &Shot, p: Vec2, r: f32, kind: u8, t: f32, life: f32, 
                     let u = m as f32 / 4.0;
                     let off = if m == 4 { Vec3::ZERO } else { vec3(h(beat, i as i32 + m, 713) - 0.5, h(beat, j as i32 + m, 714) * 0.8, h(beat, i as i32 - m, 715) - 0.5) * 0.45 };
                     let next = from.lerp(to, u) + off;
-                    b.streak(last, next, 0.045, red, 0.95 * fade, false);
-                    b.streak(last, next, 0.12, red * 0.6, 0.35 * fade, true);
+                    b.link(last, next, 0.045, red, 0.95 * fade, false);
+                    b.link(last, next, 0.12, red * 0.6, 0.35 * fade, true);
                     last = next;
                 }
             } }

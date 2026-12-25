@@ -41,11 +41,13 @@ fn generations_of_ordinary_life() {
 }
 #[test]
 fn the_four_peoples_live_differently() {
-    struct Ways { farmed: f32, beasts: f32, woods: f32, height: f32, miners: f32, moves: u32, people: usize }
-    let ways: Vec<Ways> = (0..4).map(|k| {
+    #[derive(Default)]
+    struct Ways { farmed: f32, beasts: f32, woods: f32, height: f32, miners: f32, moves: f32, people: usize }
+    // Each people alone on three maps, so that the lie of one valley does not decide.
+    let look = |k: usize, seed: u64| {
         let mut tribes = [0; 4];
         tribes[k] = 3;
-        let mut w = world(21, 256, tribes);
+        let mut w = world(seed, 256, tribes);
         run(&mut w, 45);
         let n = w.people.len().max(1);
         let near = |f: &dyn Fn(usize) -> f32| w.towns.iter().map(|(_, t)| { let d = w.map.disc(t.pos, 9.0); d.iter().map(|x| f(x.0)).sum::<f32>() / d.len() as f32 }).sum::<f32>() / w.towns.len().max(1) as f32;
@@ -55,10 +57,19 @@ fn the_four_peoples_live_differently() {
             woods: near(&|c| (w.map.tree[c] != 0) as u8 as f32),
             height: near(&|c| w.map.height[c]),
             miners: w.people.iter().filter(|(_, p)| p.job == Job::Miner).count() as f32 / n as f32,
-            moves: w.tally.moves,
+            moves: w.tally.moves as f32,
             people: w.people.len(),
         }
-    }).collect();
+    };
+    let ways: Vec<Ways> = std::thread::scope(|all| {
+        let each: Vec<_> = (0..4).map(|k| all.spawn(move || {
+            let seen = [21, 22, 23].map(|seed| look(k, seed));
+            let mean = |f: &dyn Fn(&Ways) -> f32| seen.iter().map(f).sum::<f32>() / 3.0;
+            Ways { farmed: mean(&|w| w.farmed), beasts: mean(&|w| w.beasts), woods: mean(&|w| w.woods), height: mean(&|w| w.height), miners: mean(&|w| w.miners), moves: mean(&|w| w.moves), people: seen.iter().map(|w| w.people).min().unwrap() }
+        })).collect();
+        each.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for (c, w) in Culture::ALL.iter().zip(&ways) { println!("{c:?}: fields {:.2}, beasts {:.2}, woods {:.2}, height {:.1}, miners {:.3}, moves {:.1}, at least {} people", w.farmed, w.beasts, w.woods, w.height, w.miners, w.moves, w.people); }
     let [h, t, y, s] = [Culture::Halmar, Culture::Tazgar, Culture::Yrven, Culture::Skarn].map(|c| &ways[c as usize]);
     for w in &ways { assert!(w.people > 40, "a people of {} alone on the map", w.people); }
     assert!(h.farmed > t.farmed * 2.0 && h.farmed > y.farmed * 1.3 && h.farmed > s.farmed, "Halmar are the farmers: {} {} {} {}", h.farmed, t.farmed, y.farmed, s.farmed);
@@ -69,6 +80,18 @@ fn the_four_peoples_live_differently() {
 }
 
 /// Nights are short: the world is meant to be looked at.
+#[test]
+fn the_young_of_small_places_marry_into_the_next_town() {
+    // One camp has only women, the others only men: whoever wants a family has to look further.
+    let mut w = world(21, 256, [0, 3, 0, 0]);
+    let first = w.towns.iter().next().unwrap().0;
+    for i in w.people.iter().map(|x| x.0).collect::<Vec<_>>() { let p = w.people.get_mut(i).unwrap(); p.female = p.town == first; p.spouse = Id::NONE; }
+    run(&mut w, 5);
+    let pairs: Vec<(Id, Id)> = w.people.iter().filter_map(|(_, p)| w.people.get(p.spouse).map(|s| (p.town, s.town))).collect();
+    assert!(pairs.len() >= 12, "only {} people found someone", pairs.len());
+    assert!(pairs.iter().filter(|(a, b)| a != b).count() <= pairs.len() / 10, "couples live apart: {pairs:?}");
+    assert!(w.people.iter().filter(|(_, p)| p.age(w.tick) < 4.0).count() >= 3, "no children");
+}
 #[test]
 fn nights_take_a_fifth_of_the_time() {
     let mut w = World::new(WorldCfg { map: MapCfg { seed: 3, size: 96, ..Default::default() }, ..Default::default() });
@@ -147,12 +170,13 @@ fn walls_close_and_are_mended() {
     let (open, parts) = walled.iter().map(|&t| breaches(&w, t)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     println!("{} walled towns, {parts} pieces, {open} breaches", walled.len());
     assert!(walled.len() >= 2 && open * 25 < parts, "{open} breaches in {parts} pieces of {} walls", walled.len());
-    // Five pieces next to each other fall, far from the houses, which would close the gap as well as the wall did.
+    // Five pieces next to each other fall, far from the houses and the water, which would close the gap as well as the wall did.
     let town = walled.iter().copied().max_by_key(|&t| breaches(&w, t).1).unwrap();
     let t = &w.towns[town];
     let wall = |b: &&Building| matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate);
     let lonely = |p: Vec2| w.buildings.iter().map(|x| x.1).filter(|b| !wall(b)).map(|b| b.pos.distance(p) - b.kind.half()).fold(f32::MAX, f32::min);
-    let gate = t.buildings.iter().copied().filter(|&b| w.buildings[b].kind == Kind::Wall).max_by(|&a, &b| lonely(w.buildings[a].pos).total_cmp(&lonely(w.buildings[b].pos))).unwrap();
+    let dry = |p: Vec2| w.map.disc(p, 5.0).iter().all(|x| w.map.depth(x.0) <= 0.0);
+    let gate = t.buildings.iter().copied().filter(|&b| w.buildings[b].kind == Kind::Wall && dry(w.buildings[b].pos)).max_by(|&a, &b| lonely(w.buildings[a].pos).total_cmp(&lonely(w.buildings[b].pos))).unwrap();
     let at = w.buildings[gate].pos;
     let mut near: Vec<Id> = t.buildings.iter().copied().filter(|&b| matches!(w.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate)).collect();
     near.sort_by(|&a, &b| w.buildings[a].pos.distance(at).total_cmp(&w.buildings[b].pos.distance(at)));

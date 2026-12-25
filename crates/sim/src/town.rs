@@ -530,12 +530,15 @@ impl World {
         let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] > 30.0;
         if fortify { self.plan_walls(id); }
         let t = &self.towns[id];
-        if t.walled && t.ring.is_empty() && t.stock[Good::Stone as usize] > 40.0 && self.rng.chance(0.03) { self.mend_walls(id); }
+        if t.walled && t.ring.is_empty() && t.stock[Good::Stone as usize] > 40.0 && self.rng.chance(0.08) { self.mend_walls(id); }
         for _ in 0..4 {
             let t = &mut self.towns[id];
             let Some(&(p, a, k)) = t.ring.last() else { break };
             let (w, s, _) = k.cost(t.epoch);
-            if t.stock[Good::Stone as usize] < s + 6.0 || t.stock[Good::Wood as usize] < w { break; }
+            // Beams for the parapet; where the woods are gone, it is built of stone as well.
+            let lack = (w - t.stock[Good::Wood as usize]).max(0.0);
+            let (w, s) = (w - lack, s + lack * 2.5);
+            if t.stock[Good::Stone as usize] < s + 6.0 { break; }
             t.ring.pop();
             t.stock[Good::Stone as usize] -= s; t.stock[Good::Wood as usize] -= w;
             let (epoch, culture) = (t.epoch, t.culture);
