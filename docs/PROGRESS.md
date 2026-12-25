@@ -2,8 +2,12 @@
 
 ## Teraz
 Etap 5. Rundy krytyki 1, 2 i 3 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 3
-(D92–D97) idą do wydania 0.9.0-beta.4, a na nim zacznie się runda 4. Jedna z następnych rund oceni też obraz z karty
+i to, co znalazłem sam (D92–D102), idą do wydania 0.9.0-beta.4, a na nim zacznie się runda 4. Oceni ona też obraz z karty
 graficznej.
+
+Na maszynie bez karty obserwator ma teraz średnio 59,2–59,4 kl./s przy 5,5–5,9 tys. mieszkańców i 57,2–57,6 przy 10 tys.
+Pamięć rosła przez godziny, bo zostawały obrazki dawno niewidzianych rzeczy. Teraz znikają (D100); dowodem ma być kilkugodzinny
+przebieg na becie 4.
 
 Balans 24 światów po 400 lat ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51758290014)): żaden nie wymarł,
 na końcu 2339–6860 mieszkańców, udziały ludów 36/18/21/25 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery ludy żyją w
@@ -27,7 +31,7 @@ Najdłuższa cisza w kronice trwa średnio 6 lat, a po roku 200 trzy lata.
 
 ## Do zrobienia
 - Końcowa seria światów po zamrożeniu symulacji i raport z balansu.
-- Kilkugodzinny pomiar pamięci: w becie 3 po ustaleniu się liczby mieszkańców zostawał powolny wzrost.
+- Kilkugodzinny pomiar pamięci na becie 4.
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`); beta 2 i 3 przeszły go na Windowsie.
 - Co najmniej pięć rund krytyki przez osobnego subagenta.
 - Świeże zrzuty do README, budowanie z czystego klona, wydanie 1.0.0 i sprawdzenie jego instalatora.

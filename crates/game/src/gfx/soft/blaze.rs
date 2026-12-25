@@ -75,10 +75,13 @@ fn lift(px: &mut [u32], k: Vec3) {
     let part = (k / times * 64.25).round().as_ivec3().to_array().map(|v| v as i16);
     if part == [0; 3] { return; }
     let times = times as usize;
-    let mut i = 0;
+    // Four points at once where that is known how, and one by one from there on.
+    #[cfg(not(target_arch = "x86_64"))]
+    let i = 0;
     #[cfg(target_arch = "x86_64")]
-    unsafe {
+    let i = unsafe {
         use std::arch::x86_64::*;
+        let mut i = 0;
         let (zero, full) = (_mm_setzero_si128(), _mm_set1_epi16(255));
         let part = _mm_set_epi16(0, part[2], part[1], part[0], 0, part[2], part[1], part[0]);
         while i + 4 <= px.len() {
@@ -92,7 +95,8 @@ fn lift(px: &mut [u32], k: Vec3) {
             _mm_storeu_si128(p, _mm_packus_epi16(a, b));
             i += 4;
         }
-    }
+        i
+    };
     for c in &mut px[i..] {
         let mut v = c.to_le_bytes();
         for _ in 0..times { for (v, k) in v.iter_mut().zip(part) { let c = *v as i32; *v = (c + ((c * (255 - c) * 2 * k as i32 + 0x4000) >> 15)).min(255) as u8; } }
