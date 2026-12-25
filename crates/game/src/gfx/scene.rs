@@ -190,13 +190,14 @@ pub struct Shot<'a> {
     /// Clock for movement of bodies; stands still in pause.
     pub clock: f32,
     pub focus: Focus, pub zoom: f32, pub detail: f32,
-    /// Lightning is laid over the finished picture and does not light the world itself.
+    /// The processor draws: lightning is laid over the finished picture and does not light the world itself, and small
+    /// shadows and halos of windows are painted one by one.
     pub over: bool,
     /// Season that the ground shows. It may lag behind the time by a moment, and what stands on the ground has to agree with it.
     pub soil: &'a Env,
     /// Trees shrink where they would hide this place from the eye; the second number tells how much.
     pub glade: Option<(Vec2, f32, f32)>,
-    /// Strength of painted halos around lights; the renderer with real bloom needs less of them.
+    /// Strength of painted halos around lights. A card lets everything bright glow by itself and needs a little less.
     pub halo: f32,
 }
 
@@ -212,18 +213,21 @@ impl Scene {
         std::mem::swap(lists, &mut parts[0].lists);
         std::mem::swap(sprites, &mut parts[0].sprites);
         let [a, b, c, d] = parts;
-        let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new(&mut *b), Mutex::new(&mut *c), Mutex::new((&mut *d, lamps, cloud)));
+        let (mut glows, mut glints) = (std::mem::take(&mut lamps.glows), std::mem::take(&mut lamps.glints));
+        let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new((&mut *b, &mut *lamps)), Mutex::new(&mut *c), Mutex::new((&mut *d, &mut glows, &mut glints, cloud)));
         let open = &open[..];
         let people = &s.frame.people[..];
         // Animals are quicker to place than people.
         let half = people.len() / 2 + s.frame.beasts.len().min(people.len()) / 8;
         let job = |k: usize| match k {
             0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
-            1 => b.lock().unwrap().people(s, open, &people[..half]),
+            1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
             2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); }
-            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); let Lamps { glows, glints, .. } = &mut **lamps; fx.draw(part, glows, glints, cloud, s); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
+            _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
+        (lamps.glows, lamps.glints) = (glows, glints);
+        lamps.flash();
         std::mem::swap(lists, &mut self.parts[0].lists);
         std::mem::swap(sprites, &mut self.parts[0].sprites);
         *drawn = self.parts[0].drawn;
@@ -449,7 +453,7 @@ impl Part {
                 let scaffold = s.lib.misc(if great { Misc::Scaffolding } else { Misc::Scaffold });
                 for i in 0..storeys { self.lists[scaffold].push(Inst { pos: [p.x, y + i as f32 * 2.2, p.z], scale: r, rot: [b.angle.cos(), b.angle.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             }
-            if b.lit && s.halo > 0.6 && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary) {
+            if b.lit && s.over && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary) {
                 let late = hash01(b.seed as i32, 3, 8);
                 let on = smooth(late * 0.5, late * 0.5 + 0.12, s.env.night);
                 let d = vec2(b.angle.cos(), b.angle.sin()) * b.kind.half() * 0.8;
@@ -511,14 +515,14 @@ impl Part {
             // Soft contact shadow keeps small figures on the ground.
             if swims {
                 // Foam around the body and a short wake behind it.
-                if px > 7.0 && s.halo > 0.6 {
+                if px > 7.0 && s.over {
                     let light = (s.env.sun_col * s.env.sun.y.max(0.15) * 0.45 + s.env.sky) * 0.9;
                     let beat = 0.5 + 0.5 * (clock * 5.0 + r).sin();
                     self.sprites.push(Sprite::new(at + Vec3::new(d.x * 0.10, 0.03, d.y * 0.10) * size, (0.25 + 0.03 * beat) * size, light, 0.55, Pic::Splash).flat().spin(r + clock * 0.6));
                     if moving { for i in 0..3 { let k = 0.26 + i as f32 * 0.20; self.sprites.push(Sprite::new(at + Vec3::new(-d.x * k, 0.02, -d.y * k) * size, (0.13 + 0.05 * i as f32) * size, light, 0.34 - 0.09 * i as f32, Pic::Mist).flat()); } }
                 }
             }
-            else if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
+            else if px > 9.0 && s.over && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
@@ -541,7 +545,7 @@ impl Part {
             let d = b.dir.normalize_or(Vec2::X);
             self.lists[s.lib.beast(b.kind, px)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: { let c = models::coat(b.kind, b.seed); [c[0], c[1], c[2], 0] }, anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
             if swims {}
-            else if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55), s.ground)); }
+            else if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55), s.ground)); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }

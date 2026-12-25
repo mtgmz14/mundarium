@@ -537,7 +537,7 @@ impl Half for Vec3A { #[inline(always)] fn powf_half(self) -> Vec3A { let v = su
 
 /// Thin line that fades towards its ends, or a small soft spot if both ends are the same: a drop, a flake, a spark.
 #[derive(Clone, Copy)]
-pub struct Dash { pub a: [f32; 2], pub b: [f32; 2], /** Inverse distances of the ends. */ pub z: [f32; 2], /** Half of the width. */ pub half: f32, /** Red, green and blue up to 255, and strength. */ pub col: [f32; 4], /** 1 adds light, 0 covers. */ pub add: f32 }
+pub struct Dash { pub a: [f32; 2], pub b: [f32; 2], /** Inverse distances of the ends. */ pub z: [f32; 2], /** Half of the width. */ pub half: f32, /** Its light, see [`Puff`]. */ pub light: [f32; 3], pub strength: f32, /** 1 adds light, 0 covers. */ pub add: f32 }
 impl Dash {
     /// Corners of the box around it.
     pub fn ends(&self) -> [f32; 4] { let r = self.half + 0.5; [self.a[0].min(self.b[0]) - r, self.a[1].min(self.b[1]) - r, self.a[0].max(self.b[0]) + r, self.a[1].max(self.b[1]) + r] }
@@ -553,7 +553,7 @@ pub fn dash(t: &mut impl Floor, d: &Dash) {
     let (ux, uy) = if spot { (0.0, 1.0) } else { (dx / len, dy / len) };
     let (reach, long) = (d.half + 0.5, if spot { d.half + 0.5 } else { len * 0.5 });
     // What is thinner than a point covers only a part of it.
-    let full = (d.half * 2.0).min(1.0) * d.col[3] * 256.0;
+    let full = (d.half * 2.0).min(1.0) * d.strength;
     let (z, dz) = ((d.z[0] + d.z[1]) * 0.5, (d.z[1] - d.z[0]) / len.max(0.5));
     t.expect((e[0] - 1.0) as i32 - 1, (e[2] + 1.0) as i32 + 1);
     for y in iy0..iy1 {
@@ -569,13 +569,8 @@ pub fn dash(t: &mut impl Floor, d: &Dash) {
             let (side, along) = (px * uy - py * ux, px * ux + py * uy);
             let k = if spot { (reach - (side * side + along * along).sqrt()).clamp(0.0, 1.0) } else { let f = along / long; (reach - side.abs()).clamp(0.0, 1.0) * (1.0 - f * f).max(0.0) };
             if z + dz * along <= *far { continue; }
-            let a = (k * full) as u32;
-            if a < 3 { continue; }
-            let a = veil.map_or(a, |v| a * (256 - v[i] as u32) >> 8);
-            let keep = 256 - (a as f32 * (1.0 - d.add)) as u32;
-            let b = *o;
-            let ch = |s: u32, c: f32| ((c as u32 * a + (b >> s & 255) * keep) >> 8).min(255);
-            *o = b & 0xff000000 | ch(16, d.col[0]) << 16 | ch(8, d.col[1]) << 8 | ch(0, d.col[2]);
+            let a = k * full * veil.map_or(1.0, |v| 1.0 - v[i] as f32 / 255.0);
+            if a > 0.01 { *o = *o & 0xff000000 | kindle(*o, 1.0 - a * (1.0 - d.add), d.light.map(|c| c * a)); }
         }
     }
 }

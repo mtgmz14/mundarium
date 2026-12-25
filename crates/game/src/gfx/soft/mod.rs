@@ -20,6 +20,7 @@ use super::ground::Ground;
 use super::scene::{Library, Misc, Scene, Sort, Sprite};
 use crate::pool::{Pool, Split};
 use art::*;
+use blaze::Blaze;
 use crowd::Crowd;
 use glam::{Vec3, Vec3A, vec2, vec3};
 use mundarium_sim::map::Tree;
@@ -52,6 +53,8 @@ pub struct Soft {
     weight: Vec<f32>,
     puffs: Vec<Puff>,
     puff_bins: Vec<Vec<u32>>,
+    /// The flash that will be laid over the picture when it is finished.
+    pub glare: Option<std::sync::Arc<Blaze>>,
     pub smooth_edges: bool,
     pub loom: loom::Loom,
     pub times: Times,
@@ -78,7 +81,7 @@ impl Soft {
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: (0..n).map(|_| OnceLock::new()).collect(), sorts, casts: (0..n).map(|_| OnceLock::new()).collect(), alive, tints: Tints::new(), loom: loom::Loom::default(), land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, actors, weight: vec![], tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
+        Soft { pool, art: Art::new(), models: (0..n).map(|_| OnceLock::new()).collect(), sorts, casts: (0..n).map(|_| OnceLock::new()).collect(), alive, tints: Tints::new(), loom: loom::Loom::default(), land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, actors, weight: vec![], tiles, puffs: vec![], puff_bins: vec![], glare: None, smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); self.loom.forget(); }
@@ -286,7 +289,7 @@ impl Soft {
 
         let t = std::time::Instant::now();
         let slight = match (whole, &wide) { (Some(v), Some(grid)) => Some(Slight { view: v, grid, out: &mut self.actors[0], land: g }), _ => None };
-        particles(&mut self.puffs, &mut self.puff_bins, &self.art, scene, view, &grid, slight);
+        particles(&mut self.puffs, &mut self.puff_bins, self.glare.as_deref(), scene, view, &grid, slight);
         self.times.puffs = ms(t);
 
         // Put everything together, tile by tile.
@@ -475,7 +478,7 @@ pub fn soon<T>(v: &T) {
 struct Slight<'a> { view: &'a View, grid: &'a Grid, out: &'a mut Out, land: &'a Ground }
 impl Slight<'_> {
     /// Takes a particle if it is small enough.
-    fn take(&mut self, s: &Sprite, at: Vec3, art: &Art) -> bool {
+    fn take(&mut self, s: &Sprite, at: Vec3, light: [f32; 3]) -> bool {
         if s.pic as u8 == crate::gfx::noise::Pic::Shadow as u8 { return self.blot(s, at); }
         if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
         // The bright part of a picture is less than half as wide as the whole. A leaf is broader and much shorter.
@@ -484,8 +487,7 @@ impl Slight<'_> {
         if half > 3.0 { return false; }
         let d = if s.mode < 0.5 { Vec3::ZERO } else { Vec3::from_array(s.dir) * (s.size * s.long * long) };
         let (Some((a, wa)), Some((b, wb))) = (self.view.project(at - d), self.view.project(at + d)) else { return true };
-        let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32);
-        let d = Dash { a: a.to_array(), b: b.to_array(), z: [1.0 / wa, 1.0 / wb], half: half.max(0.4), col: [c[0], c[1], c[2], s.col[3].min(1.0)], add: s.add };
+        let d = Dash { a: a.to_array(), b: b.to_array(), z: [1.0 / wa, 1.0 / wb], half: half.max(0.4), light, strength: s.col[3].min(1.0), add: s.add };
         let (id, e, w) = (self.out.late.len() as u32, d.ends(), 1.0 / wa.min(wb));
         self.out.late.push(Late::Dash(d));
         let bins = &mut self.out.late_bins;
@@ -509,7 +511,7 @@ impl Slight<'_> {
         true
     }
 }
-fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, scene: &Scene, view: &View, grid: &Grid, mut slight: Option<Slight>) {
+fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option<&Blaze>, scene: &Scene, view: &View, grid: &Grid, mut slight: Option<Slight>) {
     puffs.clear();
     puff_bins.resize_with(grid.tiles(), Vec::new);
     for b in &mut *puff_bins { b.clear(); }
@@ -520,7 +522,9 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         // Hardly a shade of grey: nobody sees it, but a large one costs as much as any other.
         if s.col[3] < 0.012 || s.size <= 0.0 { continue; }
         let at = Vec3::from_array(s.pos);
-        if let Some(q) = &mut slight && q.take(s, at, art) { continue; }
+        let light = Vec3::new(s.col[0], s.col[1], s.col[2]);
+        let light = match glare { Some(b) if s.add > 0.5 || light.max_element() > 1.5 => light * b.spare(at), _ => light }.to_array();
+        if let Some(q) = &mut slight && q.take(s, at, light) { continue; }
         let (sn, cs) = s.spin.sin_cos();
         let mut q = [P::default(); 4];
         let mut ok = true;
@@ -533,11 +537,10 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
         let far = (at - view.eye).dot(view.fwd);
         let soft = if s.mode < 0.5 { s.size * 0.75 } else if s.mode < 1.5 || s.mode > 2.5 { far * 0.0004 } else { (s.size * 0.5).min(0.4) } / (far * far);
         if !ok { continue; }
-        let c = art.show(vec3(s.col[0], s.col[1], s.col[2])).map(|v| v as f32);
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
-        puffs.push(Puff { q, pic: s.pic as usize, col: c, a: s.col[3].min(1.0), add: s.add, soft, veil: slight.as_ref().is_some_and(|q| at.y > q.land.height(vec2(at.x, at.z)) + 0.7) });
+        puffs.push(Puff { q, pic: s.pic as usize, light, a: s.col[3].min(1.0), add: s.add, soft, veil: slight.as_ref().is_some_and(|q| at.y > q.land.height(vec2(at.x, at.z)) + 0.7) });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }

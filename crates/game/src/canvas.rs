@@ -24,6 +24,9 @@ impl Craft {
 struct Easel { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, size: (u32, u32) }
 enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, keep: Vec<u32>, /** The picture with half of the rows and columns. */ cloth: Vec<u32>, layers: crate::ui::soft::Layers } }
 
+/// Strength of halos drawn by the processor.
+pub const HALO: f32 = 0.55;
+
 pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** The card failed while it was sent the land. */ broken: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
 
 impl Canvas {
@@ -47,7 +50,7 @@ impl Canvas {
     pub fn pool(&self) -> Option<&crate::pool::Pool> { if let Back::Mill { soft, .. } = &self.back { Some(soft.pool()) } else { None } }
     pub fn card(&self) -> bool { matches!(self.back, Back::Card(_)) }
     /// Brightness of drawn halos: the card adds a glow of its own.
-    pub fn halo(&self) -> f32 { if self.card() { 0.45 } else { 1.0 } }
+    pub fn halo(&self) -> f32 { if self.card() { 0.45 } else { HALO } }
     pub fn craft(&self) -> Craft { self.craft }
     pub fn size(&self) -> (u32, u32) { self.size }
     pub fn set(&mut self, c: Craft) { if c == self.craft { return; } let v = c.vsync != self.craft.vsync; self.craft = c; if let Back::Card(g) = &mut self.back { g.set_quality(c.card()); if v { g.vsync(c.vsync); } } }
@@ -119,7 +122,8 @@ impl Canvas {
                     let to: &mut [u32] = if half { cloth } else { &mut *out };
                     let inner = (s.drawn.size.x as u32, s.drawn.size.y as u32);
                     // Lightning is no light of the world here, it comes over the finished picture.
-                    let (calm, blaze) = (s.env.calm(), Blaze::new(&s.env, &s.view, &s.scene.lamps.glints));
+                    let (calm, blaze) = (s.env.calm(), Blaze::new(&s.env, &s.view, &s.scene.lamps.glints).map(std::sync::Arc::new));
+                    soft.glare = blaze.clone();
                     let flash = |b: usize, rows: &mut [u32]| if let Some(z) = &blaze { z.over(rows, w as usize, b * BAND); };
                     if s.drawn.fine <= 1.0 {
                         soft.loom.clear();

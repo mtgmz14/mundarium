@@ -105,15 +105,12 @@ impl Lamps {
         })
     }
 
-    /// Brings the light up to date. `open` tells how much can be seen of every chunk; `alpha` is the place in time between two
-    /// steps of the world. With `at_once` nothing fades in or out.
+    /// Brings the light of lamps and fires up to date; `flash` comes after it. `open` tells how much can be seen of every chunk;
+    /// `alpha` is the place in time between two steps of the world. With `at_once` nothing fades in or out.
     pub fn paint(&mut self, f: &Frame, map: &Map, env: &Env, alpha: f32, open: &[u8], at_once: bool) {
         let size = (map.w, map.h);
         let (w, cols) = (map.w, map.w.div_ceil(CHUNK));
         self.count = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        self.struck.drain(..self.gone);
-        self.gone = self.struck.len();
-        self.struck.extend(self.glows.iter().map(|g| (g.0, g.1 + 1.0)));
         let first = self.size != size || self.light.len() != map.len();
         if first {
             self.size = size;
@@ -132,8 +129,15 @@ impl Lamps {
             self.go(1.0 - (-(env.time - self.last).abs() * 9.0).exp());
         }
         self.last = env.time;
+    }
+    /// Lays the flashes on top.
+    pub fn flash(&mut self) {
+        let (w, cols) = (self.size.0, self.size.0.div_ceil(CHUNK));
+        self.struck.drain(..self.gone);
+        self.gone = self.struck.len();
+        self.struck.extend(self.glows.iter().map(|g| (g.0, g.1 + 1.0)));
         for g in &self.glows {
-            let Some(q @ [x0, y0, x1, y1]) = reach(size, g.0, g.1) else { continue };
+            let Some(q @ [x0, y0, x1, y1]) = reach(self.size, g.0, g.1) else { continue };
             for y in y0..y1 {
                 let row = &mut self.light[y * w + x0..y * w + x1];
                 self.under.extend_from_slice(row);
@@ -342,6 +346,7 @@ mod tests {
                 if flash { for k in 0..8 { l.glows.push((vec2(300.0 + k as f32 * 3.0, 310.0), 6.0, Vec3::ONE)); } }
                 let t = std::time::Instant::now();
                 l.paint(&f, &w.map, &night(i as f32 / 60.0, 1.0), 0.0, &open, false);
+                l.flash();
                 let t = t.elapsed().as_secs_f64() * 1e3;
                 if i >= 100 { sum += t; most = most.max(t); }
             }
@@ -360,6 +365,7 @@ mod tests {
             l.glows.clear();
             for _ in 0..if i % 7 < 4 { rng.below(6) } else { 0 } { l.glows.push((vec2(rng.range(-9.0, 160.0), rng.range(-9.0, 100.0)), rng.range(0.5, 40.0), vec3(3.0, 2.0, rng.f()))); }
             l.paint(&f, &map, &night(i as f32 / 60.0, 0.5), 0.0, &open, false);
+            l.flash();
             let mut to = vec![];
             l.steady(&mut to);
             for &(p, r, k) in &l.glows { for (c, t) in to.iter_mut().enumerate() { let d = map.center(c).distance(p) / r; if d < 1.0 { let v = k * (1.0 - d * d).powi(2); for i in 0..3 { t[i] += v[i]; } } } }

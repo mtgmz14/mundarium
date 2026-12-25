@@ -53,7 +53,7 @@ pub fn run() {
     let mut frame = Frame::default();
     let mut scene = Scene::default();
     let mut fx = Fx::new(w.tick as f32 * 0.1, w.wind * w.tick as f32);
-    let halo = if soft.is_some() { 1.0 } else { 0.45 };
+    let halo = if soft.is_some() { crate::canvas::HALO } else { 0.45 };
     let out = arg("--out").unwrap_or(".".into());
     // --grid N puts all views into one picture, N in a row.
     let grid: usize = num("--grid", 0);
@@ -91,6 +91,7 @@ pub fn run() {
             // Pictures of the ground arrive bit by bit; wait for the last one.
             let mut n = 0;
             let mut px = vec![0u32; (sw * sh) as usize];
+            r.glare = Blaze::new(&lit, &view, &scene.lamps.glints).map(std::sync::Arc::new);
             // --from 0.7 shows the ground as it was lit at that time of the day, before it is lit anew.
             if let Some(d) = arg("--from").and_then(|d| d.parse().ok()) {
                 let then = Env::new(time, d, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
@@ -99,7 +100,7 @@ pub fn run() {
                 save_png(&format!("{out}/{i:02}-from.png"), sw, sh, &px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect::<Vec<u8>>());
             }
             loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, None, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
-            if let Some(b) = Blaze::new(&lit, &view, &scene.lamps.glints) { b.whole(&mut px, (sw as usize, sh as usize), r.pool()); }
+            if let Some(b) = r.glare.take() { b.whole(&mut px, (sw as usize, sh as usize), r.pool()); }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
             // --weave 4 lets the camera glide and the world run, and compares the woven picture with a whole one.
             if let Some(n) = arg("--weave").and_then(|n| n.parse::<usize>().ok()) {
@@ -155,7 +156,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
         let mesh = (cloth.size.x as u32, cloth.size.y as u32);
         small.resize(if half { (mesh.0 * mesh.1) as usize } else { 0 }, 0);
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, over: true, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         r.sync(ground, None);
         let to: &mut [u32] = if half { &mut small } else { &mut out };
@@ -199,7 +200,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         let view = cam.view(vec2(size.0 as f32, size.1 as f32));
         let t0 = std::time::Instant::now();
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, over: true, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);

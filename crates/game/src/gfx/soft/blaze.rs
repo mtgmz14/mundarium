@@ -7,7 +7,7 @@ use crate::ui::soft::BAND;
 use glam::{Vec2, Vec3, vec2, vec3};
 
 /// How much brighter a picture becomes, everywhere and around some places. The numbers are for blue, green and red.
-pub struct Blaze { all: Vec3, /** Middle, reach across and down, and the gain in the middle. */ spots: Vec<(Vec2, Vec2, Vec3)> }
+pub struct Blaze { view: View, all: Vec3, /** Middle, reach across and down, and the gain in the middle. */ spots: Vec<(Vec2, Vec2, Vec3)> }
 /// Points that share one gain: so many in a row, in so many rows.
 const PIECE: (usize, usize) = (8, 4);
 
@@ -31,7 +31,22 @@ impl Blaze {
             (out.x < reach.x && out.y < reach.y).then(|| (at, reach, gain(col)))
         }).collect::<Vec<_>>();
         let all = gain(light(env) - base);
-        (all.max_element() > 0.004 || !spots.is_empty()).then_some(Blaze { all, spots })
+        (all.max_element() > 0.004 || !spots.is_empty()).then_some(Blaze { view: *view, all, spots })
+    }
+    /// How much brighter a place of the picture becomes.
+    fn at(&self, p: Vec2) -> Vec3 {
+        let mut k = self.all;
+        for (at, reach, gain) in &self.spots { let f = 1.0 - ((p - *at) / *reach).length_squared(); if f > 0.0 { k += *gain * (f * f); } }
+        k
+    }
+    /// The bolt itself is in the picture already when its light is laid over everything. This much of its own light is right
+    /// beforehand, in red, green and blue, so that it does not count twice.
+    pub fn spare(&self, p: Vec3) -> Vec3 {
+        let Some((at, _)) = self.view.project(p) else { return Vec3::ONE };
+        let k = self.at(at);
+        let times = turns(k);
+        let left = (1.0 + k / times).powf(-times);
+        vec3(left.z, left.y, left.x)
     }
     /// Lights rows of a picture `w` points wide, the first of which is row `y`.
     pub fn over(&self, rows: &mut [u32], w: usize, y: usize) {
@@ -40,8 +55,7 @@ impl Blaze {
             if self.spots.is_empty() { lift(part, self.all); continue; }
             for x in (0..w).step_by(PIECE.0) {
                 let cx = x as f32 + PIECE.0 as f32 * 0.5;
-                let mut k = self.all;
-                for (at, reach, gain) in &self.spots { let f = 1.0 - ((vec2(cx, cy) - *at) / *reach).length_squared(); if f > 0.0 { k += *gain * (f * f); } }
+                let k = self.at(vec2(cx, cy));
                 for row in part.chunks_mut(w) { let end = (x + PIECE.0).min(w); lift(&mut row[x..end], k); }
             }
         }
@@ -53,9 +67,11 @@ impl Blaze {
     }
 }
 
+/// A gain is shared out between so many turns.
+fn turns(k: Vec3) -> f32 { k.max_element().ceil().clamp(1.0, 4.0) }
 /// Makes points brighter: what is neither black nor white gains most. With a gain above one it happens several times.
 fn lift(px: &mut [u32], k: Vec3) {
-    let times = k.max_element().ceil().clamp(1.0, 4.0);
+    let times = turns(k);
     let part = (k / times * 64.25).round().as_ivec3().to_array().map(|v| v as i16);
     if part == [0; 3] { return; }
     let times = times as usize;
@@ -102,11 +118,29 @@ mod tests {
             assert_eq!((fast[0], fast[255]), (0, 0xffffff));
         }
     }
+    /// What was dimmed before the flash looks nearly as if the flash had never been laid over it. Under the strongest ones,
+    /// a moment after a bomb, lights of middle strength come out somewhat brighter.
+    #[test]
+    fn a_bolt_is_not_lit_by_itself() {
+        let view = crate::gfx::cam::Camera::new(vec2(64.0, 64.0)).view(vec2(160.0, 90.0));
+        let place = vec3(32.0, 0.0, 32.0);
+        let at = view.project(place).unwrap().0;
+        for (k, off) in [(vec3(0.2, 0.1, 0.0), 8), (vec3(0.9, 0.5, 0.3), 24), (vec3(3.9, 2.5, 1.2), 42)] {
+            let b = Blaze { view, all: k * 0.4, spots: vec![(at, vec2(50.0, 30.0), k * 0.6)] };
+            for light in [0.02f32, 0.2, 1.0, 6.0] {
+                let mut px = [crate::gfx::soft::raster::kindle(0, 1.0, (light * b.spare(place)).to_array())];
+                lift(&mut px, k);
+                let want = crate::gfx::soft::raster::kindle(0, 1.0, [light; 3]);
+                for s in [0, 8, 16] { let (got, want) = ((px[0] >> s & 255) as i32, (want >> s & 255) as i32); assert!((got - want).abs() < off, "{light} under {k}: {got} instead of {want}"); }
+            }
+        }
+    }
     /// A strike lights its surroundings and leaves the far corner alone.
     #[test]
     fn a_light_ends_at_its_reach() {
         let (w, h) = (160usize, 90usize);
-        let b = Blaze { all: Vec3::ZERO, spots: vec![(vec2(40.0, 40.0), vec2(50.0, 30.0), Vec3::splat(1.0))] };
+        let view = crate::gfx::cam::Camera::new(vec2(64.0, 64.0)).view(vec2(w as f32, h as f32));
+        let b = Blaze { view, all: Vec3::ZERO, spots: vec![(vec2(40.0, 40.0), vec2(50.0, 30.0), Vec3::splat(1.0))] };
         let mut px = vec![0x404040u32; w * h];
         b.whole(&mut px, (w, h), &Pool::new(2));
         assert!(px[40 * w + 40] & 255 > 100, "{:06x}", px[40 * w + 40]);

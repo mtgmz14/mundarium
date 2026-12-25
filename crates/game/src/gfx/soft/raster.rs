@@ -991,10 +991,11 @@ impl Sheet {
     }
 }
 
-/// Soft particle on a parallelogram given by its corners. `col` in display values 0..255, `a` opacity, `add` 1 for light,
-/// `soft` how many units of inverse distance it takes to sink into something solid.
+/// Soft particle on a parallelogram given by its corners. `light` is what comes from it, `a` its opacity, `add` 1 if it hides
+/// nothing, `soft` how many units of inverse distance it takes to sink into something solid. All of it is reckoned in light
+/// and not in colours of the screen: a thin wisp of a yellow flame is red then, and not a pale yellow.
 #[derive(Clone, Copy)]
-pub struct Puff { pub q: [P; 4], pub pic: usize, pub col: [f32; 3], pub a: f32, pub add: f32, pub soft: f32, /** It floats above everything alive: the top byte adds up how much it hides. */ pub veil: bool }
+pub struct Puff { pub q: [P; 4], pub pic: usize, pub light: [f32; 3], pub a: f32, pub add: f32, pub soft: f32, /** It floats above everything alive: the top byte adds up how much it hides. */ pub veil: bool }
 pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let q = &p.q;
     let tri = [q[0], q[1], q[3]];
@@ -1017,7 +1018,7 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
     let (iy0, iy1) = (((y0 - 0.5).ceil() as i32).max(t.y), ((y1 - 0.5).ceil() as i32).min(t.y + t.h));
     let bounds = [((cx + 0.6) * 65536.0) as i32, ((cx + cell - 0.6) * 65536.0) as i32, ((cy + 0.6) * 65536.0) as i32, ((cy + cell - 0.6) * 65536.0) as i32];
-    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, col: p.col.map(|c| (c.min(1020.0) * 16.0) as i16), veil: p.veil && p.add < 0.5, a: (p.a * 256.0) as i32, keep: ((1.0 - p.add) * 256.0) as i32, soft: 256.0 / p.soft.max(1e-9) };
+    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, light: p.light, veil: p.veil && p.add < 0.5, a: p.a, keep: 1.0 - p.add, soft: 1.0 / p.soft.max(1e-9) };
     let tex = &sheet.levels[lv];
     for y in iy0..iy1 {
         let yc = y as f32 + 0.5;
@@ -1035,7 +1036,25 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
         unsafe { waft(&mut t.col[o..o + n + 3], &t.dep[o..o + n + 3], n, at, &how, tex); }
     }
 }
-struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, veil: bool, col: [i16; 3], a: i32, keep: i32, soft: f32 }
+struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, veil: bool, light: [f32; 3], a: f32, keep: f32, soft: f32 }
+/// The film curve is nearly `HEAD * l / (l + KNEE)`. That can be turned round, so that the light behind a point of the picture
+/// is known again. New light joins it there, and one division brings both back to the scale of the screen.
+const HEAD: f32 = 1.08;
+const KNEE: f32 = 0.47;
+/// Display values are reckoned in parts of 256.
+const FULL: f32 = 255.0 * 256.0;
+/// Makes 1 of a full texel after it was mixed with its neighbours in steps of 1/64.
+const TEXEL: f32 = 1.0 / (255.0 * 4096.0);
+/// A point of the picture when a part `keep` of its own light stays and `more` joins it. The top byte is left empty.
+pub fn kindle(old: u32, keep: f32, more: [f32; 3]) -> u32 {
+    let one = |sh: u32, k: f32| {
+        let d = (old >> sh & 255) as f32 * 256.0;
+        let e = HEAD * FULL - d;
+        let n = KNEE * keep * d + k * e;
+        ((HEAD * FULL * n / (n + KNEE * e) + 128.0).min(65535.0) as u32) >> 8 << sh
+    };
+    one(16, more[0]) | one(8, more[1]) | one(0, more[2])
+}
 /// # Safety
 /// Both rows must have `n + 3` elements and `bounds` must lie within the picture.
 #[cfg(target_arch = "x86_64")]
@@ -1048,49 +1067,53 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
         let (du, dv) = (_mm_set1_epi32((h.du * 4.0) as i32), _mm_set1_epi32((h.dv * 4.0) as i32));
         let (mut z, dz) = (_mm_add_ps(_mm_set1_ps(at[2]), _mm_mul_ps(_mm_set1_ps(h.dz), steps)), _mm_set1_ps(h.dz * 4.0));
         let [u0, u1, v0, v1] = h.bounds.map(|b| _mm_set1_epi32(b));
-        let (soft, full) = (_mm_set1_ps(h.soft), _mm_set1_ps(256.0));
-        let (ka, keep) = (_mm_set1_epi32(h.a), _mm_set1_epi32(h.keep));
-        let col = _mm_set_epi16(255 * 16, h.col[0], h.col[1], h.col[2], 255 * 16, h.col[0], h.col[1], h.col[2]);
-        let (zero, one) = (_mm_setzero_si128(), _mm_set1_epi32(256));
         let (m63, k64) = (_mm_set1_epi32(63), _mm_set1_epi32(64));
         let pitch = _mm_set1_epi32(h.side as i32);
-        // Each pixel takes its own opacity: the four of them lie packed in the first eight bytes.
-        let (s0, s1) = (_mm_set_epi8(3, 2, 3, 2, 3, 2, 3, 2, 1, 0, 1, 0, 1, 0, 1, 0), _mm_set_epi8(7, 6, 7, 6, 7, 6, 7, 6, 5, 4, 5, 4, 5, 4, 5, 4));
-        // The top byte stays as it is, or gathers opacity.
-        let own = if h.veil { _mm_setzero_si128() } else { _mm_set_epi16(-1, 0, 0, 0, -1, 0, 0, 0) };
-        let whole = _mm_and_si128(own, _mm_set1_epi16(256));
+        let (soft, nil, one, full) = (_mm_set1_ps(h.soft), _mm_setzero_ps(), _mm_set1_ps(1.0), _mm_set1_ps(255.0));
+        let (light, a, keep, texel) = (h.light.map(|v| _mm_set1_ps(v)), _mm_set1_ps(h.a * TEXEL), _mm_set1_ps(h.keep), _mm_set1_ps(TEXEL));
+        let (head, knee, low) = (_mm_set1_ps(HEAD * FULL), _mm_set1_ps(KNEE), _mm_set1_epi32(255));
+        let (half, most) = (_mm_set1_ps(128.0), _mm_set1_ps(65535.0));
         let tp = tex.as_ptr();
         let mut i = 0;
         while i < n {
             let dp = dr.as_ptr().add(i);
             let depth = _mm_mul_ps(_mm_sub_ps(z, _mm_loadu_ps(dp)), soft);
-            let mut near = _mm_cmpgt_ps(depth, _mm_setzero_ps());
+            let mut near = _mm_cmpgt_ps(depth, nil);
             let left = n - i;
             if left < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(left as i32), _mm_set_epi32(3, 2, 1, 0)))); }
             if _mm_movemask_ps(near) != 0 {
                 let (su, sv) = (_mm_min_epi32(_mm_max_epi32(u, u0), u1), _mm_min_epi32(_mm_max_epi32(v, v0), v1));
                 let o = _mm_add_epi32(_mm_mullo_epi32(_mm_srli_epi32::<16>(sv), pitch), _mm_srli_epi32::<16>(su));
-                let (a, b) = (_mm_cvtsi128_si64(o) as u64, _mm_extract_epi64::<1>(o) as u64);
-                let two = |i: u64| _mm_unpacklo_epi64(_mm_loadl_epi64(tp.add((i & 0xffffffff) as usize) as *const _), _mm_loadl_epi64(tp.add((i >> 32) as usize) as *const _));
-                let (p, q) = (_mm_castsi128_ps(two(a)), _mm_castsi128_ps(two(b)));
-                let (al, lu) = (_mm_castps_si128(_mm_shuffle_ps::<0b10_00_10_00>(p, q)), _mm_castps_si128(_mm_shuffle_ps::<0b11_01_11_01>(p, q)));
+                let (p, q) = (_mm_cvtsi128_si64(o) as u64, _mm_extract_epi64::<1>(o) as u64);
+                let two = |i: u64| _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadl_epi64(tp.add((i & 0xffffffff) as usize) as *const _), _mm_loadl_epi64(tp.add((i >> 32) as usize) as *const _)));
+                let (p, q) = (two(p), two(q));
                 let (fx, fy) = (_mm_and_si128(_mm_srli_epi32::<10>(su), m63), _mm_and_si128(_mm_srli_epi32::<10>(sv), m63));
                 let wx = _mm_or_si128(_mm_sub_epi32(k64, fx), _mm_slli_epi32::<8>(fx));
                 let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
                 let wy = _mm_or_si128(_mm_sub_epi32(k64, fy), _mm_slli_epi32::<16>(fy));
-                let mix = |t: __m128i| _mm_srli_epi32::<12>(_mm_madd_epi16(_mm_maddubs_epi16(t, wx), wy));
-                let sunk = _mm_cvttps_epi32(_mm_and_ps(_mm_min_ps(_mm_max_ps(depth, _mm_setzero_ps()), full), near));
-                // Opacity in 1/256, with the part that has sunk into solid things taken away.
-                let fa = _mm_srli_epi32::<8>(_mm_mullo_epi16(_mm_srli_epi32::<8>(_mm_mullo_epi32(mix(al), ka)), sunk));
-                let seen = _mm_cmpgt_epi32(fa, zero);
-                if _mm_movemask_epi8(seen) != 0 {
-                    let fb = _mm_sub_epi32(one, _mm_srli_epi32::<8>(_mm_mullo_epi32(fa, keep)));
-                    let fl = _mm_srli_epi32::<4>(_mm_mullo_epi32(fa, mix(lu)));
-                    let (fl, fb) = (_mm_packs_epi32(fl, fl), _mm_packs_epi32(fb, fb));
+                let mix = |t: __m128| _mm_cvtepi32_ps(_mm_madd_epi16(_mm_maddubs_epi16(_mm_castps_si128(t), wx), wy));
+                // Opacity, with the part that has sunk into solid things taken away. A strong light shows every step of it in
+                // the dark, so nothing is rounded.
+                let sunk = _mm_and_ps(_mm_min_ps(depth, one), near);
+                let fa = _mm_mul_ps(_mm_mul_ps(mix(_mm_shuffle_ps::<0b10_00_10_00>(p, q)), sunk), a);
+                let seen = _mm_cmpgt_ps(fa, nil);
+                if _mm_movemask_ps(seen) != 0 {
+                    let more = _mm_mul_ps(_mm_mul_ps(fa, mix(_mm_shuffle_ps::<0b11_01_11_01>(p, q))), texel);
+                    let left = _mm_sub_ps(one, _mm_mul_ps(fa, keep));
+                    let stay = _mm_mul_ps(left, knee);
                     let old = _mm_loadu_si128(cr.as_ptr().add(i) as *const _);
-                    let part = |c: __m128i, sh: __m128i| _mm_add_epi16(_mm_srli_epi16::<8>(_mm_mullo_epi16(c, _mm_or_si128(_mm_andnot_si128(own, _mm_shuffle_epi8(fb, sh)), whole))), _mm_mulhi_epi16(col, _mm_andnot_si128(own, _mm_shuffle_epi8(fl, sh))));
-                    let new = _mm_packus_epi16(part(_mm_unpacklo_epi8(old, zero), s0), part(_mm_unpackhi_epi8(old, zero), s1));
-                    _mm_storeu_si128(cr.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(old, new, seen));
+                    let join = |c: __m128i, k: __m128| {
+                        let d = _mm_cvtepi32_ps(_mm_slli_epi32::<8>(_mm_and_si128(c, low)));
+                        let e = _mm_sub_ps(head, d);
+                        let n = _mm_add_ps(_mm_mul_ps(stay, d), _mm_mul_ps(_mm_mul_ps(more, k), e));
+                        let v = _mm_div_ps(_mm_mul_ps(head, n), _mm_add_ps(n, _mm_mul_ps(knee, e)));
+                        _mm_srli_epi32::<8>(_mm_cvttps_epi32(_mm_min_ps(_mm_add_ps(v, half), most)))
+                    };
+                    let new = _mm_or_si128(_mm_slli_epi32::<16>(join(_mm_srli_epi32::<16>(old), light[0])), _mm_or_si128(_mm_slli_epi32::<8>(join(_mm_srli_epi32::<8>(old), light[1])), join(old, light[2])));
+                    // The top byte stays as it is, or gathers opacity.
+                    let top = _mm_srli_epi32::<24>(old);
+                    let top = if h.veil { _mm_min_epi32(_mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(top), left), _mm_mul_ps(fa, full))), low) } else { top };
+                    _mm_storeu_si128(cr.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(old, _mm_or_si128(new, _mm_slli_epi32::<24>(top)), _mm_castps_si128(seen)));
                 }
             }
             u = _mm_add_epi32(u, du); v = _mm_add_epi32(v, dv); z = _mm_add_ps(z, dz);
@@ -1112,12 +1135,13 @@ fn waft_plain(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex:
             let (su, sv) = ((u as i32).clamp(h.bounds[0], h.bounds[1]), (v as i32).clamp(h.bounds[2], h.bounds[3]));
             let t = tex[(sv >> 16) as usize * h.side + (su >> 16) as usize].to_le_bytes().map(|b| b as i32);
             let (fx, fy) = (su >> 10 & 63, sv >> 10 & 63);
-            let mix = |o: usize| ((t[o] * (64 - fx) + t[o + 1] * fx) * (64 - fy) + (t[o + 2] * (64 - fx) + t[o + 3] * fx) * fy) >> 12;
-            let fa = ((mix(0) * h.a) >> 8) * depth.min(256.0) as i32 >> 8;
-            if fa > 0 {
-                let (fb, fl) = (256 - ((fa * h.keep) >> 8), (fa * mix(4)) >> 4);
-                let ch = |sh: u32, k: i16| ((((*c >> sh & 255) as i32 * fb) >> 8) + ((k as i32 * fl) >> 16)).clamp(0, 255) as u32;
-                *c = if h.veil { ch(24, 255 * 16) << 24 } else { *c & 0xff000000 } | ch(16, h.col[0]) << 16 | ch(8, h.col[1]) << 8 | ch(0, h.col[2]);
+            let mix = |o: usize| ((t[o] * (64 - fx) + t[o + 1] * fx) * (64 - fy) + (t[o + 2] * (64 - fx) + t[o + 3] * fx) * fy) as f32 * TEXEL;
+            let fa = mix(0) * depth.min(1.0) * h.a;
+            if fa > 0.0 {
+                let (more, left) = (fa * mix(4), 1.0 - fa * h.keep);
+                let top = *c >> 24;
+                let top = if h.veil { ((top as f32 * left + fa * 255.0) as u32).min(255) } else { top };
+                *c = top << 24 | kindle(*c, left, h.light.map(|k| more * k));
             }
         }
         u += h.du; v += h.dv; z += h.dz;
@@ -1185,7 +1209,7 @@ mod tests {
             let (side, cell) = (noise::SHEET >> lv, (noise::CELL >> lv) as f32);
             let (cx, cy) = (rng.below(4) as f32 * cell - 0.5, rng.below(4) as f32 * cell - 0.5);
             let bounds = [cx + 0.6, cx + cell - 0.6, cy + 0.6, cy + cell - 0.6].map(|v| (v * 65536.0) as i32);
-            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, veil: round % 2 == 0, col: std::array::from_fn(|_| (rng.range(0.0, 1020.0) * 16.0) as i16), a: rng.below(257) as i32, keep: rng.below(257) as i32, soft: 256.0 / 0.004 };
+            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, veil: round % 2 == 0, light: std::array::from_fn(|_| rng.range(0.0, if round % 3 == 0 { 9.0 } else { 1.0 })), a: rng.f(), keep: rng.f(), soft: 1.0 / 0.004 };
             let n = 1 + rng.below(40);
             let at = [(cx + rng.f() * cell) * 65536.0, (cy + rng.f() * cell) * 65536.0, 0.02];
             let old: Vec<u32> = (0..n + 3).map(|_| (rng.below(1 << 24) | rng.below(256) << 24) as u32).collect();
@@ -1199,6 +1223,25 @@ mod tests {
                 assert!((f - p).abs() <= 3, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
             } }
         }
+    }
+    /// A flame looks as if its light had been added to that of the land before the film was exposed, on dark and on bright
+    /// ground, and where it is so thin that nothing is left of it the ground stays as it was.
+    #[test]
+    fn flames_add_light_and_not_colour() {
+        let full = vec![[255u8, 255, 255, 255]; noise::SHEET * noise::SHEET];
+        let sheet = Sheet::new(&full);
+        let show = |l: f32| super::super::art::tone(l) * 255.0;
+        for ground in [0.0f32, 0.01, 0.06, 0.2, 0.6, 1.4] { for a in [0.0, 0.01, 0.04, 0.15, 0.5, 1.0] { for keep in [0.0, 0.5, 1.0] {
+            let light = [5.2, 1.25, 0.12];
+            let h = Drop { du: 0.0, dv: 0.0, dz: 0.0, bounds: [4 << 16, 9 << 16, 4 << 16, 9 << 16], side: noise::SHEET, veil: false, light, a, keep, soft: 1e9 };
+            let old = show(ground) as u32;
+            let mut c = [old << 16 | old << 8 | old; 7];
+            unsafe { waft(&mut c, &[0.0; 7], 4, [5.0 * 65536.0, 5.0 * 65536.0, 1.0], &h, &sheet.levels[0]); }
+            for (i, k) in light.into_iter().enumerate() {
+                let (got, want) = ((c[2] >> (16 - 8 * i) & 255) as f32, show(ground * (1.0 - a * keep) + a * k));
+                if a == 0.0 { assert_eq!(got as u32, old); } else { assert!((got - want).abs() < 13.0, "{got} instead of {want}: ground {ground}, opacity {a}, channel {i}"); }
+            }
+        } } }
     }
     /// Narrow triangles look the same whichever way they are filled.
     #[test]
@@ -1408,5 +1451,14 @@ mod tests {
         let t0 = std::time::Instant::now();
         for _ in 0..400 { t.start(0, 0, TW as i32, TH as i32, 0); std::hint::black_box(&mut t); }
         println!("clearing: {:.2} ns per pixel", t0.elapsed().as_secs_f64() * 1e9 / (400 * TW * TH) as f64);
+        let sheet = Sheet::new(&noise::sheet());
+        for size in [8.0f32, 24.0, 60.0] {
+            let q = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y): (f32, f32)| P { x: 1.3 + x * size, y: 1.7 + y * size, z: 1.0 });
+            let p = Puff { q, pic: noise::Pic::Smoke as usize, light: [0.4, 0.5, 0.6], a: 0.4, add: 0.0, soft: 0.01, veil: false };
+            t.start(0, 0, TW as i32, TH as i32, 0x305030);
+            let t0 = std::time::Instant::now();
+            for _ in 0..4000 { puff(&mut t, &p, &sheet); }
+            println!("a puff of {size}: {:.2} ns per pixel", t0.elapsed().as_secs_f64() * 1e9 / (4000.0 * (size * size) as f64));
+        }
     }
 }
