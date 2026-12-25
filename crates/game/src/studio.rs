@@ -140,7 +140,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
     let n = (size.0 * size.1) as usize;
     let (mut out, mut whole) = (vec![0u32; n], vec![0u32; n]);
     let start = w.tick as f32 * 0.1;
-    let mut spent = 0.0;
+    let (mut spent, mut weaving, mut parts) = (0.0, 0.0, [0.0f32; 5]);
     for i in 0..frames {
         // Ten steps of the world and sixty pictures a second.
         if i % 6 == 0 { w.tick(); w.frame(Focus::None, 0, frame); ground.update(&frame.chunks); frame.chunks.clear(); ground.molten(&frame.lava); }
@@ -167,7 +167,10 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
             let mut low = std::mem::take(&mut r.loom.low);
             r.draw(&mut low, (drawn.size.x as u32, drawn.size.y as u32), ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
             r.loom.low = low;
+            let begun = std::time::Instant::now();
             r.weave(&cloth, to, &|_, _| {});
+            weaving += begun.elapsed().as_secs_f32() * 1000.0;
+            for (p, s) in parts.iter_mut().zip(r.loom.spent) { *p += s; }
         } else { r.draw(to, mesh, ground, scene, lib, &env, &cloth, None, None, cam.zoom(), 0.0, 0.0); }
         if half { double(&small, &mut out, (size.0 as usize, size.1 as usize), r.pool(), &|_, _| {}); }
         spent += before.elapsed().as_secs_f32() * 1000.0;
@@ -177,6 +180,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
     let (mut sum, mut much, mut most) = (0u64, 0usize, 0usize);
     for (a, b) in out.iter().zip(&whole) { let d = off(*a, *b); sum += d as u64; much += (d > 20) as usize; most += (d > 50) as usize; }
     println!("  woven one of {grain}{}: {:.2} off on average, {:.2} % of the points by more than 20, {:.3} % by more than 50; {:.1} ms a picture", if half { " in halves" } else { "" }, sum as f64 / n as f64, much as f64 * 100.0 / n as f64, most as f64 * 100.0 / n as f64, spent / frames as f32);
+    if grain > 1 { println!("  weaving alone {:.2} ms; processor: moving {:.2}, looking {:.2}, joining {:.2}, handing over {:.2}", weaving / frames as f32, parts[0] / frames as f32, parts[1] / frames as f32, parts[2] / frames as f32, parts[3] / frames as f32); }
     (out, whole)
 }
 

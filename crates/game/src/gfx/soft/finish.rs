@@ -3,6 +3,7 @@ use super::art::blend;
 pub use crate::ui::soft::BAND;
 use super::loom::{EVEN, Line, Under, cubic};
 use super::raster::*;
+use super::simd::{F4, sm};
 use crate::pool::Split;
 use mundarium_sim::util::smooth;
 
@@ -13,6 +14,13 @@ pub fn corner(x: f32, y: f32) -> f32 {
     // The other renderer darkens light; this is the same step seen through the film curve, (1 - t) to the power of 0.52.
     let t = 0.42 * smooth(0.18, 0.62, (x * x + y * y) * 1.6);
     1.0 - t * (0.52 + t * (0.1248 + t * (0.0616 + t * 0.048)))
+}
+/// The same for four places.
+#[inline(always)]
+pub fn corners(x: F4, y: F4) -> F4 {
+    let (x, y) = (x - 0.5, (y - 0.5) * 0.85);
+    let t = sm(0.18, 0.62, (x * x + y * y) * 1.6) * 0.42;
+    F4::all(1.0) - t * (t * (t * (t * 0.048 + 0.0616) + 0.1248) + 0.52)
 }
 /// `exp(-x)` for positive numbers, good enough for mist.
 #[inline(always)]

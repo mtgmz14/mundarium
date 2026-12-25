@@ -6,8 +6,10 @@
 #![cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
 use super::super::cam::View;
 use crate::pool::{Pool, Split};
+use std::sync::Mutex;
 use crate::ui::soft::BAND;
-use super::finish::corner;
+use super::finish::corners;
+use super::simd::F4;
 use glam::{Mat4, Vec2, vec2};
 
 /// Side of a square of the window that moves as one piece when the camera does.
@@ -208,6 +210,25 @@ impl Reach {
     fn seam(&self, y: usize, n: usize, at: usize) -> Option<usize> { let t = y * n + at; if t < self.y0 { Some(y - self.a) } else if t >= self.y1 { Some(2 + (t - self.y1) / n) } else { None } }
 }
 
+/// Shares the bands out in runs of neighbours: whoever goes on with the next one already knows the rows between the two.
+struct Runs(Mutex<Vec<(usize, usize)>>);
+impl Runs {
+    fn new(bands: usize, hands: usize, most: usize) -> Runs { Runs(Mutex::new((0..most.max(hands)).map(|i| (i.min(hands) * bands / hands, (i + 1).min(hands) * bands / hands)).collect())) }
+    /// What a worker does next. Who has nothing left takes over half of what somebody else has still to do.
+    fn next(&self, who: usize) -> Option<usize> {
+        let mut runs = self.0.lock().unwrap();
+        if runs[who].0 == runs[who].1 {
+            let (i, &(a, z)) = runs.iter().enumerate().max_by_key(|(_, r)| r.1 - r.0)?;
+            if a == z { return None; }
+            let m = (a + z) / 2;
+            runs[i].1 = m;
+            runs[who] = (m, z);
+        }
+        runs[who].0 += 1;
+        Some(runs[who].0 - 1)
+    }
+}
+
 impl Loom {
     /// Points to be drawn next for a view of the window.
     pub fn grain(&self, n: usize, view: &View) -> Grain {
@@ -276,166 +297,189 @@ impl Loom {
         let cols = lw.div_ceil(GROUP);
         if self.tones.len() != bands * CELLS * cols || matches!(drift, Drift::New) { self.tones.clear(); self.tones.resize(bands * CELLS * cols, Tone::default()); }
         let tones = Split::new(&mut self.tones);
-        pool.run(bands, |id, b| ROOM.with_borrow_mut(|r| {
+        let runs = Runs::new(bands, pool.hands(), pool.size());
+        pool.run(pool.hands(), |id, _| ROOM.with_borrow_mut(|r| {
             let spent = unsafe { clock.at(id) };
             let mut before = std::time::Instant::now();
             let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - before).as_secs_f32() * 1000.0; before = n; };
-            let q = Reach::new(b, h, lh, n, at.1);
-            let Reach { y0, y1, first, end, a, z } = q;
-            // Rows of the old picture where they are now, the first of which is `base`.
-            let (old, base): (&mut [u32], usize) = if still { (unsafe { last.range(y0 * w, (y1 - y0) * w) }, y0) } else {
-                let (h0, h1) = (a * n, (z * n).min(h));
-                r.old.resize((h1 - h0) * w, 0);
-                match &drift {
-                    // Nobody writes to the old picture now.
-                    Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (h0, h1), m, &under, self.count, &mut r.old, &mut r.part, &mut r.way),
-                    _ => r.old.fill(BLANK),
-                }
-                (&mut r.old, h0)
-            };
-            mark(0);
-            // How much every coarse point has changed.
-            let lp = lw + 2 * EDGE;
-            r.stir.clear(); r.stir.resize((z - a) * lp, 0);
-            r.gain.clear(); r.gain.resize((z - a) * lp, 0);
-            r.was.clear(); r.was.resize((z - a) * lp, 0);
-            r.loud.clear(); r.loud.resize((z - a) * (cols + 2), false);
-            // The last row of cells takes what belongs to other bands.
-            r.sums.clear(); r.sums.resize((CELLS + 1) * cols, [0; 16]);
-            for y in a..z {
-                let row = |y: usize| &low[y * lw..(y + 1) * lw];
-                let t = y * n + at.1;
-                let o = (y - a) * lp + EDGE;
-                if t >= h {
-                    // Below the window it goes on as in its last row.
-                    if y > a {
-                        for r in [&mut r.gain, &mut r.was] { r.copy_within(o - EDGE - lp..o - EDGE, o - EDGE); }
-                        r.loud.copy_within((y - a - 1) * (cols + 2)..(y - a) * (cols + 2), (y - a) * (cols + 2));
+            // The band before, and what has been found out for it already: rows of the old picture and coarse ones.
+            let mut known: Option<(usize, [usize; 2], [usize; 2])> = None;
+            while let Some(b) = runs.next(id) {
+                let q = Reach::new(b, h, lh, n, at.1);
+                let Reach { y0, y1, first, end, a, z } = q;
+                let before_it = known.take().filter(|k| k.0 + 1 == b);
+                // Rows of the old picture where they are now, the first of which is `base`. Rows above are needed only for looking
+                // at them.
+                let (old, base): (&mut [u32], usize) = if still { (unsafe { last.range(y0 * w, (y1 - y0) * w) }, y0) } else {
+                    let end = (z * n).next_multiple_of(PIECE).min(h);
+                    let (base, from) = match before_it {
+                        Some((_, [h0, h1], _)) => { r.old.copy_within((y0 - h0) * w..(h1 - h0) * w, 0); (y0, h1) }
+                        None => { let base = a * n / PIECE * PIECE; (base, base) }
+                    };
+                    r.old.resize((BAND + 4 * PIECE) * w, 0);
+                    if end > from {
+                        let to = &mut r.old[(from - base) * w..(end - base) * w];
+                        // Nobody writes to the old picture now.
+                        match &drift { Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (from, end), m, &under, self.count, to, &mut r.part, &mut r.way), _ => to.fill(BLANK) }
                     }
-                    continue;
+                    known = Some((b, [base, end], [a, z]));
+                    (&mut r.old, base)
+                };
+                if still { known = Some((b, [0; 2], [a, z])); }
+                mark(0);
+                // How much every coarse point has changed. Sums are taken for the cells of this band, those of the next one, and for
+                // all the rest together.
+                let lp = lw + 2 * EDGE;
+                let new = match before_it {
+                    Some((_, _, [a0, z0])) => {
+                        for r in [&mut r.gain, &mut r.was] { r.copy_within((a - a0) * lp..(z0 - a0) * lp, 0); }
+                        r.stir.copy_within((a - a0) * lp..(z0 - a0) * lp, 0);
+                        r.loud.copy_within((a - a0) * (cols + 2)..(z0 - a0) * (cols + 2), 0);
+                        r.sums.copy_within(CELLS * cols..2 * CELLS * cols, 0);
+                        r.sums[CELLS * cols..].fill([0; 16]);
+                        z0
+                    }
+                    None => { r.sums.clear(); r.sums.resize((2 * CELLS + 1) * cols, [0; 16]); a }
+                };
+                r.stir.resize((z - a) * lp, 0); r.stir[(new - a) * lp..].fill(0);
+                r.gain.resize((z - a) * lp, 0); r.gain[(new - a) * lp..].fill(0);
+                r.was.resize((z - a) * lp, 0); r.was[(new - a) * lp..].fill(0);
+                r.loud.resize((z - a) * (cols + 2), false); r.loud[(new - a) * (cols + 2)..].fill(false);
+                for y in new..z {
+                    let row = |y: usize| &low[y * lw..(y + 1) * lw];
+                    let t = y * n + at.1;
+                    let o = (y - a) * lp + EDGE;
+                    if t >= h {
+                        // Below the window it goes on as in its last row.
+                        if y > a {
+                            for r in [&mut r.gain, &mut r.was] { r.copy_within(o - EDGE - lp..o - EDGE, o - EDGE); }
+                            r.loud.copy_within((y - a - 1) * (cols + 2)..(y - a) * (cols + 2), (y - a) * (cols + 2));
+                        }
+                        continue;
+                    }
+                    let mut to = Change { stir: &mut r.stir[o..o + lw], gain: &mut r.gain[o..o + lw], was: &mut r.was[o..o + lw], sums: &mut r.sums[if t < y0 { 2 * CELLS } else if t < y1 { (t - y0) * CELLS / (y1 - y0) } else { CELLS + (t - y1) * CELLS / (h - y1).min(BAND) } * cols..][..cols] };
+                    let rows = [row(y), row(y.max(1) - 1), row((y + 1).min(lh - 1))];
+                    match q.seam(y, n, at.1) {
+                        Some(k) if still => stir::<true>(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, &mut to),
+                        _ if still => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
+                        _ => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
+                    }
+                    smoke(rows[0], Some(&*to.gain), to.stir);
+                    // And beside it as at its edges.
+                    let last = o + (w - at.0).div_ceil(n) - 1;
+                    for r in [&mut r.gain, &mut r.was] { r[o - 1] = r[o]; let v = r[last]; r[last + 1..=o + lw].fill(v); }
+                    loud(&r.gain[o..o + lw + EDGE], &mut r.loud[(y - a) * (cols + 2) + 1..][..cols]);
                 }
-                let mut to = Change { stir: &mut r.stir[o..o + lw], gain: &mut r.gain[o..o + lw], was: &mut r.was[o..o + lw], sums: &mut r.sums[if t < y0 || t >= y1 { CELLS } else { (t - y0) * CELLS / (y1 - y0) } * cols..][..cols] };
-                let rows = [row(y), row(y.max(1) - 1), row((y + 1).min(lh - 1))];
-                match q.seam(y, n, at.1) {
-                    Some(k) if still => stir::<true>(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, &mut to),
-                    _ if still => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
-                    _ => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
+                // While everything moves, every other picture is soon enough for shadows and clouds.
+                let relit = still || (b + self.count).is_multiple_of(2);
+                // Distrust spreads to the neighbours. A group of coarse points is busy if any of them or the next one has any.
+                r.doubt.resize((end - first) * lp, 0);
+                let groups = ((w - at.0).div_ceil(n) + 1).div_ceil(GROUP);
+                r.busy.resize((end - first) * groups, false);
+                r.lift.resize((end - first) * lp, 0);
+                r.lit.resize((end - first) * (groups + 1), false);
+                for y in first..end {
+                    let s = |y: usize| { let o = (y.clamp(a, z - 1) - a) * lp; &r.stir[o..o + lp] };
+                    let doubt = &mut r.doubt[(y - first) * lp..][..lp];
+                    spill([s(y.max(1) - 1), s(y), s(y + 1)], lw, doubt);
+                    for (g, b) in r.busy[(y - first) * groups..][..groups].iter_mut().enumerate() {
+                        let d = &doubt[EDGE - 1 + g * GROUP..][..GROUP + 1];
+                        *b = u64::from_ne_bytes(d[..8].try_into().unwrap()) != 0 || d[8] != 0;
+                    }
+                    if !relit { continue; }
+                    let near = [y.max(1) - 1, y, y + 1].map(|v| v.clamp(a, z - 1) - a);
+                    let loud = near.map(|v| &r.loud[v * (cols + 2)..][..cols + 2]);
+                    let lit = &mut r.lit[(y - first) * (groups + 1)..][..groups + 1];
+                    lift(near.map(|v| &r.gain[v * lp..][..lp]), near.map(|v| &r.was[v * lp..][..lp]), loud, lw, &mut r.lift[(y - first) * lp..][..lp], lit);
                 }
-                smoke(rows[0], Some(&*to.gain), to.stir);
-                // And beside it as at its edges.
-                let last = o + (w - at.0).div_ceil(n) - 1;
-                for r in [&mut r.gain, &mut r.was] { r[o - 1] = r[o]; let v = r[last]; r[last + 1..=o + lw].fill(v); }
-                loud(&r.gain[o..o + lw + EDGE], &mut r.loud[(y - a) * (cols + 2) + 1..][..cols]);
-            }
-            // While everything moves, every other picture is soon enough for shadows and clouds.
-            let relit = still || (b + self.count).is_multiple_of(2);
-            // Distrust spreads to the neighbours. A group of coarse points is busy if any of them or the next one has any.
-            r.doubt.resize((end - first) * lp, 0);
-            let groups = ((w - at.0).div_ceil(n) + 1).div_ceil(GROUP);
-            r.busy.resize((end - first) * groups, false);
-            r.lift.resize((end - first) * lp, 0);
-            r.lit.resize((end - first) * (groups + 1), false);
-            for y in first..end {
-                let s = |y: usize| { let o = (y.clamp(a, z - 1) - a) * lp; &r.stir[o..o + lp] };
-                let doubt = &mut r.doubt[(y - first) * lp..][..lp];
-                spill([s(y.max(1) - 1), s(y), s(y + 1)], lw, doubt);
-                for (g, b) in r.busy[(y - first) * groups..][..groups].iter_mut().enumerate() {
-                    let d = &doubt[EDGE - 1 + g * GROUP..][..GROUP + 1];
-                    *b = u64::from_ne_bytes(d[..8].try_into().unwrap()) != 0 || d[8] != 0;
+                // Morning and evening change the light slowly and everywhere. All points get this at once, or else those drawn just
+                // now would stand out from the others in a regular pattern.
+                let tone = unsafe { tones.range(b * CELLS * cols, CELLS * cols) };
+                for c in 0..CELLS {
+                    let tone = &mut tone[c * cols..][..cols];
+                    let mut any = false;
+                    for (t, s) in tone.iter_mut().zip(&r.sums[c * cols..]) { any |= t.follow(s, (n * n) as f32); }
+                    if !any { continue; }
+                    r.line.clear();
+                    r.line.extend(tone.iter().map(|t| { let [b, g, r] = t.give.map(|v| (v * SLOW).clamp(-32000.0, 32000.0) as i16); [b, g, r, 0] }));
+                    let span = r.line.iter().fold((0, 0), |(a, b), k| (a.min(k[0]).min(k[1]).min(k[2]), b.max(k[0]).max(k[1]).max(k[2])));
+                    let from = |c: usize| y0 + (c * (y1 - y0)).div_ceil(CELLS);
+                    for y in from(c)..from(c + 1) { tint(&mut old[(y - base) * w..][..w], &r.line, span, GROUP * n, at.0 + GROUP * n / 2, y, self.count); }
                 }
-                if !relit { continue; }
-                let near = [y.max(1) - 1, y, y + 1].map(|v| v.clamp(a, z - 1) - a);
-                let loud = near.map(|v| &r.loud[v * (cols + 2)..][..cols + 2]);
-                let lit = &mut r.lit[(y - first) * (groups + 1)..][..groups + 1];
-                lift(near.map(|v| &r.gain[v * lp..][..lp]), near.map(|v| &r.was[v * lp..][..lp]), loud, lw, &mut r.lift[(y - first) * lp..][..lp], lit);
-            }
-            // Morning and evening change the light slowly and everywhere. All points get this at once, or else those drawn just
-            // now would stand out from the others in a regular pattern.
-            let tone = unsafe { tones.range(b * CELLS * cols, CELLS * cols) };
-            for c in 0..CELLS {
-                let tone = &mut tone[c * cols..][..cols];
-                let mut any = false;
-                for (t, s) in tone.iter_mut().zip(&r.sums[c * cols..]) { any |= t.follow(s, (n * n) as f32); }
-                if !any { continue; }
-                r.line.clear();
-                r.line.extend(tone.iter().map(|t| { let [b, g, r] = t.give.map(|v| (v * SLOW).clamp(-32000.0, 32000.0) as i16); [b, g, r, 0] }));
-                let span = r.line.iter().fold((0, 0), |(a, b), k| (a.min(k[0]).min(k[1]).min(k[2]), b.max(k[0]).max(k[1]).max(k[2])));
-                let from = |c: usize| y0 + (c * (y1 - y0)).div_ceil(CELLS);
-                for y in from(c)..from(c + 1) { tint(&mut old[(y - base) * w..][..w], &r.line, span, GROUP * n, at.0 + GROUP * n / 2, y, self.count); }
-            }
-            mark(1);
-            for y in y0..y1 {
-                // Between which two coarse rows this one lies, and how far from the upper one.
-                let q = y as i32 - at.1 as i32;
-                let (t, f) = (q.div_euclid(n as i32), q.rem_euclid(n as i32) as usize);
-                let (ta, tb) = (t.clamp(first as i32, end as i32 - 1) as usize, (t + 1).clamp(first as i32, end as i32 - 1) as usize);
-                let row = &mut old[(y - base) * w..][..w];
-                let (busy, more) = (&r.busy[(ta - first) * groups..][..groups], &r.busy[(tb - first) * groups..][..groups]);
-                let upper = (&low[ta * lw..][..lw], &r.doubt[(ta - first) * lp..][..lp]);
-                let lower = (&low[tb * lw..][..lw], &r.doubt[(tb - first) * lp..][..lp]);
-                // First everything seen before gets the shadows of now.
-                let (lit, also) = (&r.lit[(ta - first) * (groups + 1)..][..groups], &r.lit[(tb - first) * (groups + 1)..][..groups]);
-                let (qa, qb) = (&r.lift[(ta - first) * lp..][..lp], &r.lift[(tb - first) * lp..][..lp]);
-                for g in 0..if relit { groups } else { 0 } {
-                    if !(lit[g] || f > 0 && also[g]) { continue; }
-                    let from = (g * GROUP) as i32 * n as i32 + at.0 as i32 - n as i32;
-                    let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min((GROUP * n) as i32) as usize);
-                    let o = EDGE - 1 + g * GROUP;
-                    let bits = spread((from + 4) as usize, y, self.count);
-                    let rows = [qa[o..][..GROUP + 1].try_into().unwrap(), qb[o..][..GROUP + 1].try_into().unwrap()];
-                    let p = (from + i0 as i32) as usize;
-                    if i1 - i0 == GROUP * n { relight(rows, (f, n), bits, &mut row[p..p + GROUP * n]); } else {
-                        let mut edge = [0u32; GROUP * 4];
-                        edge[i0..i1].copy_from_slice(&row[p..p + i1 - i0]);
-                        relight(rows, (f, n), bits, &mut edge[..GROUP * n]);
-                        row[p..p + i1 - i0].copy_from_slice(&edge[i0..i1]);
+                mark(1);
+                for y in y0..y1 {
+                    // Between which two coarse rows this one lies, and how far from the upper one.
+                    let q = y as i32 - at.1 as i32;
+                    let (t, f) = (q.div_euclid(n as i32), q.rem_euclid(n as i32) as usize);
+                    let (ta, tb) = (t.clamp(first as i32, end as i32 - 1) as usize, (t + 1).clamp(first as i32, end as i32 - 1) as usize);
+                    let row = &mut old[(y - base) * w..][..w];
+                    let (busy, more) = (&r.busy[(ta - first) * groups..][..groups], &r.busy[(tb - first) * groups..][..groups]);
+                    let upper = (&low[ta * lw..][..lw], &r.doubt[(ta - first) * lp..][..lp]);
+                    let lower = (&low[tb * lw..][..lw], &r.doubt[(tb - first) * lp..][..lp]);
+                    // First everything seen before gets the shadows of now.
+                    let (lit, also) = (&r.lit[(ta - first) * (groups + 1)..][..groups], &r.lit[(tb - first) * (groups + 1)..][..groups]);
+                    let (qa, qb) = (&r.lift[(ta - first) * lp..][..lp], &r.lift[(tb - first) * lp..][..lp]);
+                    for g in 0..if relit { groups } else { 0 } {
+                        if !(lit[g] || f > 0 && also[g]) { continue; }
+                        let from = (g * GROUP) as i32 * n as i32 + at.0 as i32 - n as i32;
+                        let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min((GROUP * n) as i32) as usize);
+                        let o = EDGE - 1 + g * GROUP;
+                        let bits = spread((from + 4) as usize, y, self.count);
+                        let rows = [qa[o..][..GROUP + 1].try_into().unwrap(), qb[o..][..GROUP + 1].try_into().unwrap()];
+                        let p = (from + i0 as i32) as usize;
+                        if i1 - i0 == GROUP * n { relight(rows, (f, n), bits, &mut row[p..p + GROUP * n]); } else {
+                            let mut edge = [0u32; GROUP * 4];
+                            edge[i0..i1].copy_from_slice(&row[p..p + i1 - i0]);
+                            relight(rows, (f, n), bits, &mut edge[..GROUP * n]);
+                            row[p..p + i1 - i0].copy_from_slice(&edge[i0..i1]);
+                        }
+                    }
+                    let mut g = 0;
+                    while g < groups {
+                        let from = g;
+                        while g < groups && !(busy[g] || f > 0 && more[g]) { g += 1; }
+                        // Nothing has changed here. Points drawn just now still make the picture a little better.
+                        if g > from && f == 0 { fresh(upper.0, ((from * GROUP).max(1) - 1, (g * GROUP - 1).min(lw)), n, at.0, row); }
+                        if g == groups { break; }
+                        // Coarse points from `8g - 1` on; the first and the last group reach out of the window.
+                        let x = (g * GROUP) as i32 - 1;
+                        let from = x * n as i32 + at.0 as i32;
+                        let len = GROUP * n;
+                        let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min(len as i32) as usize);
+                        let p = (from + i0 as i32) as usize;
+                        let m = i1 - i0;
+                        let mut wide = [0u32; GROUP * 4];
+                        mingle(upper, lower, x, (f, n), &mut wide);
+                        let some = (f == 0).then_some(n);
+                        if m == len { blend(&wide[..len], some, &mut row[p..p + m]); } else {
+                            let mut edge = [0u32; GROUP * 4];
+                            edge[i0..i1].copy_from_slice(&row[p..p + m]);
+                            blend(&wide[..len], some, &mut edge[..len]);
+                            row[p..p + m].copy_from_slice(&edge[i0..i1]);
+                        }
+                        g += 1;
                     }
                 }
-                let mut g = 0;
-                while g < groups {
-                    let from = g;
-                    while g < groups && !(busy[g] || f > 0 && more[g]) { g += 1; }
-                    // Nothing has changed here. Points drawn just now still make the picture a little better.
-                    if g > from && f == 0 { fresh(upper.0, ((from * GROUP).max(1) - 1, (g * GROUP - 1).min(lw)), n, at.0, row); }
-                    if g == groups { break; }
-                    // Coarse points from `8g - 1` on; the first and the last group reach out of the window.
-                    let x = (g * GROUP) as i32 - 1;
-                    let from = x * n as i32 + at.0 as i32;
-                    let len = GROUP * n;
-                    let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min(len as i32) as usize);
-                    let p = (from + i0 as i32) as usize;
-                    let m = i1 - i0;
-                    let mut wide = [0u32; GROUP * 4];
-                    mingle(upper, lower, x, (f, n), &mut wide);
-                    let some = (f == 0).then_some(n);
-                    if m == len { blend(&wide[..len], some, &mut row[p..p + m]); } else {
-                        let mut edge = [0u32; GROUP * 4];
-                        edge[i0..i1].copy_from_slice(&row[p..p + m]);
-                        blend(&wide[..len], some, &mut edge[..len]);
-                        row[p..p + m].copy_from_slice(&edge[i0..i1]);
-                    }
-                    g += 1;
+                mark(2);
+                let done = &mut old[(y0 - base) * w..][..(y1 - y0) * w];
+                let to = unsafe { out.range(y0 * w, (y1 - y0) * w) };
+                if still {
+                    r.band.resize(BAND * w, 0);
+                    let band = &mut r.band[..(y1 - y0) * w];
+                    band.copy_from_slice(done);
+                    mark(3);
+                    then(id, b, band, &under);
+                    mark(4);
+                    super::finish::copy(to, band);
+                } else {
+                    super::finish::copy(unsafe { next.range(y0 * w, (y1 - y0) * w) }, done);
+                    mark(3);
+                    then(id, b, done, &under);
+                    mark(4);
+                    super::finish::copy(to, done);
                 }
-            }
-            mark(2);
-            let done = &mut old[(y0 - base) * w..][..(y1 - y0) * w];
-            let to = unsafe { out.range(y0 * w, (y1 - y0) * w) };
-            if still {
-                r.band.resize(BAND * w, 0);
-                let band = &mut r.band[..(y1 - y0) * w];
-                band.copy_from_slice(done);
                 mark(3);
-                then(id, b, band, &under);
-                mark(4);
-                super::finish::copy(to, band);
-            } else {
-                super::finish::copy(unsafe { next.range(y0 * w, (y1 - y0) * w) }, done);
-                mark(3);
-                then(id, b, done, &under);
-                mark(4);
-                super::finish::copy(to, done);
             }
-            mark(3);
         }));
         self.spent = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
         if !still { std::mem::swap(&mut self.last, &mut self.next); }
@@ -451,7 +495,7 @@ impl Loom {
 }
 
 #[derive(Default)]
-struct Room { old: Vec<u32>, part: Vec<u32>, way: Vec<Way>, stir: Vec<u8>, doubt: Vec<u8>, busy: Vec<bool>, band: Vec<u32>, gain: Vec<i16>, was: Vec<i16>, lift: Vec<i16>, loud: Vec<bool>, lit: Vec<bool>, sums: Vec<Sum>, line: Vec<[i16; 4]> }
+struct Room { old: Vec<u32>, part: Vec<u32>, way: Ways, stir: Vec<u8>, doubt: Vec<u8>, busy: Vec<bool>, band: Vec<u32>, gain: Vec<i16>, was: Vec<i16>, lift: Vec<i16>, loud: Vec<bool>, lit: Vec<bool>, sums: Vec<Sum>, line: Vec<[i16; 4]> }
 thread_local! { static ROOM: std::cell::RefCell<Room> = std::cell::RefCell::new(Room::default()); }
 
 /// Where the points of the window were in the last picture.
@@ -468,6 +512,11 @@ impl Drift {
 }
 /// Movement of a piece in 1/16 of a point, or nothing if it was not in the last picture.
 type Way = Option<(i32, i32)>;
+/// What moves by more points than this goes in quarters of a point: nobody sees the difference, and whole points are less work.
+const FAST: f32 = 3.0;
+/// Where the pieces of some rows come from, and how much brighter each becomes on the way.
+#[derive(Default)]
+struct Ways { from: Vec<Way>, light: Vec<f32> }
 /// Movement of the piece around a point of the window. `nudge` is added before it is rounded.
 #[cfg(any(test, not(target_arch = "x86_64")))]
 fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32, nudge: (f32, f32)) -> Way {
@@ -477,10 +526,14 @@ fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32, nudge: (f32, f3
     let (px, py) = ((q.x / q.w + 1.0) * hw, (1.0 - q.y / q.w) * hh);
     let out = PIECE as f32 * 0.5;
     if !(px > -out && py > -out && px < w as f32 + out && py < h as f32 + out) { return None; }
-    Some((((px - x) * FINE as f32 + nudge.0).round() as i32, ((py - y) * FINE as f32 + nudge.1).round() as i32))
+    let k = if (px - x).abs().max((py - y).abs()) > FAST { 4 } else { 1 };
+    let fine = (FINE / k) as f32;
+    Some((((px - x) * fine + nudge.0).round() as i32 * k, ((py - y) * fine + nudge.1).round() as i32 * k))
 }
-/// The same for four places beside each other.
-fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nudge: (f32, f32)) -> [Way; 4] {
+/// The same for four places beside each other, and how much brighter it is here than where they come from: the corners of the
+/// window are darker.
+fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nudge: (f32, f32)) -> ([Way; 4], [f32; 4]) {
+    let (tw, th) = (1.0 / w as f32, 1.0 / h as f32);
     #[cfg(target_arch = "x86_64")]
     unsafe {
         use std::arch::x86_64::*;
@@ -497,12 +550,25 @@ fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nud
         let within = |v: __m128, most: f32| _mm_and_ps(_mm_cmpgt_ps(v, all(-out)), _mm_cmplt_ps(v, all(most + out)));
         let seen = _mm_movemask_ps(_mm_and_ps(_mm_cmpgt_ps(qw, all(1e-4)), _mm_and_ps(within(tx, w as f32), within(ty, h as f32))));
         let (mut kx, mut ky) = ([0i32; 4], [0i32; 4]);
-        _mm_storeu_si128(kx.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(_mm_sub_ps(tx, px), all(FINE as f32)), all(nudge.0))));
-        _mm_storeu_si128(ky.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(_mm_sub_ps(ty, all(y)), all(FINE as f32)), all(nudge.1))));
-        std::array::from_fn(|i| (seen >> i & 1 == 1).then_some((kx[i], ky[i])))
+        let (dx, dy) = (_mm_sub_ps(tx, px), _mm_sub_ps(ty, all(y)));
+        let fast = _mm_cmpgt_ps(_mm_max_ps(_mm_andnot_ps(all(-0.0), dx), _mm_andnot_ps(all(-0.0), dy)), all(FAST));
+        let fine = _mm_or_ps(_mm_and_ps(fast, all(FINE as f32 / 4.0)), _mm_andnot_ps(fast, all(FINE as f32)));
+        let steps = |d: __m128, nudge: f32| {
+            let (k, fast) = (_mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(d, fine), all(nudge))), _mm_castps_si128(fast));
+            _mm_or_si128(_mm_and_si128(fast, _mm_slli_epi32::<2>(k)), _mm_andnot_si128(fast, k))
+        };
+        _mm_storeu_si128(kx.as_mut_ptr() as *mut _, steps(dx, nudge.0));
+        _mm_storeu_si128(ky.as_mut_ptr() as *mut _, steps(dy, nudge.1));
+        let light = corners(F4(px) * tw, F4::all(y * th)) / corners(F4(tx) * tw, F4(ty) * th);
+        (std::array::from_fn(|i| (seen >> i & 1 == 1).then_some((kx[i], ky[i]))), light.arr())
     }
     #[cfg(not(target_arch = "x86_64"))]
-    std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i], nudge))
+    {
+        let ways: [Way; 4] = std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i], nudge));
+        let to = |a: f32, k: fn((i32, i32)) -> i32| F4::read(&std::array::from_fn::<f32, 4, _>(|i| (if a < 0.0 { x[i] } else { a }) + ways[i].map_or(0.0, |w| k(w) as f32 / FINE as f32)));
+        let light = corners(F4::read(&x) * tw, F4::all(y * th)) / corners(to(-1.0, |k| k.0) * tw, to(y, |k| k.1) * th);
+        (ways, light.arr())
+    }
 }
 /// Weights of four neighbours in 1/64 for every step within a point (Catmull and Rom).
 const TAPS: [[i8; 4]; FINE as usize] = {
@@ -523,11 +589,12 @@ const TAPS: [[i8; 4]; FINE as usize] = {
 
 /// Moves rows `h0..h1` of the last picture to where they are now. `count` numbers the pictures.
 #[allow(clippy::too_many_arguments)]
-fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, count: usize, out: &mut [u32], part: &mut Vec<u32>, ways: &mut Vec<Way>) {
+fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, count: usize, out: &mut [u32], part: &mut Vec<u32>, Ways { from: ways, light }: &mut Ways) {
     let cols = w.div_ceil(PIECE);
     let n = u.grain.n;
     let (b0, b1) = (h0 / PIECE, h1.div_ceil(PIECE));
     ways.clear();
+    light.clear();
     // Steps are rounded sometimes up and sometimes down. In a steady flight the same small error would add up otherwise.
     let nudge = (((count & 1023) as f32 * 0.754_878).fract() - 0.5, ((count & 1023) as f32 * 0.569_84).fract() - 0.5);
     for b in b0..b1 {
@@ -537,36 +604,29 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
         while a < cols {
             // Four at a time; at the end some are reckoned that nobody needs.
             let x: [usize; 4] = std::array::from_fn(|i| (a + i) * PIECE + PIECE / 2);
-            let k = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]), nudge);
+            let (k, l) = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]), nudge);
             ways.extend_from_slice(&k[..(cols - a).min(4)]);
+            light.extend_from_slice(&l[..(cols - a).min(4)]);
             a += 4;
         }
     }
-    let mut b = b0;
-    while b < b1 {
-        // Rows of pieces that all move alike are moved together, and so are neighbours in a row.
+    for b in b0..b1 {
         let row = &ways[(b - b0) * cols..][..cols];
-        let mut tall = 1;
-        while b + tall < b1 && *row == ways[(b + tall - b0) * cols..][..cols] { tall += 1; }
-        let (ya, yb) = ((b * PIECE).max(h0), ((b + tall) * PIECE).min(h1));
+        let (ya, yb) = ((b * PIECE).max(h0), ((b + 1) * PIECE).min(h1));
         let mut a = 0;
         while a < cols {
             let k = row[a];
+            // Neighbours that move alike are moved together.
             let mut long = 1;
             while a + long < cols && long < 8 && row[a + long] == k { long += 1; }
             let x = a * PIECE;
             let wide = (long * PIECE).min(w - x);
-            // The corners of the window are darker. What moves away from there becomes brighter, and the other way round.
-            // What is lost by rounding is spread over places and pictures.
-            let share = k.map_or(1.0, |(mx, my)| {
-                let (px, py) = (x as f32 + wide as f32 * 0.5, (ya + yb) as f32 * 0.5);
-                corner(px / w as f32, py / h as f32) / corner((px + mx as f32 / FINE as f32) / w as f32, (py + my as f32 / FINE as f32) / h as f32)
-            });
+            // The brightness of the piece in the middle does for all. What is lost by rounding is spread over places and pictures.
+            let share = light[(b - b0) * cols + a + long / 2];
             let share = (share.clamp(0.8, 1.25) * EVEN as f32 + ((a * 5 + b * 11 + count * 10) & 15) as f32 / 16.0) as i16;
             shift(last, (w, h), (k, share), (x, ya), (wide, yb - ya), &mut out[(ya - h0) * w + x..], w, part);
             a += long;
         }
-        b += tall;
     }
 }
 /// Brightness is left as it is.
@@ -583,7 +643,10 @@ fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (
     }
     #[cfg(target_arch = "x86_64")]
     if cols.is_multiple_of(4) && sx >= 1 && sy >= 1 && sx as usize + cols + 2 <= w && sy as usize + rows + 2 <= h {
-        glide(&last[(sy as usize - 1) * w + sx as usize - 1..], w, (TAPS[kx], TAPS[ky], share), (cols, rows), to, step);
+        let from = &last[(sy as usize - 1) * w + sx as usize - 1..];
+        // Whole points need no weighing in their direction.
+        let how = if ky == 0 { glide::<true, false> } else if kx == 0 { glide::<false, true> } else { glide::<true, true> };
+        how(from, w, (TAPS[kx], TAPS[ky], share), (cols, rows), to, step);
         return;
     }
     // First sideways, then down. Rows are needed from one above to two below.
@@ -618,7 +681,7 @@ fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (
 /// The same for a rectangle that lies well inside, four points wide at a time and from the top down: sideways and
 /// downwards in one go, so that pairs of neighbours put together once serve twice. `from` starts one point above and to the left.
 #[cfg(target_arch = "x86_64")]
-fn glide(from: &[u32], w: usize, (across, down, share): ([i8; 4], [i8; 4], i16), (cols, rows): (usize, usize), to: &mut [u32], step: usize) {
+fn glide<const ACROSS: bool, const DOWN: bool>(from: &[u32], w: usize, (across, down, share): ([i8; 4], [i8; 4], i16), (cols, rows): (usize, usize), to: &mut [u32], step: usize) {
     use std::arch::x86_64::*;
     if cols == 0 || rows == 0 { return; }
     assert!(cols.is_multiple_of(4) && from.len() >= (rows + 2) * w + cols + 3 && to.len() >= (rows - 1) * step + cols);
@@ -630,13 +693,18 @@ fn glide(from: &[u32], w: usize, (across, down, share): ([i8; 4], [i8; 4], i16),
         // Points 0 and 1, then 1 and 2, channel beside channel.
         let mates = _mm_set_epi8(11, 7, 10, 6, 9, 5, 8, 4, 7, 3, 6, 2, 5, 1, 4, 0);
         for x in (0..cols).step_by(4) {
-            let row = |y: usize| {
+            let line = |y: usize, part: __m128i| {
                 let p = from.as_ptr().add(y * w + x);
                 let two = |i: usize| _mm_shuffle_epi8(_mm_loadu_si128(p.add(i) as *const _), mates);
                 let (a, b, c) = (two(0), two(2), _mm_shuffle_epi8(_mm_loadu_si128(p.add(3) as *const _), _mm_set_epi8(15, 11, 14, 10, 13, 9, 12, 8, 11, 7, 10, 6, 9, 5, 8, 4)));
                 let sum = |a: __m128i, b: __m128i| _mm_mulhrs_epi16(_mm_add_epi16(_mm_maddubs_epi16(a, xa), _mm_maddubs_epi16(b, xb)), part);
                 _mm_packus_epi16(sum(a, b), sum(b, c))
             };
+            if !DOWN {
+                for y in 0..rows { _mm_storeu_si128(to.as_mut_ptr().add(y * step + x) as *mut _, line(y + 1, share)); }
+                continue;
+            }
+            let row = |y: usize| if ACROSS { line(y, part) } else { _mm_loadu_si128(from.as_ptr().add(y * w + x + 1) as *const _) };
             let (r0, r1, r2) = (row(0), row(1), row(2));
             let mut last = r2;
             let (mut a, mut b) = ((_mm_unpacklo_epi8(r0, r1), _mm_unpackhi_epi8(r0, r1)), (_mm_unpacklo_epi8(r1, r2), _mm_unpackhi_epi8(r1, r2)));
@@ -1151,6 +1219,7 @@ fn blend(new: &[u32], fresh: Option<usize>, out: &mut [u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::finish::corner;
     use super::super::super::cam::Camera;
     use super::super::super::ground::Ground;
     use glam::Vec3;
@@ -1242,6 +1311,36 @@ mod tests {
                 } }
             }
             assert!(err.0 < err.1 * 0.62, "one of {n}: {:.0} instead of {:.0}", err.0, err.1);
+        }
+    }
+    /// Bands are shared out as it happens, and what is known of one serves the next. The picture must not show any of it.
+    #[test]
+    fn the_picture_is_the_same_whoever_weaves_it() {
+        let pools = [Pool::new(1), Pool::new(4), Pool::new(7)];
+        for (size, n) in [((330, 421), 2), ((331, 422), 3), ((325, 240), 4), ((640, 363), 4)] {
+            let mut looms: [Loom; 3] = Default::default();
+            let mut out = [(); 3].map(|_| vec![0u32; size.0 * size.1]);
+            let mut at = vec2(100.0, 120.0);
+            for t in 0..48 {
+                // At first slowly, then at rest, then in a rush. The light changes all the time, and something runs through.
+                at += [vec2(0.02, 0.01), Vec2::ZERO, vec2(0.7, -0.4)][t / 16];
+                let v = view(size, at, 40.0);
+                let shine = 1.0 + (t as f32 * 0.21).sin() * 0.2;
+                let land = |x: f32, y: f32| -> ([f32; 3], f32) {
+                    let d = v.ray(vec2(x, y));
+                    let p: Vec3 = v.eye + d * (-v.eye.y / d.y);
+                    let k = ((p.x * 5.1).sin() + (p.z * 4.3).cos()) * 30.0 + if (p.x - 100.0 - t as f32 * 0.6).abs() < 1.0 { 70.0 } else { 0.0 };
+                    ([(100.0 + k) * shine, (110.0 + k) * shine, (90.0 + k * 0.7) * shine], 1.0 / (p - v.eye).dot(v.fwd))
+                };
+                for ((l, out), pool) in looms.iter_mut().zip(&mut out).zip(&pools) {
+                    draw(l, &v, size, n, land);
+                    l.weave(&v, out, pool, &|_, _, _, _| {});
+                }
+                for i in 1..3 {
+                    let wrong = out[0].iter().zip(&out[i]).filter(|(a, b)| a != b).count();
+                    assert!(wrong == 0, "{wrong} points of {size:?}, one of {n}, picture {t}, differ with {} workers", pools[i].size());
+                }
+            }
         }
     }
     /// The corners of the window are darker. While the camera glides, an even land stays even all over the window.
@@ -1340,14 +1439,23 @@ mod tests {
                 let (wide, tall) = (31, 14);
                 let from = some(wide * tall);
                 let (kx, ky) = (TAPS[round % 16], TAPS[round * 7 % 16]);
-                let mut to = vec![0u32; 20 * 11];
                 let share = EVEN + round as i16 - 30;
-                glide(&from, wide, (kx, ky, share), (16, 11), &mut to, 20);
-                for y in 0..11 { for x in 0..20 {
-                    let line = |j: usize| cubic_plain(std::array::from_fn(|i| from[(y + j) * wide + x + i]), kx, EVEN);
-                    let v = if x < 16 { cubic_plain(std::array::from_fn(line), ky, share) } else { 0 };
-                    assert!(to[y * 20 + x] == v, "moved, round {round}, point {x} {y}: {:x} or {v:x}", to[y * 20 + x]);
-                } }
+                // Both ways, only across, only down.
+                for way in 0..3 {
+                    let mut to = vec![0u32; 20 * 11];
+                    let how = [glide::<true, true>, glide::<true, false>, glide::<false, true>][way];
+                    how(&from, wide, (kx, ky, share), (16, 11), &mut to, 20);
+                    for y in 0..11 { for x in 0..20 {
+                        let line = |j: usize, share: i16| cubic_plain(std::array::from_fn(|i| from[(y + j) * wide + x + i]), kx, share);
+                        let v = match way {
+                            _ if x >= 16 => 0,
+                            0 => cubic_plain(std::array::from_fn(|j| line(j, EVEN)), ky, share),
+                            1 => line(1, share),
+                            _ => cubic_plain(std::array::from_fn(|j| from[(y + j) * wide + x + 1]), ky, share),
+                        };
+                        assert!(to[y * 20 + x] == v, "moved, way {way}, round {round}, point {x} {y}: {:x} or {v:x}", to[y * 20 + x]);
+                    } }
+                }
             }
             let mut o = vec![0u32; w];
             let four = [&seen[..w], &rows[0][..], &rows[1][..], &rows[2][..]];
@@ -1377,27 +1485,63 @@ mod tests {
     fn four_ways_match_single_ones() {
         let size = (1280, 720);
         let mut rng = Rng::new(5);
-        let (mut seen, mut lost) = (0, 0);
+        let (mut seen, mut lost, mut slow) = (0, 0, 0);
         for round in 0..200 {
             let a = view(size, vec2(100.0, 120.0), 60.0);
-            let step = 0.1 * round as f32;
+            let step = 0.002 * (round * round) as f32 / 4.0;
             let b = view(size, vec2(100.0 + step, 120.0 - step * 0.4), 60.0 - step);
             let Drift::Moved(m) = Drift::new(Some(&a), &b, size) else { continue };
             let x: [f32; 4] = std::array::from_fn(|i| rng.range(0.0, 1270.0).floor() + i as f32);
             let y = rng.range(0.0, 719.0).floor();
             let z: [f32; 4] = std::array::from_fn(|_| rng.range(0.004, 0.03));
-            let four = ways4(&m, size, x, y, z, (0.2, -0.3));
+            let (four, light) = ways4(&m, size, x, y, z, (0.2, -0.3));
             for i in 0..4 {
                 match (four[i], way(&m, size, x[i], y, z[i], (0.2, -0.3))) {
-                    // Halves may be rounded either way.
-                    (Some(p), Some(q)) => { seen += 1; assert!((p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1, "{p:?} or {q:?}"); }
+                    // Halves may be rounded either way. What is fast goes in larger steps.
+                    (Some(p), Some(q)) => {
+                        seen += 1;
+                        let most = p.0.abs().max(p.1.abs());
+                        slow += (most < 40) as usize;
+                        assert!(most < 56 || p.0 % 4 == 0 && p.1 % 4 == 0, "{p:?} is too fine");
+                        let step = if most < 40 { 1 } else { 4 };
+                        assert!((p.0 - q.0).abs() <= step && (p.1 - q.1).abs() <= step, "{p:?} or {q:?}");
+                        // The corners of the window are darker: here, and where the piece comes from.
+                        let (fx, fy) = (x[i] + p.0 as f32 / FINE as f32, y + p.1 as f32 / FINE as f32);
+                        let share = corner(x[i] / 1280.0, y / 720.0) / corner(fx / 1280.0, fy / 720.0);
+                        assert!((light[i] - share).abs() < 1e-3, "{} or {share}", light[i]);
+                    }
                     (None, None) => lost += 1,
                     // Exactly at the edge one may see it and the other not.
                     (p, q) => { let k = p.or(q).unwrap(); let at = (x[i] + k.0 as f32 / 16.0, y + k.1 as f32 / 16.0); assert!(at.0 < -3.0 || at.1 < -3.0 || at.0 > 1283.0 || at.1 > 723.0, "{p:?} or {q:?}"); }
                 }
             }
         }
-        assert!(seen > 400 && lost > 10, "{seen} seen, {lost} not");
+        assert!(seen > 400 && lost > 10 && slow > 50 && slow < seen - 200, "{seen} seen, {slow} of them slow, {lost} not");
+    }
+    /// Every band is somebody's, once, and who goes on does so with the next one.
+    #[test]
+    fn bands_are_shared_out() {
+        let mut rng = Rng::new(3);
+        for round in 0..400 {
+            let (bands, hands) = (1 + round % 55, 1 + round % 6);
+            let runs = Runs::new(bands, hands, 8);
+            let (mut whose, mut last, mut jumps) = (vec![usize::MAX; bands], [usize::MAX; 8], 0);
+            // Some work much faster than others, and some never come.
+            let pace: Vec<usize> = (0..hands).map(|i| if i > 0 && rng.chance(0.3) { 0 } else { 1 + rng.below(9) }).collect();
+            let mut left = pace.iter().map(|p| *p > 0).collect::<Vec<_>>();
+            while left.iter().any(|l| *l) {
+                for who in 0..hands { for _ in 0..pace[who] { if left[who] {
+                    let Some(b) = runs.next(who) else { left[who] = false; continue };
+                    assert!(whose[b] == usize::MAX, "band {b} twice");
+                    whose[b] = who;
+                    jumps += (last[who].wrapping_add(1) != b) as usize;
+                    last[who] = b;
+                } } }
+            }
+            assert!(whose.iter().all(|w| *w != usize::MAX), "somebody's work was left: {whose:?}");
+            if hands == 1 { assert!(jumps <= 1); }
+            assert!(jumps <= hands * 8, "{jumps} jumps, {bands} bands, {hands} hands");
+        }
     }
     /// How long it takes to move a picture of full HD. Run with `cargo test --profile fast -p mundarium --lib speed_of_sliding -- --ignored --nocapture`.
     #[test]
@@ -1413,7 +1557,7 @@ mod tests {
             let last: Vec<u32> = (0..w * h).map(|_| rng.below(1 << 24) as u32).collect();
             let low = vec![0u32; lw * lh];
             let u = Under { low: &low, deep: &deep, grain: Grain { n, at: (0, 0) }, size: (lw, lh) };
-            let (mut out, mut part, mut ways) = (vec![0u32; w * 60], vec![], vec![]);
+            let (mut out, mut part, mut ways) = (vec![0u32; w * 60], vec![], Ways::default());
             let (mut all, mut find) = (f64::MAX, f64::MAX);
             for _ in 0..12 {
                 let t = std::time::Instant::now();
