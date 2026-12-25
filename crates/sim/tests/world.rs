@@ -262,3 +262,30 @@ fn every_power_runs_without_breaking_the_world() {
     for (_, p) in w.people.iter() { assert!(p.pos.is_finite() && w.map.inside(p.pos)); }
     for c in 0..w.map.len() { assert!(w.map.height[c].is_finite() && w.map.flood[c] >= 0.0 && w.map.lava[c] >= 0.0 && w.map.gas[c] >= 0.0); }
 }
+
+/// The same hard times are borne under a ruler of one's own people, but not under a stranger who came over the wall.
+#[test]
+fn hard_times_under_strangers_end_in_a_rising() {
+    let risen = |conquest: bool| {
+        let mut w = World::new(cfg(16, 256));
+        run(&mut w, 600 * 110);
+        let towns: Vec<_> = w.towns.iter().filter(|(i, t)| t.people.len() > 30 && w.states.get(t.state).is_some_and(|s| s.capital != *i && s.culture == t.culture)).map(|(i, t)| (i, t.culture, t.pos, t.state)).collect();
+        assert!(towns.len() >= 4, "only {} towns to take", towns.len());
+        if conquest {
+            for &(id, culture, pos, _) in &towns {
+                let near = w.states.iter().filter(|(_, s)| s.culture != culture).filter_map(|(i, s)| w.towns.get(s.capital).map(|c| (i, c.pos.distance(pos)))).min_by(|a, b| a.1.total_cmp(&b.1));
+                w.hand_over(id, near.expect("nobody else in the world").0);
+                w.towns[id].unrest = 0.55;
+            }
+        }
+        let under: Vec<_> = towns.iter().map(|t| (t.0, w.towns[t.0].state)).collect();
+        for _ in 0..6 * 60 {
+            for t in &towns { if let Some(t) = w.towns.get_mut(t.0) { t.dread = 1.0; t.stock[0] = t.stock[0].min(40.0); } }
+            run(&mut w, 10);
+        }
+        (under.iter().filter(|(t, s)| w.towns.get(*t).is_some_and(|t| t.state != *s)).count(), towns.len())
+    };
+    let ((own, _), (strange, all)) = (risen(false), risen(true));
+    println!("of {all} towns {strange} left a strange ruler and {own} one of their own");
+    assert!(strange >= all / 2 && own * 2 <= strange, "of {all} towns {strange} left a strange ruler and {own} one of their own");
+}

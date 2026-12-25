@@ -40,6 +40,10 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
   zaludnionego kontynentu bez karty graficznej.
 - Thatch, windows and small parts of houses stay sharp while the camera moves, and shadows of walking people leave no trail. /
   Strzechy, okna i drobne części domów są ostre także w ruchu, a cienie idących ludzi nie zostawiają smug.
+- Conquered towns remember who took them and rise more often. / Podbite miasta pamiętają, kto je zdobył, i częściej się
+  buntują.
+- The observer never films a roof with a sleeper under it, and a screenshot no longer stops the picture. / Obserwator nie
+  filmuje dachu, pod którym ktoś śpi, a zrzut ekranu nie zatrzymuje obrazu.
 - Roofs of grass and of sheet metal look like what they are. / Dachy z darni i z blachy wyglądają jak darń i blacha.
 
 ## 0.9.0-beta.2

@@ -365,3 +365,13 @@ podaje różnicę i zapisuje jej mapę). Wyszły cztery wady:
 Odrzucone po pomiarze: ostrzejszy filtr przesuwania (błąd rósł z 6,4 do 7,5–12) i ruch krawędzi według rzeczy bliższej oka
 (bez różnicy). Dachy Skarnów dostały wzór darni, dachy epoki prądu wzór blachy, a tynk i wojłok lekkie ziarno, takie samo w
 obu silnikach. Płynność zmierzona na zmianę ze starą wersją: 58,2 i 59,0 kl./s.
+
+## D67. Podbite miasto pamięta, kto je zdobył
+W seriach światów bunty prawie zanikły (0,5 na 100 lat), choć miasta zmieniały właściciela 42 razy na stulecie. Pomiar na
+trzech światach pokazał dlaczego: ludziom żyje się dziś lepiej niż na początku prac nad balansem, więc niepokój obcych miast
+zatrzymywał się poniżej progu buntu (mediana 0,22–0,40 przy progu 0,60). Obce panowanie waży teraz więcej (0,32 zamiast
+0,20), a miasto innego ludu zaraz po zdobyciu zaczyna od 0,55; miasto odbite przez swoich od 0,36. O tym, czy dojdzie do
+buntu, dalej decydują głód, odległość od stolicy, liczba żołnierzy i charakter władcy.
+
+Seria 24 światów po 400 lat: bunty 2,3, upadki państw 2,1 (było 1,1) na 100 lat, wojny 18,7 (było 15,6). Liczba mieszkańców i
+udziały ludów bez zmian (31/18/20/31 %).

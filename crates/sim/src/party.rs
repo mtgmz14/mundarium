@@ -433,7 +433,7 @@ impl World {
         let sail = self.knows(state, Tech::Sailing);
         match if stuck < 6 { self.route(pos, c, sail, true) } else { None } { Some(v) if !v.is_empty() => { let p = &mut self.parties[id]; p.path = v; p.cell = c as u32; p.stuck += 1; } _ => self.go_home(id) }
     }
-    fn torch(&mut self, town: Id) {
+    pub(crate) fn torch(&mut self, town: Id) {
         let list = &self.towns[town].buildings;
         if list.is_empty() { return; }
         let b = list[self.rng.below(list.len())];
@@ -512,7 +512,7 @@ impl World {
         self.towns[town].unrest = if culture == mine { 0.36 } else { 0.55 };
         self.towns[town].alarm = 0;
         let freed = culture == mine && self.states.get(from).is_some_and(|s| s.culture != mine);
-        if freed { self.note(pos, 3, by, Fact::TownFreed { town: name, state: nb, from: nf }); }
+        if freed { self.rally(town); self.note(pos, 3, by, Fact::TownFreed { town: name, state: nb, from: nf }); }
         else { self.note(pos, if was_capital || pop > 110 { 4 } else { 3 }, by, Fact::TownTaken { town: name, by: nb, from: nf }); }
         // A garrison stays behind; many towns end up with two peoples in their streets.
         let stay: Vec<Id> = self.parties[party].men.iter().copied().take(p.men.len() / 3).collect();

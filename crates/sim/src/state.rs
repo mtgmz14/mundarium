@@ -654,6 +654,7 @@ impl World {
         self.states[state].stability *= 0.6;
         let st = self.state_name(state);
         self.note(pos, 3, state, Fact::Coup { state: st, name, female });
+        self.rally(town);
         self.tally.revolts += 1;
     }
     fn revolt(&mut self, id: Id) {
@@ -678,7 +679,9 @@ impl World {
                 n
             }
         };
-        for t in [id].into_iter().chain(more) { self.hand_over(t, to); self.towns[t].unrest = 0.15; }
+        // The strangers' men are driven out, and not every house survives that night.
+        if culture != self.states[old].culture { self.torch(id); }
+        for t in [id].into_iter().chain(more) { self.hand_over(t, to); self.towns[t].unrest = 0.15; self.rally(t); }
         self.states[old].stability *= 0.7;
         self.remember(old, to, Cause::Betrayal, -24.0);
         self.remember(to, old, Cause::Liberation, -20.0);
