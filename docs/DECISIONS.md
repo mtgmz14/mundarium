@@ -375,3 +375,25 @@ buntu, dalej decydują głód, odległość od stolicy, liczba żołnierzy i cha
 
 Seria 24 światów po 400 lat: bunty 2,3, upadki państw 2,1 (było 1,1) na 100 lat, wojny 18,7 (było 15,6). Liczba mieszkańców i
 udziały ludów bez zmian (31/18/20/31 %).
+
+## D68. Stare światło tylko tam, gdzie pasuje
+Obrazy ziemi są oświetlone na zapas, a nowe światło kładzie się w tle. Dotąd obraz oświetlony wcześniej był tylko
+przemnażany przez jedną liczbę na barwę. Zimą dawało to wypalony śnieg (24–42 % punktów w pełnej bieli), a o świcie i po
+szybkim przelocie wielkie jasne albo pomarańczowe prostokąty.
+- Światło starego obrazu przelicza się dwiema prostymi na barwę, dobranymi do krzywej filmowej (błąd średni 0,4–2,4 z 255
+  zamiast 1,9–11,7), a jego siła zależy od nachylenia ziemi. Kosztuje to 1 ns na punkt i tylko tam, gdzie światło się różni.
+- Obraz z innej pory roku lub doby nie jest pokazywany wcale. Zastępuje go najgrubszy obraz, oświetlony na nowo w chwili, gdy
+  jest potrzebny.
+- Światło kładzie się na godzinę, o której będzie widoczne. Przy 5× i 10× krajobraz nadąża krokami, 0,6–0,9 raza na sekundę,
+  a tabliczka z datą i wskazówka roku pokazują tę porę, którą widać na ziemi.
+
+## D69. Obserwator zwalnia czas dla wydarzeń
+Przy 10× bitwa trwa dwie sekundy, a wyprawa znika, zanim kamera doleci. Obserwator zwalnia więc świat najwyżej do 2× na czas
+wydarzenia i do 5× w spokojnych ujęciach, a zmiana tempa jest płynna. Ustawienie „tempo” dalej to wyłącza.
+
+## D70. Zmiany terenu pokazują się falami
+Kafelki ziemi malowały się pojedynczo, a te na środku kadru w kółko od nowa, więc przy powodzi i wulkanie przez kilka sekund
+stały obok siebie kwadraty starej i nowej ziemi. Teraz wszystko, co zmieniło się w kadrze, maluje się w tle i pokazuje w
+jednej chwili, a kolejne zmiany z symulacji czekają na następną falę. Fala trwa zwykle 0,1–0,25 s, dla wulkanu i powodzi
+dostaje więcej czasu procesora. Krytyk widział schodki przez 7 s w 1080p i ponad 20 s w 4K; po zmianie nie ma ich w żadnej z
+18 klatek serii w obu rozdzielczościach.

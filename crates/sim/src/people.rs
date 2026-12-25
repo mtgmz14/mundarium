@@ -241,7 +241,7 @@ impl World {
                 self.done(id);
             }
             // A crowd on the square has more to talk about than two neighbours.
-            Plan::Meet if p.stage == 2 => { let n = 90 + self.rng.below(70) as u64; self.wait(id, n, Act::Talk); self.people[id].stage = 1; }
+            Plan::Meet if p.stage == 2 => { let n = 200 + self.rng.below(140) as u64; self.wait(id, n, Act::Talk); self.people[id].stage = 1; }
             Plan::Stroll | Plan::Meet | Plan::Pray => {
                 if p.stage == 0 {
                     let act = match p.plan { Plan::Pray => Act::Pray, Plan::Meet => Act::Talk, _ => Act::Stand };
@@ -371,13 +371,13 @@ impl World {
         let homely = |b: &&Building| b.ready() && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) && safe(b.pos);
         t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(homely).map(|b| b.pos).min_by(|a, b| a.distance_squared(t.pos).total_cmp(&b.distance_squared(t.pos))).unwrap_or(t.pos)
     }
-    /// Something has happened that brings people out into the streets: whoever is up and about comes to the square.
+    /// Something has happened that brings people out into the streets, and out of their beds: they come to the square.
     pub(crate) fn rally(&mut self, town: Id) {
         if !self.towns.has(town) { return; }
         let (at, now) = (self.square(town), self.tick);
-        let free = |p: &Person| p.party.none() && !p.inside && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Sleep | Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Join | Plan::Douse);
-        let folk: Vec<Id> = self.towns[town].people.iter().copied().filter(|&p| free(&self.people[p])).take(32).collect();
-        for id in folk { let to = at + self.in_disc(2.8); let c = self.dry(to, at); self.people[id].goal = Id::NONE; self.go(id, c, Plan::Meet, 2); }
+        let free = |p: &Person| p.party.none() && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Join | Plan::Douse);
+        let folk: Vec<Id> = self.towns[town].people.iter().copied().filter(|&p| free(&self.people[p])).take(40).collect();
+        for id in folk { let to = at + self.in_disc(3.2); let c = self.dry(to, at); self.people[id].goal = Id::NONE; self.go(id, c, Plan::Meet, 2); }
         self.fx.push(Fx::Cheer(at));
     }
     /// The closest place to `p` where one can stand without wet feet or falling ill. Far out in the water there is none: then `or`.

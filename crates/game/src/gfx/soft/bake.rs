@@ -514,3 +514,50 @@ pub fn lamp_at(l: &[[f32; 3]], w: usize, h: usize, x: f32, z: f32) -> [f32; 3] {
     let (a, b, c, d) = (&l[o], &l[o + 1], &l[o + w], &l[o + w + 1]);
     std::array::from_fn(|i| { let (p, q) = (a[i] + (b[i] - a[i]) * fx, c[i] + (d[i] - c[i]) * fx); p + (q - p) * fz })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec2;
+    /// How long it takes to paint a picture of the ground, to light it, and to lay the shadows of a moment.
+    /// `MUN=file cargo test --profile fast -p mundarium speed_of_light -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn speed_of_light() {
+        let f = std::fs::File::open(std::env::var("MUN").expect("MUN=file")).unwrap();
+        let mut w = mundarium_sim::save::read(&mut std::io::BufReader::new(f)).unwrap().1;
+        let mut g = Ground::new(w.map.w, w.map.h);
+        let mut out = mundarium_sim::view::Frame::default();
+        w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+        g.update(&out.chunks);
+        let art = Art::new();
+        let pal = palette(0.35, 0.0);
+        let best = |mut f: Box<dyn FnMut() + '_>| (0..7).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 }).fold(1e9, f64::min);
+        let at = w.towns.iter().next().map_or(Vec2::splat(100.0), |t| t.1.pos);
+        for (name, day, dark) in [("noon", 0.5, false), ("night", 0.0, true)] {
+            let env = Env::new(0.0, day, 0.95, -8.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
+            let lamps = vec![[if dark { 0.3 } else { 0.0 }; 3]; g.map.w * g.map.h];
+            let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, wide: Shade::default(), near: Shade::default(), hills: Shade::default(), map: None, over: 0.0 };
+            let size = vec2(g.map.w as f32, g.map.h as f32);
+            let none = |_: &mut Shade| {};
+            let wide = best(Box::new(|| { l.wide.begin(Vec2::ZERO, size, 2.0, env.sun); l.wide.advance(&g, &none, None, 1e6); }));
+            let near = best(Box::new(|| { l.near.begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun); l.near.advance(&g, &none, Some(&l.wide), 1e6); }));
+            println!("{name}: shadows of the whole map {wide:.1} ms, sharp ones {near:.1} ms");
+            for lv in [0, 1, 3, 5] {
+                let (tx, tz) = ((at.x / span(lv) as f32) as usize, (at.y / span(lv) as f32) as usize);
+                let mut p = Paint::default();
+                let mut lit = vec![];
+                let painter = Painter { g: &g, art: &art, pal: &pal };
+                let a = best(Box::new(|| painter.paint(lv, tx, tz, [0, 0, LAND, LAND], &mut p)));
+                let b = best(Box::new(|| light(&g, &art, &p, &l, lv, tx, tz, [0, 0, LAND, LAND], &mut lit)));
+                let mut row = Row::new();
+                let step = 1.0 / texels(lv);
+                let (ox, oz) = ((tx * span(lv)) as f32, (tz * span(lv)) as f32);
+                let c = best(Box::new(|| for j in 0..LAND { row.fill(&g, ox, oz + j as f32 * step, step, false); std::hint::black_box(&row.y); }));
+                let mut shade = [0.0f32; ROW];
+                let d = best(Box::new(|| for j in 0..LAND { std::hint::black_box(l.wide.line(ox, (oz + j as f32 * step).min(size.y), step, &mut shade[..LAND])); std::hint::black_box(&shade); }));
+                println!("  level {lv}: painting {a:.2} ms, lighting {b:.2} ms, of which elevation {c:.2} and shadows {d:.2}");
+            }
+        }
+    }
+}

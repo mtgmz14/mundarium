@@ -44,6 +44,9 @@ fn flames(s: &Stage, f: &Frame, p: Vec2) -> usize { let w = s.ground.map.w; f.fi
 fn lonely(s: &Stage, f: &Frame, p: Vec2) -> bool { let m = &s.ground.map; m.depth(m.cell(p)) > 0.8 && f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 24.0) }
 /// Neither asleep nor behind a wall: a roof with somebody under it is no picture of a person.
 fn up(p: &PersonView) -> bool { p.flags & pf::INSIDE == 0 && p.plan != Plan::Sleep && !matches!(p.act, Act::Lie | Act::Fall) }
+/// How many times faster or slower than the player asked (`chosen`) time should run. What is worth a close look would be over
+/// in a second at ten times the speed, and quiet years of a slow world may pass a little faster.
+fn haste(chosen: f32, slow: bool) -> f32 { if slow { (2.0 / chosen).min(1.0) } else { (5.0 / chosen).clamp(1.0, 2.4) } }
 fn in_the_wild(f: &Frame, p: Vec2) -> bool { f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 3.0) }
 
 struct Fresh { entry: Entry, born: f32, shown: bool }
@@ -81,8 +84,8 @@ impl Director {
     /// Moves on to something else at once.
     pub fn skip(&mut self) { if let Some(s) = &mut self.shot { s.time = 0.0; s.weight = 0.0; } self.think = 0.0; }
 
-    /// Leads the camera. `moving` is false while time stands still.
-    pub fn step(&mut self, s: &mut Stage, dt: f32, moving: bool) {
+    /// Leads the camera. `moving` is false while time stands still, `chosen` the speed that the player has set.
+    pub fn step(&mut self, s: &mut Stage, dt: f32, moving: bool, chosen: f32) {
         self.clock += dt;
         // News may have been cut from the front of the list.
         if self.news > s.news.len() { self.news = s.news.len(); }
@@ -102,6 +105,9 @@ impl Director {
         // Trees make room for a figure or a small scene, not for a view over a town.
         let of = self.shot.as_ref().filter(|k| k.dist < 34.0 && !matches!(k.subject, Subject::Town(_) | Subject::World)).map(|k| k.at);
         s.clear_view(of, dt);
+        let want = haste(chosen.max(1.0), self.shot.as_ref().is_some_and(|k| k.slow));
+        self.tempo += (want - self.tempo) * (1.0 - (-dt * 1.6).exp());
+        if (self.tempo - want).abs() < 0.02 { self.tempo = want; }
         self.think -= dt;
         let over = self.shot.as_ref().is_none_or(|k| k.age >= k.time);
         if self.think > 0.0 && !over { return; }
@@ -110,9 +116,6 @@ impl Director {
         let Some(best) = self.choose(s) else { return };
         // A strong event may interrupt a calm picture, but nobody likes a restless camera.
         if over || (best.weight > weight + 26.0 && age > 5.0) { self.cut_to(s, best); }
-        let want = if self.shot.as_ref().is_some_and(|k| k.slow) { 1.0 } else { 2.4 };
-        self.tempo += (want - self.tempo) * 0.35;
-        if (self.tempo - want).abs() < 0.06 { self.tempo = want; }
     }
 
     fn cut_to(&mut self, s: &mut Stage, mut k: Shot) {
@@ -184,8 +187,10 @@ impl Director {
                 Fact::Epoch { .. } | Fact::DarkAge { .. } | Fact::StateFell { .. } => (62.0, 4.0, false),
                 Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } => (24.0, 6.0, false),
                 Fact::Contact { .. } | Fact::Idea { .. } => (24.0, 2.0, false),
-                Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Coup { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
-                Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } | Fact::Revolt { .. } => (32.0, 4.0, false),
+                // People gather in the square.
+                Fact::Revolt { .. } | Fact::TownFreed { .. } | Fact::Coup { .. } => (21.0, 8.0, true),
+                Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
+                Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } => (32.0, 4.0, false),
                 _ => (44.0, 0.0, false),
             };
             let mut w = [0.0, 8.0, 24.0, 46.0, 72.0, 100.0][e.0.weight.min(5) as usize] + extra - e.1 * if slow { 2.2 } else { 1.0 };

@@ -338,8 +338,13 @@ pub struct Knot {
     pub a: [f32; 4],
     /// Light relative to the light in the picture (blue, green, red) and mist, both in 1/2^20.
     pub b: [f32; 4],
+    /// What bright points lack to white, relative to the picture, and how much of all light gets through the mist, both in
+    /// 1/2^20. More light moves a picture along the film curve: grey follows it, but snow has nowhere left to go.
+    pub c: [f32; 4],
     /// Place down the screen; not a number when the corner lies behind the eye.
     pub y: f32,
+    /// How far the light has moved on from the one in the picture: 0.1 for a tenth more or less.
+    pub off: f32,
 }
 /// What the squares of one net have in common.
 pub struct Turf<'a> {
@@ -377,19 +382,24 @@ pub fn ground(t: &mut Tile, k: [&Knot; 4], f: &Turf) {
     if r > 0.0 { web(t, [k[0], k[2], k[3]], f); }
 }
 
-struct Side { a: F4, b: F4, ka: F4, kb: F4, y: f32, end: i32 }
+struct Side { a: F4, b: F4, c: F4, ka: F4, kb: F4, kc: F4, y: f32, end: i32 }
 impl Side {
     /// An edge from `p` down to `q`.
     #[inline(always)]
     fn new(p: &Knot, q: &Knot) -> Side {
         let k = 1.0 / (q.y - p.y);
-        let (a, b) = (F4::read(&p.a), F4::read(&p.b));
-        Side { a, b, ka: (F4::read(&q.a) - a) * k, kb: (F4::read(&q.b) - b) * k, y: p.y, end: (q.y - 0.5).ceil() as i32 }
+        let (a, b, c) = (F4::read(&p.a), F4::read(&p.b), F4::read(&p.c));
+        Side { a, b, c, ka: (F4::read(&q.a) - a) * k, kb: (F4::read(&q.b) - b) * k, kc: (F4::read(&q.c) - c) * k, y: p.y, end: (q.y - 0.5).ceil() as i32 }
     }
 }
 /// Convex shape with corners in clockwise order. Every edge is walked from its upper end, so neighbours meet exactly.
 #[inline(always)]
 fn web<const N: usize>(t: &mut Tile, k: [&Knot; N], f: &Turf) {
+    // Where the light is still the one in the picture, nothing has to be bent.
+    if k.iter().any(|k| k.off > 0.008) { fill::<N, true>(t, k, f) } else { fill::<N, false>(t, k, f) }
+}
+#[inline(always)]
+fn fill<const N: usize, const BENT: bool>(t: &mut Tile, k: [&Knot; N], f: &Turf) {
     let (mut top, mut low) = (0, k[0].y);
     for i in 1..N { if k[i].y < k[top].y { top = i; } low = low.max(k[i].y); }
     let clip = [t.x, t.y, t.x + t.w, t.y + t.h];
@@ -417,11 +427,12 @@ fn web<const N: usize>(t: &mut Tile, k: [&Knot; N], f: &Turf) {
             let k = F4::all(1.0 / (xr - xl));
             let (da, db) = ((ra - la) * k, (rb - lb) * k);
             let off = F4::all(x0 as f32 + 0.5 - xl);
+            let (c, dc) = if BENT { let (l, r) = (left.c + left.kc * dl, right.c + right.kc * dr); let d = (r - l) * k; (l + d * off, d) } else { (F4::all(0.0), F4::all(0.0)) };
             let o = (y - ty) as usize * PITCH + (x0 - tx) as usize;
             let n = (x1 - x0) as usize;
             // Three spare pixels lie behind every row, so blocks of four may reach over its end.
             let (cr, dr) = (&mut col[o..o + n + 3], &mut dep[o..o + n + 3]);
-            unsafe { turf(cr, dr, n, la + da * off, da, lb + db * off, db, f); }
+            unsafe { turf::<BENT>(cr, dr, n, [la + da * off, lb + db * off, c], [da, db, dc], f); }
         }
         y = stop;
     }
@@ -430,8 +441,7 @@ fn web<const N: usize>(t: &mut Tile, k: [&Knot; N], f: &Turf) {
 /// The picture and the ripples must have their full size, both rows at least `n + 3` elements.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, db: F4, f: &Turf) {
+unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b, c]: [F4; 3], [da, db, dc]: [F4; 3], f: &Turf) {
     use std::arch::x86_64::*;
     unsafe {
         let (a, da) = (a.0, da.0);
@@ -444,8 +454,9 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
         let (mut u4, mut v4) = (_mm_cvtps_epi32(uf), _mm_cvtps_epi32(vf));
         let (du, dv) = (_mm_cvtps_epi32(_mm_mul_ps(us, _mm_set1_ps(4.0))), _mm_cvtps_epi32(_mm_mul_ps(vs, _mm_set1_ps(4.0))));
         // Light changes slowly; one value serves four pixels.
-        let mut gain = _mm_cvtps_epi32(_mm_add_ps(b.0, _mm_mul_ps(db.0, _mm_set1_ps(1.5))));
-        let dg = _mm_cvtps_epi32(_mm_mul_ps(db.0, _mm_set1_ps(4.0)));
+        let begin = |v: F4, d: F4| (_mm_cvtps_epi32(_mm_add_ps(v.0, _mm_mul_ps(d.0, _mm_set1_ps(1.5)))), _mm_cvtps_epi32(_mm_mul_ps(d.0, _mm_set1_ps(4.0))));
+        let (mut gain, dg) = begin(b, db);
+        let (mut lack, dl) = begin(c, dc);
         // Ripples: place in 1/256 of a texel.
         let mut place = [_mm_setzero_si128(); 4];
         let mut moves = [_mm_setzero_si128(); 4];
@@ -497,12 +508,24 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 let g = _mm_srai_epi32::<8>(gain);
                 let g = _mm_packs_epi32(g, g);
                 let m = _mm_mulhrs_epi16(mist, _mm_shuffle_epi8(g, misty));
-                let lit = |c: __m128i| _mm_add_epi16(_mm_srli_epi16::<4>(_mm_mulhi_epu16(_mm_slli_epi16::<2>(c), g)), m);
-                let c = _mm_and_si128(_mm_packus_epi16(lit(c0), lit(c1)), rgb);
+                let (s0, s1) = (_mm_slli_epi16::<2>(c0), _mm_slli_epi16::<2>(c1));
+                (c0, c1) = (_mm_mulhi_epu16(s0, g), _mm_mulhi_epu16(s1, g));
+                if BENT {
+                    // Two straight lines, one from black and one from white, stand for the curve.
+                    let h = _mm_srai_epi32::<8>(lack);
+                    let h = _mm_packs_epi32(h, h);
+                    let all = _mm_shuffle_epi8(h, misty);
+                    let (white, more, full) = (_mm_sub_epi16(all, _mm_srli_epi16::<8>(all)), _mm_cmpgt_epi16(g, all), _mm_set1_epi16(0xff00u16 as i16));
+                    let bend = |s: __m128i, p: __m128i| { let q = _mm_sub_epi16(white, _mm_mulhi_epu16(_mm_subs_epu16(full, s), h)); _mm_blendv_epi8(_mm_max_epi16(p, q), _mm_min_epi16(p, q), more) };
+                    (c0, c1) = (bend(s0, c0), bend(s1, c1));
+                }
+                let done = |c: __m128i| _mm_add_epi16(_mm_srli_epi16::<4>(c), m);
+                let c = _mm_and_si128(_mm_packus_epi16(done(c0), done(c1)), rgb);
                 if hit == 15 { _mm_storeu_si128(cp as *mut _, c); _mm_storeu_ps(dp, z4); }
                 else { _mm_storeu_si128(cp as *mut _, _mm_blendv_epi8(_mm_loadu_si128(cp as *const _), c, _mm_castps_si128(near))); _mm_storeu_ps(dp, _mm_blendv_ps(old, z4, near)); }
             }
             u4 = _mm_add_epi32(u4, du); v4 = _mm_add_epi32(v4, dv); z4 = _mm_add_ps(z4, dz); gain = _mm_add_epi32(gain, dg);
+            if BENT { lack = _mm_add_epi32(lack, dl); }
             for (p, m) in place.iter_mut().zip(moves) { *p = _mm_add_epi32(*p, m); }
             i += 4;
         }
@@ -560,9 +583,8 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
 /// The picture and the ripples must have their full size.
 #[cfg(not(target_arch = "x86_64"))]
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, db: F4, f: &Turf) {
-    let (mut a, da, mut b, db) = (a.arr(), da.arr(), b.arr(), db.arr());
+unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b, c]: [F4; 3], [da, db, dc]: [F4; 3], f: &Turf) {
+    let (mut a, da, mut b, db, mut h, dh) = (a.arr(), da.arr(), b.arr(), db.arr(), c.arr(), dc.arr());
     for (c, d) in cr[..n].iter_mut().zip(dr) {
         if a[1] > *d {
             *d = a[1];
@@ -585,10 +607,15 @@ unsafe fn turf(cr: &mut [u32], dr: &mut [f32], n: usize, a: F4, da: F4, b: F4, d
                 let foam = (((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230) as f32 * fade) as i32;
                 for i in 0..3 { w[i] = (w[i] + ((r * (code & 0xffff) as i32 >> 7) as f32 * fade) as i32).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
             }
-            for i in 0..3 { w[i] = (w[i] as f32 * b[i] / GAIN + f.mist[i] as f32 * b[3] / GAIN).clamp(0.0, 255.0) as i32; }
+            for i in 0..3 {
+                let v = w[i] as f32;
+                let mut p = v * b[i];
+                if BENT { let q = 255.0 * h[3] - (255.0 - v).max(0.0) * h[i]; p = if b[i] > h[3] { p.min(q) } else { p.max(q) }; }
+                w[i] = ((p + f.mist[i] as f32 * b[3]) / GAIN).clamp(0.0, 255.0) as i32;
+            }
             *c = (w[2] << 16 | w[1] << 8 | w[0]) as u32;
         }
-        for i in 0..4 { a[i] += da[i]; b[i] += db[i]; }
+        for i in 0..4 { a[i] += da[i]; b[i] += db[i]; h[i] += dh[i]; }
     }
 }
 
@@ -1007,7 +1034,7 @@ mod tests {
     use super::*;
     fn net(q: f32, slant: f32) -> (Vec<Knot>, usize, usize) {
         let (cols, rows) = ((TW as f32 / q) as usize + 3, (TH as f32 / q) as usize + 3);
-        let k = (0..rows * cols).map(|i| { let (x, y) = ((i % cols) as f32 * q - q, (i / cols) as f32 * q - q); Knot { a: [x + y * slant, 0.01 + y * 1e-6, (x * 0.4 + 12.0) * 65536.0, (y * 0.9 + 8.0) * 65536.0], b: [GAIN, GAIN * 0.9, GAIN * 0.8, 0.02 * GAIN], y } }).collect();
+        let k = (0..rows * cols).map(|i| { let (x, y) = ((i % cols) as f32 * q - q, (i / cols) as f32 * q - q); Knot { a: [x + y * slant, 0.01 + y * 1e-6, (x * 0.4 + 12.0) * 65536.0, (y * 0.9 + 8.0) * 65536.0], b: [GAIN, GAIN * 0.9, GAIN * 0.8, 0.02 * GAIN], y, ..Knot::default() } }).collect();
         (k, cols, rows)
     }
     fn paint(t: &mut Tile, k: &[Knot], cols: usize, rows: usize, f: &Turf) { for j in 0..rows - 1 { for i in 0..cols - 1 { let o = j * cols + i; ground(t, [&k[o], &k[o + 1], &k[o + cols + 1], &k[o + cols]], f); } } }
@@ -1023,6 +1050,33 @@ mod tests {
             t.start(20, 10, 100, 60, 0);
             paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, far: [0.0, -1.0], sea: &sea });
             for y in 0..60 { for x in 0..100 { assert!(t.col[y * PITCH + x] != 0, "hole at {x} {y}, squares of {q}"); } }
+        }
+    }
+    /// More light moves a picture along the film curve: what is dark follows it fully, snow stays white without burning out,
+    /// and every channel goes its own way.
+    #[test]
+    fn bright_ground_bends_the_light() {
+        let sea = Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] };
+        let shown = |v: u32, gain: [f32; 3], lack: [f32; 3], all: f32| -> [f32; 3] {
+            let tex = vec![0x64000000 | v * 0x010101; LAND * LAND];
+            let (mut k, cols, rows) = net(23.0, 0.2);
+            for k in &mut k { (k.b, k.c, k.off) = ([gain[0] * all * GAIN, gain[1] * all * GAIN, gain[2] * all * GAIN, 0.0], [lack[0] * all * GAIN, lack[1] * all * GAIN, lack[2] * all * GAIN, all * GAIN], 1.0); }
+            let mut t = Tile::new();
+            t.start(0, 0, 64, 40, 0);
+            paint(&mut t, &k, cols, rows, &Turf { tex: &tex, mist: [0; 3], wave: None, far: [0.0, -1.0], sea: &sea });
+            let c = t.col[17 * PITCH + 23];
+            for y in 0..40 { for x in 0..64 { let d = t.col[y * PITCH + x]; assert!((0..3).all(|i| (d >> (i * 8) & 255).abs_diff(c >> (i * 8) & 255) <= 1), "uneven at {x} {y}"); } }
+            std::array::from_fn(|i| (c >> (i * 8) & 255) as f32)
+        };
+        for (gain, lack, all) in [([1.2, 1.1, 1.0], [0.8, 0.9, 1.0], 1.0), ([1.9, 0.8, 1.3], [0.5, 1.3, 0.8], 0.93), ([5.0, 3.0, 0.4], [0.3, 0.4, 2.4], 0.8), ([0.5, 0.7, 0.9], [1.8, 1.4, 1.1], 0.6)] {
+            for v in [0, 20, 60, 100, 140, 180, 220, 245, 255] {
+                let got = shown(v, gain, lack, all);
+                for i in 0..3 {
+                    let (p, q) = (v as f32 * gain[i], 255.0 - (255.0 - v as f32) * lack[i]);
+                    let want = (if gain[i] > 1.0 { p.min(q) } else { p.max(q) } * all).clamp(0.0, 255.0);
+                    assert!((got[i] - want).abs() < 1.7, "{v} with {gain:?} in channel {i}: {} instead of {want}", got[i]);
+                }
+            }
         }
     }
     /// Four pixels at a time must give the same picture as one by one, also for grainy textures and short rows.
@@ -1120,10 +1174,11 @@ mod tests {
     #[ignore]
     fn speed() {
         let sea = Sea { ripple: (0..RIPPLE * RIPPLE + 1).map(|i| (i * 37 % 101) as i8).collect(), code: std::array::from_fn(|i| if i > 127 { 40 | (i as u32 & 7) << 16 } else { 0 }), white: [255; 3] };
-        for (name, alpha, wave) in [("land", 100u32, None), ("land, ripples on", 100, Some(Wave::new([3.0, 5.0], 1.5))), ("water", 200, Some(Wave::new([3.0, 5.0], 1.5)))] {
+        for (name, alpha, wave, off) in [("land", 100u32, None, 0.0), ("land, light bent", 100, None, 1.0), ("land, ripples on", 100, Some(Wave::new([3.0, 5.0], 1.5)), 0.0), ("water", 200, Some(Wave::new([3.0, 5.0], 1.5)), 0.0)] {
             let tex: Vec<u32> = (0..LAND * LAND).map(|i| (i as u32).wrapping_mul(2654435761) & 0xffffff | alpha << 24).collect();
             for q in [8.0, 16.0, 32.0, 64.0] {
-                let (k, cols, rows) = net(q, 0.1);
+                let (mut k, cols, rows) = net(q, 0.1);
+                for k in &mut k { (k.off, k.c) = (off, [GAIN * 0.95; 4]); }
                 let mut t = Tile::new();
                 let t0 = std::time::Instant::now();
                 const N: usize = 400;

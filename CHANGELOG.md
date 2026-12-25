@@ -28,6 +28,14 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - Animals have their own outlines and coats of different colours. / Zwierzęta mają własne sylwetki i różną sierść.
 - The card of a person says what they are really doing. / Karta osoby mówi, co ona naprawdę robi.
 - Woods and meadows in the shade of a mountain keep their colours. / Lasy i łąki w cieniu góry zachowują barwy.
+- Opening a world from the list no longer freezes the game. / Wczytanie świata z listy nie zawiesza już gry.
+- Floods, volcanoes and raised land appear as a whole instead of square by square. / Powódź, wulkan i podnoszony teren
+  pokazują się w całości, a nie kwadrat po kwadracie.
+- Snow keeps its shades in the sun, and no square of another season or hour is left in the picture. / Śnieg w słońcu ma
+  odcienie, a w obrazie nie zostają kwadraty innej pory roku ani dnia.
+- The observer slows time down for battles, risings and disasters. / Obserwator zwalnia czas na bitwy, bunty i klęski.
+- Settings are kept when the game is started with `--cpu` or `--gpu`. / Ustawienia zapisują się także po starcie z `--cpu`
+  lub `--gpu`.
 - Collapsed and abandoned buildings leave real ruins, and houses under construction grow from walls to rafters to roofs. /
   Zawalone i opuszczone budynki zostawiają prawdziwe ruiny, a domy w budowie rosną od murów przez krokwie do dachu.
 - A tornado looks and strikes like one, and an atomic bomb brings down brick houses too. / Tornado wygląda i uderza jak

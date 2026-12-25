@@ -3,6 +3,7 @@
 use crate::gfx::{cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain};
 use crate::link::{BEAT, Link, Parcel};
 use glam::{Vec2, vec2, vec3};
+use std::collections::BTreeMap;
 use mundarium_sim::chronicle::Entry;
 use mundarium_sim::map::*;
 use mundarium_sim::model::*;
@@ -58,8 +59,10 @@ pub struct Stage {
     /// Share of the way between the last two pictures.
     pub alpha: f32,
     clock: f32,
-    day: f32, day_step: f32,
+    day: f32, day_step: f32, /** Years that pass in a second. */ pace: f32,
     pub news: Vec<Entry>,
+    /// The land that is shown keeps still while its pictures are being painted. What changes meanwhile waits here.
+    pub busy: bool, kept: BTreeMap<u32, Chunk>,
     /// Pictures seen since the world was opened.
     pub fresh: u32,
     pub layer: Layer,
@@ -136,16 +139,26 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
     /// Has it only just happened? The chronicle of a loaded world comes all at once, but it is no news.
     pub fn just_now(&self, e: &Entry) -> bool { self.frame().is_some_and(|f| f.tick.saturating_sub(e.tick) < 150) }
     pub fn year(&self) -> u32 { (self.tick() / YEAR) as u32 }
+    /// Year and season that the picture shows. When years fly by, the ground keeps up only in steps, and nobody should read
+    /// "summer" over snow.
+    pub fn date(&self) -> (u32, f32) {
+        let (year, now) = (self.year(), self.frame().map_or(0.0, |f| f.season));
+        let Some(l) = self.laid else { return (year, now) };
+        let ahead = l.season - now;
+        (if ahead > 0.5 { year.saturating_sub(1) } else if ahead < -0.5 { year + 1 } else { year }, l.season)
+    }
 
     /// Moves between pictures and takes the next one when the last has been reached. Returns true when one came.
     pub fn follow(&mut self, link: &Link, dt: f32, speed: f32) -> bool {
+        if !self.busy && !self.kept.is_empty() { let all: Vec<Chunk> = std::mem::take(&mut self.kept).into_values().collect(); self.ground.update(&all); }
+        self.pace = if speed > 0.0 { self.parcel.as_ref().map_or(0.0, |p| p.rate) / YEAR as f32 } else { 0.0 };
         let waiting = link.waiting();
         if let Some(p) = &self.parcel {
             let span = (p.frame.tick - p.from) as f32;
@@ -163,7 +176,7 @@ impl Stage {
         let due = waiting && (self.alpha >= 1.0 || speed == 0.0 || self.parcel.is_none());
         if !due { self.alpha = self.alpha.min(1.0); return false; }
         let left = self.parcel.as_ref().map_or(0.0, |p| (self.alpha - 1.0).max(0.0) * (p.frame.tick - p.from) as f32);
-        let p = match link.take(self.parcel.take()) { Ok(p) => p, Err(old) => { self.parcel = old; return false; } };
+        let mut p = match link.take(self.parcel.take()) { Ok(p) => p, Err(old) => { self.parcel = old; return false; } };
         if p.era != self.era { self.parcel = None; return false; }
         // A picture of the same moment (someone was chosen, say) has no way to go.
         self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { (left / (p.frame.tick - p.from) as f32).min(0.9) };
@@ -171,11 +184,13 @@ impl Stage {
         self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
         if self.fresh == 0 { self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
         self.day = f.day;
-        self.ground.update(&f.chunks);
-        self.ground.molten(&f.lava);
         self.fx.feed(&f.fx);
         self.news.extend_from_slice(&f.news);
         if self.news.len() > 2400 { let n = self.news.len() - 2000; self.news.drain(..n); }
+        if self.busy {
+            for mut c in p.frame.chunks.drain(..) { if let Some(old) = self.kept.get(&c.index) { c.what |= old.what; } self.kept.insert(c.index, c); }
+        } else { self.ground.update(&p.frame.chunks); }
+        self.ground.molten(&p.frame.lava);
         self.fresh += 1;
         self.parcel = Some(p);
         true
@@ -269,7 +284,7 @@ impl Stage {
         let f = &p.frame;
         let day = (self.day - self.day_step * (1.0 - self.alpha.min(1.0))).rem_euclid(1.0);
         let gloom = (f.gloom + Fx::overcast(&f.clouds, cam.at, cam.dist)).min(0.8);
-        self.env = Env::new(self.clock, day, f.season, f.heat, f.warm, gloom, f.wind, self.fx.drift, self.fx.flash);
+        self.env = Env { pace: self.pace, ..Env::new(self.clock, day, f.season, f.heat, f.warm, gloom, f.wind, self.fx.drift, self.fx.flash) };
     }
     /// Trees slowly make room for whoever the picture is about, and close the gap again when nobody is.
     pub fn clear_view(&mut self, of: Option<Vec2>, dt: f32) {

@@ -75,8 +75,10 @@ fn a_still_picture_does_not_depend_on_how_it_is_made() {
     t.begin(7, 128);
     let mut n = 0;
     while n < 6 { n += t.turn(vec2(60.0, 70.0), 46.0, 0.0) as usize; }
-    // The camera comes to rest first: while it moves the ground may be plainer.
+    // The camera comes to rest first: while it moves the ground may be plainer. Time has to stand still as well, or the
+    // light is laid for the hour that is about to come.
     for _ in 0..600 { t.stage.move_camera(0.016); }
+    t.stage.follow(&t.link, 0.0, 0.0);
     // Every picture is cut into 79 × 45 squares, the last column is left out.
     let squares = |p: &[u8], w: usize, by: usize| {
         let side = w / 80;

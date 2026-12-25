@@ -61,6 +61,9 @@ impl Canvas {
     /// Forgets the pictures of the old world.
     pub fn reset(&mut self) { if let Back::Mill { soft, .. } = &mut self.back { soft.reset(); } }
     /// How many pictures of the ground the view still lacks; a card needs none.
+    /// The last changes of the land are not on the screen yet, and it should keep still until they are.
+    pub fn busy(&self) -> bool { matches!(&self.back, Back::Mill { soft, .. } if soft.land.busy()) }
+    pub fn waves(&self) -> [usize; 3] { if let Back::Mill { soft, .. } = &self.back { soft.land.waves } else { [0; 3] } }
     pub fn missing(&self) -> usize { if let Back::Mill { soft, .. } = &self.back { soft.land.stats.missing } else { 0 } }
     pub fn weaving(&self) -> Option<[f32; 5]> { if let Back::Mill { soft, .. } = &self.back { Some(soft.loom.spent) } else { None } }
     pub fn times(&self) -> Option<&crate::gfx::soft::Times> { if let Back::Mill { soft, .. } = &self.back { Some(&soft.times) } else { None } }

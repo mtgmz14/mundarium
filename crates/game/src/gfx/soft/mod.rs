@@ -62,7 +62,7 @@ pub struct Soft {
 enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32 } }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
-pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, and with ground less sharp than it should be. */ pub flaws: [usize; 2], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
+pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, with ground less sharp than it should be, with squares of another season, and with all of it behind the season. */ pub flaws: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
 
 impl Soft {
     pub fn new(lib: &Library, threads: usize) -> Soft {
@@ -118,13 +118,17 @@ impl Soft {
         let (lamp_at, lamp_dist, lamp_view) = ahead.filter(|a| a.soon).map_or((focus, k, view), |a| (a.at, a.dist, &a.view));
         let (casts, sorts) = (&self.casts, &self.sorts);
         let caster = casters(casts, sorts, scene);
-        // The coarsest pictures have to be there before anything can be shown.
-        while self.land.blank(g) {
+        // The coarsest pictures have to be there before anything can be shown. A few rounds are enough; should they ever not
+        // be, a hole in the ground does less harm than a game that does not answer.
+        if self.land.blank(g) { self.land.turn(); }
+        for _ in 0..40 {
+            if !self.land.blank(g) { break; }
             let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(next.pop(), desks);
         }
+        assert!(!cfg!(test) || !self.land.blank(g), "the ground does not get ready");
         self.land.prepare(g, scene, env, view, ahead, &self.art, &self.pool, focus, k, fog);
         // Work in the background belongs between frames, see `rest`. Beside drawing only what cannot wait any longer is done:
         // places seen for the first time are blurred until they are painted, which is worth a few slower frames.
@@ -132,11 +136,13 @@ impl Soft {
         let missing = self.land.stats.missing;
         self.times.flaws[0] += (self.land.stats.stale > 0) as usize;
         self.times.flaws[1] += (missing > 0) as usize;
+        self.times.flaws[2] += (self.land.stats.odd > 0.75) as usize;
+        self.times.flaws[3] += (self.land.stats.late > 1.0) as usize;
         let (fresh, blurred) = (missing > 60, missing + self.land.stats.coming > 5);
         let slow = self.pace;
         self.owed = (self.owed + (if blurred { 9.0 } else { 5.0 }) * slow).min(30.0 * slow);
         // Somebody who has just laid a map over the land is waiting for it.
-        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh { 26.0 } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
+        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh || self.land.press > 26.0 { self.land.press.max(26.0) } else if self.land.press > 0.0 { self.land.press } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
         let leafy = self.leafy(&calm);
         let mut seedlings = if spare > 0.0 { self.grove.plan(&leafy, view, spare * 0.35) } else { vec![] };
         // Nobody should be a mere patch of colour for longer than a moment.
@@ -383,7 +389,7 @@ impl Soft {
         let share = if self.pool.hands() < self.pool.size() { 0.9 } else { 0.6 };
         for _ in 0..12 {
             let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
-            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 { return; }
+            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 && self.land.press == 0.0 { return; }
             // Two threads often share one core, so four of them do the work of a little more than two.
             let spare = (left * threads * share).min(24.0);
             let leafy = self.leafy(&calm);

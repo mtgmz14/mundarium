@@ -42,6 +42,8 @@ enum Keep { Manual, Auto, Leave }
 
 pub struct App {
     args: Args,
+    /// The renderer in the file of settings; the one shown may have been asked for on the command line.
+    own: Renderer,
     store: Store,
     set: Settings, kept: Settings,
     link: Link,
@@ -77,7 +79,7 @@ pub struct App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], weave: [f32; 5], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 2], rest: f32, tris: usize }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], weave: [f32; 5], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 4], waves: [usize; 3], rest: f32, tris: usize }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -93,6 +95,7 @@ pub fn run(args: Args) -> Result<(), String> {
 impl App {
     fn new(args: Args, store: Store) -> Result<App, String> {
         let mut set = store.load();
+        let own = set.renderer;
         if let Some(r) = args.renderer { set.renderer = r; }
         story::set_lang(set.language());
         let script = args.script.as_deref().map(Script::open).transpose()?;
@@ -108,7 +111,7 @@ impl App {
         let sound = match &args.wav { Some(p) => Sound::record(seed, p).map_err(|e| e.to_string())?, None if args.mute || args.blind => Sound::none(), None => Sound::start(seed) };
         let now = Instant::now();
         let file = args.load.as_ref().and_then(|p| store.own(p));
-        Ok(App { sound,
+        Ok(App { own, sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
@@ -448,10 +451,11 @@ impl App {
         let leads = self.observer || !self.playing;
         let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
         if (speed - self.sent).abs() > 0.02 || (speed == 0.0) != (self.sent == 0.0) { self.sent = speed; self.link.send(Cmd::Speed(speed)); }
+        self.stage.busy = self.canvas.as_ref().is_some_and(Canvas::busy);
         if self.stage.follow(&self.link, dt, speed) { self.hud.feed(&self.stage); if self.stage.fresh == 1 { self.first_look(); } }
         // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
-        if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0); }
+        if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0, SPEEDS[self.speed]); }
         else { let of = if self.following { self.stage.place(self.hud.focus) } else { None }; self.stage.clear_view(of, dt); }
         if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
@@ -575,8 +579,9 @@ impl App {
         if self.set.mode != self.mode || (self.set.on_top != self.kept.on_top && self.mode == Mode::Window) { self.apply_mode(false); }
         if self.set.monitor != self.monitor { self.change_monitor(); }
         // Files are written once things have calmed down, not on every step of a slider.
-        if !self.ui.input.down[0] { self.kept = self.set.clone(); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
+        if !self.ui.input.down[0] { self.kept = self.set.clone(); self.write_down(); }
     }
+    fn write_down(&self) { self.store.keep(&self.set.lasting(self.args.renderer, self.own)); }
     /// Whether the window lies in the background and should need little.
     fn saving(&self) -> bool { !self.focused && self.set.idle_fps > 0 }
     fn wanted_fps(&self) -> f32 {
@@ -660,7 +665,7 @@ impl App {
         self.finish();
         Ok(())
     }
-    fn finish(&mut self) { self.filed(true); self.remember_place(self.mode); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
+    fn finish(&mut self) { self.filed(true); self.remember_place(self.mode); self.write_down(); }
 
     // ---- script --------------------------------------------------------------------------------------------------
 
@@ -722,7 +727,7 @@ impl App {
                 let set = toml::Value::try_from(&self.set).ok().and_then(|v| match v { toml::Value::Table(t) => Some(t), _ => None }).zip(table.ok()).filter(|(all, new)| new.keys().all(|k| all.contains_key(k) || ["lang", "monitor", "place", "mini_place"].contains(&k.as_str())));
                 match set.map(|(mut all, new)| { all.extend(new); toml::Value::Table(all).try_into::<Settings>() }) { Some(Ok(v)) => { self.set = v; story::set_lang(self.set.language()); } _ => println!("cannot set {} to {value}", word(1)) }
             }
-            "say" => { let f = self.stage.frame(); let rate = self.stage.parcel.as_ref().map_or(0.0, |p| p.rate); println!("year {} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} steps {rate:.1}/s work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.share.work(), self.fineness(), self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
+            "say" => { let f = self.stage.frame(); let rate = self.stage.parcel.as_ref().map_or(0.0, |p| p.rate); println!("year {} season {:.2} day {:.2} flash {:.2} people {} towns {} states {} wars {} at {:.1} {:.1} dist {:.1} fps {:.1} steps {rate:.1}/s work {:.1} ms sharpness {:.2} drawn by {} sound {} caption {:?}", year + 1, self.stage.env.season, self.stage.env.day, self.stage.env.flash, f.map_or(0, |f| f.total), f.map_or(0, |f| f.towns.len()), f.map_or(0, |f| f.states.len()), f.map_or(0, |f| f.wars.len()), self.stage.cam.at.x, self.stage.cam.at.y, self.stage.cam.dist, self.fps, self.share.work(), self.fineness(), self.canvas.as_ref().map_or("nobody", |c| &c.name), if self.sound.alive() { "on" } else { "off" }, self.director.caption().filter(|_| self.observer).map(|c| format!("{} | {}", c.title, c.text))); }
             "quit" => self.leave(),
             other => println!("unknown command: {other}"),
         }
@@ -732,7 +737,8 @@ impl App {
     fn note(&mut self, real: f32, work: f32, new: bool) {
         use std::io::Write;
         let sharp = self.fineness();
-        let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 2]), |t| (t.done, t.rest, t.flaws));
+        let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 4]), |t| (t.done, t.rest, t.flaws));
+        let waves = self.canvas.as_ref().map_or([0; 3], Canvas::waves);
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
@@ -744,8 +750,9 @@ impl App {
         let (p50, p95, p99, top) = (part(&mut l.frames, 0.5), part(&mut l.frames, 0.95), part(&mut l.frames, 0.99), part(&mut l.frames, 1.0));
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, flaws[0].saturating_sub(l.flaws[0]) as f32 / l.pictures.max(1) as f32, flaws[1].saturating_sub(l.flaws[1]) as f32 / l.pictures.max(1) as f32, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
-        l.done = done; l.rest = rest; l.flaws = flaws; l.tris = 0;
+        let share = |i: usize| flaws[i].saturating_sub(l.flaws[i]) as f32 / l.pictures.max(1) as f32;
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} odd_squares={:.3} late_season={:.2} waves={} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, share(0), share(1), share(2), share(3), { let n = |i: usize| waves[i].saturating_sub(l.waves[i]); format!("{}/{}/{}", n(0), n(1) / n(0).max(1), n(2)) }, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
+        l.done = done; l.rest = rest; l.flaws = flaws; l.waves = waves; l.tris = 0;
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
     }
 }

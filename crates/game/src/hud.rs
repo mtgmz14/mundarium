@@ -53,6 +53,8 @@ pub struct Hud {
     pub aim: Option<Vec2>,
     pub lesson: Option<u32>,
     pub hidden: bool,
+    /// The hand of the year, which glides after the season.
+    hand: Option<f32>,
     /// The map shown over the land, and the one asked for by the menu of maps.
     pub layer_now: Layer, layer_last: Layer, pub want_layer: Option<Layer>, layers_open: bool,
 }
@@ -207,8 +209,8 @@ impl Hud {
         let Some(f) = s.frame() else { return };
         let k = u.k;
         let ink = rgb(0x21190c);
-        let season = story::season(f.season).0;
-        let line = format!("{} · {season}", story::year(1 + s.year()));
+        let (year, now) = s.date();
+        let line = format!("{} · {}", story::year(1 + year), story::season(now).0);
         let name = u.p.fit(Face::Bold, 18.0 * k, u.u(300.0), &s.cfg.name);
         let tw = u.text_width(Face::Bold, 18.0, &name).max(u.text_width(Face::Text, 13.0, &line)).max(u.text_width(Face::Text, 13.0, epoch(f.epoch))).max(u.u(120.0));
         let r = rect(u.u(16.0), u.u(14.0) + dy, u.u(78.0) + tw + u.u(22.0), u.u(74.0));
@@ -218,7 +220,7 @@ impl Hud {
         let c = vec2(r.x + u.u(40.0), r.mid().y);
         u.p.disc(c + vec2(0.0, k), u.u(29.5), [40, 28, 10, 120]);
         u.p.disc(c, u.u(29.0), rgb(0x17140f));
-        for (i, q) in [rgb(0x9dbb74), rgb(0xe2b94f), rgb(0xc56f3b), rgb(0xb4c8d6)].into_iter().enumerate() { u.p.arc(c, u.u(25.0), u.u(4.0), i as f32 * 0.25 + 0.008, 0.234, alpha(q, if (f.season * 4.0) as usize == i { 1.0 } else { 0.42 })); }
+        for (i, q) in [rgb(0x9dbb74), rgb(0xe2b94f), rgb(0xc56f3b), rgb(0xb4c8d6)].into_iter().enumerate() { u.p.arc(c, u.u(25.0), u.u(4.0), i as f32 * 0.25 + 0.008, 0.234, alpha(q, if (now * 4.0) as usize == i { 1.0 } else { 0.42 })); }
         let night = f.night;
         u.p.disc(c, u.u(20.0), blend(rgb(0x86b4cf), rgb(0x1c2542), night));
         let a = (f.day - 0.5) * std::f32::consts::TAU;
@@ -226,7 +228,10 @@ impl Hud {
         let (sun, moon) = (orbit(a), orbit(a + std::f32::consts::PI));
         u.p.disc(sun, u.u(5.4), alpha(rgb(0xffd873), 1.0 - night * 0.75));
         u.p.disc(moon, u.u(4.2), alpha(rgb(0xe8ecf4), 0.25 + night * 0.75));
-        let h = f.season * std::f32::consts::TAU;
+        let mut hand = self.hand.unwrap_or(now);
+        hand = (hand + ((now - hand + 0.5).rem_euclid(1.0) - 0.5) * (1.0 - (-u.dt * 6.0).exp())).rem_euclid(1.0);
+        self.hand = Some(hand);
+        let h = hand * std::f32::consts::TAU;
         let dir = vec2(h.sin(), -h.cos());
         u.p.line(c + dir * u.u(20.5), c + dir * u.u(29.0), u.u(2.4), rgb(0xfff4d8));
         let x = r.x + u.u(80.0);

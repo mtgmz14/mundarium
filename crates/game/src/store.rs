@@ -65,6 +65,9 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn language(&self) -> Lang { self.lang.unwrap_or_else(|| if sys_locale::get_locale().is_some_and(|l| l.to_lowercase().starts_with("pl")) { Lang::Pl } else { Lang::En }) }
+    /// As they should be written down when the game was started with the renderer `asked`, which is meant for this time only,
+    /// while the file said `own`.
+    pub fn lasting(&self, asked: Option<Renderer>, own: Renderer) -> Settings { Settings { renderer: if asked == Some(self.renderer) { own } else { self.renderer }, ..self.clone() } }
     /// Repairs values that a careless hand may have written into the file.
     fn sane(mut self) -> Self {
         self.quality = self.quality.min(3);
@@ -161,6 +164,22 @@ mod tests {
         assert_eq!((w.quality, w.volume), (3, 0.0));
         std::fs::write(s.root.join("settings.toml"), "][").unwrap();
         assert_eq!(s.load(), Settings::default().sane());
+        std::fs::remove_dir_all(&s.root).unwrap();
+    }
+    #[test]
+    fn a_renderer_for_once_does_not_cost_the_settings() {
+        let s = temp("d");
+        let own = s.load().renderer;
+        let asked = if own == Renderer::Processor { Renderer::Card } else { Renderer::Processor };
+        // Started with --cpu or --gpu, then the player turns the hints off.
+        let set = Settings { renderer: asked, hints: false, ..s.load() };
+        s.keep(&set.lasting(Some(asked), own));
+        assert_eq!((s.load().hints, s.load().renderer), (false, own));
+        // Whoever chooses a renderer in the menu means it.
+        s.keep(&Settings { renderer: Renderer::Auto, ..set.clone() }.lasting(Some(asked), own));
+        assert_eq!(s.load().renderer, Renderer::Auto);
+        s.keep(&set.lasting(None, own));
+        assert_eq!(s.load().renderer, asked);
         std::fs::remove_dir_all(&s.root).unwrap();
     }
     #[test]

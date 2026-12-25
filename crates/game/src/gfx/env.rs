@@ -9,6 +9,8 @@ pub struct Env {
     pub sun: Vec3, pub sun_col: Vec3, pub sky: Vec3, pub low: Vec3, pub fog: Vec3, pub haze: f32,
     /// 0 by day, 1 at night: how much windows and lamps matter.
     pub night: f32, pub clouds: f32, pub flash: f32,
+    /// Years that pass in a second while the world runs, 0 while it stands still.
+    pub pace: f32,
 }
 impl Env {
     pub fn new(time: f32, day: f32, season: f32, heat: f32, warm: f32, gloom: f32, wind: Vec2, drift: Vec2, flash: f32) -> Env {
@@ -35,10 +37,20 @@ impl Env {
         let low = vec3(0.42, 0.36, 0.27) * 0.42 * dayk + vec3(0.055, 0.065, 0.105) * night + vec3(0.42, 0.25, 0.17) * 0.55 * warmth;
         let fog = vec3(0.62, 0.72, 0.84) * 0.62 * dayk * dim + vec3(0.95, 0.62, 0.46) * 0.95 * warmth + vec3(0.03, 0.045, 0.085) * night;
         let fl = Vec3::splat(flash);
-        Env { time, day, season, heat, warm, gloom, wind, drift, sun: dir, sun_col: col + fl * 1.4, sky: sky + fl * vec3(0.7, 0.78, 1.0), low: low + fl * 0.3, fog, haze: 0.10 + gloom * 0.5, night, clouds: 0.36, flash }
+        Env { time, day, season, heat, warm, gloom, wind, drift, sun: dir, sun_col: col + fl * 1.4, sky: sky + fl * vec3(0.7, 0.78, 1.0), low: low + fl * 0.3, fog, haze: 0.10 + gloom * 0.5, night, clouds: 0.36, flash, pace: 0.0 }
     }
     /// The same hour without lightning and explosions: what is painted to last must not remember a flash.
-    pub fn calm(&self) -> Env { if self.flash <= 0.0 { *self } else { Env::new(self.time, self.day, self.season, self.heat, self.warm, self.gloom, self.wind, self.drift, 0.0) } }
+    pub fn calm(&self) -> Env { if self.flash <= 0.0 { *self } else { Env { pace: self.pace, ..Env::new(self.time, self.day, self.season, self.heat, self.warm, self.gloom, self.wind, self.drift, 0.0) } } }
+    /// The same air some seconds later, if everything goes on as it does now.
+    pub fn later(&self, seconds: f32) -> Env {
+        if self.pace <= 0.0 { return *self; }
+        // As the world itself does it: nights pass faster, and the warmth follows the season.
+        let haste = 0.72 + 1.38 * smooth(0.0, -0.3, -(self.day * std::f32::consts::TAU).cos());
+        let day = (self.day + haste * seconds / mundarium_sim::model::DAY_SECONDS).fract();
+        let season = (self.season + self.pace * seconds).fract();
+        let wave = |s: f32| 9.5 * ((s - 0.40) * std::f32::consts::TAU).cos();
+        Env { pace: self.pace, ..Env::new(self.time, day, season, self.heat + wave(season) - wave(self.season), self.warm, self.gloom, self.wind, self.drift, self.flash) }
+    }
     /// Orthographic view from the light, fitted around a sphere.
     pub fn light_view(&self, centre: Vec3, r: f32, texels: f32) -> Mat4 {
         let up = if self.sun.y > 0.99 { Vec3::X } else { Vec3::Y };
