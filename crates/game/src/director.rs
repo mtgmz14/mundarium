@@ -23,7 +23,7 @@ struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: 
 
 /// What has to be in the picture for the line under it to be true.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Proof { Nothing, Fire(Vec2), Fight(Id), Party(Id), Wild(Id), /** A calamity or what it has left behind. */ Peril(Vec2) }
+enum Proof { Nothing, Fire(Vec2), Fight(Id), Party(Id), Wild(Id), /** Somebody who can be seen. */ Out(Id), /** A calamity or what it has left behind. */ Peril(Vec2) }
 impl Proof {
     fn holds(self, s: &Stage) -> bool {
         let Some(f) = s.frame() else { return true };
@@ -33,6 +33,7 @@ impl Proof {
             Proof::Fight(id) => f.parties.iter().any(|p| p.id == id && p.fighting),
             Proof::Party(id) => f.parties.iter().any(|p| p.id == id),
             Proof::Peril(p) => f.hazards.iter().any(|h| h.pos().distance(p) < 40.0) || flames(s, f, p) >= 3 || !lonely(s, f, p),
+            Proof::Out(id) => f.people.iter().find(|p| p.id == id).is_some_and(up),
             Proof::Wild(id) => f.beasts.iter().find(|b| b.id == id).is_some_and(|b| in_the_wild(f, b.pos)),
         }
     }
@@ -41,6 +42,8 @@ impl Proof {
 fn flames(s: &Stage, f: &Frame, p: Vec2) -> usize { let w = s.ground.map.w; f.fires.iter().filter(|c| { let c = c.0 as usize; vec2((c % w) as f32, (c / w) as f32).distance_squared(p) < 6.5 * 6.5 }).count() }
 /// The open sea far from any town, where nothing is left to be seen a moment later.
 fn lonely(s: &Stage, f: &Frame, p: Vec2) -> bool { let m = &s.ground.map; m.depth(m.cell(p)) > 0.8 && f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 24.0) }
+/// Neither asleep nor behind a wall: a roof with somebody under it is no picture of a person.
+fn up(p: &PersonView) -> bool { p.flags & pf::INSIDE == 0 && p.plan != Plan::Sleep && !matches!(p.act, Act::Lie | Act::Fall) }
 fn in_the_wild(f: &Frame, p: Vec2) -> bool { f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 3.0) }
 
 struct Fresh { entry: Entry, born: f32, shown: bool }
@@ -254,8 +257,9 @@ impl Director {
         if !f.people.is_empty() {
             for _ in 0..14 {
                 let p = &f.people[r.below(f.people.len())];
+                if !up(p) { continue; }
                 let tell_ = match p.job { Job::Leader => 8.0, Job::Trader => 6.0, Job::Soldier => 4.0, Job::Smith | Job::Hunter | Job::Fisher | Job::Miner => 4.0, _ => 1.0 } + if p.load > 0 { 1.5 } else { 0.0 } + if p.flags & pf::FAVOURITE != 0 { 9.0 } else { 0.0 } + match p.plan { Plan::Work | Plan::Haul | Plan::Trade | Plan::Meet => 4.0, Plan::Sleep | Plan::None => -6.0, _ => 0.0 };
-                all.push(Shot { subject: Subject::Person(p.id), key: key(7, p.id.0 as u64), at: p.pos, dist: 11.0 + r.f() * 3.0, turn: swing(r, 0.035), time: 16.0, weight: 10.0 + tell_ + r.f() * 9.0 - f.night * 11.0, caption: Caption { icon: Icon::Person, title: story::culture(p.culture).into(), text: { let (j, a) = (story::job(p.job, p.flags & pf::FEMALE != 0, p.culture), years(p.age as u64)); format!("{j}, {a}") }, arms: None, place: p.pos }, slow: true, wide: 0, ..still.clone() });
+                all.push(Shot { subject: Subject::Person(p.id), proof: Proof::Out(p.id), key: key(7, p.id.0 as u64), at: p.pos, dist: 11.0 + r.f() * 3.0, turn: swing(r, 0.035), time: 16.0, weight: 10.0 + tell_ + r.f() * 9.0 - f.night * 11.0, caption: Caption { icon: Icon::Person, title: story::culture(p.culture).into(), text: { let (j, a) = (story::job(p.job, p.flags & pf::FEMALE != 0, p.culture), years(p.age as u64)); format!("{j}, {a}") }, arms: None, place: p.pos }, slow: true, wide: 0, ..still.clone() });
             }
         }
         if !f.beasts.is_empty() {

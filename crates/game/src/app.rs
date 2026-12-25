@@ -63,7 +63,7 @@ pub struct App {
     /// What the last picture showed; the same picture need not be drawn again.
     drawn: u64, stale: bool,
     file: Option<PathBuf>, name: String,
-    keep: Option<Keep>, picture: Option<(PathBuf, bool)>, leaving: Option<Instant>, exit: bool,
+    keep: Option<Keep>, picture: Option<(PathBuf, bool)>, /** A screenshot on its way to the disk. */ filing: Option<std::thread::JoinHandle<(PathBuf, Result<(), String>)>>, leaving: Option<Instant>, exit: bool,
     since_auto: f32,
     waiting: bool, curtain: f32, /** Seconds since a new world stands ready behind the curtain. */ behind: f32,
     newest: Option<(String, u32)>,
@@ -110,7 +110,7 @@ impl App {
         let file = args.load.as_ref().and_then(|p| store.own(p));
         Ok(App { sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
-            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
+            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
@@ -537,15 +537,25 @@ impl App {
     /// What becomes of a picture that was kept: a screenshot or the small image of a save.
     fn take(&mut self, shot: (u32, u32, Vec<u8>)) {
         if let Some((path, _)) = self.picture.take() {
-            let r = write_png(&path, shot.0, shot.1, &shot.2);
-            if self.script.is_some() { println!("picture {} {}", path.display(), if r.is_ok() { "ok" } else { "failed" }); }
-            else { match r { Ok(()) => { let n = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(); self.hud.say(say!("Zrzut ekranu: {n}", "Screenshot: {n}"), Icon::Camera); } Err(e) => self.hud.say(say!("Nie udało się zapisać obrazu: {e}", "The picture could not be saved: {e}"), Icon::Warn) } }
+            // Packing a big picture takes longer than drawing it, so the game goes on meanwhile.
+            self.filed(true);
+            self.filing = std::thread::Builder::new().name("screenshot".into()).spawn(move || { crate::pool::give_way(); let r = write_png(&path, shot.0, shot.1, &shot.2); (path, r) }).ok();
             return;
         }
         let Some(k) = self.keep.take() else { return };
         let stamp = now();
         let path = match k { Keep::Manual => self.file.clone().unwrap_or_else(|| self.store.save_path(&self.name, stamp)), _ => self.store.auto_path(&self.name) };
         self.link.send(Cmd::Save(Box::new(SaveJob { path, name: self.name.clone(), auto: k != Keep::Manual, stamp, thumb: thumbnail(&shot, 270, 152) })));
+    }
+    /// Tells what became of the last screenshot, once it is known.
+    fn filed(&mut self, wait: bool) {
+        if !self.filing.as_ref().is_some_and(|f| wait || f.is_finished()) { return; }
+        let Some(Ok((path, r))) = self.filing.take().map(|f| f.join()) else { return };
+        if self.script.is_some() { println!("picture {} {}", path.display(), if r.is_ok() { "ok" } else { "failed" }); return; }
+        match r {
+            Ok(()) => { let n = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(); self.hud.say(say!("Zrzut ekranu: {n}", "Screenshot: {n}"), Icon::Camera); }
+            Err(e) => self.hud.say(say!("Nie udało się zapisać obrazu: {e}", "The picture could not be saved: {e}"), Icon::Warn),
+        }
     }
     /// A number that changes whenever the picture would.
     fn fingerprint(&self) -> u64 {
@@ -611,6 +621,7 @@ impl App {
         if let Some(c) = &self.canvas { c.save(self.saving()); }
         self.last = begin;
         let dt = real.min(0.1);
+        self.filed(false);
         self.step(dt);
         self.log.laps[0] += begin.elapsed().as_secs_f32() * 1000.0;
         let filed = self.log.laps[5];
@@ -649,7 +660,7 @@ impl App {
         self.finish();
         Ok(())
     }
-    fn finish(&mut self) { self.remember_place(self.mode); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
+    fn finish(&mut self) { self.filed(true); self.remember_place(self.mode); if self.args.renderer.is_none() { self.store.keep(&self.set); } }
 
     // ---- script --------------------------------------------------------------------------------------------------
 
@@ -665,7 +676,7 @@ impl App {
             }
             return;
         }
-        if self.waiting || self.picture.is_some() || self.keep.is_some() || self.stage.parcel.is_none() { return; }
+        if self.waiting || self.picture.is_some() || self.filing.is_some() || self.keep.is_some() || self.stage.parcel.is_none() { return; }
         let year = self.stage.year();
         let Some(c) = self.script.as_mut().and_then(|s| s.next(dt, year)) else { return };
         println!("> {}", c.join(" "));

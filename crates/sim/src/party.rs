@@ -508,7 +508,8 @@ impl World {
         self.tally.taken += 1;
         self.tally.took[mine as usize] += 1;
         if let Some(s) = self.states.get(from) { self.tally.gave[s.culture as usize] += 1; }
-        self.towns[town].unrest = 0.42;
+        // Nobody forgets at once who came over the wall.
+        self.towns[town].unrest = if culture == mine { 0.36 } else { 0.55 };
         self.towns[town].alarm = 0;
         let freed = culture == mine && self.states.get(from).is_some_and(|s| s.culture != mine);
         if freed { self.note(pos, 3, by, Fact::TownFreed { town: name, state: nb, from: nf }); }

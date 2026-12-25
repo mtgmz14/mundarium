@@ -629,7 +629,7 @@ impl World {
         let reach = s.culture.traits().reach * (1.0 + s.epoch as f32 * 0.16 + if s.known.has(Tech::Law) { 0.2 } else { 0.0 } + if s.known.has(Tech::Railways) { 0.35 } else { 0.0 });
         let over = ((s.towns.len() as f32 - reach) / reach).max(0.0) * 0.55;
         let far = smooth(40.0, 130.0, dist) * 0.20;
-        let alien = if t.culture != s.culture { 0.20 } else { 0.0 } + foreign * 0.08;
+        let alien = if t.culture != s.culture { 0.32 } else { 0.0 } + foreign * 0.08;
         let pop = t.people.len() as f32;
         let guard = (t.jobs[Job::Soldier as usize] as f32 / pop * 2.5).min(0.14);
         let rule = if lead & tr::CRUEL != 0 { 0.10 } else { 0.0 } - if lead & tr::KIND != 0 { 0.07 } else { 0.0 } - if lead & tr::CHARMING != 0 { 0.06 } else { 0.0 } + if s.culture == Culture::Skarn && t.wealth < 0.0 { 0.07 } else { 0.0 };
