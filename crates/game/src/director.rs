@@ -23,7 +23,10 @@ pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Co
 pub struct Mark { pub at: Vec2, /** Seconds since the camera came to rest here. */ pub age: f32, pub party: Option<Id> }
 
 #[derive(Clone, Debug)]
-struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof }
+struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof, way: Way }
+/// How the camera walks round a house that has come between it and a person: seconds until it looks again, where it wants to go, and how fast it goes now.
+#[derive(Clone, Copy, Debug, Default)]
+struct Way { look: f32, want: f32, go: f32 }
 
 /// What has to be in the picture for the line under it to be true.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -160,7 +163,11 @@ impl Director {
             k.tilt = (0.46 * smooth(0.05, 0.30, trees)).max(0.30 * smooth(0.0, 4.0, houses));
         }
         // From the side where no mountain stands in the way, if that is not too far round.
-        let blind = |turn: f32| Camera { at: k.at, dist: k.dist, yaw: yaw + turn, tilt: k.tilt, ..s.cam }.hidden(&s.ground) + turn.abs() * 0.16;
+        // The same goes for the houses around a small scene.
+        let blind = |turn: f32| {
+            let c = Camera { at: k.at, dist: k.dist, yaw: yaw + turn, tilt: k.tilt, rise: 0.0, over: 0.0, ..s.cam };
+            c.hidden(&s.ground) + if k.dist < 24.0 { s.behind(&c) * 1.6 } else { 0.0 } + turn.abs() * 0.16
+        };
         let yaw = yaw + [0.0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4].into_iter().min_by(|a, b| blind(*a).total_cmp(&blind(*b))).unwrap_or(0.0);
         self.there = false;
         s.fly_over(k.at, k.dist, yaw, k.tilt, k.pace);
@@ -189,11 +196,23 @@ impl Director {
         if let (Subject::Person(i), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if d.id == i { k.caption = portrait(d, k.at); } }
         if let Some(f) = &mut s.flight { f.follow(k.at); return; }
         let ease = smooth(0.0, 2.5, k.age);
+        if let Subject::Person(_) = k.subject {
+            k.way.look -= dt;
+            if k.way.look <= 0.0 {
+                k.way.look = 0.4;
+                let hides = |turn: f32| s.behind(&Camera { at: k.at, yaw: s.cam.yaw + turn, ..s.cam }) > 0.04;
+                let side = if hides(0.0) { [0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3, 1.7, -1.7].into_iter().find(|t| !hides(*t)) } else { None };
+                k.way.want = side.map_or(0.0, |t| f32::signum(t) * 0.30);
+                // And it does not turn back afterwards.
+                if side.is_some() { k.turn = k.turn.abs().copysign(k.way.want); }
+            }
+            k.way.go += (k.way.want - k.way.go) * (1.0 - (-dt * 1.4).exp());
+        }
         let w = &mut s.want;
         // Whoever walks through the picture should stay in the middle of it.
         let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Tornado) { 2.8 } else { 1.2 };
         w.at = w.at.lerp(k.at, 1.0 - (-dt * keen).exp());
-        w.yaw += k.turn * dt * ease;
+        w.yaw += (k.turn + k.way.go) * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
         w.tilt += (k.tilt - w.tilt) * (dt * 0.5).min(1.0);
     }
@@ -206,7 +225,7 @@ impl Director {
         let big = s.cam.size.max_element();
         let swing = |r: &mut Rng, v: f32| if r.chance(0.5) { v } else { -v };
         let arms = |id: Id| f.states.iter().find(|x| x.id == id).map(|x| (x.hue, x.emblem));
-        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing };
+        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing, way: Way::default() };
 
         // What has just happened
         for e in &self.fresh {

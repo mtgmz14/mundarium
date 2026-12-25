@@ -302,6 +302,14 @@ impl Stage {
             _ => None,
         };
     }
+    /// How much more steeply an eye at `c` would have to look down so that no roof hides whoever stands where it looks.
+    pub fn behind(&self, c: &Camera) -> f32 {
+        let (Some(f), g) = (self.frame(), &self.ground) else { return 0.0 };
+        let foot = g.surface(c.at) + 0.25;
+        // Stalls and landing stages hide nobody.
+        let near = f.buildings.iter().filter(|b| b.ruin == 0 && b.pos.distance_squared(c.at) < 144.0 && !matches!(b.kind, Kind::Market | Kind::Dock));
+        behind(c, near.map(|b| (b.pos, b.kind.half(), g.height(b.pos) - foot + self.lib.meshes[self.lib.building(b.kind, b.culture, b.epoch, b.seed)].height * b.done.min(1.0))))
+    }
     /// With `over` flashes are laid over the finished picture, see [`crate::gfx::soft::blaze`].
     pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32, over: bool, pool: Option<&crate::pool::Pool>) {
         self.scene.clear(&self.lib);
@@ -395,9 +403,35 @@ impl Stage {
 }
 impl Default for Stage { fn default() -> Self { Self::new() } }
 
+/// See [`Stage::behind`]. Of each roof its middle, half of its side and the height of its ridge over the place looked at.
+fn behind(c: &Camera, roofs: impl Iterator<Item = (Vec2, f32, f32)>) -> f32 {
+    let (back, side) = (vec2(-c.yaw.sin(), c.yaw.cos()), vec2(c.yaw.cos(), c.yaw.sin()));
+    let steep = roofs.fold(0.0f32, |most, (p, r, top)| {
+        let (s, off) = ((p - c.at).dot(back), (p - c.at).dot(side).abs());
+        // What stands beside the line of sight or behind the person does no harm.
+        if s < r * 0.3 || off > r + 0.1 { return most; }
+        // The eaves are lower than the ridge, but nearer.
+        most.max(top / s).max(top * 0.55 / (s - r * 0.9).max(0.3))
+    });
+    (steep.atan() - c.pitch()).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_house_hides_only_what_is_behind_it() {
+        // The eye stands in the south and looks north.
+        let c = Camera { at: vec2(100.0, 100.0), dist: 12.0, ..Camera::new(vec2(256.0, 256.0)) };
+        let one = |c: &Camera, x: f32, y: f32| behind(c, [(vec2(100.0 + x, 100.0 + y), 1.0, 2.0)].into_iter());
+        assert!(one(&c, 0.0, 1.6) > 0.2, "a house just before the person hides it");
+        assert_eq!(one(&c, 0.0, -1.6), 0.0, "a house behind the person does not");
+        assert_eq!(one(&c, 2.0, 1.6), 0.0, "nor does one beside the line of sight");
+        assert_eq!(one(&c, 0.0, 6.0), 0.0, "and over a distant one the eye sees well");
+        let round = Camera { yaw: 1.2, ..c };
+        assert_eq!(one(&round, 0.0, 1.6), 0.0, "from its side the person is to be seen");
+        assert!(one(&Camera { tilt: 0.5, ..c }, 0.0, 1.6) < one(&c, 0.0, 1.6) - 0.4, "a steeper look needs less");
+    }
     /// The world and the picture side by side, without threads: how far behind the picture is and how evenly it walks.
     fn race(asked: f32, made: f32, ahead: u64, secs: f32) -> (f32, f32) {
         let (mut t, mut world, mut sent, mut published) = (0.0f32, ahead, 0u64, 0.0f32);
