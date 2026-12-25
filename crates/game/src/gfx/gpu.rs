@@ -11,6 +11,9 @@ use bytemuck::{Pod, Zeroable, cast_slice};
 use glam::{Mat4, Vec3, vec2, vec3};
 use mundarium_sim::map::CHUNK;
 use mundarium_sim::util::smooth;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -37,6 +40,13 @@ impl Grow {
     }
 }
 
+/// A buffer with these contents. The quicker way over mapped memory ends the program when the card has just gone away.
+fn filled(dev: &wgpu::Device, q: &wgpu::Queue, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    let b = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: (data.len() as u64).next_multiple_of(4).max(4), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    if !data.is_empty() { q.write_buffer(&b, 0, data); }
+    b
+}
+
 /// Textures describing one world.
 struct Land { w: u32, h: u32, height: wgpu::Texture, wet: wgpu::Texture, norm: wgpu::Texture, mats: [wgpu::Texture; 3], cell: wgpu::Texture, road: wgpu::Texture, light: wgpu::Texture, over: wgpu::Texture, bind: wgpu::BindGroup, solids: wgpu::Buffer, solid_n: u32 }
 struct Targets { size: (u32, u32), inner: (u32, u32), msaa: u32, colour: Option<wgpu::TextureView>, depth: wgpu::TextureView, hdr: wgpu::TextureView, bloom: Vec<wgpu::TextureView>, binds: Vec<wgpu::BindGroup>, looks: Vec<wgpu::Buffer>, out: wgpu::Texture }
@@ -58,6 +68,10 @@ pub struct Gpu {
     inst: Grow, puffs: Grow, patches: Grow, water: Grow, casters: Grow,
     /** Depths as the sun sees them: of things and, half as fine, of the land. */ shadow: [wgpu::TextureView; 2], shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
     land: Option<Land>, targets: Option<Targets>, ui: Board,
+    /// Pictures the card may still be at work on, the oldest first.
+    flying: VecDeque<wgpu::SubmissionIndex>,
+    /// What the driver had to say when something went wrong. It speaks whenever it likes, on any thread.
+    trouble: Arc<Mutex<Option<String>>>,
 }
 pub const CLOUD: u32 = 128;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -84,6 +98,12 @@ impl Gpu {
         if info.device_type == wgpu::DeviceType::Cpu && !any { return Err(format!("only a software adapter is present ({})", info.name)); }
         let limits = wgpu::Limits { max_texture_dimension_2d: ad.limits().max_texture_dimension_2d.min(16384), ..Default::default() };
         let (dev, queue) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })).map_err(|e| e.to_string())?;
+        // A driver that starts anew must not take the game with it.
+        let trouble: Arc<Mutex<Option<String>>> = Default::default();
+        let (a, b) = (trouble.clone(), trouble.clone());
+        let tell = |to: &Mutex<Option<String>>, what: String| { to.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(what); };
+        dev.set_device_lost_callback(move |how, why| tell(&a, if why.trim().is_empty() { format!("device lost, {how:?}") } else { why }));
+        dev.on_uncaptured_error(Arc::new(move |e: wgpu::Error| tell(&b, e.to_string())));
         let surf = match surface {
             None => None,
             Some(s) => {
@@ -152,7 +172,9 @@ impl Gpu {
         let (_, no_shadow) = Self::shadow_map(&dev, &shade, 16);
         let vtx = wgpu::BufferUsages::VERTEX;
         let ui = Board::new(&dev, out_fmt, &s_lin);
-        Ok(Gpu { ui, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None })
+        let gpu = Gpu { ui, flying: VecDeque::new(), trouble, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None };
+        gpu.trouble()?;
+        Ok(gpu)
     }
 
     fn shadow_map(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, side: u32) -> ([wgpu::TextureView; 2], wgpu::BindGroup) {
@@ -250,7 +272,7 @@ impl Gpu {
         if !g.stale.is_empty() {
             let s = cabinet::build(g);
             l.solid_n = s.len() as u32;
-            l.solids = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: cast_slice(&s), usage: wgpu::BufferUsages::VERTEX });
+            l.solids = filled(&self.dev, q, cast_slice(&s), wgpu::BufferUsages::VERTEX);
         }
         g.fresh();
         if scene.lamps.new && scene.lamps.light.len() == (w * h) as usize { let d: Vec<[u16; 4]> = scene.lamps.light.iter().map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect(); put(&l.light, 0, 0, w, h, 8, cast_slice(&d)); scene.lamps.new = false; }
@@ -274,7 +296,7 @@ impl Gpu {
         let mut looks = vec![];
         let mut binds = vec![];
         let mut bind = |src: &wgpu::TextureView, add: &wgpu::TextureView, d: (u32, u32)| {
-            let u = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&look(d.0, d.1)), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
+            let u = filled(&self.dev, &self.queue, bytemuck::bytes_of(&look(d.0, d.1)), wgpu::BufferUsages::UNIFORM);
             binds.push(self.dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.screen, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.s_lin) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(add) }, wgpu::BindGroupEntry { binding: 3, resource: u.as_entire_binding() }] }));
             looks.push(u);
         };
@@ -289,22 +311,34 @@ impl Gpu {
         Targets { size, inner, msaa: q.msaa, colour, depth, hdr, bloom, binds, looks, out }
     }
 
-    /// Draws one picture; `veil` is the strength of the map laid over the land; without a `world` only the
+    /// Waits until the card has finished the picture before last. Without that a slow card collects a queue of old pictures:
+    /// the player sees what happened long ago, and every one of them takes memory.
+    pub fn ready(&mut self) {
+        while self.flying.len() > 1 { let _ = self.dev.poll(wgpu::PollType::Wait { submission_index: self.flying.pop_front(), timeout: Some(Duration::from_secs(5)) }); }
+    }
+    /// Takes the card away, as a driver does that starts anew.
+    pub fn lose(&self) { self.dev.destroy(); }
+    fn trouble(&self) -> Result<(), String> { match self.trouble.lock().unwrap_or_else(|e| e.into_inner()).take() { Some(e) => Err(e.lines().next().unwrap_or_default().to_string()), None => Ok(()) } }
+
+    /// Draws one picture and tells whether it was made at all: a window may have no room for it yet. `veil` is the strength of the map laid over the land; without a `world` only the
     /// interface is drawn. Without a window, or when `snap` asks for
     /// it (with or without the interface), the picture also stays in memory for [`Gpu::pixels`].
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, veil: f32, world: bool, mut ui: Option<&mut Paint>, snap: Option<bool>) -> Result<(), String> {
+    pub fn draw(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, zoom: f32, veil: f32, world: bool, mut ui: Option<&mut Paint>, snap: Option<bool>) -> Result<bool, String> {
+        self.trouble()?;
         if let Some(p) = &mut ui { self.ui.load(&self.dev, &self.queue, p, size); }
         if self.targets.as_ref().is_none_or(|t| t.size != size || t.msaa != self.quality.msaa) { self.targets = Some(self.make_targets(size)); }
         let frame = match &self.surf {
             None => None,
             Some((s, c)) => match s.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
-                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => { s.configure(&self.dev, c); return Ok(()); }
-                wgpu::CurrentSurfaceTexture::Validation => return Err("the surface was rejected".into()),
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => { s.configure(&self.dev, c); None }
+                wgpu::CurrentSurfaceTexture::Validation => { self.trouble()?; return Err("the surface was rejected".into()); }
             },
         };
+        // A picture to keep needs no window.
+        if frame.is_none() && self.surf.is_some() && snap.is_none() { return self.trouble().map(|()| false); }
         let t = self.targets.as_ref().unwrap();
         let mut outs = vec![];
         if let Some(f) = &frame { outs.push((f.texture.create_view(&Default::default()), true)); }
@@ -316,9 +350,9 @@ impl Gpu {
                 drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("empty"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: out, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.039, g: 0.027, b: 0.024, a: 1.0 }), store: wgpu::StoreOp::Store } })], ..Default::default() }));
                 if *with_ui && ui.is_some() { self.ui.draw(&mut enc, out); }
             }
-            self.queue.submit([enc.finish()]);
+            self.flying.extend(self.queue.submit([enc.finish()]));
             if let Some(f) = frame { self.queue.present(f); }
-            return Ok(());
+            return self.trouble().map(|()| true);
         };
 
         // Area that receives detailed shadows: what the camera sees of the ground.
@@ -415,9 +449,9 @@ impl Gpu {
         }
         for (out, _) in &outs { full(out, &self.grade, &t.binds[0], false); }
         if ui.is_some() { for (out, _) in outs.iter().filter(|o| o.1) { self.ui.draw(&mut enc, out); } }
-        self.queue.submit([enc.finish()]);
+        self.flying.extend(self.queue.submit([enc.finish()]));
         if let Some(f) = frame { self.queue.present(f); }
-        Ok(())
+        self.trouble().map(|()| true)
     }
 
     /// Reads the last off-screen picture back as RGBA.

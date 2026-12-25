@@ -35,6 +35,29 @@ fn a_volcano_rises_from_the_sea_and_its_lava_becomes_rock() {
     assert!(w.map.ground(p) > 3.0, "a cone stands above the sea");
     assert!(w.gloom > 0.0, "ash dims the sun");
 }
+/// A town that has lost houses to a volcano looks for other ground as long as the mountain spits fire.
+#[test]
+fn nobody_builds_on_an_erupting_volcano() {
+    let mut built = 0;
+    for seed in [5, 7, 9, 12] {
+        let (mut w, id, p) = settled(seed, 45);
+        // It rises beside the town, so that the people stay and need room.
+        let to = (0..16).map(|i| p + Vec2::from_angle(i as f32 * 0.393) * 13.0).filter(|&q| w.map.disc(q, 6.0).iter().all(|x| !w.map.is_water(x.0))).max_by_key(|&q| w.buildings.iter().filter(|(_, b)| b.pos.distance(q) < 7.0).count());
+        let Some(to) = to else { continue };
+        w.cast(Power::Volcano, to, to, 0).unwrap();
+        let start = w.tick;
+        for _ in 0..90 {
+            run(&mut w, 10);
+            let Some((r, live)) = w.hazards.iter().find_map(|h| if let Hazard::Volcano { r, age, erupt, .. } = h { Some((*r, *age <= 75 || *erupt > 0)) } else { None }) else { break };
+            if !live { continue; }
+            for (_, b) in w.buildings.iter().filter(|(_, b)| b.since > start + 80) {
+                assert!(b.pos.distance(to) > r, "seed {seed}: a {:?} was begun {:.1} cells from the crater", b.kind, b.pos.distance(to));
+                built += (b.town == id) as usize;
+            }
+        }
+    }
+    assert!(built > 0, "no town built anything, so nothing was tested");
+}
 #[test]
 fn a_meteor_in_the_sea_sends_a_wave_over_the_shore() {
     let mut w = empty(4, 192);

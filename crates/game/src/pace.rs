@@ -8,13 +8,14 @@ impl Pace {
     pub const LEAST: f32 = 0.45;
     /// One picture came `dt` seconds after the last, `wanted` would have been in time. Returns a new sharpness when it should change.
     pub fn turn(&mut self, dt: f32, wanted: f32, scale: f32) -> Option<f32> {
-        // One long wait says nothing: the window was dragged, or a world was loaded.
-        let dt = dt.min(0.25);
+        // One long wait says nothing: the window was dragged, or a world was loaded. A card that always takes so long is believed.
+        let dt = dt.min((self.mean * 2.0).max(0.25));
         if self.mean == 0.0 { self.mean = dt; }
         self.mean += (dt - self.mean) * (dt * 2.5).min(0.5);
         self.since += dt; self.rest -= dt;
         if self.rest > 0.0 { return None; }
-        if self.mean > wanted * 1.12 { self.slow += dt; self.fast = 0.0; } else if self.mean < wanted * 1.05 { self.fast += dt; self.slow = 0.0; self.start = None; } else { self.slow = 0.0; self.fast = 0.0; }
+        // Pictures in time speak against a slow card, so that a pause which still weighs on the mean is soon forgotten.
+        if self.mean > wanted * 1.12 { self.slow = (self.slow + if dt > wanted * 1.12 { dt } else { -dt }).max(0.0); self.fast = 0.0; } else if self.mean < wanted * 1.05 { self.fast += dt; self.slow = 0.0; self.start = None; } else { self.slow = 0.0; self.fast = 0.0; }
         if self.slow > 1.5 {
             self.slow = 0.0;
             if self.since < 10.0 { self.patience = (self.patience * 2.0).min(240.0); self.since = 1e6; return Some(self.back); }
@@ -170,6 +171,20 @@ mod tests {
     }
     #[test]
     fn a_very_slow_card_gets_the_least() { assert_eq!(play(0.004, 0.200, true, 60.0).0, Pace::LEAST); }
+    /// A card without a proper driver may need a second for a picture. Less to draw helps it more than any other.
+    #[test]
+    fn a_hopeless_card_gets_the_least_for_good() {
+        let (scale, dt, changes) = play(0.1, 1.2, false, 600.0);
+        // Five steps down and none back.
+        assert_eq!((scale, changes), (Pace::LEAST, 5));
+        assert!(dt < 0.36, "{dt} seconds for a picture");
+    }
+    /// A pause of some seconds while a world is loaded does not count as slowness.
+    #[test]
+    fn one_long_wait_changes_nothing() {
+        let mut p = Pace::default();
+        for i in 0..6000 { assert_eq!(p.turn(if i % 900 == 899 { 8.0 } else { 1.0 / 60.0 }, 1.0 / 60.0, 1.0), None, "picture {i}"); }
+    }
     #[test]
     fn sharpness_is_not_wasted_when_the_card_is_not_the_slow_part() {
         let (scale, _, _) = play(0.040, 0.001, false, 40.0);

@@ -554,3 +554,18 @@ Porównałem oba sposoby rysowania obrazek po obrazku i wyrównałem to, co je r
 - **Duże domy na procesorze** były w cieniu, choć stały w słońcu: gra pytała o światło w jednym punkcie przed domem, a gdy słońce
   świeciło na róg, ten punkt leżał w środku budynku. Teraz pyta przed obiema oświetlonymi ścianami, w odległości wynikającej z
   rozmiaru domu.
+
+## D91. Karta graficzna, która nie nadąża albo znika
+Gra ma działać godzinami na drugim ekranie, więc musi przetrwać kłopoty ze sterownikiem.
+- **Kolejka obrazów.** Próba z programową kartą na Windowsie pokazała, że system wpuszcza do kolejki ponad sto obrazów: pamięć
+  urosła z 319 do 844 MB, a zrzut ekranu czekał dwie minuty. Teraz gra zaczyna następny obraz dopiero wtedy, gdy karta skończy
+  przedostatni. Szybkiej karcie to nie przeszkadza, a przy wolnej gracz widzi świat bez opóźnienia i dobór ostrości dostaje
+  prawdziwe czasy.
+- **Sterownik, który zaczyna od nowa** (aktualizacja, uśpienie komputera, przeciążenie) zabiera kartę wszystkim programom.
+  Biblioteka wgpu kończyła wtedy grę awarią. Teraz gra otwiera kartę ponownie i gra dalej. Gdy karta zawiedzie drugi raz w ciągu
+  pięciu minut, do końca gry rysuje procesor, ale ustawienie gracza zostaje bez zmian. Polecenie `lose` w skrypcie udaje taką
+  awarię.
+- **Dobór ostrości.** Jedno dłuższe zacięcie, na przykład przy zapisie, obniżało ostrość na kilka sekund. Teraz liczy się tylko
+  czas, w którym spóźnia się większość obrazów. Karta, która potrzebuje więcej niż ćwierć sekundy na obraz, też dostaje
+  mniejszą ostrość, wcześniej gra uznawała, że to nic nie daje.
+- **Zrzut i miniatura zapisu** powstają również wtedy, gdy okno jest zasłonięte i nie przyjmuje obrazów.

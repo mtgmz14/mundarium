@@ -24,7 +24,7 @@ impl Craft {
 struct Easel { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, size: (u32, u32) }
 enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, keep: Vec<u32>, /** The picture with half of the rows and columns. */ cloth: Vec<u32>, layers: crate::ui::soft::Layers } }
 
-pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
+pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** The card failed while it was sent the land. */ broken: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
 
 impl Canvas {
     /// Opens the wanted renderer; without a usable graphics card the processor takes over.
@@ -33,15 +33,15 @@ impl Canvas {
         if want != Renderer::Processor {
             let target = window.clone().map(wgpu::SurfaceTarget::from);
             // A broken driver may also panic; that must not take the game down with it.
-            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Gpu::new(target, size, craft.card(), &stage.lib, want == Renderer::Card))).unwrap_or_else(|_| Err("the graphics driver failed".into()));
+            let made = guarded(|| Gpu::new(target, size, craft.card(), &stage.lib, want == Renderer::Card));
             match made {
-                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, shot: None, laps: [0.0; 4] }); }
+                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, broken: None, shot: None, laps: [0.0; 4] }); }
                 Err(e) => why = Some(e),
             }
         }
         let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
         let soft = Soft::new(&stage.lib, threads);
-        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], cloth: vec![], layers: Default::default() }, craft, size, why, shot: None, laps: [0.0; 4] })
+        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], cloth: vec![], layers: Default::default() }, craft, size, why, broken: None, shot: None, laps: [0.0; 4] })
     }
     /// Threads that can help with other work between two pictures.
     pub fn pool(&self) -> Option<&crate::pool::Pool> { if let Back::Mill { soft, .. } = &self.back { Some(soft.pool()) } else { None } }
@@ -73,11 +73,15 @@ impl Canvas {
     /// Brings changes of the land and of the map laid over it.
     pub fn sync(&mut self, s: &mut Stage, over: Option<bool>) {
         let Stage { ground, scene, veil, .. } = s;
-        match &mut self.back { Back::Card(g) => g.sync(ground, scene, over.map(|_| veil.as_slice())), Back::Mill { soft, .. } => soft.sync(ground, over.map(|other| (veil.as_slice(), other))) }
+        match &mut self.back { Back::Card(g) => if let Err(e) = guarded(|| { g.sync(ground, scene, over.map(|_| veil.as_slice())); Ok(()) }) { self.broken = Some(e); }, Back::Mill { soft, .. } => soft.sync(ground, over.map(|other| (veil.as_slice(), other))) }
     }
-    /// Draws the world and the interface over it. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
+    /// Waits until there is a reason to begin another picture.
+    pub fn ready(&mut self) { if let Back::Card(g) = &mut self.back { g.ready(); } }
+    /// Takes the graphics card away, as a driver does that starts anew.
+    pub fn lose(&self) { if let Back::Card(g) = &self.back { g.lose(); } }
+    /// Draws the world and the interface over it, and tells whether there was room for a picture. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
     /// copy of the picture for [`Canvas::shot`], with or without the interface. `world` is false while there is nothing to show.
-    pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<(), String> {
+    pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<bool, String> {
         let (w, h) = self.size;
         let zoom = s.cam.zoom();
         let half = self.half();
@@ -85,14 +89,15 @@ impl Canvas {
         let mut lap = || { let n = std::time::Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         match &mut self.back {
             Back::Card(g) => {
-                g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap)?;
+                if let Some(e) = self.broken.take() { return Err(e); }
+                if !guarded(|| g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap))? { return Ok(false); }
                 if snap.is_some() { self.shot = Some((w, h, g.pixels())); }
             }
             Back::Mill { soft, easel, keep, cloth, layers } => {
                 let n = (w * h) as usize;
                 let mut buffer = match easel {
                     Some(e) => {
-                        if e.size != (w, h) { let (Some(a), Some(b)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else { return Ok(()) }; e.surface.resize(a, b).map_err(|e| e.to_string())?; e.size = (w, h); }
+                        if e.size != (w, h) { let (Some(a), Some(b)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else { return Ok(false) }; e.surface.resize(a, b).map_err(|e| e.to_string())?; e.size = (w, h); }
                         Some(e.surface.buffer_mut().map_err(|e| e.to_string())?)
                     }
                     None => { keep.resize(n, 0); None }
@@ -135,7 +140,7 @@ impl Canvas {
                 self.laps[3] += lap();
             }
         }
-        Ok(())
+        Ok(true)
     }
     /// Half of the threads rest while nobody works with the window.
     pub fn save(&self, on: bool) { if let Back::Mill { soft, .. } = &self.back { let n = soft.pool().size(); soft.pool().only(if on { n.div_ceil(2) } else { n }); } }
@@ -148,6 +153,9 @@ impl Canvas {
     /// Light and season of the ground in the last picture, if they may lag behind the time.
     pub fn laid(&self) -> Option<crate::gfx::env::Env> { match &self.back { Back::Mill { soft, .. } => soft.land.lit_for().copied(), _ => None } }
 }
+/// The library for graphics cards ends the program over some troubles of a driver. The processor can draw as well, so the game
+/// goes on.
+fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("the graphics driver failed".into())) }
 fn bytes(p: &[u32]) -> Vec<u8> {
     let mut o = vec![0; p.len() * 4];
     for (q, c) in o.chunks_exact_mut(4).zip(p) { q.copy_from_slice(&((c >> 16 & 0xff) | (c & 0xff00) | (c & 0xff) << 16 | 0xff00_0000).to_le_bytes()); }

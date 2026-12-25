@@ -70,6 +70,8 @@ pub struct App {
     waiting: bool, curtain: f32, /** Seconds since a new world stands ready behind the curtain. */ behind: f32,
     newest: Option<(String, u32)>,
     mode: Mode, monitors: Vec<String>, monitor: String,
+    /// When the graphics card failed last, and why it is not used any more.
+    failed: Option<Instant>, refused: Option<String>,
     pace: Pace, /** Time since the last new picture. */ lately: f32,
     scale: f32, share: Share, /** Pictures still to come until one at rest is as sharp as it gets. */ blunt: usize, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
@@ -114,7 +116,7 @@ impl App {
         Ok(App { own, sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], failed: None, refused: None, pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -151,7 +153,9 @@ impl App {
         self.canvas = None;
         let threads = if self.args.threads > 0 { self.args.threads } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) };
         let craft = self.craft();
-        let c = Canvas::open(self.window.clone(), size, self.set.renderer, craft, &self.stage, threads)?;
+        let want = if self.refused.is_some() { Renderer::Processor } else { self.set.renderer };
+        let mut c = Canvas::open(self.window.clone(), size, want, craft, &self.stage, threads)?;
+        if self.refused.is_some() { c.why = self.refused.clone(); }
         // A processor cannot fill a very large window in time; start lower and climb if there is room.
         self.area = size.0 as f32 * size.1 as f32;
         (self.scale, self.share) = (1.0, Share::new(self.area, threads));
@@ -525,11 +529,13 @@ impl App {
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
         if world { self.stage.compose(focus, craft.detail(), c.halo(), c.pool()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
-        if let Err(e) = c.draw(&self.stage, world, &mut self.ui.p, aim, snap) {
-            // The card is gone or refuses: the processor takes over.
-            if self.canvas.as_ref().is_some_and(|c| c.card()) { self.set.renderer = Renderer::Processor; self.open_canvas()?; self.hud.say(say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}"), Icon::Warn); } else { return Err(e); }
+        let drawn = c.draw(&self.stage, world, &mut self.ui.p, aim, snap);
+        if let Err(e) = drawn {
+            if !self.canvas.as_ref().is_some_and(|c| c.card()) { return Err(e); }
+            self.recover(e)?;
             return Ok(true);
         }
+        if !drawn.unwrap_or(false) { self.stale = true; return Ok(false); }
         mark(&mut self.log, 4);
         self.stage.laid = c.laid();
         for i in 0..4 { self.log.draw[i] += c.laps[i]; }
@@ -537,6 +543,15 @@ impl App {
         if let Some(t) = c.times() { for (a, b) in self.log.soft.iter_mut().zip([t.land, t.trees, t.things, t.puffs, t.raster].into_iter().chain(t.parts)) { *a += b; } self.log.tris += t.tris; }
         if let Some(shot) = c.shot() { self.take(shot); mark(&mut self.log, 5); }
         Ok(true)
+    }
+    /// The card is gone. A driver that starts anew takes it along for a moment, so it gets another chance; when it fails again
+    /// within five minutes, the processor draws until the game ends. The setting stays as the player left it.
+    fn recover(&mut self, e: String) -> Result<(), String> {
+        if self.failed.replace(Instant::now()).is_some_and(|t| t.elapsed().as_secs() < 300) { self.refused = Some(e.clone()); }
+        self.open_canvas()?;
+        let back = self.canvas.as_ref().is_some_and(|c| c.card());
+        self.hud.say(if back { t("Sterownik karty graficznej zaczął od nowa, gra idzie dalej", "The graphics driver started anew, the game goes on").into() } else { say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}") }, Icon::Warn);
+        Ok(())
     }
     /// What becomes of a picture that was kept: a screenshot or the small image of a save.
     fn take(&mut self, shot: (u32, u32, Vec<u8>)) {
@@ -575,7 +590,10 @@ impl App {
     /// Notices changed settings.
     fn settle(&mut self) {
         if self.set == self.kept { return; }
-        if self.set.renderer != self.kept.renderer && let Err(e) = self.open_canvas() { self.hud.say(e, Icon::Warn); }
+        if self.set.renderer != self.kept.renderer {
+            (self.failed, self.refused) = (None, None);
+            if let Err(e) = self.open_canvas() { self.hud.say(e, Icon::Warn); }
+        }
         if self.set.mode != self.mode || (self.set.on_top != self.kept.on_top && self.mode == Mode::Window) { self.apply_mode(false); }
         if self.set.monitor != self.monitor { self.change_monitor(); }
         // Files are written once things have calmed down, not on every step of a slider.
@@ -621,6 +639,7 @@ impl App {
 
     /// One round: everything that happened, then a picture. Returns the time until the next one.
     fn round(&mut self) -> Result<Duration, String> {
+        if let Some(c) = &mut self.canvas { c.ready(); }
         let begin = Instant::now();
         let real = (begin - self.last).as_secs_f32();
         if let Some(c) = &self.canvas { c.save(self.saving()); }
@@ -718,6 +737,7 @@ impl App {
             "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg))); }
             // A world opened with a pause stays exactly as it was saved.
             "load" => { self.order(Order::Load(PathBuf::from(word(1)))); self.paused = word(2) == "paused"; }
+            "lose" => if let Some(c) = &self.canvas { c.lose(); },
             "print" => self.link.send(Cmd::Print),
             "day" => self.link.send(Cmd::Day(num(1).unwrap_or(0.5))),
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }

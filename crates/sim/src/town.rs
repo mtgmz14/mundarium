@@ -593,6 +593,8 @@ impl World {
         let h = kind.half();
         let edge = h + 2.0;
         if p.x < edge || p.y < edge || p.x > self.map.w as f32 - edge || p.y > self.map.h as f32 - edge { return false; }
+        // Nobody builds on a mountain that is spitting fire. Once it sleeps, its slopes are as good as any.
+        if self.hazards.iter().any(|h| matches!(h, Hazard::Volcano { pos, age, r, erupt, .. } if (*age <= 75 || *erupt > 0) && pos.distance(p) < r * 1.15)) { return false; }
         let slot = town.slot() as u16;
         let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, 0);
         for (c, d) in self.map.disc(p, h + 0.45) {

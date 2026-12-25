@@ -7,6 +7,9 @@
   wodzie są tylko tam, gdzie odbija się słońce.
 - Without one, large houses in the sun are no longer drawn as if they stood in the shade. / Bez karty duże domy stojące w
   słońcu nie są już rysowane jak w cieniu.
+- The game survives a graphics driver that starts anew, and a slow card no longer falls minutes behind and fills the memory. /
+  Gra przetrwa ponowne uruchomienie sterownika karty graficznej, a wolna karta nie zostaje już w tyle i nie zapełnia pamięci.
+- Nobody builds a house on a volcano while it is erupting. / Nikt nie stawia domu na wulkanie, który właśnie wybucha.
 
 ## 0.9.0-beta.3
 

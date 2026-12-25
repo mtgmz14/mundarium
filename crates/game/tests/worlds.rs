@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 struct Table { stage: Stage, canvas: Canvas, paint: Paint, link: Link, last: Instant }
 impl Table {
-    fn new() -> Table {
+    fn new() -> Table { Table::by(Renderer::Processor) }
+    fn by(renderer: Renderer) -> Table {
         let stage = Stage::new();
-        let canvas = Canvas::open(None, (480, 270), Renderer::Processor, Craft { quality: 1, sharpness: 1.0, half: false, vsync: false }, &stage, 2).unwrap();
+        let canvas = Canvas::open(None, (480, 270), renderer, Craft { quality: 1, sharpness: 1.0, half: false, vsync: false }, &stage, 2).unwrap();
         Table { stage, canvas, paint: Paint::new(), link: Link::start(), last: Instant::now() }
     }
     fn begin(&mut self, seed: u64, size: u16) {
@@ -200,4 +201,28 @@ fn no_mountain_hides_the_place_looked_at() {
     t.stage.fly(p, dist, 0.0, 1.0);
     while t.stage.flight.is_some() { t.stage.move_camera(0.016); }
     assert!((t.stage.cam.over - over).abs() < 0.05 && miss(&t) < 1.5, "after a flight {} instead of {over}, missed by {}", t.stage.cam.over, miss(&t));
+}
+
+/// A driver that starts anew takes the graphics card away from every program. The game has to notice and must not fall over
+/// it; then it opens the card again. Where there is no driver for any card, not even a slow one, there is nothing to see.
+#[test]
+fn a_lost_card_is_noticed_and_opened_again() {
+    let mut t = Table::by(Renderer::Card);
+    if !t.canvas.card() { println!("no graphics driver here: {:?}", t.canvas.why); return; }
+    let craft = t.canvas.craft();
+    t.begin(5, 128);
+    for round in 0..2 {
+        let mut n = 0;
+        while n < 4 { t.canvas.ready(); if t.turn(Vec2::splat(64.0), 40.0, 0.0) { n += 1; } }
+        let p = t.picture();
+        let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
+        assert!(bright > dark + 60, "round {round}: the card shows nothing ({dark} to {bright})");
+        t.canvas.lose();
+        t.canvas.ready();
+        let e = t.canvas.draw(&t.stage, true, &mut t.paint, 0.0, Some(false)).expect_err("nobody noticed");
+        assert!(!e.is_empty());
+        t.canvas = Canvas::open(None, (480, 270), Renderer::Card, craft, &t.stage, 2).unwrap();
+        assert!(t.canvas.card(), "{:?}", t.canvas.why);
+        t.stage.ground.renew();
+    }
 }
