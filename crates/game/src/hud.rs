@@ -59,6 +59,8 @@ pub struct Hud {
     pub layer_now: Layer, layer_last: Layer, pub want_layer: Option<Layer>, layers_open: bool,
 }
 
+/// Height of a line in the menu of maps.
+const MAPS_ROW: f32 = 30.0;
 fn layer_name(l: Layer) -> &'static str {
     match l { Layer::None => t("Bez mapy", "No map layer"), Layer::Realms => t("Państwa", "Realms"), Layer::Fertility => t("Żyzność", "Fertility"), Layer::Warmth => t("Ciepło", "Warmth"), Layer::Wet => t("Wilgoć", "Moisture"), Layer::Ore => t("Złoża", "Ore"), Layer::Radiation => t("Skażenie", "Radiation") }
 }
@@ -307,13 +309,13 @@ impl Hud {
             let c = q.left(b);
             let at = Layer::ALL.iter().position(|l| *l == self.layer_now).unwrap_or(0);
             let k = key(n, Action::Layers);
-            if u.icon_button(id("layers", 0), c, Icon::Layers, at > 0, t("Mapy nałożone na teren", "Maps laid over the land"), &k) { self.layers_open = !self.layers_open; }
+            if u.icon_button(id("layers", 0), c, Icon::Layers, at > 0, if self.layers_open { "" } else { t("Mapy nałożone na teren", "Maps laid over the land") }, &k) { self.layers_open = !self.layers_open; }
             if self.layers_open {
-                let m = rect(c.right() - u.u(180.0), r.bottom() + u.u(6.0), u.u(180.0), u.u(30.0) * names.len() as f32 + u.u(8.0));
+                let m = rect(c.right() - u.u(180.0), r.bottom() + u.u(6.0), u.u(180.0), u.u(MAPS_ROW) * names.len() as f32 + u.u(8.0));
                 u.panel(m);
                 let mut m2 = m.grow(-u.u(4.0));
                 for (i, name) in names.iter().enumerate() {
-                    let row = m2.top(u.u(30.0));
+                    let row = m2.top(u.u(MAPS_ROW));
                     let h = u.touch(id("layer", i as u64), row);
                     if h.warm > 0.0 || i == at { u.p.fill(row, u.u(4.0), alpha(BRASS, 0.12 * h.warm + if i == at { 0.2 } else { 0.0 })); }
                     u.write(row.inset(u.u(12.0), 0.0), if i == at { Face::Bold } else { Face::Text }, 13.5, if i == at { GOLD } else { blend(rgb(0xd0c7b3), IVORY, h.warm) }, Align::Left, name);
@@ -584,7 +586,9 @@ impl Hud {
     fn toasts(&mut self, u: &mut Ui, w: &mut Vec<Wish>) {
         if self.page != Page::None { return; }
         let tw = u.u(330.0);
-        let mut y = u.u(14.0 + 44.0 + 10.0);
+        // News waits below the open menu of maps, or it would cover the names there and take the click.
+        let down = u.ease(id("news down", 0), if self.layers_open { MAPS_ROW * Layer::ALL.len() as f32 + 12.0 } else { 0.0 }, 14.0);
+        let mut y = u.u(14.0 + 44.0 + 10.0 + down);
         let mut gone = None;
         for (i, x) in self.toasts.iter_mut().enumerate() {
             let show = smooth(0.0, 0.35, x.age) * smooth(9.0, 8.0, x.age);
@@ -938,9 +942,10 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
     }
     if !d.buildings.is_empty() {
         c.head(u, t("Budynki", "Buildings"));
-        let mut l = d.buildings.clone();
-        l.sort_by_key(|b| std::cmp::Reverse(b.1));
-        let text: Vec<String> = l.iter().filter(|b| !matches!(b.0, Kind::Wall | Kind::Gate)).map(|b| if b.1 > 1 { format!("{} ×{}", story::building(b.0, d.culture), b.1) } else { story::building(b.0, d.culture).to_string() }).collect();
+        let mut l: Vec<(&str, u16)> = vec![];
+        for &(k, c, e, n) in d.buildings.iter().filter(|b| !matches!(b.0, Kind::Wall | Kind::Gate)) { let name = story::building(k, c, e); match l.iter_mut().find(|x| x.0 == name) { Some(x) => x.1 += n, None => l.push((name, n)) } }
+        l.sort_by_key(|b| (std::cmp::Reverse(b.1), b.0));
+        let text: Vec<String> = l.iter().map(|b| if b.1 > 1 { format!("{} ×{}", b.0, b.1) } else { b.0.to_string() }).collect();
         c.text(u, Face::Text, rgb(0xd0c7b3), &text.join(", "));
     }
 }
@@ -979,7 +984,7 @@ fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
         // Collapsed in a disaster, or left to the weather.
         if d.hp < 0.7 { say!("W gruzach od {pl}", "In rubble for {y}") } else { say!("W ruinie od {pl}", "In ruins for {y}") }
     } else if d.done < 1.0 { let p = round(d.done * 100.0); say!("W budowie, {p}%", "Under construction, {p}%") } else { let y = d.since + 1; say!("Od roku {y}", "Since year {y}") };
-    c.title(u, story::building(d.kind, d.culture), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Wonder => Icon::Wonder, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
+    c.title(u, story::building(d.kind, d.culture, d.epoch), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Wonder => Icon::Wonder, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
     if let Some((i, name)) = &d.town { c.link(u, Icon::Town, name, "", Focus::Town(*i), None); }
     if d.ruin == 0 { c.bar(u, Icon::Wall, t("Stan", "Condition"), d.hp, true, ""); }
     if !d.tenants.is_empty() { c.head(u, t("Mieszkają tu", "Living here")); for k in d.tenants.iter().take(8) { c.link(u, Icon::Person, &k.name, "", Focus::Person(k.id), None); } }

@@ -145,6 +145,9 @@ impl Director {
         self.recent.push_back(Seen { key: k.key, sign: k.caption.icon, at: k.at, when: self.clock });
         if k.subject == Subject::World { self.last_world = self.clock; }
         self.last_wide = k.wide;
+        // In a small window the camera comes closer, or people would be specks of two or three points.
+        let small = (s.view.size.y / 900.0).clamp(0.2, 1.0);
+        match k.subject { Subject::World => {} Subject::Town(_) => k.dist *= small.powf(0.15), _ if k.dist < 60.0 => k.dist = (k.dist * small.powf(0.35)).max(Camera::NEAR), _ => {} }
         // Whatever happened here has now been seen.
         for f in &mut self.fresh { if f.entry.pos.distance(k.at) < 12.0 { f.shown = true; } }
         let yaw = s.cam.yaw * 0.6 + (self.rng.f() - 0.5) * 0.9 * (1.0 - smooth(120.0, 400.0, k.dist));

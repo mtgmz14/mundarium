@@ -117,10 +117,12 @@ pub fn traits(f: u16, female: bool) -> Vec<&'static str> {
     all.into_iter().filter(|a| f & a.0 != 0).map(|a| if polish() { if female { a.2 } else { a.1 } } else { a.3 }).collect()
 }
 pub fn good(g: Good) -> (&'static str, Icon) { match g { Good::Food => (t("Żywność", "Food"), Icon::Food), Good::Wood => (t("Drewno", "Wood"), Icon::Wood), Good::Stone => (t("Kamień", "Stone"), Icon::Stone), Good::Ore => (t("Ruda", "Ore"), Icon::Ore), Good::Tools => (t("Narzędzia", "Tools"), Icon::Tools), Good::Wares => (t("Wyroby", "Wares"), Icon::Wares) } }
-pub fn building(k: Kind, c: Culture) -> &'static str {
+/// What a building is called. The herders live in tents until they learn to build with bricks.
+pub fn building(k: Kind, c: Culture, epoch: u8) -> &'static str {
+    let tent = c == Culture::Tazgar && epoch < 2;
     match k {
-        Kind::Hall => match c { Culture::Tazgar => t("Jurta wodza", "Chief's yurt"), Culture::Yrven => t("Dom rady", "Council house"), Culture::Skarn => t("Sala gildii", "Guildhall"), _ => t("Ratusz", "Town hall") },
-        Kind::House => match c { Culture::Tazgar => t("Jurta", "Yurt"), _ => t("Dom", "House") },
+        Kind::Hall => match c { _ if tent => t("Jurta wodza", "Chief's yurt"), Culture::Tazgar => t("Dom wodza", "Chief's house"), Culture::Yrven => t("Dom rady", "Council house"), Culture::Skarn => t("Sala gildii", "Guildhall"), _ => t("Ratusz", "Town hall") },
+        Kind::House => if tent { t("Jurta", "Yurt") } else { t("Dom", "House") },
         Kind::Granary => t("Spichlerz", "Granary"), Kind::Smithy => t("Kuźnia", "Smithy"), Kind::Craft => t("Warsztat", "Workshop"), Kind::Market => t("Targ", "Market"), Kind::Barracks => t("Koszary", "Barracks"), Kind::Shrine => t("Świątynia", "Shrine"), Kind::School => t("Szkoła", "School"), Kind::Dock => t("Przystań", "Dock"), Kind::Mine => t("Kopalnia", "Mine"), Kind::Mill => t("Młyn", "Mill"),
         Kind::Tower => t("Wieża", "Tower"), Kind::Wall => t("Mur", "Wall"), Kind::Gate => t("Brama", "Gate"), Kind::Factory => t("Fabryka", "Factory"), Kind::Monument => t("Pomnik ofiar", "Memorial"),
         Kind::Wonder => wonder(c),

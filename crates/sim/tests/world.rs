@@ -316,3 +316,16 @@ fn hard_times_under_strangers_end_in_a_rising() {
     let (own, strange, all) = seen.iter().fold((0, 0, 0), |a, ((o, _), (s, n))| (a.0 + o, a.1 + s, a.2 + n));
     assert!(strange >= all / 2 && own * 2 <= strange, "of {all} towns {strange} left a strange ruler and {own} one of their own");
 }
+
+/// On the map of realms every state has a colour that differs from the others, not only a number of its own.
+#[test]
+fn colours_of_states_differ() {
+    use mundarium_sim::{culture::Culture, state::apart};
+    for seed in [5, 6, 7] {
+        let mut w = World::new(cfg(seed, 256));
+        let leader = w.people.iter().next().unwrap().0;
+        while w.states.len() < 14 { w.new_state(Culture::Halmar, leader); }
+        let hues: Vec<usize> = w.states.iter().map(|(_, s)| s.hue as usize).collect();
+        for i in 0..hues.len() { for j in 0..i { assert!(apart(hues[i], hues[j]) > 95.0, "seed {seed}: colours {} and {} look alike", hues[i], hues[j]); } }
+    }
+}

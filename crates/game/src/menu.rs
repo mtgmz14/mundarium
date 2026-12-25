@@ -30,12 +30,14 @@ pub struct Menu {
     pub stack: Vec<Screen>,
     cfg: WorldCfg, seed: String,
     made: u64, wanted: u64, busy: bool, stir: f32, inbox: Option<Receiver<Preview>>, land: f32, ore: usize, shown: bool,
-    saves: Vec<Entry>, picked: usize, doomed: Option<PathBuf>, thumbs: bool, anew: bool,
+    saves: Vec<Entry>, picked: usize, doomed: Option<PathBuf>, anew: bool,
     tab: usize,
     pub binding: Option<Action>,
 }
 
 const PREVIEW: u64 = id("preview", 0);
+/// Name of the picture that belongs to a saved world.
+fn thumb(e: &Entry) -> u64 { e.path.to_string_lossy().bytes().fold(id("thumb", e.head.as_ref().map_or(0, |h| h.saved_at)), |a, b| (a ^ b as u64).wrapping_mul(0x100_0000_01b3)) }
 pub const SIZES: [u16; 4] = [256, 384, 512, 640];
 
 /// Pronounceable names for new worlds.
@@ -53,11 +55,11 @@ fn fresh_seed() -> u64 { let t = std::time::SystemTime::now().duration_since(std
 impl Default for Menu { fn default() -> Self { Self::new() } }
 impl Menu {
     pub fn new() -> Menu {
-        Menu { stack: vec![], cfg: WorldCfg::default(), seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, thumbs: false, anew: false, tab: 0, binding: None }
+        Menu { stack: vec![], cfg: WorldCfg::default(), seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, anew: false, tab: 0, binding: None }
     }
     pub fn top(&self) -> Option<Screen> { self.stack.last().copied() }
     pub fn open(&mut self, s: Screen, store: &Store) {
-        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; self.thumbs = false; }
+        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; }
         // Lists and long pages start at their top again.
         self.anew = true;
         if s == Screen::New && self.seed.is_empty() { self.roll(true); }
@@ -269,9 +271,12 @@ impl Menu {
         if self.saves.is_empty() { u.para(q, Face::Slant, 15.0, MUTED, t("Nie ma tu jeszcze żadnego zapisu. Świat zapisuje się sam co kilka minut, a także wtedy, gdy z niego wychodzisz.", "There are no saves yet. A world saves itself every few minutes and whenever you leave it.")); return None; }
         // A list opened anew starts with the latest world.
         if std::mem::take(&mut self.anew) { u.forget(id("saves", 0)); }
-        if !self.thumbs { self.thumbs = true; for (i, e) in self.saves.iter().take(24).enumerate() { if let Ok(h) = &e.head { let (w, hh, px) = &h.thumb; if *w > 0 && px.len() == *w as usize * *hh as usize * 3 { let rgba: Vec<u8> = px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(); u.p.keep_image(id("thumb", i as u64), *w as usize, *hh as usize, &rgba); } } } }
         let list = id("saves", 0);
         let mut y = u.begin_scroll(list, q);
+        // Pictures of the rows in sight. There is room for a dozen and a half at a time, not for all of a long list.
+        let row = |i: usize| rect(q.x, y + i as f32 * u.u(100.0), q.w - u.u(12.0), u.u(92.0));
+        let seen: Vec<&Entry> = self.saves.iter().enumerate().filter(|(i, _)| { let r = row(*i); r.bottom() >= q.y && r.y <= q.bottom() }).map(|x| x.1).collect();
+        for _ in 0..2 { for e in &seen { if let Ok(h) = &e.head { let (w, hh, px) = &h.thumb; if *w > 0 && px.len() == *w as usize * *hh as usize * 3 && !u.p.has_image(thumb(e)) { u.p.keep_image(thumb(e), *w as usize, *hh as usize, &px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect::<Vec<u8>>()); } } } }
         let mut order = None;
         let mut gone = None;
         let now = crate::store::now();
@@ -283,7 +288,7 @@ impl Menu {
             u.p.outline(r, u.u(6.0), u.k.max(1.0), alpha(BRASS, 0.22));
             let pic = rect(r.x + u.u(8.0), r.y + u.u(8.0), u.u(135.0), u.u(76.0));
             u.p.fill(pic, u.u(3.0), rgb(0x1c1a18));
-            u.p.image(id("thumb", i as u64), pic, u.u(3.0), [255; 4]);
+            if u.p.has_image(thumb(e)) { u.p.image(thumb(e), pic, u.u(3.0), [255; 4]); } else { let c = pic.centre(u.u(28.0), u.u(28.0)); u.p.icon(Icon::Globe, c, FAINT, FAINT); }
             let x = pic.right() + u.u(16.0);
             let buttons = u.u(170.0);
             let w = r.right() - buttons - x;
@@ -294,7 +299,8 @@ impl Menu {
                     if h.auto { let c = rect(x + nw + u.u(10.0), r.y + u.u(13.0), u.u(82.0), u.u(18.0)); u.p.fill(c, c.h * 0.5, alpha(BRASS, 0.18)); u.write(c, Face::Bold, 11.0, GOLD, Align::Mid, t("autozapis", "autosave")); }
                     let line = format!("{} · {} · {}", story::year(h.year + 1), story::epoch(h.epoch), folk(h.people as u64));
                     u.write(rect(x, r.y + u.u(36.0), w, u.u(18.0)), Face::Text, 13.5, rgb(0xd0c7b3), Align::Left, &line);
-                    let (s, n) = (h.size, ago(now.saturating_sub(h.saved_at)));
+                    // A file made by a tool bears no date.
+                    let (s, n) = (h.size, if h.saved_at == 0 { t("bez daty", "no date").to_string() } else { ago(now.saturating_sub(h.saved_at)) });
                     u.write(rect(x, r.y + u.u(56.0), w, u.u(18.0)), Face::Text, 12.5, FAINT, Align::Left, &say!("{n} · mapa {s} × {s}", "{n} · map {s} × {s}"));
                 }
                 Err(why) => { u.write(rect(x, r.y + u.u(10.0), w, u.u(24.0)), Face::Bold, 15.0, rgb(0xe2a07e), Align::Left, t("Nie da się odczytać tego pliku", "This file cannot be read")); let f = e.path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(); let l = u.p.fit(Face::Text, 12.5 * u.k, w, &format!("{f}: {why}")); u.write(rect(x, r.y + u.u(38.0), w, u.u(18.0)), Face::Text, 12.5, FAINT, Align::Left, &l); }
@@ -310,7 +316,7 @@ impl Menu {
             }
         }
         u.end_scroll(list, q, y);
-        if let Some(p) = gone { store.remove(&p); self.saves = store.saves(); self.doomed = None; self.thumbs = false; }
+        if let Some(p) = gone { store.remove(&p); self.saves = store.saves(); self.doomed = None; }
         order
     }
 

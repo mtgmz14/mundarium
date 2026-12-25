@@ -9,7 +9,18 @@ use glam::Vec2;
 const PLAN: u64 = 60;
 const PER_YEAR: f32 = YEAR as f32 / PLAN as f32;
 /// Number of banner colours.
-pub const HUES: usize = 24;
+/// Colours that states bear, as 0xRRGGBB. A state keeps the number of its colour for as long as it stands.
+pub const COLOURS: [u32; 24] = [
+    0xb8372f, 0x2f6fa8, 0xd99a2b, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xe0763a, 0x5561c9, 0x8a5a34, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x7f8a94, 0xa39aee, 0x3a3f7a, 0xc9b48a, 0x7ae0b4,
+    0x9a2f6a,
+];
+/// How different two of them look, from 0 for the same to several hundred. Below 120 they are hard to tell apart on a map.
+pub fn apart(a: usize, b: usize) -> f32 {
+    let part = |v: u32, i: u32| (v >> (16 - 8 * i) & 255) as i32;
+    let [r, g, b] = [0, 1, 2].map(|i| (part(COLOURS[a], i), part(COLOURS[b], i)));
+    let (warm, d) = ((r.0 + r.1) / 2, [r, g, b].map(|c| (c.0 - c.1).pow(2)));
+    ((((512 + warm) * d[0]) >> 8) as f32 + (4 * d[1]) as f32 + (((767 - warm) * d[2]) >> 8) as f32).sqrt()
+}
 /// Study needed for an idea of each age.
 const COST: [f32; EPOCHS] = [48.0, 230.0, 800.0, 2200.0, 5200.0];
 /// People needed to keep an age going.
@@ -27,10 +38,17 @@ impl World {
 
     // ---- birth and death of states -----------------------------------------------------------------------
 
+    /// A colour for a state that is born at `pos`: none of those borne around, nor one that looks like them.
+    fn new_colour(&mut self, pos: Vec2) -> u8 {
+        let others: Vec<(usize, f32)> = self.states.iter().map(|(_, s)| (s.hue as usize % COLOURS.len(), s.towns.iter().filter_map(|&t| self.towns.get(t)).map(|t| t.pos.distance(pos)).fold(400.0, f32::min))).collect();
+        // The neighbours count most. Beyond a certain difference one colour is as good as the other.
+        let worth: Vec<f32> = (0..COLOURS.len()).map(|h| others.iter().map(|&(o, far)| (apart(h, o).min(200.0) + 10.0) * (1.0 + far / 80.0)).fold(1e6, f32::min)).collect();
+        let best = worth.iter().fold(0.0f32, |a, b| a.max(*b));
+        let good: Vec<usize> = (0..COLOURS.len()).filter(|h| worth[*h] >= best * 0.85).collect();
+        good[self.rng.below(good.len())] as u8
+    }
     pub fn new_state(&mut self, culture: Culture, leader: Id) -> Id {
-        let used: Vec<u8> = self.states.iter().map(|(_, s)| s.hue).collect();
-        let free: Vec<u8> = (0..HUES as u8).filter(|h| !used.contains(h)).collect();
-        let hue = if free.is_empty() { self.rng.below(HUES) as u8 } else { free[self.rng.below(free.len())] };
+        let hue = self.new_colour(self.people.get(leader).map_or(Vec2::ZERO, |p| p.pos));
         let mut name = String::new();
         for _ in 0..16 { name = culture.place_name(self.rng.next() as u32 ^ 0x5a5a); if !self.states.iter().any(|(_, s)| s.name == name) && !self.towns.iter().any(|(_, t)| t.name == name) { break; } }
         let mut known = Known::default();

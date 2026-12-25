@@ -85,6 +85,11 @@ struct Spot { uv: [f32; 4], off: [f32; 2], size: [f32; 2] }
 struct Type { font: FontRef<'static>, raw: ttf_parser::Face<'static>, kern: HashMap<(char, char), f32> }
 impl Type {
     fn new(b: &'static [u8]) -> Type { Type { font: FontRef::try_from_slice(b).expect("built-in font"), raw: ttf_parser::Face::parse(b, 0).expect("built-in font"), kern: HashMap::new() } }
+    /// Room that a letter takes. The space that holds a number together is a narrow one.
+    fn step(&self, c: char, px: f32) -> f32 {
+        let of = |c: char| self.font.as_scaled(px_scale(&self.font, px)).h_advance(self.font.glyph_id(c));
+        if c == '\u{a0}' { of(' ') * 0.7 } else { of(c) }
+    }
     /// Distance correction between two letters, in parts of the size.
     fn kern(&mut self, a: char, b: char) -> f32 {
         if let Some(k) = self.kern.get(&(a, b)) { return *k; }
@@ -179,7 +184,7 @@ impl Paint {
         let mut last = None;
         for c in s.chars() {
             if let Some(l) = last { x += t.kern(l, c) * px; }
-            x += t.font.as_scaled(px_scale(&t.font, px)).h_advance(t.font.glyph_id(c)) + track * px;
+            x += t.step(c, px) + track * px;
             last = Some(c);
         }
         if last.is_some() { x - track * px } else { 0.0 }
@@ -196,8 +201,7 @@ impl Paint {
             if ch != ' ' && ch != '\u{a0}' {
                 if let Some(s) = self.glyph(f, ch, px, q) { let r = rect(x.floor() + s.off[0], y + s.off[1], s.size[0], s.size[1]); self.put(r, kind::MASK, [0.0; 2], s.uv, c, c); }
             }
-            let t = &self.types[f as usize];
-            x += t.font.as_scaled(px_scale(&t.font, px)).h_advance(t.font.glyph_id(ch)) + track * px;
+            x += self.types[f as usize].step(ch, px) + track * px;
             last = Some(ch);
         }
         x - if last.is_some() { track * px } else { 0.0 }

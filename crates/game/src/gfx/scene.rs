@@ -151,9 +151,9 @@ impl Library {
 
 /// Banner colours: warm, muted, far enough apart to be told from each other on the map.
 pub fn hue(h: u8) -> [u8; 3] {
-    const K: [u32; 24] = [0xb8372f, 0x2f6fa8, 0xd99a2b, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xe0763a, 0x5561c9, 0x8a5a34, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x7f8a94, 0xa8432a, 0x3a3f7a, 0xc9b48a, 0x5fae7a, 0x9a2f6a];
+    use mundarium_sim::state::COLOURS;
     if h == 255 { return [150, 146, 138]; }
-    let v = K[h as usize % K.len()];
+    let v = COLOURS[h as usize % COLOURS.len()];
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 

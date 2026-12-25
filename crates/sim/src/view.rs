@@ -42,7 +42,7 @@ pub struct PersonDetail {
 #[derive(Clone, Debug)]
 pub struct TownDetail {
     pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, /** The people that rules here; its own may be another. */ pub state_culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
-    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, pub buildings: Vec<(Kind, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool,
+    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, /** Finished buildings of each kind, people and epoch, and how many there are. */ pub buildings: Vec<(Kind, Culture, u8, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Tie { pub id: Id, pub name: String, pub hue: u8, pub emblem: u16, pub culture: Culture, pub opinion: f32, pub pact: Pact, pub war: bool, pub cause: Option<(Cause, f32)>, pub trade: bool }
@@ -170,12 +170,12 @@ impl World {
                 let mut mix = [0; 4];
                 let mut children = 0;
                 for p in t.people.iter().filter_map(|&p| self.people.get(p)) { mix[p.culture as usize] += 1; children += (p.age(now) < 14.0) as u32; }
-                let mut kinds = [0u16; Kind::ALL.len()];
-                for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.ready()) { kinds[b.kind as usize] += 1; }
+                let mut kinds: Vec<(Kind, Culture, u8, u16)> = vec![];
+                for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.ready()) { match kinds.iter_mut().find(|k| (k.0, k.1, k.2) == (b.kind, b.culture, b.epoch)) { Some(k) => k.3 += 1, None => kinds.push((b.kind, b.culture, b.epoch, 1)) } }
                 Detail::Town(Box::new(TownDetail {
                     id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), state_culture: s.map_or(t.culture, |s| s.culture), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
-                    years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds[Kind::House as usize] as u32, rooms: self.free_rooms(id),
-                    buildings: Kind::ALL.iter().filter(|&&k| kinds[k as usize] > 0).map(|&k| (k, kinds[k as usize])).collect(), blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine,
+                    years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds.iter().filter(|k| k.0 == Kind::House).map(|k| k.3 as u32).sum(), rooms: self.free_rooms(id),
+                    buildings: kinds, blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine,
                 }))
             }
             Focus::State(id) => {

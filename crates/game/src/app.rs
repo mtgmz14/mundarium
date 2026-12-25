@@ -26,7 +26,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, ResizeDirection, Window, WindowId, WindowLevel};
 
 /// The world on the title screen of someone who has not made one yet.
@@ -310,13 +310,14 @@ impl App {
         if self.menu.key(code, &mut self.set) { return; }
         if self.ui.focus != 0 { return; }
         if code == KeyCode::Escape {
-            // One step back at a time: power, card, page, observer, menu.
+            // One step back at a time: power, observer, card, page, map, menu.
             if self.menu.top().is_some() { self.ui.input.edit.push(Edit::Escape); }
             else if self.hud.hidden { self.hud.hidden = false; }
             else if self.hud.power.is_some() { self.hud.power = None; self.hud.aim = None; }
             else if self.observer && self.mode != Mode::Mini { self.watch(false); }
             else if self.hud.focus != Focus::None || self.hud.ground.is_some() { self.hud.select(Focus::None); self.wish(Wish::Select(Focus::None)); }
             else if self.hud.page != Page::None { self.hud.page = Page::None; }
+            else if self.stage.layer != Layer::None && self.mode != Mode::Mini { self.hud.want_layer = Some(Layer::None); }
             else if self.mode == Mode::Mini { self.set.mode = Mode::Window; }
             else { self.menu.open(Screen::Pause, &self.store); }
             return;
@@ -736,7 +737,7 @@ impl App {
             "click" => if let Some(p) = xy(1) { let b = button(word(3)); self.puppet = vec![Puppet::Move(p), Puppet::Pause, Puppet::Press(b), Puppet::Pause, Puppet::Release(b)]; },
             "drag" => if let (Some(a), Some(z)) = (xy(1), xy(3)) { let b = button(word(5)); self.puppet = vec![Puppet::Move(a), Puppet::Pause, Puppet::Press(b), Puppet::Glide(a, z, 0.0, num(6).unwrap_or(0.5)), Puppet::Pause, Puppet::Release(b)]; },
             "wheel" => if let Some(p) = xy(1) { self.ui.input.mouse = p; self.ui.input.inside = true; self.ui.input.wheel += num(3).unwrap_or(1.0); self.quiet = 0.0; self.idle = 0.0; },
-            "key" => if word(1) == "Escape" { self.key(KeyCode::Escape, true, false); } else if let Some(k) = crate::keys::code(word(1)) { self.key(k, true, false); self.held.remove(&k); },
+            "key" => if let (true, Some(e)) = (self.ui.focus != 0, Edit::named(word(1))) { self.ui.input.edit.push(e); } else if word(1) == "Escape" { self.key(KeyCode::Escape, true, false); } else if let Some(k) = crate::keys::code(word(1)) { self.key(k, true, false); self.held.remove(&k); },
             "text" => self.ui.input.text += &c[1..].join(" "),
             "shot" => self.picture = Some((PathBuf::from(word(1)), word(2) != "clean")),
             "size" => if let (Some(w), Some(h)) = (num(1), num(2)) { if let Some(x) = &self.window { let _ = x.request_inner_size(PhysicalSize::new(w as u32, h as u32)); } else if let Some(x) = &mut self.canvas { x.resize(w as u32, h as u32); self.stale = true; } },
@@ -843,7 +844,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let down = event.state == ElementState::Pressed;
                 if down && self.ui.focus != 0 {
-                    let edit = match &event.logical_key { Key::Named(NamedKey::Backspace) => Some(Edit::Back), Key::Named(NamedKey::Delete) => Some(Edit::Delete), Key::Named(NamedKey::ArrowLeft) => Some(Edit::Left), Key::Named(NamedKey::ArrowRight) => Some(Edit::Right), Key::Named(NamedKey::Home) => Some(Edit::Home), Key::Named(NamedKey::End) => Some(Edit::End), Key::Named(NamedKey::Enter) => Some(Edit::Enter), Key::Named(NamedKey::Escape) => Some(Edit::Escape), _ => None };
+                    let edit = if let Key::Named(n) = &event.logical_key { Edit::named(&format!("{n:?}")) } else { None };
                     if let Some(e) = edit { self.ui.input.edit.push(e); } else if let Some(t) = &event.text { self.ui.input.text += t; }
                     self.idle = 0.0;
                     return;

@@ -33,6 +33,12 @@ pub enum Tick { Hover, Press, Toggle, Refuse }
 /// Keys that text fields and menus understand; everything else goes to the game.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edit { Back, Delete, Left, Right, Home, End, Enter, Escape }
+impl Edit {
+    /// By the name that the key has everywhere, in scripts as well.
+    pub fn named(key: &str) -> Option<Edit> {
+        Some(match key { "Backspace" => Edit::Back, "Delete" => Edit::Delete, "ArrowLeft" => Edit::Left, "ArrowRight" => Edit::Right, "Home" => Edit::Home, "End" => Edit::End, "Enter" => Edit::Enter, "Escape" => Edit::Escape, _ => return None })
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Input {
@@ -200,7 +206,7 @@ impl Ui {
         if lit > 0.0 { self.p.outline(r, rad, self.k.max(1.0), alpha(BRASS, 0.7 * lit)); }
         let i = r.centre(r.h * 0.62, r.h * 0.62).moved(0.0, if t.held { self.k } else { 0.0 });
         self.p.icon(icon, i, blend(blend(rgb(0xcfc7b4), IVORY, t.warm), GOLD, lit), blend(BRASS, GOLD, t.warm.max(lit)));
-        if t.hover { self.tip(id, r, tip, hint, false); }
+        if t.hover && !tip.is_empty() { self.tip(id, r, tip, hint, false); }
         if t.click { self.ticks.push(Tick::Press); }
         t.click
     }
