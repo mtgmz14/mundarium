@@ -16,6 +16,7 @@ pub mod state;
 pub mod town;
 pub mod util;
 pub mod view;
+pub mod walls;
 pub mod water;
 pub mod world;
 pub mod worldgen;

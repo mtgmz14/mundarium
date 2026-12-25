@@ -530,7 +530,7 @@ impl World {
         let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] > 30.0;
         if fortify { self.plan_walls(id); }
         let t = &self.towns[id];
-        if t.walled && t.ring.is_empty() && t.stock[Good::Stone as usize] > 40.0 && self.rng.chance(0.08) { self.mend_walls(id); }
+        if t.walled && self.rng.chance(0.08) { self.strike_walls(id); self.mend_walls(id); }
         for _ in 0..4 {
             let t = &mut self.towns[id];
             let Some(&(p, a, k)) = t.ring.last() else { break };
@@ -701,92 +701,6 @@ impl World {
             }
         }
         best.map(|b| (b.1, b.2))
-    }
-
-    /// Draws a wall around everything that stands, with gates where the paths lead out.
-    fn plan_walls(&mut self, id: Id) {
-        let t = &self.towns[id];
-        let c = t.pos;
-        const N: usize = 48;
-        let mut reach = [5.0f32; N];
-        for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)) {
-            let d = b.pos - c;
-            let l = d.length();
-            if l < 0.5 || l > t.radius * 0.95 { continue; }
-            let a = m::atan2(d.y, d.x).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * N as f32;
-            for k in -3i32..=3 { let i = (a as i32 + k).rem_euclid(N as i32) as usize; reach[i] = reach[i].max(l + b.kind.half() + 1.7 - (k * k) as f32 * 0.12); }
-        }
-        for _ in 0..5 { let o = reach; for i in 0..N { reach[i] = reach[i].max((o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.5 - 0.05).max(o[i] * 0.5 + (o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.25); } }
-        let at = |x: f32| { let f = x.rem_euclid(N as f32); let i = f as usize % N; let r = lerp(reach[i], reach[(i + 1) % N], f.fract()); let a = x / N as f32 * std::f32::consts::TAU; c + vec2(m::cos(a), m::sin(a)) * r };
-        let doors = self.doors(id);
-        let mut way = vec![];
-        let mut x = 0.0f32;
-        while x < N as f32 {
-            let p = at(x);
-            // Advance by one unit of length along the curve.
-            let mut dx = 0.05; while at(x + dx).distance(p) < 1.0 && dx < 3.0 { dx += 0.02; }
-            let q = at(x + dx);
-            let d = q - p;
-            way.push(self.beside((p + q) * 0.5, d, &doors).map(|at| (at, m::atan2(d.y, d.x))));
-            x += dx;
-        }
-        // A stretch ends in a tower, by the water or against a cliff; scraps of two or three pieces protect nobody.
-        let n = way.len();
-        let mut ring = vec![];
-        let mut since_gate = 9;
-        for i in 0..n {
-            let Some((at, angle)) = way[i] else { continue };
-            let run = |step: usize| (1..4).take_while(|k| way[(i + k * step) % n].is_some()).count();
-            let (ahead, behind) = (run(1), run(n - 1));
-            if ahead + behind < 3 { continue; }
-            let c = self.map.cell(at);
-            since_gate += 1;
-            let end = ahead == 0 || behind == 0;
-            let gate = !end && (since_gate > 14 && (self.map.road[c] != 0 || self.map.wear[c] > 45) || since_gate > 34);
-            let kind = if gate { since_gate = 0; Kind::Gate } else if end || i % 8 == 0 { Kind::Tower } else { Kind::Wall };
-            ring.push((at, angle, kind));
-        }
-        let t = &mut self.towns[id];
-        t.ring = ring;
-        t.walled = true;
-    }
-
-    /// A dry and free place for a piece of wall that runs along `d`, on the line or a step beside it: walls go around houses.
-    fn beside(&self, p: Vec2, d: Vec2, doors: &[Vec2]) -> Option<Vec2> {
-        let side = vec2(d.y, -d.x).normalize_or_zero();
-        [0.0, 0.8, -0.8, 1.6, -1.6, 2.4].into_iter().map(|o| p + side * o).find(|&q| self.map.inside(q) && { let c = self.map.cell(q); self.map.depth(c) < 0.05 && self.map.occ[c] == 0 } && doors.iter().all(|x| x.distance_squared(q) > 0.8))
-    }
-    /// Where people go in and out in a town; no wall belongs there.
-    fn doors(&self, id: Id) -> Vec<Vec2> {
-        self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate))).filter_map(|b| self.door(b)).collect()
-    }
-    /// Closes the breaches that wars and disasters have left. Of a wall that is mostly gone nothing is kept in mind.
-    fn mend_walls(&mut self, id: Id) {
-        let t = &self.towns[id];
-        let c = t.pos;
-        let mut parts: Vec<(f32, Vec2, f32)> = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate)).map(|b| { let d = b.pos - c; (m::atan2(d.y, d.x), b.pos, b.kind.half()) }).collect();
-        if parts.len() < 14 { self.towns[id].walled = false; return; }
-        // A wall as long as the way around the town has no breaches, whatever it looks like.
-        let round = parts.iter().map(|p| p.1.distance(c)).sum::<f32>() / parts.len() as f32 * std::f32::consts::TAU;
-        if parts.len() as f32 > round * 1.15 { return; }
-        parts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.x.total_cmp(&b.1.x)));
-        let doors = self.doors(id);
-        let mut ring: Vec<(Vec2, f32, Kind)> = vec![];
-        for i in 0..parts.len() {
-            let ((_, a, ra), (_, b, rb)) = (parts[i], parts[(i + 1) % parts.len()]);
-            let gap = a.distance(b) - ra - rb;
-            if !(0.7..9.0).contains(&gap) { continue; }
-            let n = (gap + 0.4) as usize;
-            for k in 1..=n.max(1) {
-                let f = (ra + gap * (k as f32 - 0.5) / n.max(1) as f32) / a.distance(b);
-                // As far from the middle of the town as its neighbours are.
-                let q = a.lerp(b, f);
-                let q = c + (q - c).normalize_or_zero() * lerp(a.distance(c), b.distance(c), f);
-                let Some(at) = self.beside(q, b - a, &doors) else { continue };
-                if parts.iter().map(|p| p.1).chain(ring.iter().map(|p| p.0)).all(|p| p.distance(at) > 0.75) { ring.push((at, m::atan2(b.y - a.y, b.x - a.x), Kind::Wall)); }
-            }
-        }
-        self.towns[id].ring = ring;
     }
 
     fn lay_roads(&mut self, id: Id, known: Known) {

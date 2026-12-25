@@ -193,6 +193,34 @@ fn walls_close_and_are_mended() {
     assert!(now > torn && left <= whole, "{before} -> {torn} -> {now} pieces, {whole} -> {open} -> {left} breaches");
 }
 
+/// Pieces of all walls: how many there are, how many stand in heaps, how many beside the wall of another town, how many alone.
+fn untidy(w: &World) -> [usize; 4] {
+    let pieces: Vec<(Id, Vec2)> = w.buildings.iter().map(|x| x.1).filter(|b| matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate) && b.ruin == 0 && b.town.some()).map(|b| (b.town, b.pos)).collect();
+    let count = |f: &dyn Fn(&(Id, Vec2)) -> bool| pieces.iter().filter(|p| f(p)).count();
+    let own = |p: &(Id, Vec2), r: f32| pieces.iter().filter(|q| q.0 == p.0 && q.1.distance(p.1) < r).count();
+    [pieces.len(), count(&|p| own(p, 1.45) > 4), count(&|p| pieces.iter().any(|q| q.0 != p.0 && q.1.distance(p.1) < 1.1)), count(&|p| own(p, 1.8) < 2)]
+}
+/// Every town is surrounded by one line of wall. Lines of neighbours do not cross, and years of mending do not pile stones up.
+#[test]
+fn walls_stand_in_line() {
+    let mut w = World::new(WorldCfg { map: MapCfg { seed: 3, size: 256, ..Default::default() }, ..Default::default() });
+    run(&mut w, 110);
+    let [all, heaps, crossed, alone] = untidy(&w);
+    println!("{all} pieces of walls, {heaps} in heaps, {crossed} beside the wall of others, {alone} alone");
+    assert!(all > 300 && heaps * 100 <= all && crossed * 100 <= all && alone * 50 <= all, "{all} pieces: {heaps} in heaps, {crossed} beside the wall of others, {alone} alone");
+    // Rows of old wall in the middle of a town are cleared away, and the wall around it stays as closed as it was.
+    let town = w.towns.iter().filter(|(_, t)| t.walled && t.ring.is_empty()).map(|x| x.0).max_by_key(|&t| breaches(&w, t).1).unwrap();
+    let (open, ring) = breaches(&w, town);
+    let (at, culture, epoch) = (w.towns[town].pos, w.towns[town].culture, w.towns[town].epoch);
+    let free: Vec<Vec2> = (0..900).map(|i| at + Vec2::new((i % 30) as f32 - 14.5, (i / 30) as f32 - 14.5)).filter(|&p| { let c = w.map.cell(p); w.map.inside(p) && w.map.occ[c] == 0 && w.map.depth(c) < 0.05 && w.map.crop[c] == 0 && p.distance(at) < 11.0 }).take(60).collect();
+    for &p in &free { w.add_building(Kind::Wall, town, p, 0.0, culture, epoch, 1.0); }
+    let [_, piled, ..] = untidy(&w);
+    run(&mut w, 6);
+    let ([all, heaps, ..], (now, left)) = (untidy(&w), breaches(&w, town));
+    println!("{} pieces thrown into a town with {ring}: {piled} in heaps, after six years {left} pieces, {heaps} of {all} in heaps; breaches {open} -> {now}", free.len());
+    assert!(free.len() >= 40 && piled > 10 && heaps * 100 <= all && left < ring + free.len() / 3 && now <= open + 1, "{} pieces thrown into a town with {ring}: {piled} in heaps, after six years {left} pieces, {heaps} of {all} in heaps; breaches {open} -> {now}", free.len());
+}
+
 /// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
 #[test]
 fn grain_is_sown_and_brought_in() {

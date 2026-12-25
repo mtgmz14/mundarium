@@ -273,12 +273,14 @@ struct SolidV { @builtin(position) clip: vec4<f32>, @location(0) @interpolate(pe
     col *= ao * exp(-far * far * 1.15);
     gloss = 0.35;
   }
-  // The room is lit by its own lamp, so the cabinet does not go black at night.
+  // The room is lit by its own lamp, so the cabinet does not go black at night. It is turned down then, most of all over the
+  // cut sides, or the sea would glow under a dark world.
+  let dim = 1.0 - g.right.w * select(select(0.35, 0.62, k == 0u), 0.80, k == 1u);
   let lamp = normalize(vec3(-0.35, 0.80, 0.55));
   let v = normalize(g.eye.xyz - in.pos);
-  let room = vec3(1.0, 0.86, 0.68) * (0.30 + 0.95 * max(dot(in.n, lamp), 0.0));
+  let room = dim * vec3(1.0, 0.86, 0.68) * (0.30 + 0.95 * max(dot(in.n, lamp), 0.0));
   let day = (g.sun_col.rgb * max(dot(in.n, g.sun.xyz), 0.0) * 0.35 + g.sky.rgb * 0.6);
   var c = col * (room + day) + vec3(1.0, 0.85, 0.65) * pow(max(dot(in.n, normalize(v + lamp)), 0.0), 40.0) * gloss * 0.05;
-  if (k == 1u) { c = c * 0.9 + col * 0.35; }
+  if (k == 1u) { c = c * 0.9 + col * 0.35 * dim; }
   return vec4(c, 1.0);
 }

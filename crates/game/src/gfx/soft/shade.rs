@@ -45,7 +45,8 @@ impl Shade {
         self.swap = sun.x.abs() > sun.z.abs();
         let (at, size) = if self.swap { (vec2(at.y, at.x), vec2(size.y, size.x)) } else { (at, size) };
         (self.at, self.res, self.sun) = (at, res, sun);
-        (self.w, self.h) = ((size.x * res) as usize + 1, (size.y * res) as usize + 1);
+        // The last sample may lie a little beyond the rectangle, but never short of its end.
+        (self.w, self.h) = ((size.x * res).ceil() as usize + 1, (size.y * res).ceil() as usize + 1);
         self.top.resize(self.w * self.h, 0.0);
         self.s.resize(self.w * self.h, 0.0);
         self.lit.resize(self.w * self.h, 0.0);

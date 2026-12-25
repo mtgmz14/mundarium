@@ -1166,6 +1166,43 @@ mod tests {
         assert!(a.0 == b.0, "pictures differ before the flood");
         assert!(a.1 == b.1, "pictures differ after the flood");
     }
+    /// The light goes on wherever the eye rests, at the edge of the world as well: there is an end of the work, and an hour later
+    /// the land is lit for that hour.
+    #[test]
+    fn light_goes_on_at_the_edge_of_the_world() {
+        let (art, scene, pool) = (Art::new(), Scene::default(), Pool::new(2));
+        let mut g = Ground::new(224, 160);
+        for (i, h) in g.fine.iter_mut().enumerate() { *h = ((i % g.fw) as f32 * 0.21).sin() * 2.0; }
+        for (at, dist) in [(vec2(223.0, 159.0), 60.0), (vec2(223.0, 80.0), 95.0), (vec2(110.0, 159.0), 130.0), (vec2(1.0, 1.0), 75.0), (vec2(110.0, 80.0), 110.0), (vec2(200.0, 150.0), 171.0)] {
+            let mut land = Land::new();
+            let mut cam = Camera::new(vec2(224.0, 160.0));
+            (cam.at, cam.dist) = (at, dist);
+            cam.settle(&g, 10.0);
+            let v = cam.view(vec2(1280.0, 720.0));
+            let mut show = |land: &mut Land, day: f32| -> (bool, f32) {
+                let env = Env::new(0.0, day, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
+                let (from, mut turned, mut rest) = (Instant::now(), false, 0);
+                while rest < 4 && from.elapsed().as_secs_f32() < 20.0 {
+                    land.soil(&mut g);
+                    land.prepare(&g, &scene, &env, &v, None, &art, &pool, cam.at, cam.dist, (0.0, 0.0));
+                    let (mut shop, mut desks) = land.plan(&g, &scene, &|_: &mut Shade| {}, &env, &v, &art, cam.at, cam.dist, 0.0, 1e6, 1e6, 1e6);
+                    let mut next = shop.moment();
+                    { let (n, k) = (Split::new(&mut next), Split::new(&mut desks)); for i in 0..k.len() { unsafe { land.work(k.at(i), &shop, &n, 1e6) } } }
+                    drop(shop);
+                    rest = if desks.is_empty() && next.is_empty() { rest + 1 } else { 0 };
+                    land.collect(&g, next.pop(), desks);
+                    turned |= land.stats.turned;
+                    // The light is laid anew only some time after it was laid last.
+                    if rest > 0 { std::thread::sleep(std::time::Duration::from_millis(120)); }
+                }
+                assert!(rest >= 4, "there is no end of work at {at}, {dist} away");
+                (turned, land.shine.turned(&Shine::of(&env)))
+            };
+            show(&mut land, 0.40);
+            let (turned, off) = show(&mut land, 0.55);
+            assert!(turned && off < 0.05, "at {at}, {dist} away, the light is still that of hours ago ({turned}, {off})");
+        }
+    }
     /// Light over the land is kept for some frames. Even while the sun goes down at the highest speed that makes no difference
     /// that could be seen, and lightning is there at once.
     #[test]
