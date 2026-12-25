@@ -1,5 +1,6 @@
 //! Pictures and tables the software renderer needs: tiling noise, patterns of materials, tone curve.
 use super::super::noise;
+use super::simd::F4;
 use mundarium_sim::util::{hash01, lerp, smooth};
 
 /// Picture that repeats in both directions. One extra row and column spare the wrap in the inner loop.
@@ -14,6 +15,9 @@ impl Tiled {
         let i = ((v >> 8 & m) as usize) * (self.side + 1) + (u >> 8 & m) as usize;
         unsafe { blend(self.px.as_ptr().add(i), self.side + 1, (u >> 1 & 127) as u32, (v >> 1 & 127) as u32) }
     }
+    /// The same for four places at once, channel by channel.
+    #[inline(always)]
+    pub fn four(&self, x: F4, y: F4) -> [F4; 4] { unsafe { Four::round(self.side, x, y).mix(self.px.as_ptr(), self.side + 1) } }
 }
 /// Mixes four neighbouring pixels; `fu` and `fv` in 1/128.
 /// # Safety
@@ -37,6 +41,88 @@ pub unsafe fn blend(p: *const u32, row: usize, fu: u32, fv: u32) -> u32 {
         let mut o = 0;
         for s in [0, 8, 16, 24] { let k = |x: u32| x >> s & 255; o |= (((k(a) * (128 - fu) + k(b) * fu) * (128 - fv) + (k(c) * (128 - fu) + k(d) * fu) * fv) >> 14) << s; }
         o
+    }
+}
+
+/// Four places in a picture at once: the first of the points around each, and how much those to the right and those below count.
+/// Reckoned once, it serves for all pictures of one size.
+#[derive(Clone, Copy)]
+pub struct Four { at: [u32; 4], #[cfg(target_arch = "x86_64")] by: [std::arch::x86_64::__m128i; 2], #[cfg(not(target_arch = "x86_64"))] by: [[i32; 4]; 2] }
+impl Four {
+    /// Places in a pattern that goes on for ever, in its points.
+    #[inline(always)]
+    pub fn round(side: usize, x: F4, y: F4) -> Four {
+        let m = side as i32 - 1;
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::*;
+            let fix = |v: F4| _mm_cvttps_epi32((v * 256.0).floor().0);
+            let (u, v) = (fix(x), fix(y));
+            let whole = |v: __m128i| _mm_and_si128(_mm_srai_epi32::<8>(v), _mm_set1_epi32(m));
+            Four::new(_mm_add_epi32(_mm_mullo_epi32(whole(v), _mm_set1_epi32(side as i32 + 1)), whole(u)), _mm_srli_epi32::<1>(u), _mm_srli_epi32::<1>(v))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let (u, v) = ((x * 256.0).floor().ints(), (y * 256.0).floor().ints());
+            Four { at: std::array::from_fn(|i| ((v[i] >> 8 & m) * (m + 2) + (u[i] >> 8 & m)) as u32), by: [u.map(|u| u >> 1 & 127), v.map(|v| v >> 1 & 127)] }
+        }
+    }
+    /// Places in a picture `w` points wide whose last places are `end`, all in 1/128 of a point.
+    #[inline(always)]
+    pub fn inside(w: usize, end: [i32; 2], x: F4, y: F4) -> Four {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::*;
+            let fix = |v: F4, end: i32| _mm_min_epi32(_mm_max_epi32(_mm_cvttps_epi32((v * 128.0).0), _mm_setzero_si128()), _mm_set1_epi32(end));
+            let (u, v) = (fix(x, end[0]), fix(y, end[1]));
+            Four::new(_mm_add_epi32(_mm_mullo_epi32(_mm_srli_epi32::<7>(v), _mm_set1_epi32(w as i32)), _mm_srli_epi32::<7>(u)), u, v)
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let fix = |v: F4, end: i32| (v * 128.0).ints().map(|v| v.clamp(0, end));
+            let (u, v) = (fix(x, end[0]), fix(y, end[1]));
+            Four { at: std::array::from_fn(|i| (v[i] >> 7) as u32 * w as u32 + (u[i] >> 7) as u32), by: [u.map(|u| u & 127), v.map(|v| v & 127)] }
+        }
+    }
+    /// Only the lowest seven bits of `u` and `v` count.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    unsafe fn new(at: std::arch::x86_64::__m128i, u: std::arch::x86_64::__m128i, v: std::arch::x86_64::__m128i) -> Four {
+        use std::arch::x86_64::*;
+        unsafe {
+            // The same weights as in `blend`, one number for each place.
+            let (fu, fv) = (_mm_and_si128(u, _mm_set1_epi32(127)), _mm_and_si128(_mm_srli_epi32::<1>(v), _mm_set1_epi32(63)));
+            let down = _mm_or_si128(_mm_sub_epi32(_mm_set1_epi32(64), fv), _mm_slli_epi32::<8>(fv));
+            let across = _mm_or_si128(_mm_sub_epi32(_mm_set1_epi32(128), fu), _mm_slli_epi32::<16>(fu));
+            let (a, b) = (_mm_cvtsi128_si64(at) as u64, _mm_extract_epi64::<1>(at) as u64);
+            Four { at: [a as u32, (a >> 32) as u32, b as u32, (b >> 32) as u32], by: [across, _mm_or_si128(down, _mm_slli_epi32::<16>(down))] }
+        }
+    }
+    /// Mixes the four points around every place, channel by channel; each channel from 0 to 1.
+    /// # Safety
+    /// `p` must point to a picture of the size that the places were reckoned for, `row` points wide, and all of them must have
+    /// one more column and row after them.
+    #[inline(always)]
+    pub unsafe fn mix(&self, p: *const u32, row: usize) -> [F4; 4] {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::*;
+            let [across, down] = self.by;
+            let one = |i: usize, across: __m128i, down: __m128i| {
+                let p = p.add(self.at[i] as usize);
+                let m = _mm_maddubs_epi16(_mm_unpacklo_epi8(_mm_loadl_epi64(p as *const _), _mm_loadl_epi64(p.add(row) as *const _)), down);
+                _mm_srli_epi32::<13>(_mm_madd_epi16(_mm_unpacklo_epi16(m, _mm_unpackhi_epi64(m, m)), across))
+            };
+            let a = one(0, _mm_shuffle_epi32::<0x00>(across), _mm_shuffle_epi32::<0x00>(down));
+            let b = one(1, _mm_shuffle_epi32::<0x55>(across), _mm_shuffle_epi32::<0x55>(down));
+            let c = one(2, _mm_shuffle_epi32::<0xaa>(across), _mm_shuffle_epi32::<0xaa>(down));
+            let d = one(3, _mm_shuffle_epi32::<0xff>(across), _mm_shuffle_epi32::<0xff>(down));
+            let (l0, h0, l1, h1) = (_mm_unpacklo_epi32(a, b), _mm_unpackhi_epi32(a, b), _mm_unpacklo_epi32(c, d), _mm_unpackhi_epi32(c, d));
+            let part = _mm_set1_ps(1.0 / 255.0);
+            [_mm_unpacklo_epi64(l0, l1), _mm_unpackhi_epi64(l0, l1), _mm_unpacklo_epi64(h0, h1), _mm_unpackhi_epi64(h0, h1)].map(|v| F4(_mm_mul_ps(_mm_cvtepi32_ps(v), part)))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        F4::channels(std::array::from_fn(|i| unsafe { blend(p.add(self.at[i] as usize), row, self.by[0][i] as u32, self.by[1][i] as u32) }))
     }
 }
 

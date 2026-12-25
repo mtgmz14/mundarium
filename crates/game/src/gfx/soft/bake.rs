@@ -83,20 +83,19 @@ fn threads(t: (&Tiled, f32), x: f32, z: f32, vx: f32, vz: f32) -> f32 {
 struct Still<'a> { px: &'a [[u8; 4]], w: usize, mx: i32, my: i32 }
 impl Still<'_> {
     fn new(px: &[[u8; 4]], w: usize, h: usize) -> Still<'_> { assert!(px.len() == w * h && w > 1 && h > 1); Still { px, w, mx: (w as i32 - 1) * 128 - 1, my: (h as i32 - 1) * 128 - 1 } }
+    #[inline(always)] fn places(&self, x: F4, y: F4) -> Four { Four::inside(self.w, [self.mx, self.my], x - 0.5, y - 0.5) }
+    #[inline(always)] fn four(&self, x: F4, y: F4) -> [F4; 4] { Self::all([self], x, y)[0] }
+    /// Four places in each of several pictures of the same size.
     #[inline(always)]
-    fn at(&self, x: f32, y: f32) -> u32 {
-        let (u, v) = (((x - 0.5) * 128.0) as i32, ((y - 0.5) * 128.0) as i32);
-        let (u, v) = (u.clamp(0, self.mx), v.clamp(0, self.my));
-        unsafe { blend((self.px.as_ptr() as *const u32).add((v >> 7) as usize * self.w + (u >> 7) as usize), self.w, (u & 127) as u32, (v & 127) as u32) }
+    fn all<const N: usize>(of: [&Still; N], x: F4, y: F4) -> [[F4; 4]; N] {
+        let p = of[0].places(x, y);
+        of.map(|s| { assert!(s.w == of[0].w && s.my == of[0].my); unsafe { p.mix(s.px.as_ptr() as *const u32, s.w) } })
     }
-    #[inline(always)] fn four(&self, x: [f32; 4], y: [f32; 4]) -> [F4; 4] { F4::channels([self.at(x[0], y[0]), self.at(x[1], y[1]), self.at(x[2], y[2]), self.at(x[3], y[3])]) }
 }
 #[inline(always)]
-fn four(t: (&Tiled, f32), x: [f32; 4], z: f32, off: f32) -> [F4; 4] {
-    let (t, k) = t;
+fn four((t, k): (&Tiled, f32), x: F4, z: f32, off: f32) -> [F4; 4] {
     let o = off * t.side as f32 - 0.5;
-    let v = z * k + o;
-    F4::channels([t.at(x[0] * k + o, v), t.at(x[1] * k + o, v), t.at(x[2] * k + o, v), t.at(x[3] * k + o, v)])
+    t.four(x * k + o, F4::all(z * k + o))
 }
 
 pub const ROW: usize = LAND + 2;
@@ -146,6 +145,29 @@ impl Default for Row { fn default() -> Self { Row::new() } }
 const CROWN: f32 = 1.7;
 /// How much of the woodland is painted instead of planted: closed canopies when seen from afar.
 pub fn canopy(lv: usize) -> f32 { [1.0, 1.0, 0.55, 0.0, 0.0, 0.0, 0.0, 0.0][lv] }
+
+/// Where along a row of the ground something rare may be near: within two cells. All the rest is spared the search for it.
+struct Near<'a> { of: &'a [u8], w: usize, h: usize, on: bool, at: usize, near: [bool; 128 + 2], room: Vec<u8> }
+impl Near<'_> {
+    /// Without `on` there is nothing of the kind in the whole picture.
+    fn new(of: &[u8], w: usize, h: usize, on: bool) -> Near<'_> { Near { of, w, h, on, at: usize::MAX, near: [false; 130], room: vec![] } }
+    /// The next row of points lies in the cells of line `z`, `n` of them from `x` on.
+    fn row(&mut self, x: usize, z: usize, n: usize) {
+        if !self.on || self.at == z { return; }
+        self.at = z;
+        // Two more cells on both sides; beyond the edge of the land there is nothing.
+        let (from, to) = (x.saturating_sub(2), (x + n + 4).min(self.w));
+        self.room.clear();
+        self.room.resize(n + 6, 0);
+        for v in z.saturating_sub(2)..(z + 3).min(self.h) {
+            for (o, c) in self.room[from + 2 - x..].iter_mut().zip(&self.of[v * self.w + from..v * self.w + to]) { *o |= *c; }
+        }
+        for (i, o) in self.near.iter_mut().enumerate().take(n + 2) { *o = self.room[i..i + 5].iter().any(|v| *v != 0); }
+    }
+    /// Whether it may be near one of the cells from the first to the second, counted from the edge of the picture.
+    #[inline(always)]
+    fn any(&self, [a, b]: [usize; 2]) -> bool { self.on && self.near[a..=b].iter().any(|n| *n) }
+}
 
 pub struct Painter<'a> { pub g: &'a Ground, pub art: &'a Art, pub pal: &'a [[f32; 4]; PALETTE] }
 
@@ -221,24 +243,24 @@ impl Painter<'_> {
         let (cx1, cz1) = ((ox as usize + span(lv) + 3).min(w), (oz as usize + span(lv) + 3).min(h));
         let (mut farms, mut roads, mut lava, mut scars) = (false, false, false, false);
         for z in cz0..cz1 { for c in z * w + cx0..z * w + cx1 { farms |= g.map.crop[c] > 0; roads |= g.map.road[c] > 0; lava |= g.cell[c][3] > 0; scars |= g.map.scorch[c] > 8 || g.map.rad[c] > 0 || g.mats[2][c][3] > 0; } }
+        let (mut tilth, mut ways) = (Near::new(&g.map.crop, w, h, farms), Near::new(&g.map.road, w, h, roads));
         let green0: [f32; 3] = std::array::from_fn(|i| self.pal[2][i] * 0.6 + self.pal[3][i] * 0.4);
         let mut row = Row::new();
         for j in r[1]..r[3].min(LAND) {
             let z = oz + j as f32 * step;
             row.fill(g, ox, z, step, true);
+            tilth.row(ox as usize, z as usize, span(lv));
+            ways.row(ox as usize, z as usize, span(lv));
             let mut i = r[0] & !3;
             while i < r[2].min(LAND) {
                 let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step);
                 let x = F4::read(&xs);
-                let b = four(big, xs, z, 0.0);
-                let m = four(midt, xs, z, 0.37);
-                let f = four(fint, xs, z, 0.71);
+                let b = four(big, x, z, 0.0);
+                let m = four(midt, x, z, 0.37);
+                let f = four(fint, x, z, 0.71);
                 let wx = (m[1] - 0.5) * 1.5 + (f[1] - 0.5) * 0.35;
                 let wz = (m[3] - 0.5) * 1.5 + (f[3] - 0.5) * 0.35;
-                let (qx, qz) = ((x + wx).arr(), (wz + z).arr());
-                let ma = mats[0].four(qx, qz);
-                let mb = mats[1].four(qx, qz);
-                let mc = mats[2].four(qx, qz);
+                let [ma, mb, mc] = Still::all([&mats[0], &mats[1], &mats[2]], x + wx, wz + z);
                 let depth = F4::read(&row.depth[i..]);
                 let (nx, nz) = (F4::read(&row.nx[i..]), F4::read(&row.nz[i..]));
                 let ny = (F4::all(1.0) - nx * nx - nz * nz).max(F4::all(0.02)).sqrt();
@@ -271,7 +293,7 @@ impl Painter<'_> {
                 if sheer {
                     let k = wallt.1;
                     let o = 0.71 * wallt.0.side as f32 - 0.5;
-                    let see = |u: F4, v: F4| { let (u, v) = ((u * k + o).arr(), (v * 1.3 * k + o).arr()); F4::channels(std::array::from_fn(|q| wallt.0.at(u[q], v[q]))) };
+                    let see = |u: F4, v: F4| wallt.0.four(u * k + o, v * 1.3 * k + o);
                     let (fx, fz) = (see(F4::all(z), y), see(x, y));
                     for (r, q) in rough.iter_mut().zip([1, 2, 3]) { *r = mix(*r, mix(fz[q], fx[q], turn), steep); }
                     if lv >= 3 {
@@ -289,7 +311,8 @@ impl Painter<'_> {
                 let worn = sm(0.32, 0.72, mc[0] + clump * 0.55 + grain * 0.25);
                 let mut tilled = F4::all(0.0);
                 if scars { fade(&mut col, mul3([F4::all(0.115), F4::all(0.108), F4::all(0.105)], f[2] * 0.6 + 0.75), sm(0.2, 0.7, mc[3]) * 0.85); }
-                if farms {
+                let cells = [(i as f32 * step) as usize, ((i + 3).min(LAND - 1) as f32 * step) as usize];
+                if tilth.any(cells) {
                     let (wxa, wza, gr, cl, mg) = (wx.arr(), wz.arr(), grain.arr(), clump.arr(), m[1].arr());
                     let mut c = [[0.0f32; 4]; 3];
                     let mut on = [0.0f32; 4];
@@ -300,7 +323,7 @@ impl Painter<'_> {
                 // Bare rock does not turn into mud, however many feet pass over it.
                 fade(&mut col, mul3(pal(11), grain * 0.35 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled) * (F4::all(1.0) - rock * 0.75));
                 let mut way = F4::all(0.0);
-                if roads {
+                if ways.any(cells) {
                     let (fa, fb, gr, cl, mg, ma_) = (f[1].arr(), f[3].arr(), grain.arr(), clump.arr(), m[1].arr(), m[3].arr());
                     let (up, tall) = (ny.arr(), y.arr());
                     let mut c = [[0.0f32; 4]; 3];
@@ -356,8 +379,8 @@ impl Painter<'_> {
                 let (mut nx, mut nz) = (nx, nz);
                 if lv >= 3 {
                     let e = 0.035f32.max(step);
-                    let hx = four(fint, std::array::from_fn(|k| xs[k] + e), z, 0.71)[0] - f[0];
-                    let hz = four(fint, xs, z + e, 0.71)[0] - f[0];
+                    let hx = four(fint, x + e, z, 0.71)[0] - f[0];
+                    let hz = four(fint, x, z + e, 0.71)[0] - f[0];
                     let k = (rock * 0.26 * not(steep) + worn * 0.10 + 0.16) * (if lv == 3 { 0.5 } else { 1.0 } * 3.0 * (0.035 / e));
                     nx = nx - hx * k - relief[0]; nz = nz - hz * k - relief[1];
                     let l = (nx * nx + nz * nz + ny * ny).sqrt();
@@ -401,7 +424,7 @@ impl Painter<'_> {
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
                     let z0 = F4::all(0.0);
                     lush = F4::pick(under, z0, lush); faded = F4::pick(under, z0, faded); woods = F4::pick(under, z0, woods);
-                    let floe = four(floet, xs, z, 0.4);
+                    let floe = four(floet, x, z, 0.4);
                     // Ice grows from the banks and leaves the current open until the frost is hard; see `light`.
                     temp = F4::pick(under, warmth + floe[3] * 2.6 + f[3] * 0.9 + d.max(F4::all(0.0)).min(F4::all(2.0)) * 2.4 + run * 9.0 + sm(2.0, 7.0, d) * 5.0 + 1.45, temp);
                     lie = F4::pick(under, F4::all(0.92) - sm(0.80, 0.97, m[2]) * 0.30 + (f[1] - 0.5) * 0.12, lie);
@@ -551,7 +574,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             let ao = c[3];
             let snow = cold * b[3];
             let lamp: C3 = if lampy { let q: [[f32; 3]; 4] = std::array::from_fn(|k| lamp_at(&l.lamps, w, h, ox + (i + k) as f32 * step, z)); std::array::from_fn(|s| F4::new(q[0][s], q[1][s], q[2][s], q[3][s])) } else { [F4::all(0.0); 3] };
-            let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); t.four(xs, [z; 4]) });
+            let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); t.four(F4::read(&xs), F4::all(z)) });
             // Shaded sides get light from sunlit ground, much more of it from snow.
             let back = (F4::all(1.0) - ny * 0.6) * ao * (cold * 3.0 + 1.0);
             let mut idx = [[0i32; 4]; 3];
@@ -601,6 +624,55 @@ pub fn lamp_at(l: &[[f32; 3]], w: usize, h: usize, x: f32, z: f32) -> [f32; 3] {
 mod tests {
     use super::*;
     use glam::Vec2;
+    use mundarium_sim::util::Rng;
+    /// Four places at once give what they give one after the other: in a pattern without an end, and in a picture with edges.
+    #[test]
+    fn four_places_are_four_times_one() {
+        let mut rng = Rng::new(11);
+        let mut some = |n: usize| -> Vec<u32> { (0..n).map(|_| rng.next() as u32).collect() };
+        let (side, w, h) = (32, 21, 13);
+        let mut px = some((side + 1) * (side + 1));
+        for i in 0..=side { px[i * (side + 1) + side] = px[i * (side + 1)]; }
+        for i in 0..=side { px[side * (side + 1) + i] = px[i]; }
+        let endless = Tiled { side, px };
+        let flat: Vec<[u8; 4]> = some(w * h).iter().map(|c| c.to_le_bytes()).collect();
+        let still = Still::new(&flat, w, h);
+        let one = |x: f32, y: f32| {
+            let (u, v) = ((((x - 0.5) * 128.0) as i32).clamp(0, still.mx), (((y - 0.5) * 128.0) as i32).clamp(0, still.my));
+            unsafe { super::super::art::blend((flat.as_ptr() as *const u32).add((v >> 7) as usize * w + (u >> 7) as usize), w, (u & 127) as u32, (v & 127) as u32) }
+        };
+        for round in 0..2000 {
+            // Far away on both sides of zero, and right on the points.
+            let far = [3.0, 80.0, 900.0][round % 3];
+            let mut at = || -> [f32; 4] { std::array::from_fn(|i| { let v = rng.range(-far, far); if (round + i).is_multiple_of(7) { v.round() } else { v } }) };
+            let (x, y) = (at(), at());
+            let (a, b) = (endless.four(F4::read(&x), F4::read(&y)), F4::channels(std::array::from_fn(|i| endless.at(x[i], y[i]))));
+            assert_eq!(a.map(F4::arr), b.map(F4::arr), "pattern at {x:?} {y:?}");
+            let (a, b) = (still.four(F4::read(&x), F4::read(&y)), F4::channels(std::array::from_fn(|i| one(x[i], y[i]))));
+            assert_eq!(a.map(F4::arr), b.map(F4::arr), "picture at {x:?} {y:?}");
+        }
+    }
+    /// Nothing rare is overlooked, wherever the picture lies.
+    #[test]
+    fn whatever_is_near_is_searched_for() {
+        let mut rng = Rng::new(12);
+        let (w, h) = (90, 70);
+        for round in 0..60 {
+            let of: Vec<u8> = (0..w * h).map(|_| rng.chance(0.002) as u8 * 9).collect();
+            let n = [1, 2, 16, 64][round % 4];
+            let (x, z) = (rng.below(w - n + 1), rng.below(h));
+            let mut near = Near::new(&of, w, h, true);
+            for z in z..(z + 9).min(h) {
+                near.row(x, z, n);
+                for a in 0..n + 1 {
+                    let b = (a + rng.below(3)).min(n + 1);
+                    let there = (0..w * h).any(|c| of[c] > 0 && (c / w).abs_diff(z) <= 2 && c % w + 2 >= x + a && c % w <= x + b + 2);
+                    assert!(near.any([a, b]) == there, "cells {a} to {b} from {x}, line {z}: {} instead of {there}", !there);
+                }
+            }
+        }
+        assert!(!Near::new(&[9; 100], 10, 10, false).any([0, 3]));
+    }
     /// How long it takes to paint a picture of the ground, to light it, and to lay the shadows of a moment.
     /// `MUN=file cargo test --profile fast -p mundarium speed_of_light -- --ignored --nocapture`
     #[test]
