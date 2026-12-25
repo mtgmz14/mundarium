@@ -120,12 +120,16 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let hx = textureSample(t_noise, s_rep, (p + e.xy) / 2.9 + 0.71).r - fin.r;
   let hz = textureSample(t_noise, s_rep, (p + e.yx) / 2.9 + 0.71).r - fin.r;
   let k = bump * (0.16 + rock * 0.26 * (1.0 - steep) + worn * 0.10 - way * rd.g * 0.06);
-  // The same for steep rock, along the face.
-  let on_x = turn > 0.5; let drop = n0.xz / n0.y * 0.12;
-  let f0 = select(face_z.a, face_x.a, on_x);
-  let fx = textureSample(t_noise, s_rep, vec2(select(p.x + 0.12, p.y, on_x), (y - drop.x) * 1.3) / 8.6 + 0.71).a - f0;
-  let fz = textureSample(t_noise, s_rep, vec2(select(p.x, p.y + 0.12, on_x), (y - drop.y) * 1.3) / 8.6 + 0.71).a - f0;
-  out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0 + vec3(-fx, 0.0, -fz) * bump * rock * steep * 1.3);
+  // The same for steep rock, along the face, mixed from the two sides it may be seen from.
+  let dx = dpdx(vec3(p.x, y * 1.3, p.y)) / 8.6; let dy = dpdy(vec3(p.x, y * 1.3, p.y)) / 8.6;
+  let rough = bump * rock * steep * 1.3;
+  var tilt = vec2(0.0);
+  if (rough > 0.01) {
+    let low = (vec2(y) - n0.xz / n0.y * 0.12) * 1.3;
+    if (turn < 0.99) { tilt += (1.0 - turn) * (vec2(textureSampleGrad(t_noise, s_rep, vec2(p.x + 0.12, low.x) / 8.6 + 0.71, dx.xy, dy.xy).a, textureSampleGrad(t_noise, s_rep, vec2(p.x, low.y) / 8.6 + 0.71, dx.xy, dy.xy).a) - face_z.a); }
+    if (turn > 0.01) { tilt += turn * (vec2(textureSampleGrad(t_noise, s_rep, vec2(p.y, low.x) / 8.6 + 0.71, dx.zy, dy.zy).a, textureSampleGrad(t_noise, s_rep, vec2(p.y + 0.12, low.y) / 8.6 + 0.71, dx.zy, dy.zy).a) - face_x.a); }
+  }
+  out.n = normalize(n0 + vec3(-hx, 0.0, -hz) * k * 3.0 - vec3(tilt.x, 0.0, tilt.y) * rough);
   out.col = col * mix(1.0, 0.86 + 0.28 * fin.a, bump * 0.6);
   out.gloss = damp * 0.4 + snow * 0.15;
   out.white = cold;
@@ -206,9 +210,9 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   col = mix(col, g.fog.rgb * 1.15 + g.sky.rgb * 0.5, sat(f * 1.35));
   let hv = normalize(v + g.sun.xyz);
   col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * 1.7);
-  // Glitter where small waves catch the light.
+  // Glitter where small waves catch the light: around the place where a calm sea would show the sun.
   let sp = textureSample(t_noise, s_rep, p / 3.1 + vec2(t * 0.05, -t * 0.03)).r * textureSample(t_noise, s_rep, p / 2.3 - vec2(t * 0.04, t * 0.05)).r;
-  col += (g.sun_col.rgb * shade + lamps(p)) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
+  col += (g.sun_col.rgb * shade * pw(hv.y, 14.0) + lamps(p)) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
 
   // Surf: lines of foam roll towards the shore.
   let lace = textureSample(t_noise, s_rep, p / 4.6 + vec2(t * 0.012, t * 0.010));

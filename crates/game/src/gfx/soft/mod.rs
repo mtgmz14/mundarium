@@ -243,10 +243,18 @@ impl Soft {
                     s => {
                         // What encloses a place must not be measured in its own shade.
                         let round = mesh == lib.misc(Misc::Scaffold) || mesh == lib.misc(Misc::Scaffolding);
-                        let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else if round { model.radius * k.scale } else { 0.0 };
+                        let house = matches!(s, Sort::House | Sort::HouseFar);
                         // Things at rest keep their colours for a while and rarely ask how bright it is.
                         let spot = || {
-                            let vis = if own > 0.0 { [land.sun(real + aside * (own + if land.crisp(real) { 0.2 } else { 1.1 }) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
+                            let gap = if land.crisp(real) { 0.2 } else { 1.1 };
+                            let vis = if house || round {
+                                let low = real + Vec3::Y * (model.height * 0.30);
+                                let foot = if round { land.sun(low + aside * (model.radius * k.scale + gap)) } else {
+                                    let [(a, wa), (b, wb)] = model.fronts(k.rot, k.scale, aside, gap);
+                                    (land.sun(low + a) * wa + land.sun(low + b) * wb) / (wa + wb)
+                                };
+                                [foot, land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))]
+                            } else { [land.sun(real + Vec3::Y * 0.30); 2] };
                             Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) }
                         };
                         // What moves by itself is drawn point by point, the rest is woven.

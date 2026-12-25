@@ -81,17 +81,27 @@ fn hills(uv: vec2<f32>, z: f32) -> f32 {
   // What stands nearby keeps its sharp shadow.
   return light / 24.0 * (1.0 - max(past(uv, z - g.veil.w) - all, 0.0));
 }
+/// How much light gets past houses, trees and people that are nearer to the sun than `z`.
+fn things(uv: vec2<f32>, z: f32) -> f32 {
+  let dim = 1.1 / vec2<f32>(textureDimensions(t_shadow));
+  var s = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) { s += textureSampleCompareLevel(t_shadow, s_cmp, uv + vec2(f32(i), f32(j)) * dim, z); } }
+  return s / 9.0;
+}
 fn shadow(pos: vec3<f32>, n: vec3<f32>) -> f32 {
   if (g.opts.x < 0.5) { return 1.0; }
   let q = g.lvp * vec4(pos + n * g.opts.y * 1.6, 1.0);
   let uv = q.xy * vec2(0.5, -0.5) + 0.5;
   if (any(uv < vec2(0.005)) || any(uv > vec2(0.995)) || q.z > 1.0) { return 1.0; }
-  let dim = 1.0 / vec2<f32>(textureDimensions(t_shadow));
-  var s = 0.0;
-  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) { s += textureSampleCompareLevel(t_shadow, s_cmp, uv + vec2(f32(i), f32(j)) * dim * 1.1, q.z - 0.0009); } }
+  var s = things(uv, q.z - 0.0009);
+  // What stands far away, like a tree on a ridge, is too narrow for the breadth of the sun: its shadow fades out.
+  if (s < 0.99) {
+    let near = things(uv, q.z - g.veil.w * 1.8); let far = things(uv, q.z - g.veil.w * 4.0);
+    s = 1.0 - max(near - s, 0.0) - 0.5 * max(far - near, 0.0);
+  }
   if (s < 0.01) { return 0.0; }
   let h = g.lvp * vec4(pos + n * g.opts.y * 3.0, 1.0);
-  return s / 9.0 * hills(h.xy * vec2(0.5, -0.5) + 0.5, h.z - 0.0009);
+  return s * hills(h.xy * vec2(0.5, -0.5) + 0.5, h.z - 0.0009);
 }
 /// Shade of the clouds that drift between the sun and this place.
 fn overcast(p: vec3<f32>) -> f32 {

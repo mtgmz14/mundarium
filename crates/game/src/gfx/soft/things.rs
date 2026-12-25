@@ -23,7 +23,7 @@ pub struct Model {
     pos: Vec<Vec3A>, nrm: Vec<Vec3A>, base: Vec<Vec3A>, ao: Vec<f32>, mat: Vec<u8>, joint: Vec<u8>, uv: Vec<[f32; 2]>,
     tris: Vec<[u16; 3]>, sizes: Vec<f32>, upto: Vec<u16>, /** Which surface a triangle belongs to. */ tags: Vec<u8>,
     /** Planes of the triangles, facing out. */ planes: Vec<Vec4>, /** The same corners four triangles at a time, for things without moving parts. */ packs: Vec<[F4; 9]>, /** Corners that always look alike share a number. */ same: Vec<u16>, looks: usize,
-    pub height: f32, pub radius: f32,
+    pub height: f32, pub radius: f32, /** How far its walls stand from the middle, across and along. */ pub walls: [f32; 2],
     /// Mean colour of the lower and the upper part, as far as it is always the same, and how much of them takes the colour
     /// of a banner or a coat.
     pub mean: [Vec3A; 2], pub tinted: [f32; 2],
@@ -38,8 +38,14 @@ pub struct Model {
 fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 
 impl Model {
+    /// Places before the two walls that face `way`, as seen from the middle of a thing turned by `rot`, and how much each of
+    /// them is turned that way. `gap` is the distance from the wall.
+    pub fn fronts(&self, rot: [f32; 2], scale: f32, way: Vec3, gap: f32) -> [(Vec3, f32); 2] {
+        let (x, z) = (vec3(rot[0], 0.0, rot[1]), vec3(-rot[1], 0.0, rot[0]));
+        [(x, self.walls[0]), (z, self.walls[1])].map(|(n, far)| { let to = n.dot(way); (n * to.signum() * (far * scale + gap), to.abs()) })
+    }
     pub fn new(m: &Mesh) -> Model {
-        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], packs: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, mean: [Vec3A::ONE; 2], tinted: [0.0; 2], beast: false, tris_total: m.index.len() / 3 , lively: false, body: false};
+        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], packs: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, walls: [0, 2].map(|i| m.verts.iter().filter(|v| v.pos[1] < m.height * 0.4).map(|v| v.pos[i].abs()).fold(0.0, f32::max)), mean: [Vec3A::ONE; 2], tinted: [0.0; 2], beast: false, tris_total: m.index.len() / 3 , lively: false, body: false};
         if m.index.is_empty() { return o; }
         // Pieces that share corners form one part.
         let key = |p: [f32; 3]| p.map(|v| (v * 400.0).round() as i32);
@@ -663,6 +669,24 @@ mod tests {
     use super::*;
     use crate::gfx::{cam::Camera, ground::Ground, scene::Library};
     use mundarium_sim::{culture::Culture, model::Kind, util::Rng};
+    /// A large house asks for the sun before its walls, never inside them, however it is turned.
+    #[test]
+    fn light_is_asked_for_before_the_walls() {
+        let lib = Library::new();
+        let m = Model::new(&lib.meshes[lib.building(Kind::Hall, Culture::Skarn, 3, 0)]);
+        assert!(m.walls[0] > 1.0 && m.walls[1] > 1.0 && m.walls[0].max(m.walls[1]) <= m.radius, "{:?} {}", m.walls, m.radius);
+        for i in 0..48 { for j in 0..16 {
+            let (t, a) = (i as f32 * 0.131, j as f32 * 0.393);
+            let way = vec3(a.cos(), 0.0, a.sin());
+            let f = m.fronts([t.cos(), t.sin()], 1.0, way, 0.2);
+            assert!(f[0].1 + f[1].1 > 0.99, "turned away from both walls");
+            for (p, share) in f {
+                let (x, z) = (p.x * t.cos() + p.z * t.sin(), p.z * t.cos() - p.x * t.sin());
+                assert!(x.abs() > m.walls[0] + 0.19 || z.abs() > m.walls[1] + 0.19, "{x} {z} lies inside");
+                assert!(share < 0.01 || p.dot(way) > 0.0, "a wall that looks away");
+            }
+        } }
+    }
     /// How long it takes to place buildings. Run with `cargo test --profile fast -p mundarium --lib speed_of_placing -- --ignored --nocapture`.
     #[test]
     #[ignore = "measures, checks nothing"]
