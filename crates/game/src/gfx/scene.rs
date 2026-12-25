@@ -2,6 +2,7 @@
 use super::cam::View;
 use super::env::Env;
 use super::ground::Ground;
+use super::lamps::{Lamps, lamp_of, seen, torch, torch_light};
 use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
@@ -14,7 +15,7 @@ use mundarium_sim::map::*;
 use mundarium_sim::path::SHALLOW;
 use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
-use mundarium_sim::util::{hash01, sat, smooth};
+use mundarium_sim::util::{hash01, smooth};
 use mundarium_sim::view::*;
 use std::sync::Mutex;
 
@@ -167,7 +168,7 @@ pub struct Scene {
     /// Trees per chunk, rebuilt only when the chunk changes.
     trees: Vec<(u32, Vec<(u8, u8, Inst)>)>,
     bridges: Vec<Vec<(Misc, Inst)>>,
-    /// What can be seen of every chunk: anything at all, and figures as small as people.
+    /// What can be seen of every chunk, see `seen`.
     open: Vec<u8>,
     pub lamps: Lamps,
     /// Shade thrown by clouds over the whole map, `fx::SHADE` texels wide.
@@ -175,28 +176,6 @@ pub struct Scene {
     pub drawn: Stats,
     /// Room for everybody who helps to put the scene together.
     parts: [Part; 4],
-}
-/// Light on the ground.
-#[derive(Default)]
-pub struct Lamps {
-    /// Glow of lamps, fires and lava, one texel per cell.
-    pub light: Vec<[f32; 3]>,
-    /// The same without flashes, when there are any.
-    still: Vec<[f32; 3]>,
-    /// What the light is on its way to, and the cells where it has not got there yet. Lights that jump would leave a pattern
-    /// in a picture woven from several ones.
-    goal: Vec<[f32; 3]>, going: Vec<u32>, last: f32,
-    at: f32,
-    /// Something shines in `light`.
-    lit: bool,
-    pub new: bool,
-    /// Short-lived lights: place, reach and colour. Filled by the effects.
-    pub glows: Vec<(Vec2, f32, Vec3)>,
-    /// Lights that are over in a moment, for a renderer that lays them over the finished picture.
-    pub glints: Vec<(Vec3, f32, Vec3)>,
-    glowed: bool,
-    /// Places and reach of the flashes in the last frame, of which there are `gone`, and in this one.
-    struck: Vec<(Vec2, f32)>, gone: usize,
 }
 /// What one of several workers adds to the scene.
 #[derive(Default)]
@@ -242,7 +221,7 @@ impl Scene {
             0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
             1 => b.lock().unwrap().people(s, open, &people[..half]),
             2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); }
-            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); let Lamps { glows, glints, .. } = &mut **lamps; fx.draw(part, glows, glints, cloud, s); lamps.paint(s); }
+            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); let Lamps { glows, glints, .. } = &mut **lamps; fx.draw(part, glows, glints, cloud, s); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
         std::mem::swap(lists, &mut self.parts[0].lists);
@@ -265,10 +244,15 @@ impl Scene {
         self.open.extend((0..g.stamp.len()).map(|i| {
             let (cx, cy) = ((i % cols * CHUNK) as f32 + 8.0, (i / cols * CHUNK) as f32 + 8.0);
             let mid = vec3(cx, g.height(vec2(cx, cy)), cy);
-            v.sees(mid, 24.0) as u8 | ((v.wide_px(mid) > 2.2) as u8) << 1
+            let px = v.wide_px(mid);
+            let (some, folk, near) = (v.sees(mid, 24.0), px > 2.2, px > 12.0);
+            some as u8 * seen::SOME | folk as u8 * seen::FOLK | near as u8 * seen::NEAR
         }));
     }
 }
+
+/// Whether people and animals can be seen in a chunk.
+fn shows_folk(open: u8) -> bool { open & (seen::SOME | seen::FOLK) == seen::SOME | seen::FOLK }
 
 type Trees = Vec<(u32, Vec<(u8, u8, Inst)>)>;
 type Bridges = Vec<Vec<(Misc, Inst)>>;
@@ -428,7 +412,7 @@ impl Part {
 
     fn houses(&mut self, s: &Shot, open: &[u8]) {
         for b in &s.frame.buildings {
-            if open[s.ground.chunk_at(b.pos)] & 1 == 0 { continue; }
+            if open[s.ground.chunk_at(b.pos)] & seen::SOME == 0 { continue; }
             let y = s.ground.height(b.pos);
             let p = vec3(b.pos.x, y, b.pos.y);
             if !s.view.sees(p, if b.kind == Kind::Wonder { 7.0 } else { 3.2 }) { continue; }
@@ -478,7 +462,7 @@ impl Part {
     fn people(&mut self, s: &Shot, open: &[u8], people: &[PersonView]) {
         let clock = s.clock;
         for p in people {
-            if p.flags & pf::AFLOAT != 0 || open[s.ground.chunk_at(p.pos)] != 3 { continue; }
+            if p.flags & pf::AFLOAT != 0 || !shows_folk(open[s.ground.chunk_at(p.pos)]) { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
             let here = s.ground.here(q);
             let mut at = vec3(q.x, here.surface(), q.y);
@@ -542,7 +526,7 @@ impl Part {
 
     fn beasts(&mut self, s: &Shot, open: &[u8]) {
         for b in &s.frame.beasts {
-            if open[s.ground.chunk_at(b.pos)] != 3 { continue; }
+            if !shows_folk(open[s.ground.chunk_at(b.pos)]) { continue; }
             let q = b.prev.lerp(b.pos, s.alpha);
             let here = s.ground.here(q);
             let mut at = vec3(q.x, here.surface(), q.y);
@@ -597,84 +581,3 @@ impl Part {
     }
 
 }
-
-impl Lamps {
-    /// Lamps and fires that stay long enough to be painted into remembered pictures.
-    pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
-    /// Whether something in a square of land flashes now or did so in the last frame.
-    pub fn flashes(&self, at: Vec2, size: f32) -> bool { self.struck.iter().any(|&(p, r)| p.distance_squared(p.clamp(at, at + size)) < r * r) }
-    /// Paints the glow of windows, fires and molten rock into the light map. A few times per second is enough.
-    fn paint(&mut self, s: &Shot) {
-        let (w, h) = (s.ground.map.w, s.ground.map.h);
-        self.new = false;
-        let quick = !self.glows.is_empty() || self.glowed;
-        self.glowed = !self.glows.is_empty();
-        self.struck.drain(..self.gone);
-        self.gone = self.struck.len();
-        self.struck.extend(self.glows.iter().map(|g| (g.0, g.1 + 1.0)));
-        let ease = 1.0 - (-(s.env.time - self.last).abs() * 9.0).exp();
-        self.last = s.env.time;
-        if !self.going.is_empty() {
-            self.new = true;
-            let (light, goal) = (&mut self.light, &self.goal);
-            self.going.retain(|&c| {
-                let (l, g) = (&mut light[c as usize], goal[c as usize]);
-                let left = (0..3).fold(0.0f32, |m, i| m.max((g[i] - l[i]).abs()));
-                if left < 0.004 { *l = g; return false; }
-                for i in 0..3 { l[i] += (g[i] - l[i]) * ease; }
-                true
-            });
-        }
-        if self.light.len() == w * h && (s.env.time - self.at).abs() < if quick { 0.03 } else { 0.14 } { return; }
-        // By day, with nothing on fire, there is nothing to paint.
-        let shines = quick || s.env.night > 0.02 || !s.frame.fires.is_empty() || !s.frame.lava.is_empty();
-        if self.light.len() == w * h && !shines && !self.lit { return; }
-        self.lit = shines;
-        self.at = s.env.time;
-        self.new = true;
-        self.goal.clear();
-        self.goal.resize(w * h, [0.0; 3]);
-        let light = &mut self.goal;
-        let splat = |light: &mut Vec<[f32; 3]>, p: Vec2, r: f32, k: Vec3| {
-            let (x0, x1) = ((p.x - r).max(0.0) as usize, ((p.x + r) as usize).min(w - 1));
-            let (y0, y1) = ((p.y - r).max(0.0) as usize, ((p.y + r) as usize).min(h - 1));
-            for y in y0..=y1 { for x in x0..=x1 { let d = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(p) / r; if d < 1.0 { let f = (1.0 - d * d).powi(2); let l = &mut light[y * w + x]; l[0] += k.x * f; l[1] += k.y * f; l[2] += k.z * f; } } }
-        };
-        let night = s.env.night;
-        let t = s.env.time;
-        if night > 0.02 {
-            for b in &s.frame.buildings {
-                if !b.lit { continue; }
-                // Not everybody goes to bed at the same time.
-                let late = hash01(b.seed as i32, 3, 8);
-                let on = smooth(late * 0.5, late * 0.5 + 0.12, night);
-                let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
-                let col = lamp_of(b);
-                let d = vec2(b.angle.cos(), b.angle.sin());
-                splat(light, b.pos + d * b.kind.half(), r, col * k * on * (0.93 + 0.07 * (t * 2.0 + b.seed as f32).sin()));
-            }
-        }
-        // Armies and wanderers find their way by torches.
-        if night > 0.1 {
-            for p in &s.frame.people { if torch(p) { splat(light, p.prev.lerp(p.pos, s.alpha), 3.4, torch_light(p.epoch) * 0.62 * night); } }
-        }
-        // Many small lamps together do not make a floodlight.
-        if night > 0.02 { for l in light.iter_mut() { for v in l { *v = *v * 1.12 / (1.0 + *v * 0.62); } } }
-        for &(c, f) in &s.frame.fires { let p = s.ground.map.center(c as usize); let k = f as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || s.frame.fires.len() < 400 { splat(light, p, 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin())); } }
-        for &(c, l) in &s.frame.lava { splat(light, s.ground.map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
-        // Whoever fights is lit from many sides at once.
-        for p in &s.frame.parties { if night > 0.1 && !p.afloat { let r = 4.2 + if p.fighting { (p.n as f32).sqrt() * 0.55 } else { 0.0 }; splat(light, p.pos, r, torch_light(p.epoch) * if p.fighting { 0.95 } else { 0.55 } * night); } }
-        self.still.clear();
-        if !self.glows.is_empty() { self.still.extend_from_slice(light); }
-        for &(p, r, k) in &self.glows { splat(light, p, r, k); }
-        // Flashes come at once, and where every point is drawn each time nothing else has to wait either.
-        self.going.clear();
-        if quick || s.view.fine <= 1.0 || self.light.len() != w * h { std::mem::swap(&mut self.light, &mut self.goal); return; }
-        for (c, (l, g)) in self.light.iter().zip(&self.goal).enumerate() { if l != g { self.going.push(c as u32); } }
-    }
-}
-/// One in five of those who are on the way together carries a light.
-fn torch(p: &PersonView) -> bool { p.flags & pf::PARTY != 0 && p.flags & (pf::CHILD | pf::AFLOAT) == 0 && p.seed % 5 == 2 }
-fn torch_light(epoch: u8) -> Vec3 { if epoch >= 4 { vec3(1.0, 0.86, 0.58) } else { vec3(1.0, 0.55, 0.22) } }
-/// Colour of the lamps people burn: resin, tallow, mushrooms or electricity.
-fn lamp_of(b: &BuildingView) -> Vec3 { if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) } }

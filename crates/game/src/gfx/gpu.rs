@@ -48,7 +48,7 @@ fn filled(dev: &wgpu::Device, q: &wgpu::Queue, data: &[u8], usage: wgpu::BufferU
 }
 
 /// Textures describing one world.
-struct Land { w: u32, h: u32, height: wgpu::Texture, wet: wgpu::Texture, norm: wgpu::Texture, mats: [wgpu::Texture; 3], cell: wgpu::Texture, road: wgpu::Texture, light: wgpu::Texture, over: wgpu::Texture, bind: wgpu::BindGroup, solids: wgpu::Buffer, solid_n: u32 }
+struct Land { w: u32, h: u32, height: wgpu::Texture, wet: wgpu::Texture, norm: wgpu::Texture, mats: [wgpu::Texture; 3], cell: wgpu::Texture, road: wgpu::Texture, light: wgpu::Texture, over: wgpu::Texture, bind: wgpu::BindGroup, solids: wgpu::Buffer, solid_n: u32, /** Number of the picture whose lamps it has. */ glow: u32 }
 struct Targets { size: (u32, u32), inner: (u32, u32), msaa: u32, colour: Option<wgpu::TextureView>, depth: wgpu::TextureView, hdr: wgpu::TextureView, bloom: Vec<wgpu::TextureView>, binds: Vec<wgpu::BindGroup>, looks: Vec<wgpu::Buffer>, out: wgpu::Texture }
 struct Pipes { land: wgpu::RenderPipeline, water: wgpu::RenderPipeline, thing: wgpu::RenderPipeline, puff: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, land_shadow: wgpu::RenderPipeline, thing_shadow: wgpu::RenderPipeline }
 
@@ -235,7 +235,7 @@ impl Gpu {
         e.extend(views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32 + 4, resource: wgpu::BindingResource::TextureView(v) }));
         let bind = self.dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.world, entries: &e });
         let solids = self.dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: 64, usage: wgpu::BufferUsages::VERTEX, mapped_at_creation: false });
-        Land { w, h, height: l.0, wet: l.1, norm: l.2, mats: l.3, cell: l.4, road: l.5, light: l.6, over: l.7, bind, solids, solid_n: 0 }
+        Land { w, h, height: l.0, wet: l.1, norm: l.2, mats: l.3, cell: l.4, road: l.5, light: l.6, over: l.7, bind, solids, solid_n: 0, glow: 0 }
     }
 
     /// Sends changed pieces of the land to the card.
@@ -275,7 +275,13 @@ impl Gpu {
             l.solids = filled(&self.dev, q, cast_slice(&s), wgpu::BufferUsages::VERTEX);
         }
         g.fresh();
-        if scene.lamps.new && scene.lamps.light.len() == (w * h) as usize { let d: Vec<[u16; 4]> = scene.lamps.light.iter().map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect(); put(&l.light, 0, 0, w, h, 8, cast_slice(&d)); scene.lamps.new = false; }
+        if scene.lamps.light.len() == (w * h) as usize {
+            for [x0, y0, x1, y1] in scene.lamps.news(l.glow) {
+                let d: Vec<[u16; 4]> = (y0..y1).flat_map(|y| &scene.lamps.light[y * w as usize + x0..y * w as usize + x1]).map(|v| [half(v[0]), half(v[1]), half(v[2]), 0]).collect();
+                put(&l.light, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32, 8, cast_slice(&d));
+            }
+            l.glow = scene.lamps.count();
+        }
         if let Some(o) = overlay { put(&l.over, 0, 0, w, h, 4, cast_slice(o)); }
         if scene.cloud.len() == (CLOUD * CLOUD) as usize { put(&self.cloud, 0, 0, CLOUD, CLOUD, 1, &scene.cloud); }
     }

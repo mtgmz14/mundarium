@@ -4,6 +4,7 @@ pub mod env;
 pub mod fx;
 pub mod gpu;
 pub mod ground;
+pub mod lamps;
 pub mod mesh;
 pub mod models;
 pub mod noise;

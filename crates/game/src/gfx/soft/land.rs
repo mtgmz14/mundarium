@@ -627,13 +627,16 @@ impl Land {
         self.shifted = false;
         self.moved.clear();
         // Large tables of the moment gone by are used again.
-        let (wide, near, mut hills) = old.map(|m| (m.light.wide, m.light.near, m.light.hills)).unwrap_or_default();
+        let (wide, near, mut hills, mut lamps) = old.map(|m| (m.light.wide, m.light.near, m.light.hills, m.light.lamps)).unwrap_or_default();
         // Coarse enough to be made at once.
         hills.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 0.5, env.sun, 0.0);
         hills.land(g, 0, hills.h);
         while !hills.sweep(64, None) {}
         let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, last: 0, hills, map: self.over.clone(), over };
+        // By day, with nothing on fire, nobody asks for them.
+        let dark = env.night > 0.02 || scene.lamps.burn();
+        if dark { scene.lamps.steady(&mut lamps); } else { lamps.clear(); }
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps, dark, wide, near, last: 0, hills, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun, env.bare());
         for t in &mut light.near { t.w = 0; }
         if let Some(s) = stead { light.near[0].begin(s.at, s.size, s.res, env.sun, env.bare()); }
@@ -917,7 +920,7 @@ impl Land {
         let mut items_ = std::mem::take(&mut self.items);
         nodes_.resize(total, Knot::default());
         let Some(now) = self.now.as_ref().map(|n| &n.light) else { return };
-        let lamps_now = env.night > 0.02 || now.dark || scene.lamps.light.iter().step_by(7).any(|l| l[0] > 0.02);
+        let lamps_now = env.night > 0.02 || now.dark || scene.lamps.shine();
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
         let cloudy = scene.cloud.len() == 128 * 128 && scene.cloud.iter().any(|c| *c > 3);
         let cloud = |p: Vec2| -> f32 {
@@ -935,7 +938,6 @@ impl Land {
             std::array::from_fn(|k| { let i = (t[k] as usize).min(TONE - 1); lerp(art.curve[i], art.curve[i + 1], (t[k] - i as f32).min(1.0)) })
         };
         let light = &scene.lamps.light;
-        let whole = light.len() == g.map.w * g.map.h;
         let [shallow, deep] = [17, 18].map(|i| { let c = now.pal[i]; vec3(c[0], c[1], c[2]) });
         let nodes = Split::new(&mut nodes_);
         let gains = Split::new(&mut gains_);
@@ -971,8 +973,8 @@ impl Land {
                     // What lies in the shade of a hill has only the light of the sky, and no cloud makes it darker.
                     let over = cloud(vec2(x, z));
                     let sunny = if steady && over > 0.99 { 1.0 } else { now.hills.sun(p + Vec3::Y * 0.3).unwrap_or(1.0) };
-                    let lamp = |l: &[[f32; 3]]| Vec3::from_array(lamp_at(l, g.map.w, g.map.h, x, z));
-                    let (glow, glowed) = if lamps_now { (if whole { lamp(light) } else { Vec3::ZERO }, lamp(&now.lamps)) } else { (Vec3::ZERO, Vec3::ZERO) };
+                    let lamp = |l: &[[f32; 3]]| if l.len() == g.map.len() { Vec3::from_array(lamp_at(l, g.map.w, g.map.h, x, z)) } else { Vec3::ZERO };
+                    let (glow, glowed) = if lamps_now { (lamp(light), lamp(&now.lamps)) } else { (Vec3::ZERO, Vec3::ZERO) };
                     let (b, was) = if wet[1] > 0.0 {
                         let degrees = g.mats[1][g.map.cell(vec2(x, z))][2] as f32 * (80.0 / 255.0) - 40.0 + old.heat;
                         let tone = water_tone(wet[1], (wet[2] * wet[2] + wet[3] * wet[3]).sqrt(), shallow, deep, degrees);
