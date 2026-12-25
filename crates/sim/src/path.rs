@@ -10,6 +10,8 @@ pub const FORD: f32 = 0.6;
 pub const SHALLOW: f32 = 0.15;
 /// Nobody lays a road up anything steeper, in height per cell.
 pub const PITCH: f32 = 1.25;
+/// Slabs lie where a cart could be drawn up. On steeper ground a road stays a trodden path.
+pub const PAVED: f32 = 0.90;
 
 /// What a search knows about a cell; small enough that a neighbour costs one look into memory.
 #[derive(Clone, Copy, Default)]
@@ -105,8 +107,9 @@ impl Pather {
                 let rise = to.level - here.level;
                 let steep = rise.abs();
                 if steep > if way == Way::Build { PITCH } else { 2.3 } && map.road[i] == 0 { continue; }
-                // A rock face can be climbed, but whoever knows of a way round takes it.
-                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep - 1.0).max(0.0) * 6.0) * if k < 4 { 1.0 } else { 1.414 };
+                // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
+                let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
+                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 6.0) * long;
                 if g < to.g - 1e-4 {
                     self.node[i].g = g;
                     self.node[i].mark = tag | k as u32;

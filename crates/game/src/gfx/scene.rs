@@ -570,7 +570,19 @@ impl Part {
             let inst = |q: Vec2, y: f32, scale: f32| Inst { pos: [q.x, y, q.y], scale, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.id.0 as u8, 0], extra: [0; 4] };
             if p.afloat {
                 let n = (p.n as usize).div_ceil(12).clamp(1, 6);
-                for i in 0..n { let o = d * -((i / 2) as f32 * 2.3) + side * (((i % 2) as f32 - 0.5) * 1.7 * (n > 1) as u8 as f32); let q = p.pos + o; let y = s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03; self.lists[s.lib.ship(p.epoch)].push(inst(q, y, (9.0 / px).clamp(1.0, 2.2))); }
+                let grow = (9.0 / px).clamp(1.0, 2.2);
+                // Water under the keel, from bow to stern.
+                let keel = |q: Vec2| [-0.75, 0.0, 0.75].iter().map(|u| s.ground.water(q + d * (u * grow)).1).fold(f32::MAX, f32::min);
+                for i in 0..n {
+                    // Side by side where there is room for it, else one behind the other. Whoever has no water yet has not put to sea.
+                    let (row, right) = ((i / 2) as f32, (i % 2) as f32);
+                    let berth = |f: f32| p.pos - d * (row * 2.3 + right * 1.15 * (1.0 - f)) + side * ((right - 0.5) * 1.7 * f * (n > 1) as u8 as f32);
+                    let mut f = 1.0;
+                    if keel(berth(f)) < 0.35 { let mut step = 0.5; f = 0.0; for _ in 0..5 { if keel(berth(f + step)) >= 0.35 { f += step; } step *= 0.5; } }
+                    let q = berth(f);
+                    let size = if i == 0 { 1.0 } else { smooth(0.12, 0.35, keel(q)) };
+                    if size > 0.0 { self.lists[s.lib.ship(p.epoch)].push(inst(q, s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03, grow * size)); }
+                }
                 continue;
             }
             match p.errand {

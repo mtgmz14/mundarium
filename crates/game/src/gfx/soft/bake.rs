@@ -290,7 +290,8 @@ impl Painter<'_> {
                     tilled = F4::read(&on);
                     if tilled.lt(F4::all(0.5)).bits() != 15 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], tilled); }
                 }
-                fade(&mut col, mul3(pal(11), grain * 0.35 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled));
+                // Bare rock does not turn into mud, however many feet pass over it.
+                fade(&mut col, mul3(pal(11), grain * 0.35 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled) * (F4::all(1.0) - rock * 0.75));
                 let mut way = F4::all(0.0);
                 if roads {
                     let (fa, fb, gr, cl, mg, ma_) = (f[1].arr(), f[3].arr(), grain.arr(), clump.arr(), m[1].arr(), m[3].arr());

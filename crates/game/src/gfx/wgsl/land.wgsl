@@ -82,7 +82,8 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   }
   // Trodden earth and roads.
   let worn = sm(0.32, 0.72, c.r + clump * 0.55 + grain * 0.25);
-  col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + clump * 0.2), worn * 0.88 * step(crop, 0.0));
+  // Bare rock does not turn into mud, however many feet pass over it.
+  col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + clump * 0.2), worn * 0.88 * step(crop, 0.0) * (1.0 - rock * 0.75));
   let rd = textureSample(t_road, s_lin, (p + (vec2(fin.g, fin.a) - 0.5) * 0.10) * g.map.zw);
   let way = sm(0.30, 0.62, rd.r + (grain * 0.5 + clump * 0.25) * (1.0 - rd.g * 0.7));
   if (way > 0.0) {

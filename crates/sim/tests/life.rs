@@ -107,11 +107,11 @@ fn towns_bridge_their_streams() {
     let mut w = world(16, 256, [3; 4]);
     run(&mut w, 90);
     let (mut out, mut wet) = (0, 0);
-    for _ in 0..60 {
+    for _ in 0..120 {
         for _ in 0..20 { w.tick(); w.fx.clear(); }
         for (_, p) in w.people.iter() {
-            if p.inside || matches!(p.act, Act::Sail | Act::Fish) { continue; }
             let c = w.map.cell(p.pos);
+            if p.inside || matches!(p.act, Act::Sail | Act::Fish) { continue; }
             out += 1;
             wet += (w.map.depth(c) > 0.2 && w.map.flood[c] < 0.05 && !w.map.on_road(p.pos)) as usize;
         }
@@ -119,7 +119,16 @@ fn towns_bridge_their_streams() {
     let planks = (0..w.map.len()).filter(|&c| w.map.road[c] != 0 && w.map.is_water(c) && w.map.depth(c) > 0.15).count();
     println!("{planks} cells of bridges, {wet} of {out} in the water ({:.2} %)", 100.0 * wet as f32 / out as f32);
     assert!(planks > 20, "only {planks} cells of bridges");
-    assert!(wet * 80 < out, "{wet} of {out} stand or walk in the water");
+    assert!(wet * 200 < out, "{wet} of {out} stand or walk in the water");
+    // Who crosses a deep river on a bridge walks and does not sit in a boat.
+    for c in 0..w.map.len() { if w.map.is_water(c) && w.map.disc(w.map.center(c), 2.0).iter().any(|x| w.map.road[x.0] != 0) { w.map.height[c] = w.map.water[c] - 1.0; } }
+    let (mut over, mut rowing) = (0, 0);
+    for _ in 0..240 {
+        for _ in 0..10 { w.tick(); w.fx.clear(); }
+        for (_, p) in w.people.iter() { let c = w.map.cell(p.pos); if w.map.road[c] != 0 && w.map.water[c] - w.map.height[c] > 0.6 { over += 1; rowing += (p.act == Act::Sail) as usize; } }
+    }
+    println!("{over} times somebody was above deep water on a bridge, {rowing} times in a boat");
+    assert!(over > 200 && rowing * 20 < over, "{rowing} of {over} row over the bridge");
 }
 /// Soldiers of a scattered army and people cut off by water do not stand where they are until they die.
 #[test]
@@ -290,4 +299,19 @@ fn every_site_is_finished_and_every_door_opens() {
     println!("{all} buildings, {shut} with a wall before the front door; {open} sites, {old} of them older than six years");
     assert!(all > 500 && shut * 40 < all, "{shut} of {all} front doors are blocked");
     assert!(old * 50 < all && old * 4 <= open.max(4), "{old} of {open} sites are forgotten");
+}
+
+#[test]
+fn a_lost_hall_is_built_again() {
+    let mut w = world(5, 224, [1; 4]);
+    run(&mut w, 45);
+    let hall = |w: &World, t: Id| w.towns[t].buildings.iter().copied().find(|&b| w.buildings.get(b).is_some_and(|b| b.kind == Kind::Hall));
+    let dry = |w: &World, b: Id| { let b = &w.buildings[b]; w.footprint(b.kind, b.pos).into_iter().all(|c| w.map.depth(c) < 0.1) };
+    for (id, t) in w.towns.iter().filter(|x| !x.1.moving) { let b = hall(&w, id).unwrap_or_else(|| panic!("{} has no hall", t.name)); assert!(dry(&w, b), "the hall of {} stands in water", t.name); }
+    // The greatest town that has no wish to move on loses its hall.
+    let id = w.towns.iter().filter(|x| x.1.culture != Culture::Tazgar).max_by_key(|x| x.1.people.len()).unwrap().0;
+    let old = hall(&w, id).unwrap();
+    w.remove_building(old);
+    let years = (1..=15).find(|_| { run(&mut w, 1); hall(&w, id).is_some_and(|b| w.buildings[b].ready() && dry(&w, b)) });
+    assert!(years.is_some(), "fifteen years later {} still has no hall", w.towns[id].name);
 }

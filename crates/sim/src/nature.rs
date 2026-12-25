@@ -2,7 +2,7 @@
 use crate::chronicle::{Fate, Peril};
 use crate::culture::Culture;
 use crate::map::*;
-use crate::path::PITCH;
+use crate::path::{PAVED, PITCH};
 use crate::model::*;
 use crate::util::*;
 use crate::world::World;
@@ -332,7 +332,9 @@ impl World {
             if self.map.tree[c] != 0 || self.map.grass[c] != 0 || self.map.crop[c] != 0 || self.map.road[c] != 0 { if self.map.crop[c] != 0 { self.unplough(c); } self.clear_cell(c); }
             let o = self.map.occ[c] as usize;
             if o != 0 && let Some(b) = self.buildings.id_at(o) { self.damage(b, 0.12); }
-            for (s, _) in self.crowd.near(p, 0.8) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 34.0, Fate::Peril(Peril::Volcano)); } }
+            let near = self.crowd.near(p, 0.8);
+            let from = if near.is_empty() { Peril::Volcano } else { self.melted_by(p) };
+            for (s, _) in near { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 34.0, Fate::Peril(from)); } }
             for (s, _) in self.herd.near(p, 0.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 40.0; } }
             if l < 0.035 {
                 self.map.lava[c] = 0.0;
@@ -422,8 +424,8 @@ impl World {
             }
             // Paved roads that nobody uses any more fall apart as well, only slower. Bridges stand.
             else if self.map.road[c] != 0 && self.rng.chance(if self.map.road[c] == 1 { 0.10 } else { 0.012 }) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
-            // Slabs do not stay on a rock face.
-            if self.map.road[c] != 0 && self.map.depth(c) <= 0.0 && self.map.pitch(c) > PITCH + 0.5 && self.rng.chance(0.25) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
+            // Slabs do not stay on a steep slope, and nothing at all on a rock face.
+            if self.map.road[c] != 0 && self.map.depth(c) <= 0.0 && self.map.pitch(c) > if self.map.road[c] > 1 { PAVED + 0.12 } else { PITCH + 0.5 } && self.rng.chance(0.25) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
             if self.map.scorch[c] > 0 {
                 let k = if self.map.biome[c] == Biome::Ash as u8 { 1 } else { 5 };
                 self.map.scorch[c] = self.map.scorch[c].saturating_sub(k);

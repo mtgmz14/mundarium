@@ -25,8 +25,6 @@ fn black_mist_is_told_and_mourned() {
         run(&mut w, YEAR);
         let n = w.tally.by_peril - before;
         let list = tolls(&w, from, Peril::Gas);
-        dead += n;
-        told += list.iter().map(|x| x.0).sum::<u32>();
         if n > 5 && w.towns.has(id) {
             assert!(!list.is_empty(), "{n} people died in the mist and nobody wrote it down");
             let t = &w.towns[id];
@@ -34,6 +32,10 @@ fn black_mist_is_told_and_mourned() {
             assert!(t.dread > 0.2, "{n} dead of {} and the dread is only {}", t.people.len() as u32 + n, t.dread);
             assert!(t.mood < mood - 0.05, "moods went from {mood} to {}", t.mood);
         }
+        // In a hollow the mist may lie for two years and take one who comes too near; those are told a little later.
+        run(&mut w, YEAR * 3);
+        dead += w.tally.by_peril - before;
+        told += tolls(&w, from, Peril::Gas).iter().map(|x| x.0).sum::<u32>();
     }
     assert!(dead > 20, "only {dead} victims of three mists");
     assert_eq!(dead, told, "the chronicle counts every victim once");

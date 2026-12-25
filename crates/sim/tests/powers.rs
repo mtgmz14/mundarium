@@ -185,6 +185,45 @@ fn the_lance_burns_a_line_and_nothing_else() {
     assert!((1..12).filter(|&i| burnt(vec2(i as f32, 0.0))).count() > 8, "the line is burnt");
     assert!((1..12).all(|i| !burnt(vec2(i as f32, 8.0))), "what lies aside is not");
 }
+/// The chronicle knows of everybody a blow has killed, those in the light of the bomb and in its crater as well.
+#[test]
+fn the_chronicle_counts_all_victims() {
+    let mut all = 0;
+    for (power, peril) in [(Power::Atom, Peril::Atom), (Power::Bomb, Peril::Bomb), (Power::Meteor, Peril::Meteor)] {
+        let (mut w, _, p) = settled(16, 60);
+        let (before, news) = (w.tally.by_peril, w.chronicle.entries.len());
+        w.cast(power, p, p, 2).unwrap();
+        let told = |w: &World| w.chronicle.entries[news.min(w.chronicle.entries.len())..].iter().find_map(|e| match &e.fact { Fact::Havoc { peril: q, dead, .. } | Fact::Disaster { peril: q, dead, .. } if *q == peril => Some(*dead), _ => None });
+        for _ in 0..400 { if told(&w).is_some() { break; } run(&mut w, 1); }
+        let (dead, told) = (w.tally.by_peril - before, told(&w).expect("not a word about it"));
+        println!("{power:?}: {dead} dead, {told} in the chronicle");
+        // Fires that spread meanwhile have an entry of their own.
+        assert!(told <= dead && told * 10 >= dead * 9, "{power:?}: {dead} dead, {told} in the chronicle");
+        all += dead;
+    }
+    assert!(all > 40, "only {all} victims, which proves nothing");
+}
+/// The lance through a town is written about under its own name, and nobody flees from a volcano that does not exist.
+#[test]
+fn the_lance_is_not_mistaken_for_a_volcano() {
+    for seed in [9, 16] {
+        let (mut w, id, p) = settled(seed, 40);
+        let from = w.tick;
+        w.cast(Power::Lance, p - vec2(9.0, 0.0), p + vec2(9.0, 0.0), 2).unwrap();
+        w.cast(Power::Lance, p - vec2(0.0, 9.0), p + vec2(0.0, 9.0), 2).unwrap();
+        run(&mut w, 300);
+        let c = w.map.cell(w.towns.get(id).map_or(p, |t| t.pos));
+        for (c, _) in w.map.disc(p, 7.0) { w.map.biome[c] = Biome::Ash as u8; }
+        assert!(w.map.biome[c] == Biome::Ash as u8);
+        run(&mut w, YEAR * 3);
+        let news: Vec<&Entry> = w.chronicle.entries.iter().filter(|e| e.tick >= from).collect();
+        assert!(news.iter().any(|e| e.weight >= 2 && matches!(e.fact, Fact::Havoc { peril: Peril::Beam, .. } | Fact::Disaster { peril: Peril::Beam, .. })), "not a word about the lance");
+        let blamed = news.iter().filter(|e| matches!(e.fact, Fact::Exodus { peril: Peril::Volcano, .. } | Fact::Havoc { peril: Peril::Volcano, .. } | Fact::Disaster { peril: Peril::Volcano, .. } | Fact::TownLost { peril: Some(Peril::Volcano), .. })).count();
+        let fled = news.iter().filter(|e| matches!(e.fact, Fact::Exodus { peril: Peril::Beam, .. })).count();
+        println!("seed {seed}: {fled} waves fled from the lance, {blamed} from a volcano that never was");
+        assert_eq!(blamed, 0);
+    }
+}
 #[test]
 fn the_black_mist_kills_and_then_drifts_away() {
     let (mut w, id, p) = settled(9, 12);

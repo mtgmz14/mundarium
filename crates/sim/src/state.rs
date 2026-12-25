@@ -107,9 +107,12 @@ impl World {
         if let Some(o) = self.people.get_mut(old) && old != who { o.job = Job::None; }
         let s = &mut self.states[id];
         s.leader = who; s.reign = now; s.line = line; s.heirs.clear();
-        let (state, rule, big) = (s.name.clone(), s.culture.traits().rule, s.towns.len() > 2);
-        if announce { self.note(pos, if big { 2 } else { 1 }, id, Fact::Crowned { name, female, state, rule }); }
+        let (state, rule) = (s.name.clone(), s.culture.traits().rule);
+        // Whoever has read of the death of a ruler knows that there will be another one.
+        if announce { self.note(pos, 1, id, Fact::Crowned { name, female, state, rule }); }
     }
+    /// Whether a state is among the first few of the world by the number of its people.
+    pub(crate) fn notable(&self, id: Id, places: usize) -> bool { let n = self.states.get(id).map_or(0, |s| s.people); self.states.iter().filter(|(i, s)| *i != id && s.people > n).count() < places }
 
     fn succession(&mut self, id: Id) {
         let s = &self.states[id];
@@ -433,7 +436,8 @@ impl World {
             if pact == Pact::Ally && (op < -4.0 || back < -8.0) {
                 self.set_pact(id, o, Pact::None, 0);
                 let (a, b) = (self.state_name(id), self.state_name(o));
-                self.note(capital, 2, id, Fact::AllianceBroken { a, b });
+                let w = 1 + (self.notable(id, 5) && self.notable(o, 5)) as u8;
+                self.note(capital, w, id, Fact::AllianceBroken { a, b });
                 continue;
             }
             if pact == Pact::Trade && op < -14.0 { self.set_pact(id, o, Pact::None, 0); }
@@ -442,7 +446,8 @@ impl World {
                 self.set_pact(id, o, Pact::Ally, 0);
                 self.tally.alliances += 1;
                 let (a, b) = (self.state_name(id), self.state_name(o));
-                self.note(capital, 2, id, Fact::Alliance { a, b });
+                let w = 1 + (self.notable(id, 5) && self.notable(o, 5)) as u8;
+                self.note(capital, w, id, Fact::Alliance { a, b });
                 continue;
             }
             // Kin join a stronger relative of their own accord.

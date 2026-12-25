@@ -614,7 +614,7 @@ fn marches(b: &mut Brush, s: &Shot) {
         if p.afloat {
             // A white wake.
             let d = p.dir.normalize_or(Vec2::X);
-            for i in 0..5 { let q = p.pos - d * (0.7 + i as f32 * 0.55); let y = s.ground.water(q).0 + 0.04; b.put(Sprite::new(vec3(q.x, y, q.y), 0.28 + 0.13 * i as f32, vec3(0.9, 0.95, 0.97) * b.amb, 0.30 * (1.0 - i as f32 / 5.0), Pic::Mist).flat()); }
+            for i in 0..5 { let q = p.pos - d * (0.7 + i as f32 * 0.55); let (y, deep) = s.ground.water(q); if deep < 0.1 { break; } let y = y + 0.04; b.put(Sprite::new(vec3(q.x, y, q.y), 0.28 + 0.13 * i as f32, vec3(0.9, 0.95, 0.97) * b.amb, 0.30 * (1.0 - i as f32 / 5.0), Pic::Mist).flat()); }
             continue;
         }
         let r = 0.6 + (p.n as f32).sqrt() * 0.22;

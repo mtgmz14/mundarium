@@ -3,7 +3,7 @@ use crate::chronicle::{Fact, Fate, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::FORD;
+use crate::path::{FORD, SHALLOW};
 use crate::util::*;
 use crate::world::{Plague, World};
 use glam::{Vec2, vec2};
@@ -332,12 +332,27 @@ impl World {
     }
 
     fn choose(&mut self, id: Id) {
+        // Whoever stands in the water and has found no way wades ashore first.
+        let (pos, lost) = { let p = &self.people[id]; (p.pos, p.plan == Plan::None && p.stage > 0) };
+        if lost && self.wet(pos) && let Some((c, _)) = self.map.disc(pos, 14.0).into_iter().filter(|&(c, _)| self.map.depth(c) < 0.05 && self.map.occ[c] == 0).min_by(|a, b| a.1.total_cmp(&b.1)) {
+            let now = self.tick;
+            let p = &mut self.people[id];
+            (p.path, p.plan, p.stage, p.load, p.until) = (vec![c as u32], Plan::Flee, 0, None, now + 90);
+            return;
+        }
         let band = self.people[id].party;
         if band.some() {
             // Called up: head for the others.
             match self.parties.get(band).map(|b| b.pos) {
                 Some(q) if q.distance(self.people[id].pos) < 4.5 => { let p = &mut self.people[id]; p.plan = Plan::Party; p.path.clear(); }
-                Some(q) => { let c = self.map.cell(q); self.go(id, c, Plan::Join, 0); }
+                Some(q) => {
+                    let c = self.map.cell(q);
+                    // Left behind on another shore: the others go on without them.
+                    if !self.go(id, c, Plan::Join, 0) && self.people[id].stage > 3 {
+                        self.people[id].party = Id::NONE;
+                        if let Some(p) = self.parties.get_mut(band) { p.men.retain(|&m| m != id); }
+                    }
+                }
                 None => self.people[id].party = Id::NONE,
             }
             return;
@@ -392,7 +407,14 @@ impl World {
     }
     fn in_disc_of(&self, id: Id, r: f32) -> Vec2 { let a = (id.0 % 628) as f32 * 0.01; vec2(m::cos(a), m::sin(a)) * r }
     /// Whether one can stay at a place for a while: it is neither poisoned nor burning nor under water.
-    pub(crate) fn bearable(&self, p: Vec2) -> bool { let c = self.map.cell(p); self.map.rad[c] < POISONED && self.map.lava[c] <= 0.0 && self.map.fire[c] == 0 && self.map.depth(c) < 0.4 }
+    pub(crate) fn bearable(&self, p: Vec2) -> bool { let c = self.map.cell(p); self.map.rad[c] < POISONED && self.map.lava[c] <= 0.0 && self.map.fire[c] == 0 && !self.wet(p) }
+    /// Whether one stands in the water here, higher than the ankles.
+    pub(crate) fn wet(&self, p: Vec2) -> bool { self.map.depth(self.map.cell(p)) > SHALLOW && !self.map.on_road(p) }
+    /// Whether one gets from here to there in a straight line with dry feet.
+    pub(crate) fn dry_shod(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 0.45).ceil().max(1.0) as usize;
+        (1..=n).all(|k| { let p = a.lerp(b, k as f32 / n as f32); self.map.inside(p) && !self.wet(p) })
+    }
     /// Where a town comes together: in its middle, or, while that is poisoned, burning or under water, by the nearest house
     /// where one can stand in safety, or, if there is no such house left, on the nearest good ground outside.
     pub fn square(&self, town: Id) -> Vec2 {
@@ -475,7 +497,8 @@ impl World {
             Job::Fisher => {
                 let n = self.towns[town].shore.len();
                 if n == 0 { return self.find_work(id, Job::Forager, pos, town, tpos, radius); }
-                let c = self.towns[town].shore[self.rng.below(n)] as usize;
+                // Rather from the bank than up to the waist in the water.
+                let c = (0..4).map(|_| self.towns[town].shore[self.rng.below(n)] as usize).min_by(|&a, &b| self.map.depth(a).total_cmp(&self.map.depth(b))).unwrap();
                 self.go(id, c, Plan::Work, 3)
             }
             Job::Herder => {
@@ -769,21 +792,28 @@ impl World {
 fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let here = map.cell(p.pos);
     let last = p.path.len() == 1;
-    // Everyone keeps to a slightly different line, so that crowds do not merge into one figure.
-    let off = vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * 0.55;
-    let aim = map.center(next) + off;
+    // Everyone keeps to a slightly different line, so that crowds do not merge into one figure. A bridge is narrow, though.
+    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if map.road[c] != 0 && map.depth(c) > SHALLOW { 0.24 } else { 0.55 };
+    let aim = off(next);
     let d = aim - p.pos;
     let l = d.length();
-    let wet = map.depth(here);
-    // Boats wait on rivers and seas; whom a flood takes by surprise has to swim.
-    let sails = map.water[here] - map.height[here] > FORD;
+    let bridge = map.on_road(p.pos);
+    let wet = if bridge { 0.0 } else { map.depth(here) };
+    // Boats wait on rivers and seas, and they pass below bridges; whom a flood takes by surprise has to swim.
+    let sails = map.water[here] - map.height[here] > FORD && (!bridge || p.act == Act::Sail && map.road[next] == 0);
     let mut v = PACE * p.culture.traits().walk;
     v *= match map.road[here] { 0 => if map.tree[here] != 0 { 0.82 } else { 0.95 }, 1 => 1.12, 2 => 1.28, _ => 1.5 };
     if sails { v *= 1.35; } else if wet > FORD { v *= 0.42; } else if wet > 0.1 { v *= 0.6; }
     if p.load.is_some() { v *= 0.88; }
     if matches!(p.plan, Plan::Flee | Plan::Douse) { v *= 1.6; }
     if p.hp < 40.0 { v *= 0.75; }
-    if l <= v.max(if last { 0.05 } else { 0.55 }) {
+    // Corners are cut, but not through water.
+    let turn = l <= 0.55 && !last && {
+        let (from, to) = (p.pos, off(p.path[p.path.len() - 2] as usize));
+        let n = (from.distance(to) / 0.35) as usize;
+        (1..=n).all(|k| { let q = from + (to - from) * (k as f32 / (n + 1) as f32); map.depth(map.cell(q)) <= SHALLOW || map.on_road(q) })
+    };
+    if l <= v.max(if last { 0.05 } else if turn { 0.55 } else { 0.12 }) {
         p.path.pop();
         if last { p.pos = aim; return true; }
         return false;

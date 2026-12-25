@@ -182,20 +182,41 @@ impl World {
         let men = p.men.clone();
         let n = men.len();
         let side = vec2(-dir.y, dir.x);
+        let ford = self.wet(pos);
         for (i, m) in men.into_iter().enumerate() {
             let Some(q) = self.people.get(m) else { continue };
             if !matches!(q.plan, Plan::Party | Plan::Fight) { continue; }
             let o = place(errand, i, n);
             let mut to = pos + dir * o.x + side * o.y;
             let c = self.map.cell(to);
-            // Bridges and gates squeeze the ranks together.
-            if !afloat && (self.map.depth(c) > FORD + 0.15 || self.map.occ[c] != 0) { to = pos + dir * o.x * 0.2 + side * o.y * 0.15; }
+            // Bridges and gates squeeze the ranks together; only in a ford everyone gets wet.
+            if !afloat && (self.map.occ[c] != 0 || if ford { self.map.depth(c) > FORD + 0.15 } else { self.wet(to) }) {
+                to = pos + dir * o.x * 0.2 + side * (o.y * 0.15).clamp(-0.22, 0.22);
+                if !ford && self.wet(to) { to = pos; }
+            }
             let far = q.pos.distance(to);
+            if !afloat { to = self.around(m, to); }
             let v = if far > 5.0 { 0.24 } else { 0.165 };
             let heavy = matches!(errand, Errand::Settle | Errand::Refuge | Errand::Move);
             self.shift(m, to, v, if afloat { Act::Sail } else if heavy { Act::Carry } else { Act::Walk });
             if far < 0.12 && !moving { let q = &mut self.people[m]; q.dir = dir; q.act = Act::Stand; }
         }
+    }
+    /// Where to go first in order to get somewhere. Mostly that is the place itself; but nobody swims through a river after
+    /// those who have taken the bridge, and whoever is cut off by water walks round it.
+    fn around(&mut self, id: Id, to: Vec2) -> Vec2 {
+        let from = self.people[id].pos;
+        if self.dry_shod(from, to) { self.people[id].path.clear(); return to; }
+        if self.people[id].path.is_empty() {
+            let c = self.map.cell(to);
+            // One search for each place: if there is no way, there will be none in the next moment either.
+            if std::mem::replace(&mut self.people[id].cell, c as u32) == c as u32 { return to; }
+            let Some(way) = self.route(from, c, false, false) else { return to };
+            self.people[id].path = way;
+        }
+        let way = &mut self.people[id].path;
+        while let Some(&next) = way.last() { let p = self.map.center(next as usize); if p.distance_squared(from) > 0.09 { return p; } way.pop(); }
+        to
     }
     /// One step in a straight line, sliding around houses and staying out of deep water.
     fn shift(&mut self, id: Id, to: Vec2, v: f32, act: Act) {
@@ -255,7 +276,7 @@ impl World {
                 continue;
             };
             let d = target.distance(pos);
-            if d > range * 0.95 { self.shift(m, target, if arm == Arm::Cannon { 0.05 } else { 0.155 }, Act::Run); continue; }
+            if d > range * 0.95 { let to = self.around(m, target); self.shift(m, to, if arm == Arm::Cannon { 0.05 } else { 0.155 }, Act::Run); continue; }
             let dir = (target - pos).normalize_or(dir);
             { let q = &mut self.people[m]; q.dir = dir; q.act = if arm == Arm::Blade { Act::Fight } else { Act::Shoot }; }
             if now < until { continue; }

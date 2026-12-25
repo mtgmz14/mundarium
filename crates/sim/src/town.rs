@@ -3,7 +3,7 @@ use crate::chronicle::{Fact, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{PITCH, SHALLOW, Way};
+use crate::path::{PAVED, PITCH, SHALLOW, Way};
 use crate::people::RATION;
 use crate::util::*;
 use crate::world::World;
@@ -104,7 +104,8 @@ impl World {
         for f in folk { self.move_in(f, id); }
         if let Some(s) = self.states.get_mut(state) { s.towns.push(id); if s.capital.none() { s.capital = id; } }
         // A hearth to gather around and the first roofs come along with the settlers.
-        self.add_building(Kind::Hall, id, pos, angle, culture, epoch, 1.0);
+        let (p, a) = self.find_site(id, Kind::Hall).unwrap_or((pos, angle));
+        self.add_building(Kind::Hall, id, p, a, culture, epoch, 1.0);
         self.claim(id);
         let n = self.towns[id].people.len();
         for _ in 0..(n / 7).max(1) { if let Some((p, a)) = self.find_site(id, Kind::House) { self.add_building(Kind::House, id, p, a, culture, epoch, 0.55); } }
@@ -498,6 +499,7 @@ impl World {
         let warlike = self.wars.iter().any(|w| w.a == t.state || w.b == t.state) || cu.traits().aggression > 1.2;
         let threatened = self.states.get(t.state).is_some_and(|s| s.relations.iter().any(|r| r.opinion < -25.0));
         let mut list: Vec<(f32, Kind)> = vec![];
+        if n(Kind::Hall) < 1.0 && pop > 12.0 { list.push((2.9, Kind::Hall)); }
         if rooms < 2 + (pop / 14.0) as i32 + sites * -5 { list.push((3.0, Kind::House)); }
         if n(Kind::Granary) < (pop / 85.0).floor() + (pop > 22.0) as i32 as f32 && (known.has(Tech::Pottery) || pop > 40.0) { list.push((if years > 0.6 { 2.8 } else { 1.6 }, Kind::Granary)); }
         if known.has(Tech::Bronze) && n(Kind::Smithy) < (pop / 130.0).ceil() && !t.quarry.is_empty() && pop > 24.0 { list.push((2.2, Kind::Smithy)); }
@@ -636,6 +638,11 @@ impl World {
             }
             return None;
         }
+        if kind == Kind::Hall {
+            // In the very middle, or as near to it as there is level and dry ground.
+            let near = ((r / 0.85).powi(2) as usize).clamp(160, 900);
+            return (0..near).map(|k| { let (a, d) = (k as f32 * 2.399_963, (k as f32).sqrt() * 0.85); c + vec2(m::cos(a), m::sin(a)) * d }).filter(|&p| self.fits(id, kind, p)).find_map(|p| self.facing(id, kind, p, base).map(|a| (p, a)));
+        }
         if kind == Kind::Mine {
             let q: Vec<Vec2> = t.quarry.iter().filter(|&&c| self.map.ore[c as usize] != 0).map(|&c| self.map.center(c as usize)).collect();
             for p in q { for k in 0..8 { let a = k as f32 * 0.785; let s = p + vec2(m::cos(a), m::sin(a)) * 1.6; if self.fits(id, kind, s) && let Some(a) = self.facing(id, kind, s, face(s)) { return Some((s, a)); } } }
@@ -715,6 +722,7 @@ impl World {
             if l > 1 { let s = &mut t.stock[Good::Stone as usize]; *s = (*s - 0.12).max(0.0); }
             let c = c as usize;
             wet = self.map.depth(c) > SHALLOW;
+            let l = if !wet && self.map.pitch(c) > PAVED { 1 } else { l };
             if self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] < l && self.map.pitch(c) < PITCH + 0.4 {
                 self.map.road[c] = l; self.map.wear[c] = self.map.wear[c].max(150);
                 if self.map.tree[c] != 0 { self.map.tree[c] = 0; }
@@ -728,7 +736,7 @@ impl World {
                 let q = pos + self.in_disc(r * 0.8);
                 if !self.map.inside(q) { continue; }
                 let c = self.map.cell(q);
-                if self.map.road[c] >= 1 && self.map.road[c] < level && self.map.wear[c] > 85 && self.map.pitch(c) < PITCH + 0.2 { self.map.road[c] = level; self.towns[id].stock[Good::Stone as usize] -= 0.25; self.map.mark(c, DIRTY_GROUND); }
+                if self.map.road[c] >= 1 && self.map.road[c] < level && self.map.wear[c] > 85 && self.map.pitch(c) < PAVED { self.map.road[c] = level; self.towns[id].stock[Good::Stone as usize] -= 0.25; self.map.mark(c, DIRTY_GROUND); }
             }
         }
         // Towns of one state are joined by proper roads, with bridges over rivers.
@@ -866,7 +874,7 @@ impl World {
         t.moving = false; t.settled = now; t.angle = angle; t.near_at = 0; t.ring.clear(); t.roadwork.clear(); t.walled = false;
         let (pos, culture, epoch, n, state, name) = (t.pos, t.culture, t.epoch, t.people.len(), t.state, t.name.clone());
         self.routes.retain(|k, _| k.0 != id.0 && k.1 != id.0);
-        if !self.towns[id].buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Hall)) { self.add_building(Kind::Hall, id, pos, angle, culture, epoch, 0.6); }
+        if !self.towns[id].buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Hall)) { let (p, a) = self.find_site(id, Kind::Hall).unwrap_or((pos, angle)); self.add_building(Kind::Hall, id, p, a, culture, epoch, 0.6); }
         self.claim(id);
         for _ in 0..(n / 6).max(1) { if let Some((p, a)) = self.find_site(id, Kind::House) { self.add_building(Kind::House, id, p, a, culture, epoch, 0.7); } }
         self.note(pos, 1, state, Fact::TownMoved { town: name });
@@ -968,9 +976,14 @@ impl World {
         let rad = near.iter().map(|x| self.map.rad[x.0] as f32).sum::<f32>() / near.len() as f32;
         let wet = near.iter().filter(|x| self.map.depth(x.0) > 0.4).count() as f32 / near.len() as f32;
         let ash = self.map.biome[c] == Biome::Ash as u8;
-        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (t.scar.filter(|s| matches!(s, Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam)).unwrap_or(Peril::Volcano), 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::War), 0.30) } else if starving && self.rng.chance(0.25) { (if self.parched(t.pos) > 0.4 { Peril::Drought } else { Peril::Famine }, 0.30) } else { return };
+        let (peril, share) = if rad > 26.0 { (Peril::Radiation, 0.55) } else if wet > 0.45 { (Peril::Flood, 0.6) } else if ash { (self.scorcher(id), 0.8) } else if t.dread > 0.75 && self.rng.chance(0.10) { (t.scar.unwrap_or(Peril::War), 0.30) } else if starving && self.rng.chance(0.25) { (if self.parched(t.pos) > 0.4 { Peril::Drought } else { Peril::Famine }, 0.30) } else { return };
         if !self.rng.chance(0.4) { return; }
         self.exodus(id, peril, share);
+    }
+    /// What has turned the land of a town into ash: the worst it remembers of all that could have, or what lies around it.
+    fn scorcher(&self, id: Id) -> Peril {
+        let hot = |g: &&(Peril, f32)| matches!(g.0, Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam);
+        self.lore.grief.get(&id).into_iter().flatten().filter(hot).max_by(|a, b| a.1.total_cmp(&b.1)).map_or_else(|| self.melted_by(self.towns[id].pos), |g| g.0)
     }
     /// Part of the population packs up and looks for refuge elsewhere.
     pub fn exodus(&mut self, id: Id, peril: Peril, share: f32) {

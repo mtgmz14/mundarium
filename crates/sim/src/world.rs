@@ -245,7 +245,12 @@ impl World {
         if self.cfg.newcomers { self.newcomers(); }
     }
 
-    pub fn note(&mut self, pos: Vec2, weight: u8, state: Id, fact: Fact) { self.chronicle.add(Entry { tick: self.tick, pos, weight, fact, state }); }
+    /// Writes something into the chronicle. What is worth a line depends on what else is going on: after a quiet year and a half
+    /// a skirmish, a bear at the edge of a village or a craft learnt from the neighbours is news as well.
+    pub fn note(&mut self, pos: Vec2, weight: u8, state: Id, fact: Fact) {
+        let quiet = weight == 1 && !self.chronicle.entries.iter().rev().take_while(|e| e.tick + YEAR * 3 / 2 > self.tick).any(|e| e.weight > 1);
+        self.chronicle.add(Entry { tick: self.tick, pos, weight: weight + quiet as u8, fact, state });
+    }
     pub fn town_name(&self, id: Id) -> String { self.towns.get(id).map(|t| t.name.clone()).unwrap_or_default() }
     pub fn state_name(&self, id: Id) -> String { self.states.get(id).map(|s| s.name.clone()).unwrap_or_default() }
     #[inline] pub fn state_of(&self, p: &Person) -> Id { self.towns.get(p.town).map_or(Id::NONE, |t| t.state) }
@@ -320,7 +325,9 @@ impl World {
             let state = t.state;
             if self.states.get(state).is_some_and(|s| s.leader == id) {
                 let st = self.state_name(state);
-                let weight = match self.states[state].towns.len() { 0..=1 => 1, 2..=4 => 2, _ => 3 };
+                // Rulers of small states come and go unnoticed, unless something happens to them.
+                let (great, large) = (self.notable(state, 3), self.states[state].towns.len() > 4);
+                let weight = if matches!(fate, Fate::Age | Fate::Illness | Fate::Sudden | Fate::Birth) { 1 + great as u8 } else { 1 + (great || self.states[state].towns.len() > 1) as u8 + (great && large) as u8 };
                 self.note(pos, weight, state, Fact::LeaderDied { name, female, state: st, age: age as u16, fate });
             }
         }
@@ -540,10 +547,12 @@ impl World {
         let (pos, size, whole, kind, town, culture) = (b.pos, b.kind.half(), b.ruin == 0, b.kind, b.town, b.culture);
         let c = self.map.cell(pos);
         // The calamity at work brought it down, or else what burns or stands around it.
-        let why = self.peril.unwrap_or(if b.fire > 0.0 { Peril::Fire } else if self.map.lava[c] > 0.0 { Peril::Volcano } else if self.map.flood[c] > 0.0 || self.map.is_water(c) { Peril::Flood } else { Peril::Quake });
-        let burnt = b.fire > 0.0 || matches!(why, Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam);
-        let leaves = whole && b.done > 0.6 && b.hp > -2.5;
-        let stood = whole && b.done > 0.3;
+        let fire = b.fire > 0.0;
+        let (done, hp) = (b.done, b.hp);
+        let why = self.peril.unwrap_or(if fire { Peril::Fire } else if self.map.lava[c] > 0.0 { self.melted_by(pos) } else if self.map.flood[c] > 0.0 || self.map.is_water(c) { Peril::Flood } else { Peril::Quake });
+        let burnt = fire || matches!(why, Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam);
+        let leaves = whole && done > 0.6 && hp > -2.5;
+        let stood = whole && done > 0.3;
         self.fx.push(Fx::Crash(pos, size));
         self.razed += whole as u32;
         if stood && self.peril.is_none() { self.lose(why, pos, 0, 1); }
