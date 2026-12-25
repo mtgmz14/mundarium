@@ -95,6 +95,23 @@ Karta graficzna z DirectX 12, Vulkanem lub Metalem **albo** żadna: gra ma drugi
 procesorem i wybiera go, gdy karty nie ma. Procesor 64-bitowy z SSE4.2 (praktycznie każdy od 2009 roku) lub Apple
 Silicon, około 400 MB pamięci. Internet nie jest potrzebny, gra niczego nie wysyła.
 
+### Na czym sprawdzono
+
+Każde wydanie jest po publikacji pobierane z tej strony i próbowane na czystych maszynach: sumy kontrolne, instalacja, nowy
+świat, moce, zapis, wczytanie, awaria na żądanie i odinstalowanie.
+
+| System | Stan |
+|---|---|
+| Windows Server 2025 i 2022 (ta sama rodzina co Windows 11 i 10) | sprawdzone, instalator i wersja przenośna |
+| Ubuntu 22.04 i 24.04 | sprawdzone, pakiet i archiwum |
+| Debian 13 | tu gra powstawała |
+| macOS 15 na procesorze Intela | sprawdzone |
+| macOS 15 na Apple Silicon | **nieprzetestowane** |
+| zwykły Windows 10 i 11, starsze macOS, inne Linuksy | **nieprzetestowane** |
+| prawdziwa karta graficzna | **nieprzetestowana**: DirectX 12 i Vulkan sprawdzono na sterownikach programowych, a Metal na karcie wirtualnej |
+
+Gdyby obraz z karty był zły, w *Ustawienia → Obraz → Obraz liczy* można wybrać *Procesor*.
+
 ## Budowanie ze źródeł
 
 Potrzebny jest [Rust](https://rustup.rs) 1.100 lub nowszy, a na Linuksie pakiety `libasound2-dev` i `pkg-config`.

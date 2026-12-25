@@ -95,6 +95,23 @@ A graphics card with DirectX 12, Vulkan or Metal, **or** none: the game has a se
 the processor, and chooses it when there is no card. A 64-bit processor with SSE4.2 (practically every one since 2009) or
 Apple Silicon, about 400 MB of memory. No internet is needed; the game sends nothing anywhere.
 
+### What it was tried on
+
+After it is published, every release is downloaded from this page and tried on clean machines: checksums, installation, a new
+world, powers, saving, loading, a crash on purpose and removal.
+
+| System | State |
+|---|---|
+| Windows Server 2025 and 2022 (the family of Windows 11 and 10) | tried, installer and portable version |
+| Ubuntu 22.04 and 24.04 | tried, package and archive |
+| Debian 13 | the game was made on it |
+| macOS 15 on an Intel processor | tried |
+| macOS 15 on Apple Silicon | **untested** |
+| ordinary Windows 10 and 11, older macOS, other Linuxes | **untested** |
+| a real graphics card | **untested**: DirectX 12 and Vulkan were tried with software drivers, Metal with a virtual card |
+
+Should the picture from your card be wrong, choose *Processor* under *Settings → Picture → Drawn by*.
+
 ## Building from source
 
 You need [Rust](https://rustup.rs) 1.100 or newer, and on Linux the packages `libasound2-dev` and `pkg-config`.
