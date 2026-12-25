@@ -62,3 +62,26 @@ tornada, zawody i jelenie. Reszta wróciła na listę.
 Przy sprawdzaniu znalazłem jeszcze: ogłaszanie tych samych pomników jako ukończonych po raz drugi, twarde ukośne krawędzie
 cieni gór (D81), drzwi zastawione sąsiednim domem i przebudowy, które blokowały nowe budowy (D84), pole uprawne pod lawą i
 ludzi stojących w wodzie głębszej niż oni sami.
+
+## Runda 3 (25 grudnia 2026, wersja 0.9.0-beta.3)
+
+Nowy krytyk grał 2 godziny i 20 minut w czterech światach z lat 55–350 i w pięciu własnych. Z rundy 2 za naprawione uznał
+zawieszenie przy wczytaniu, ustawienia, późny świat, obserwatora, przystanie, nazwy państw, kreator w małym oknie i ucieczki z
+dawnych powodów. Prostokąty w obrazie i cichy początek wróciły na listę.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | Gdy w kadrze jest krawędź świata, po kilkunastu sekundach pojawiają się prostokąty, pasy i jaskrawe plamy | Trzy błędy światła na procesorze: woda, brzeg tablicy cieni i grzbiety gór (D92). Światło zmienia się teraz raz na sekundę także przy krawędzi, a wcześniej nie zmieniało się wcale |
+| 2 | średni | Mapy (klawisz L) w niektórych ujęciach bez kolorów | Ta sama przyczyna. Mapa pojawia się i znika w 0,2 s |
+| 3 | średni | Mury w kawałkach i w stosach | Mur widziany ze środka miasta stoi w każdym kierunku raz (D93) |
+| 4 | średni | Obraz w ruchu: nieostry teren, siatka punktów w burzy, 48 kl./s przy 7,7 tys. mieszkańców | Błysk kładziony na gotowy obraz (D97). Obok gry krytyka działały moje kompilacje. Na spokojnej maszynie ten sam obserwator ma średnio 57–58 kl./s przy 5,5–8,5 tys. mieszkańców. Rysowanie w połowie rozdzielczości podczas lotu sprawdziłem i odrzuciłem, bo wygląda gorzej |
+| 5 | średni | Kronika: 80 ofiar bomby zamiast 180, „wybuch wulkanu” po lancy, lanca bez wpisu | Wszystkie ofiary jednej katastrofy w jednym wpisie, prawdziwa przyczyna, wpis o każdej broni użytej w osadzie (D94) |
+| 6 | średni | „Klęski: często”, a przez pierwsze 27 lat nic się nie dzieje | Pierwsze klęski w latach 9–11, a drobne wieści wypełniają ciche lata (D94) |
+| 7 | średni | Bruk na urwisku, okręty na plaży, oddział w rzece obok mostu, ratusz w poprzek rzeki | Wszystko na swoim miejscu (D95) |
+| 8 | drobny | Kronikę zasypują następstwa tronu | Są drobną wieścią, w kronice bliźniaczego świata jest 168 wpisów zamiast 241 (D94) |
+| 9 | drobny | Kałuże jak odłamki, cień pełnej korony pod nagim drzewem, kolorowe punkty na graniach, świecąca ściana morza w nocy | Wszystkie cztery naprawione (D92, D96) |
+| 10 | drobny | Komunikaty zasłaniają menu map, puste miniatury, dwa zielone państwa obok siebie, „Jurta” przy murowanym domu, Escape otwiera menu zamiast zdjąć mapę | Naprawione, barwy państw wybierane są tak, żeby się różniły (D96) |
+| – | drobny | „Trwa bitwa, 15 osób”, a ludzi nie widać w małym oknie | Bitwa toczyła się w wodzie. Oddziały jej unikają, a w małym oknie kamera podchodzi bliżej |
+
+Przy sprawdzaniu znalazłem jeszcze ludzi, których rzeka odcięła od osady i którzy bez końca szukali drogi do domu (D95), oraz
+awarię rysowania, która zamrażała okno zamiast zapisać świat (D92).

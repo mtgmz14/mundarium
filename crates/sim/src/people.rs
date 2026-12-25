@@ -86,6 +86,8 @@ impl World {
 
         // Swept into deep water: swim for the nearest shore.
         if self.map.depth(c) > 0.75 && !self.map.on_road(pos) && !matches!(plan, Plan::Trade | Plan::Party | Plan::Fight) && !self.people[id].inside {
+            // Whoever crosses on purpose knows where to go, and gets cold all the same.
+            if plan == Plan::Swim && !self.people[id].path.is_empty() { self.hurt(id, 3.0, Fate::Peril(Peril::Flood)); return; }
             let shore = self.map.disc(pos, 9.0).into_iter().filter(|&(i, _)| self.map.depth(i) < 0.4).min_by(|a, b| a.1.total_cmp(&b.1));
             if self.hurt(id, 13.0, Fate::Peril(Peril::Flood)) { return; }
             if let Some((i, _)) = shore { let p = &mut self.people[id]; p.path = vec![i as u32]; p.plan = Plan::Flee; p.until = now + 60; p.load = None; }
@@ -280,6 +282,7 @@ impl World {
                 } else { self.done(id); }
             }
             Plan::Flee => { if self.tick >= p.until || p.path.is_empty() { self.done(id); } }
+            Plan::Swim => self.done(id),
             Plan::Douse => self.douse(id, here),
             Plan::Join => { let c = p.cell as usize; if !here && p.stage < 3 { let s = p.stage + 1; self.go(id, c, Plan::Join, s); } else { self.done(id); } }
             Plan::Trade => self.trade_on(id, here),
@@ -289,28 +292,37 @@ impl World {
     /// Left behind far away, after a lost battle or a broken caravan, or cut off by water: nothing matters more than the way
     /// home. Who finds none stays with whoever lives nearby.
     fn head_home(&mut self, id: Id) {
-        let (pos, town) = (self.people[id].pos, self.people[id].town);
-        let heart = self.square(town);
+        let heart = self.square(self.people[id].town);
         let c = self.dry(heart, heart);
-        match self.route(pos, c, false, true) {
-            Some(path) => { let now = self.tick; let p = &mut self.people[id]; p.path = path; p.plan = Plan::Join; p.stage = 0; p.cell = c as u32; p.until = now + 1; p.inside = false; }
-            None => { self.people[id].stage = 0; self.homeless(id); }
-        }
+        if !self.go_round(id, c) { self.people[id].stage = 0; self.homeless(id); }
+    }
+    /// Sets off for a place that matters, by a long way round if need be, or through a river if there is none.
+    fn go_round(&mut self, id: Id, c: usize) -> bool {
+        let Some((path, swim)) = self.way_home(self.people[id].pos, c) else { return false };
+        let now = self.tick;
+        let p = &mut self.people[id];
+        (p.path, p.plan, p.stage, p.cell, p.until, p.inside) = (path, if swim { Plan::Swim } else { Plan::Join }, 0, c as u32, now + 1, false);
+        true
     }
     /// Someone without a town looks for the nearest one that would take them and can be reached.
     fn homeless(&mut self, id: Id) {
         let (pos, culture) = (self.people[id].pos, self.people[id].culture);
         let land = |p: Vec2| self.land[self.map.cell(p)];
         let here = land(pos);
-        let best = self.towns.iter().filter(|(_, t)| { let l = land(t.pos); l == here || l == 0 || here == 0 }).map(|(i, t)| (i, t.pos.distance(pos) + if t.culture == culture { 0.0 } else { 35.0 })).filter(|x| x.1 < 160.0).min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((t, _)) = best {
-            self.move_in(id, t);
+        // A town on another shore counts as well if it is not far across.
+        let mut near: Vec<(f32, Id)> = self.towns.iter().filter_map(|(i, t)| { let (l, d) = (land(t.pos), t.pos.distance(pos)); (d < 45.0 || l == here || l == 0 || here == 0).then_some((d + if t.culture == culture { 0.0 } else { 35.0 }, i)) }).filter(|x| x.0 < 160.0).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, t) in near.iter().take(3) {
             let c = self.map.cell(self.towns[t].pos);
-            if let Some(path) = self.route(pos, c, false, true) { let now = self.tick; let p = &mut self.people[id]; p.path = path; p.plan = Plan::Join; p.stage = 0; p.cell = c as u32; p.until = now; return; }
-        } else {
-            // Nobody left to join: start over where they stand, if anyone can.
-            let c = self.map.cell(pos);
-            if !self.towns.has(self.people[id].town) && self.map.depth(c) < 0.2 && self.map.owner[c] == 0 && self.people[id].age(self.tick) > 14.0 { let st = self.new_state(culture, id); self.new_town(culture, st, pos, vec![id], false); return; }
+            if self.go_round(id, c) { self.move_in(id, t); return; }
+        }
+        // Nobody left to join: start over where they stand, if anyone can. Who has a town somewhere waits a little longer.
+        let c = self.map.cell(pos);
+        let own = self.towns.get(self.people[id].town).map(|t| t.state);
+        if (near.is_empty() && own.is_none() || self.rng.chance(0.1)) && self.map.depth(c) < 0.2 && self.map.owner[c] == 0 && self.people[id].age(self.tick) > 14.0 {
+            let st = own.unwrap_or_else(|| self.new_state(culture, id));
+            self.new_town(culture, st, pos, vec![id], false);
+            return;
         }
         let q = pos + self.in_disc(6.0);
         let c = self.map.cell(q);
@@ -799,8 +811,8 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let l = d.length();
     let bridge = map.on_road(p.pos);
     let wet = if bridge { 0.0 } else { map.depth(here) };
-    // Boats wait on rivers and seas, and they pass below bridges; whom a flood takes by surprise has to swim.
-    let sails = map.water[here] - map.height[here] > FORD && (!bridge || p.act == Act::Sail && map.road[next] == 0);
+    // Boats of traders wait on rivers and seas, and they pass below bridges; everybody else has to swim.
+    let sails = p.plan == Plan::Trade && map.water[here] - map.height[here] > FORD && (!bridge || p.act == Act::Sail && map.road[next] == 0);
     let mut v = PACE * p.culture.traits().walk;
     v *= match map.road[here] { 0 => if map.tree[here] != 0 { 0.82 } else { 0.95 }, 1 => 1.12, 2 => 1.28, _ => 1.5 };
     if sails { v *= 1.35; } else if wet > FORD { v *= 0.42; } else if wet > 0.1 { v *= 0.6; }
@@ -823,7 +835,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     p.act = if sails { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
     let c = map.cell(p.pos);
     if c != here {
-        if map.depth(c) > FORD + 0.35 && p.plan != Plan::Trade && map.depth(here) <= FORD && !map.on_road(p.pos) { p.pos = p.prev; p.path.clear(); return true; }
+        if map.depth(c) > FORD + 0.35 && !matches!(p.plan, Plan::Trade | Plan::Swim) && map.depth(here) <= FORD && !map.on_road(p.pos) { p.pos = p.prev; p.path.clear(); return true; }
         if map.depth(c) <= 0.05 && map.occ[c] == 0 && map.crop[c] == 0 {
             let w = map.wear[c];
             map.wear[c] = w.saturating_add(if w > 120 { 1 } else { 2 });

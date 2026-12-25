@@ -569,3 +569,57 @@ Gra ma działać godzinami na drugim ekranie, więc musi przetrwać kłopoty ze 
   czas, w którym spóźnia się większość obrazów. Karta, która potrzebuje więcej niż ćwierć sekundy na obraz, też dostaje
   mniejszą ostrość, wcześniej gra uznawała, że to nic nie daje.
 - **Zrzut i miniatura zapisu** powstają również wtedy, gdy okno jest zasłonięte i nie przyjmuje obrazów.
+
+## D92. Światło, które liczy się tak samo wszędzie
+Krytyk rundy 3 znalazł przy krawędzi świata prostokąty, pasy i jaskrawe plamy. Złożyły się na to trzy błędy na samym procesorze:
+- **Woda.** Siatka, która przelicza obraz ziemi z dawnego światła na obecne, traktowała wodę jak dno. Woda ma teraz własny
+  rachunek, ten sam co przy malowaniu. Prawie czarne punkty schodziły poniżej zera i dawały pełną czerwień albo błękit, teraz
+  zatrzymują się na zerze.
+- **Krawędź mapy.** Tablica cieni kończyła się ułamek próbki za wcześnie, więc obrazy przy krawędzi nigdy nie dostawały nowego
+  światła, a z nimi czekała cała reszta: światło i mapy (klawisz L) stały w miejscu. Teraz tablica sięga zawsze poza mapę.
+- **Grzbiety.** Światło liczone raz na cztery punkty bierze się ze środka tych punktów, które naprawdę leżą na trójkącie. Na
+  trójkącie cieńszym od punktu środek czwórki wypadał daleko obok i zostawały kolorowe kropki.
+Przy okazji: błąd w wątku rysującym zamrażał okno. Teraz dochodzi do głównego wątku, a gra zapisuje świat, zanim się zamknie.
+
+## D93. Mur widziany ze środka miasta
+Mury planowane po kawałku nachodziły na siebie, a naprawy po wojnie sypały je na stos. Teraz obowiązuje jedna zasada: ze środka
+miasta mur widać w każdym kierunku dokładnie raz. Nie może więc przeciąć sam siebie ani się nawarstwić. Do tego granica między
+sąsiednimi osadami, za którą cudzy mur nie wchodzi, dodatkowy element na ostrym zakręcie i rozbiórka tego, co niczego nie
+chroni. Stare zapisy porządkują się same. W czterech światach i w światach krytyka nie ma już ani jednego zwału.
+
+## D94. Co jest wieścią
+- Ofiary błysku, krateru i fali uderzeniowej liczą się jako jedna katastrofa, a pożar po lancy nie udaje wulkanu.
+- Następca tronu jest drobną wieścią, bo kto czytał o śmierci władcy, ten wie, że przyjdzie nowy. Sojusze są ważne tylko między
+  pięcioma największymi państwami.
+- Gdy przez półtora roku nie zdarzy się nic ważnego, ważna staje się drobna wieść. Najdłuższa cisza w dwunastu światach skróciła
+  się z 4–9 do 2–5 lat.
+- Przy klęskach „często” pierwsze trzęsienia i wichury przychodzą od drugiego roku, a wulkan i meteoryt dopiero od piątego i z
+  rosnącą siłą, bo garstka szałasów by ich nie przetrwała.
+
+## D95. Wszystko na swoim miejscu
+- **Ratusz** staje na suchym i równym gruncie pośrodku osady, a zniszczony jest odbudowywany. Wcześniej w starych światach
+  brakowało go w co piętnastym mieście.
+- **Oddział** idzie mostem, jeśli jest w pobliżu, i nie ustawia się do bitwy w wodzie. **Okręt** wypływa dopiero tam, gdzie ma
+  wodę pod kilem. Kto idzie mostem nad głębiną, idzie, a nie płynie łódką.
+- **Droga** na stoku kosztuje więcej, więc trawersuje, a na zboczu o nachyleniu ponad 0,9 nie ma płyt.
+- **Odcięci od domu.** Tazgarowie przenieśli kiedyś obóz za rzekę i sześćdziesiąt osób zostało na cyplu bez drogi powrotu.
+  Każda co kilka sekund szukała jej od nowa po całym kraju, przez co krok świata trwał do 115 ms, a w ich mieście nikt nic nie
+  budował. Teraz kto nie ma drogi, przepływa do 14 pól głębokiej wody i traci przy tym siły. Gdy woda jest szersza, przyłącza
+  się do kogoś po swojej stronie albo zakłada własną osadę. Szukanie drogi kończy się w zasięgu, który ma sens przy danej
+  odległości. Średni krok tego świata skrócił się z 15,8 do 2,5 ms.
+
+## D96. Drobne rzeczy z bliska
+- **Kałuże** wyglądały jak odłamki szkła, bo miały morską pianę i proste brzegi. Ziemia wie teraz, jak głęboka jest najgłębsza
+  woda w promieniu sześciu pól: bez głębi nie ma piany, a brzeg biegnie po nierównościach gruntu.
+- **Nagie drzewa** rzucają cień konarów i lekką siatkę gałązek zamiast plamy pełnej korony.
+- **Barwa państwa** wybierana jest tak, żeby różniła się od barw sąsiadów. W ośmiu światach przez 150 lat na 530 par sąsiadów
+  siedem ma barwy, które trudno odróżnić.
+- **Małe okno**: obserwator podchodzi bliżej, bo z odległości dobrej dla całego ekranu ludzie byli tam niewidoczni.
+
+## D97. Błysk na gotowym obrazie
+Na samym procesorze obraz składa się z kilku klatek, a błysk pioruna trwa ułamek sekundy. Rozjaśniał więc co czwarty punkt i
+zostawiał siatkę. Teraz świat jest rysowany w spokojnym świetle, a błysk rozjaśnia gotowy obraz, wszystko jednakowo. Karta
+graficzna rysuje każdy obraz w całości i dalej oświetla nim świat.
+
+Sprawdziłem też rysowanie w połowie rozdzielczości podczas ruchu kamery, bo krytyk uznał przeloty za nieostre. Średni błąd
+wobec pełnego obrazu był większy (7,2–17,4 zamiast 6,5–8,9 na 255), a obraz wyraźnie mniej ostry, więc zostaje tkanie.

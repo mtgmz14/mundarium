@@ -43,7 +43,7 @@ impl Good { pub const ALL: [Good; GOODS] = [Good::Food, Good::Wood, Good::Stone,
 
 /// The errand a person is currently on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse }
+pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim }
 
 /// Lines of a personal life story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

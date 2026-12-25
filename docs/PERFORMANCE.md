@@ -128,6 +128,25 @@ Zmiany D81 i D88 rysują więcej niż wersja przed nimi. Pomiar jak wyżej: 1920
 - Pamięć w gęstym świecie: 409 → 396 MB, bo modele dla procesora powstają dopiero wtedy, gdy coś pierwszy raz pojawia się
   w scenie (D65).
 
+### Obserwator w dużych światach
+Trzy minuty lotów obserwatora z ustawieniami, jakie dostaje nowy gracz, 1920×1080, nic innego nie działa. Pierwszych 10 s po
+wczytaniu nie liczę.
+
+| Świat | średnio | najgorsze 10 s | krok świata, średnio |
+|---|---|---|---|
+| kontynent 640×640, 5,5–5,9 tys. mieszkańców, przed zmianą szukania drogi (D95) | 57,3 kl./s | 54,4 | 7–33 ms |
+| ten sam po zmianie | **58,1** | 54,3 | 4–7 ms |
+| 512×512, 8,2–8,5 tys. mieszkańców, przed zmianą | 57,1 | 52,9 | – |
+| burza nad miastem, 230 osób w kadrze | 53,0 | 49,0 | – |
+
+Sam krok świata bez rysowania obok, średnio / najdłużej z 2000 kroków:
+
+| Mieszkańcy | 5,6 tys. (kontynent) | 8,3 tys. | 10,4 tys. | 9,3 tys. (big16) | 5,4 tys. (wyspy) |
+|---|---|---|---|---|---|
+| ms | 2,0–3,5 / 21 | 2,5–3,5 / 18 | 3,3–4,3 / 16 | 3,5–6,1 / 23 | 2,0–3,2 / 15 |
+
+Przy prędkości 10× na krok jest 10 ms, więc każdy z tych światów nadąża.
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 
@@ -153,6 +172,11 @@ roku 126 do 319, w tym zapisy i wczytania w trakcie ([zadanie](https://github.co
 | najdłuższe klatki | 386, 380, 378 i 357 ms, wszystkie przy zapisie i wczytaniu |
 
 Pamięć trzyma się około 320 MB i czasem spada, więc wycieku nie widać. Test powtórzę z wersją końcową.
+
+Wersja 0.9.0-beta.3, 65,4 minuty, ten sam świat od roku 125 do 292
+([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51788186791)): średnio 59,9 kl./s, najgorsze 10 s 56,6, bez błędu.
+Pamięć 448 MB w pierwszych pięciu minutach i 522 MB w ostatnich. Większość wzrostu to większy świat (od 3,3 do 8,9 tys.
+mieszkańców). W ostatnich 25 minutach mieszkańców już nie przybywało, a najwyższe wartości leżały między 517 a 538 MB.
 
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).

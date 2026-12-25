@@ -10,6 +10,32 @@
 - The game survives a graphics driver that starts anew, and a slow card no longer falls minutes behind and fills the memory. /
   Gra przetrwa ponowne uruchomienie sterownika karty graficznej, a wolna karta nie zostaje już w tyle i nie zapełnia pamięci.
 - Nobody builds a house on a volcano while it is erupting. / Nikt nie stawia domu na wulkanie, który właśnie wybucha.
+- On the processor alone water no longer shows dark patches or coloured bands when the light changes, and the picture settles
+  at the edge of the world too. / Na samym procesorze woda nie ma już ciemnych plam ani kolorowych pasów przy zmianie
+  światła, a obraz uspokaja się także przy krawędzi świata.
+- Lightning and explosions light everything alike, without a pattern of points. / Pioruny i wybuchy rozjaśniają wszystko
+  jednakowo, bez siatki punktów.
+- No bright dots on ridges, puddles with a natural rim, and bare trees throw the light shadow of their branches. / Grzbiety gór
+  bez jasnych kropek, kałuże z naturalnym brzegiem, a nagie drzewa rzucają lekki cień gałęzi.
+- Town walls stand in one line, never in heaps, and never run through a neighbouring town. / Mury stoją w jednej linii, nie
+  tworzą zwałów i nie przecinają sąsiedniej osady.
+- Armies use the bridge instead of wading beside it, ships set out only where there is water under the keel, and town halls
+  stand on dry, level ground and are rebuilt when lost. / Oddziały idą mostem zamiast wpław obok niego, okręty wypływają tylko
+  tam, gdzie mają wodę pod kilem, a ratusze stoją na suchym i równym gruncie i są odbudowywane.
+- Paths climb steep slopes at an angle and no slabs lie on cliffs. / Ścieżki trawersują strome stoki, a na urwiskach nie leżą
+  płyty.
+- People cut off from their town by a river swim home, and those who cannot start a town of their own. Large worlds run more
+  evenly because of it. / Ludzie odcięci od swojej osady rzeką wracają wpław, a gdy się nie da, zakładają własną. Duże światy
+  działają dzięki temu równiej.
+- The chronicle counts every victim of a disaster, names the true cause, says less about successions in small states and tells
+  small news in quiet years. / Kronika liczy wszystkie ofiary klęski, podaje prawdziwą przyczynę, mniej pisze o następcach
+  tronu w małych państwach, a w spokojnych latach opowiada też drobne wieści.
+- With disasters set to "often" the first ones come earlier. / Przy klęskach „często” pierwsze przychodzą wcześniej.
+- Neighbouring states get colours that differ clearly, messages keep clear of the map menu, every save in the list has its
+  picture, and Escape takes the map away before it opens the menu. / Sąsiednie państwa mają wyraźnie różne barwy, komunikaty nie
+  zasłaniają menu map, każdy zapis na liście ma miniaturę, a Escape najpierw zdejmuje mapę, a dopiero potem otwiera menu.
+- In the small window the observer comes closer to the people. / W małym oknie obserwator podchodzi bliżej ludzi.
+- Should the game ever crash, it saves the world first. / Gdyby gra miała awarię, najpierw zapisze świat.
 
 ## 0.9.0-beta.3
 

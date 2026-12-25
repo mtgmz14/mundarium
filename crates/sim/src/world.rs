@@ -3,7 +3,7 @@ use crate::chronicle::*;
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{Pather, Way, label_land};
+use crate::path::{FORD, Pather, SWUM, Way, label_land};
 use crate::util::*;
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -273,6 +273,17 @@ impl World {
         let a = self.map.cell(from);
         if !sail && self.land[a] != 0 && self.land[to] != 0 && self.land[a] != self.land[to] { return None; }
         lap!(14, self.pather.find(&self.map, a, to, if sail { Way::Sail } else { Way::Foot }, if far { 90_000 } else { 2600 }))
+    }
+    /// The way home, or to anybody who would take somebody in: on foot, or else through a river that is not too wide. Tells
+    /// whether one has to swim. The search goes no farther than makes sense for the distance, as it is often in vain.
+    pub fn way_home(&mut self, from: Vec2, to: usize) -> Option<(Vec<u32>, bool)> {
+        let a = self.map.cell(from);
+        let d = from.distance(self.map.center(to));
+        let most = ((d * d * 6.0) as usize + 6000).min(90_000);
+        if (self.land[a] == 0 || self.land[to] == 0 || self.land[a] == self.land[to]) && let Some(p) = lap!(14, self.pather.find(&self.map, a, to, Way::Foot, most)) { return Some((p, false)); }
+        let p = lap!(14, self.pather.find(&self.map, a, to, Way::Swim, most.min(30_000)))?;
+        let deep = p.iter().filter(|&&c| self.map.road[c as usize] == 0 && self.map.depth(c as usize) > FORD).count();
+        (deep <= SWUM).then_some((p, true))
     }
     /// Path between two towns, remembered for a few years because caravans reuse it.
     pub fn town_route(&mut self, a: Id, b: Id, sail: bool) -> Option<Vec<u32>> {

@@ -8,6 +8,8 @@ const BLOCKED: f32 = f32::INFINITY;
 pub const FORD: f32 = 0.6;
 /// A road through deeper water than this needs a bridge: further up than the knee nobody wades every day.
 pub const SHALLOW: f32 = 0.15;
+/// Cells of deep water that somebody swims through who has no other way home.
+pub const SWUM: usize = 14;
 /// Nobody lays a road up anything steeper, in height per cell.
 pub const PITCH: f32 = 1.25;
 /// Slabs lie where a cart could be drawn up. On steeper ground a road stays a trodden path.
@@ -28,16 +30,17 @@ const UNREACHED: u32 = 15;
 #[derive(Default)]
 pub struct Pather { node: Vec<Node>, run: u32, heap: BinaryHeap<Reverse<u64>> }
 
-/// Who looks for a way: people on foot, a ship, or builders who plan a road and may put piles into water that is not too deep.
+/// Who looks for a way: people on foot, a ship, builders who plan a road and may put piles into water that is not too deep, or
+/// somebody cut off who would rather swim than stay where they are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Way { Foot, Sail, Build }
+pub enum Way { Foot, Sail, Build, Swim }
 
 /// Cost of entering `c`, before slope.
 #[inline]
 pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let road = map.road[c];
     let deep = map.depth(c);
-    if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < 1.9 => 7.0, _ => BLOCKED }; }
+    if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < 1.9 => 7.0, Way::Swim => 9.0, _ => BLOCKED }; }
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.

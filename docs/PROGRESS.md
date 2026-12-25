@@ -1,10 +1,9 @@
 # Postęp
 
 ## Teraz
-Etap 5. Rundy krytyki 1 i 2 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Zasady symulacji po
-zmianach D71–D85 są sprawdzone w serii światów. Od tego czasu doszły praca w tle po kawałku (D87) oraz nowa woda i miękkie
-boki cieni na samym procesorze (D88). Runda 3 z nowym krytykiem, który sprawdza też poprawki z drugiej, idzie na wersji
-0.9.0-beta.3.
+Etap 5. Rundy krytyki 1, 2 i 3 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 3
+(D92–D97) idą do wydania 0.9.0-beta.4, a na nim zacznie się runda 4. Jedna z następnych rund oceni też obraz z karty
+graficznej.
 
 Balans 24 światów po 400 lat ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51758290014)): żaden nie wymarł,
 na końcu 2339–6860 mieszkańców, udziały ludów 36/18/21/25 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery ludy żyją w
@@ -23,10 +22,13 @@ Najdłuższa cisza w kronice trwa średnio 6 lat, a po roku 200 trzy lata.
 - Beta 1 na prawdziwych systemach: instalator i wersja przenośna na Windows 2022 i 2025, Linux i macOS. Wykryła awarię przy
   przejściu do mniejszego świata (naprawiona, z testem) i błędne modele na wirtualnych Macach (naprawione w becie 2).
 - Pierwsza seria 24 światów po 400 lat: żaden nie wymarł i żaden nie zastygł, za słabi byli tylko Skarnowie.
+- Beta 3: godzina na Windowsie bez błędu przy 59,9 kl./s. Gra przeżywa ponowne uruchomienie sterownika karty, sprawdzone na
+  Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
 - Końcowa seria światów po zamrożeniu symulacji i raport z balansu.
-- Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`); beta 2 przeszła go na Windowsie.
+- Kilkugodzinny pomiar pamięci: w becie 3 po ustaleniu się liczby mieszkańców zostawał powolny wzrost.
+- Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`); beta 2 i 3 przeszły go na Windowsie.
 - Co najmniej pięć rund krytyki przez osobnego subagenta.
 - Świeże zrzuty do README, budowanie z czystego klona, wydanie 1.0.0 i sprawdzenie jego instalatora.
 

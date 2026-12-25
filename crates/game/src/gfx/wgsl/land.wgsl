@@ -216,7 +216,8 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let f = 0.03 + 0.97 * pw(1.0 - max(dot(n, v), 0.0), 5.0);
   col = mix(col, g.fog.rgb * 1.15 + g.sky.rgb * 0.5, sat(f * 1.35));
   let hv = normalize(v + g.sun.xyz);
-  col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * 1.7);
+  // A river mirrors the sun in smaller pieces than the sea.
+  col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * mix(1.7, 0.7, sm(0.02, 0.15, run)));
   // Glitter where small waves catch the light: around the place where a calm sea would show the sun.
   let sp = textureSample(t_noise, s_rep, p / 3.1 + vec2(t * 0.05, -t * 0.03)).r * textureSample(t_noise, s_rep, p / 2.3 - vec2(t * 0.04, t * 0.05)).r;
   col += (g.sun_col.rgb * shade * pw(hv.y, 14.0) + lamps(p) * 0.3) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
@@ -233,7 +234,7 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   // White water: thin threads carried by the current, long streaks where the river falls steeply.
   let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
   let thread = mix(w0, w1, mixer);
-  foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.55 * sm(0.14, 0.04, g.low.w) * sm(1.0, 0.6, run));
+  foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.30 * sm(0.14, 0.04, g.low.w) * sm(1.0, 0.6, run));
   let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.84 - 0.30 * rush;
   foam = max(foam, sm(top - 0.13, top + 0.17, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
   foam = max(foam, sm(0.86, 0.99, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.24 * sm(2.0, 4.0, d) * sm(0.02, 0.10, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));

@@ -156,6 +156,40 @@ fn the_lost_find_a_home() {
     assert!(gone <= 2 && back + gone == lost.len(), "{back} of {} came home, {gone} died", lost.len());
 }
 
+/// Whoever is cut off by a river with neither bridge nor ford swims home. Across a wide water nobody can, and after a while
+/// those left behind live on their own.
+#[test]
+fn water_does_not_part_people_for_ever() {
+    const ISLE: f32 = 11.0;
+    for wide in [5.0, 24.0] {
+        let mut w = world(16, 256, [3; 4]);
+        run(&mut w, 20);
+        // A place in the middle of nowhere, within reach of a town.
+        let from = |w: &World, p: Vec2| w.towns.iter().map(|(_, t)| t.pos.distance(p)).fold(1e9, f32::min);
+        let far = (0..w.map.len()).filter(|&c| w.map.depth(c) < 0.02 && w.map.owner[c] == 0 && w.map.slope(c) < 0.3).map(|c| w.map.center(c)).filter(|&p| from(&w, p) > wide + ISLE + 9.0 && p.min_element() > 40.0 && p.max_element() < 216.0).min_by(|a, b| from(&w, *a).total_cmp(&from(&w, *b))).unwrap();
+        let level = w.map.height[w.map.cell(far)];
+        for (c, d) in w.map.disc(far, ISLE + wide) { if d > ISLE { (w.map.height[c], w.map.water[c]) = (level - 2.0, level - 0.3); w.map.tree[c] = 0; w.map.road[c] = 0; } else { w.map.height[c] = level; } }
+        w.land = mundarium_sim::path::label_land(&w.map);
+        let home = w.nearest_town(far, 1e9).unwrap();
+        let lost: Vec<Id> = w.towns[home].people.iter().copied().filter(|&p| (16.0..40.0).contains(&w.people[p].age(w.tick)) && w.people[p].party.none()).take(8).collect();
+        for (i, &p) in lost.iter().enumerate() { let q = &mut w.people[p]; q.pos = far + Vec2::splat(i as f32 * 0.1); q.path.clear(); q.plan = Plan::None; q.inside = false; }
+        let (mut back, mut swam, mut rowed, mut own) = (vec![false; lost.len()], 0, 0, 0);
+        for _ in 0..3 * YEAR {
+            w.tick();
+            w.fx.clear();
+            for (b, &p) in back.iter_mut().zip(&lost) { if let Some(q) = w.people.get(p) {
+                *b |= q.pos.distance(far) > ISLE + wide + 1.0;
+                if q.party.none() && !w.map.on_road(q.pos) && w.map.depth(w.map.cell(q.pos)) > 1.0 { swam += 1; rowed += (q.act == Act::Sail) as usize; }
+            } }
+            own = own.max(w.towns.iter().filter(|(_, t)| t.pos.distance(far) < ISLE).count());
+        }
+        let back = back.iter().filter(|b| **b).count();
+        println!("{wide} cells of water, a town at {:.0}: {back} of {} came home, {swam} steps in the water, {rowed} of them in a boat, {own} towns on the island", from(&w, far), lost.len());
+        assert!(lost.len() >= 6 && rowed == 0);
+        if wide < 10.0 { assert!(back + 2 >= lost.len() && swam > 0, "only {back} of {} swam home", lost.len()); } else { assert!(back == 0 && own > 0, "{back} crossed {wide} cells of water, {own} towns on the island"); }
+    }
+}
+
 /// Places between two neighbouring pieces of a town's wall where anybody could walk in: dry and without a house.
 fn breaches(w: &World, town: Id) -> (usize, usize) {
     let t = &w.towns[town];
