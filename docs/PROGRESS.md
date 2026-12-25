@@ -1,12 +1,14 @@
 # Postęp
 
 ## Teraz
-Etap 5. Rundy krytyki 1 i 2 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Następny krok to
-nowa seria balansu po zmianach zasad (D71–D84), potem runda 3 z nowym krytykiem, który sprawdza też poprawki z drugiej.
+Etap 5. Rundy krytyki 1 i 2 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Zasady symulacji po
+zmianach D71–D85 są sprawdzone w serii światów. Następny krok to runda 3 z nowym krytykiem, który sprawdza też poprawki z
+drugiej.
 
-Balans 24 światów po 400 lat po zmianach zasad ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51700496879)):
-żaden nie wymarł, na końcu 2793–6598 mieszkańców, udziały ludów 31/18/20/31 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery
-ludy żyją w każdym świecie, 18,7 wojny i 2,3 buntu na 100 lat, najdłuższa cisza w kronice średnio 8,1 roku.
+Balans 24 światów po 400 lat ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51758290014)): żaden nie wymarł,
+na końcu 2339–6860 mieszkańców, udziały ludów 36/18/21/25 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery ludy żyją w
+każdym świecie. Na 100 lat przypada 22,5 wojny, 7,0 buntu, 3,9 upadłego państwa, 2,8 suszy i 1,6 ukończonego wielkiego dzieła.
+Najdłuższa cisza w kronice trwa średnio 6 lat, a po roku 200 trzy lata.
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.

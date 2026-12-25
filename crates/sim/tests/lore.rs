@@ -88,27 +88,37 @@ fn starve(w: &mut World, id: Id, years: f32) {
 }
 #[test]
 fn famine_kills_and_its_end_is_told() {
-    let (mut starved, mut told) = (0, 0);
-    for seed in [5, 9, 13, 21] {
+    let (mut starved, mut hard, mut ended) = (0, 0, 0);
+    for seed in [3, 5, 7, 9, 11, 13, 16, 21] {
         let mut w = world(seed, 192);
         run(&mut w, YEAR * 40);
         let (id, _) = biggest(&w);
         let (from, before) = (w.tick, w.tally.by_hunger);
         starve(&mut w, id, 1.8);
-        for _ in 0..3 { run(&mut w, YEAR / 2); if w.towns.has(id) { w.towns[id].stock[Good::Food as usize] *= 0.2; } }
-        // Some towns take years to recover, others are left; either way there comes a day without famine.
-        let mut worst = 0;
-        for _ in 0..24 { run(&mut w, YEAR / 2); worst = worst.max(w.lore.hunger.values().map(|h| h.1).max().unwrap_or(0)); if w.lore.hunger.is_empty() && w.tick > from + YEAR * 4 { break; } }
+        // Some towns take years to recover, others are left; either way there comes a day without famine, and it is told.
+        let mut known: std::collections::BTreeMap<Id, (String, u32)> = Default::default();
+        for half in 0..27 {
+            run(&mut w, YEAR / 2);
+            if half < 3 && w.towns.has(id) { w.towns[id].stock[Good::Food as usize] *= 0.2; }
+            for (&t, h) in &w.lore.hunger { if h.1 > 2 && let Some(x) = w.towns.get(t) { known.insert(t, (x.name.clone(), h.1)); } }
+            for t in known.keys().copied().filter(|t| !w.lore.hunger.contains_key(t)).collect::<Vec<_>>() {
+                let (name, n) = known.remove(&t).unwrap();
+                let end = w.chronicle.entries.iter().filter(|e| e.tick >= from).find_map(|e| match &e.fact { Fact::FamineEnded { town, dead } if *town == name => Some(*dead), Fact::TownLost { town, .. } if *town == name => Some(0), _ => None });
+                println!("seed {seed}: {n} starved in {name}, {}", match end { Some(0) => "the town is gone".into(), Some(d) => format!("the chronicle says {d}"), None => "nobody knows".to_string() });
+                assert!(end.is_some_and(|d| d == 0 || d >= n), "{n} people starved in {name} and the chronicle says {end:?}");
+                hard += 1;
+                if end != Some(0) { ended += 1; }
+            }
+            if half > 8 && w.lore.hunger.is_empty() { break; }
+        }
+        assert!(known.is_empty(), "still hungry after thirteen years: {known:?}");
         starved += w.tally.by_hunger - before;
-        let ends: Vec<u32> = w.chronicle.entries.iter().filter(|e| e.tick >= from).filter_map(|e| if let Fact::FamineEnded { dead, .. } = &e.fact { Some(*dead) } else { None }).collect();
-        println!("seed {seed}: {} starved, worst famine {worst}, told {ends:?}, after {:.1} years", w.tally.by_hunger - before, (w.tick - from) as f32 / YEAR as f32);
-        told += ends.iter().sum::<u32>();
         assert!(w.people.len() > 40, "one famine is not the end of the world");
         assert!(w.chronicle.entries.iter().any(|e| e.tick >= from && matches!(e.fact, Fact::DroughtEnded { rain: false, .. })), "the drought came to an end");
     }
-    println!("{starved} starved, {told} told");
-    assert!(starved >= 8, "only {starved} people starved in four famines");
-    assert!(told > 0 && told as u64 <= starved as u64, "{told} of {starved}");
+    println!("{starved} starved, {hard} hard famines, {ended} of them survived");
+    assert!(starved >= 16, "only {starved} people starved in eight famines");
+    assert!(hard >= 2 && ended >= 1, "{hard} hard famines, {ended} survived");
 }
 
 #[test]

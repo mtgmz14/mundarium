@@ -427,7 +427,7 @@ pożarem i głodem. Ustawienie „Klęski: często” uderza częściej (3,2 raz
 ## D74. Wielkie dzieła
 Każdy lud może wznieść jedną wielką budowlę: Halmarowie katedrę, Tazgarzy kolosalnego rumaka, Yrveni drzewo z domami w
 koronie, Skarnowie kamiennego strażnika. Zaczyna ją stolica państwa w pokoju, z pełnym spichlerzem i zadowolonymi
-mieszkańcami, od trzeciej epoki. Budowa trwa 8–27 lat i widać ją z daleka jako rusztowanie. Ukończona podnosi nastroje i
+mieszkańcami, od trzeciej epoki. Budowa trwa 7–22 lat i widać ją z daleka jako rusztowanie. Ukończona podnosi nastroje i
 szacunek sąsiadów, zniszczona zostaje ruiną i żałobą. Następną tego samego ludu wolno zacząć dopiero po 80 latach i w innym
 mieście. Pomniki i wielkie dzieła nie są przebudowywane na styl nowej epoki, bo wtedy kronika ogłaszała je jako ukończone
 po raz drugi.

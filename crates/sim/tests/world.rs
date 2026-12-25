@@ -271,8 +271,8 @@ fn every_power_runs_without_breaking_the_world() {
 /// The same hard times are borne under a ruler of one's own people, but not under a stranger who came over the wall.
 #[test]
 fn hard_times_under_strangers_end_in_a_rising() {
-    let risen = |conquest: bool| {
-        let mut w = World::new(cfg(16, 256));
+    let risen = |seed: u64, conquest: bool| {
+        let mut w = World::new(cfg(seed, 256));
         run(&mut w, 600 * 110);
         let towns: Vec<_> = w.towns.iter().filter(|(i, t)| t.people.len() > 30 && w.states.get(t.state).is_some_and(|s| s.capital != *i && s.culture == t.culture)).map(|(i, t)| (i, t.culture, t.pos, t.state)).collect();
         assert!(towns.len() >= 4, "only {} towns to take", towns.len());
@@ -290,7 +290,9 @@ fn hard_times_under_strangers_end_in_a_rising() {
         }
         (under.iter().filter(|(t, s)| w.towns.get(*t).is_some_and(|t| t.state != *s)).count(), towns.len())
     };
-    let ((own, _), (strange, all)) = (risen(false), risen(true));
-    println!("of {all} towns {strange} left a strange ruler and {own} one of their own");
+    // Four worlds, because half a dozen towns more or less decide nothing.
+    let seen: Vec<_> = std::thread::scope(|all| { let each: Vec<_> = [16, 17, 18, 19].map(|seed| all.spawn(move || (risen(seed, false), risen(seed, true)))).into_iter().collect(); each.into_iter().map(|h| h.join().unwrap()).collect() });
+    for ((own, _), (strange, all)) in &seen { println!("of {all} towns {strange} left a strange ruler and {own} one of their own"); }
+    let (own, strange, all) = seen.iter().fold((0, 0, 0), |a, ((o, _), (s, n))| (a.0 + o, a.1 + s, a.2 + n));
     assert!(strange >= all / 2 && own * 2 <= strange, "of {all} towns {strange} left a strange ruler and {own} one of their own");
 }
