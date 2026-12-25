@@ -73,6 +73,8 @@ What two rounds of outside criticism found. / Co znalazły dwie rundy krytyki z 
   pływają w głębokiej wodzie, rwące rzeki pienią się, strome drogi mają stopnie, a cienie gór miękkie krawędzie.
 - Without a graphics card, too, the sea has waves with crests and surf that rolls towards the beach. / Także bez karty
   graficznej morze ma fale z grzbietami i przybój, który nadciąga ku plaży.
+- On Windows the world no longer stands still while another program keeps the processor busy. / Na Windowsie świat nie
+  zastyga już, gdy inny program zajmuje cały procesor.
 - Harbours and roads only where people can get to; abandoned building sites are cleared. / Przystanie i drogi tylko tam, dokąd
   da się dojść; porzucone place budowy znikają.
 - The name of a state follows the people who rule it and stands on every separate part of the country. / Nazwa państwa pochodzi
