@@ -68,6 +68,10 @@ impl Canvas {
     pub fn waves(&self) -> [usize; 3] { if let Back::Mill { soft, .. } = &self.back { soft.land.waves } else { [0; 3] } }
     pub fn missing(&self) -> usize { if let Back::Mill { soft, .. } = &self.back { soft.land.stats.missing } else { 0 } }
     pub fn weaving(&self) -> Option<[f32; 5]> { if let Back::Mill { soft, .. } = &self.back { Some(soft.loom.spent) } else { None } }
+    /// Megabytes kept for the next pictures: ground, tables of shadows, trees, people from afar, colours of things.
+    pub fn kept(&self) -> [f32; 5] {
+        if let Back::Mill { soft, .. } = &self.back { soft.weight().map(|v| v as f32 / 1048576.0) } else { [0.0; 5] }
+    }
     pub fn times(&self) -> Option<&crate::gfx::soft::Times> { if let Back::Mill { soft, .. } = &self.back { Some(&soft.times) } else { None } }
 
     /// Brings changes of the land and of the map laid over it.

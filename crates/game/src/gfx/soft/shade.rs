@@ -55,6 +55,8 @@ impl Shade {
         (self.row, self.stage) = (0, 0);
     }
     pub fn done(&self) -> bool { self.stage > 3 }
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { [&self.top, &self.s, &self.lit, &self.back].iter().map(|v| v.capacity() * 4).sum() }
     /// Only what lets light through is still missing.
     pub fn last(&self) -> bool { self.stage == 3 }
     /// Length of the shadow of a thing one unit high.

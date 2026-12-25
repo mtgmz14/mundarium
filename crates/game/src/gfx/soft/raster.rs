@@ -838,6 +838,8 @@ impl Cutout {
         let rim = body.chunks_exact(w).map(|r| match r.iter().position(|p| *p != [0; 8]) { Some(a) => (a as u16, r.iter().rposition(|p| *p != [0; 8]).unwrap() as u16), None => (u16::MAX, 0) }).collect();
         Cutout { w, h, body: body.chunks_exact(w).flat_map(|r| r.iter().copied().chain([[0; 8]])).collect(), rim }
     }
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { self.body.capacity() * 8 + self.rim.capacity() * 4 }
     /// It will be drawn in a moment.
     #[inline(always)]
     pub fn soon(&self) {

@@ -198,7 +198,14 @@ struct Tint { key: u64, at: u32, used: u32, known: Vec<u32> }
 impl Tints {
     pub fn new() -> Tints { Tints { slots: (0..1 << 14).map(|_| Mutex::default()).collect(), now: 0, on: false } }
     /// The next picture begins. Without `on` nothing is remembered.
-    pub fn turn(&mut self, on: bool) { self.now = self.now.wrapping_add(1); self.on = on; }
+    pub fn turn(&mut self, on: bool) {
+        self.now = self.now.wrapping_add(1); self.on = on;
+        // A few places are looked at in every picture; what has not been seen for half a minute is forgotten.
+        let from = self.now as usize * 64 % self.slots.len();
+        for t in &mut self.slots[from..from + 64] { let t = t.get_mut().unwrap_or_else(|e| e.into_inner()); if t.known.capacity() > 0 && self.now.wrapping_sub(t.used) > 1800 { *t = Tint::default(); } }
+    }
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { self.slots.iter().map(|t| t.lock().map_or(0, |t| t.known.capacity() * 4)).sum() }
     /// The colours of a thing as far as they are known; nothing if other things are using its places. They are kept for
     /// about `keep` pictures.
     fn find(&self, key: u64, looks: usize, keep: u32) -> Option<MutexGuard<'_, Tint>> {

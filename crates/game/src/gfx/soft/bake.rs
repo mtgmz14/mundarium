@@ -28,10 +28,17 @@ pub struct Paint {
     pub c: Vec<[u8; 4]>,
 }
 
+impl Paint {
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { [&self.a, &self.b, &self.c].iter().map(|v| v.capacity() * 4).sum() }
+}
+
 /// Everything the light depends on at one moment.
 pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, /** Sharp shadows around the eye, and around the place where it was before or will be soon. */ pub near: [Shade; 2], /** Which of the two came last. */ pub last: usize, /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
 
 impl Light {
+    /// Memory in use by the tables of shadows, in bytes.
+    pub fn weight(&self) -> usize { let [a, b] = &self.near; [&self.wide, a, b, &self.hills].iter().map(|s| s.weight()).sum() }
     /// The land of a chunk has moved.
     pub fn mend(&mut self, g: &Ground, x: usize, z: usize) { let [a, b] = &mut self.near; for s in [&mut self.wide, a, b, &mut self.hills] { s.mend(g, x, z, CHUNK); } }
     /// The sharp tables, the finer one first.

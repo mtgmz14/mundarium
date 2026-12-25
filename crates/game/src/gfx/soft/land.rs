@@ -1074,6 +1074,15 @@ impl Land {
 pub struct Moment_(Moment);
 impl Shop<'_> { pub fn moment(&mut self) -> Vec<Moment_> { self.next.take().map(Moment_).into_iter().collect() } }
 impl Default for Land { fn default() -> Self { Self::new() } }
+impl Land {
+    /// Memory in use by pictures of the ground and by tables of shadows, in bytes.
+    pub fn weight(&self) -> [usize; 2] {
+        let light = |v: &Vec<u32>| v.capacity() * 4;
+        let ground = self.slots.iter().map(|s| s.paint.weight() + light(&s.lit) + light(&s.next) + light(&s.hold)).sum::<usize>() + self.spare.iter().map(light).sum::<usize>();
+        let tables = [&self.now, &self.next, &self.past].into_iter().flatten().map(|m| m.light.weight()).sum::<usize>() + self.side.as_ref().map_or(0, Shade::weight) + self.idle.weight();
+        [ground, tables]
+    }
+}
 
 #[cfg(test)]
 mod tests {

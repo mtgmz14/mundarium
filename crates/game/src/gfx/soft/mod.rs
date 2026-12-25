@@ -67,6 +67,8 @@ enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32, /**
 pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, with ground less sharp than it should be, with squares of another season, and with all of it behind the season. */ pub flaws: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
 
 impl Soft {
+    /// Memory kept for the next pictures, in bytes: ground, tables of shadows, trees, people from afar, colours of things.
+    pub fn weight(&self) -> [usize; 5] { let [ground, tables] = self.land.weight(); [ground, tables, self.grove.weight(), self.crowd.weight(), self.tints.weight()] }
     pub fn new(lib: &Library, threads: usize) -> Soft {
         let pool = Pool::new(threads);
         let n = lib.meshes.len();

@@ -16,18 +16,20 @@ pub const LOOKS: usize = 6;
 const SNOWS: usize = 3;
 const KINDS: usize = 10;
 
-pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), /** How much nearer to the eye than its foot the tree is: at the height of the foot in the picture, and for every unit above it. */ pub lean: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, /** What is left of the colours when no sun falls on the tree. */ pub shade: Vec3, made: Made }
+pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), /** How much nearer to the eye than its foot the tree is: at the height of the foot in the picture, and for every unit above it. */ pub lean: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, /** What is left of the colours when no sun falls on the tree. */ pub shade: Vec3, made: Made, /** When it was last asked for. */ used: u64 }
 #[derive(Clone, Copy)]
 struct Made { sun: Vec3, pub light: Vec3, autumn: f32, bare: f32, fwd: Vec3, at: u64 }
 
-pub struct Grove { pub images: Vec<Option<Image>>, wanted: Vec<AtomicU8>, frame: u64, pub painted: usize }
+pub struct Grove { pub images: Vec<Option<Image>>, wanted: Vec<AtomicU8>, frame: u64, pub painted: usize, /** The picture looked at last by [`Self::tidy`]. */ eye: usize }
+/// So many frames after it was last asked for, a picture goes. The seasons bring other ones, and far places too.
+pub const LASTS: u64 = 10_000;
 
 pub fn key(kind: usize, look: usize, size: usize, snow: usize) -> usize { ((kind * LOOKS + look) * SIZES.len() + size) * SNOWS + snow }
 /// Light by which pictures are compared: what a leaf in the open receives.
 pub fn level(e: &Env) -> Vec3 { e.sun_col * 0.62 + e.sky * 0.85 }
 
 impl Grove {
-    pub fn new() -> Grove { let n = KINDS * LOOKS * SIZES.len() * SNOWS; Grove { images: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0, painted: 0 } }
+    pub fn new() -> Grove { let n = KINDS * LOOKS * SIZES.len() * SNOWS; Grove { images: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0, painted: 0, eye: 0 } }
     /// The picture for a tree, or the closest one there is; asks for the right one if it is missing.
     #[inline]
     pub fn find(&self, kind: usize, look: usize, px: f32, snow: f32) -> Option<usize> {
@@ -36,8 +38,11 @@ impl Grove {
         let k = key(kind, look, size, snow);
         self.wanted[k].store(1, Ordering::Relaxed);
         if self.images[k].is_some() { return Some(k); }
-        for d in 1..4 { for s in [size + d, size.wrapping_sub(d)] { if s < SIZES.len() { let k = key(kind, look, s, snow); if self.images[k].is_some() { return Some(k); } } } }
-        (0..SNOWS).map(|s| key(kind, look, size, s)).find(|k| self.images[*k].is_some())
+        let sizes = (1..4).flat_map(|d| [size + d, size.wrapping_sub(d)]).filter(|s| *s < SIZES.len()).map(|s| key(kind, look, s, snow));
+        let other = sizes.chain((0..SNOWS).map(|s| key(kind, look, size, s))).find(|k| self.images[*k].is_some());
+        // What stands in for something else is in use as well.
+        if let Some(o) = other { self.wanted[o].fetch_or(2, Ordering::Relaxed); }
+        other
     }
     /// Colour change between the light in a picture and the light of now.
     pub fn light_of(&self, k: usize) -> Vec3 { self.images[k].as_ref().map_or(Vec3::ONE, |i| i.made.light) }
@@ -50,17 +55,20 @@ impl Grove {
         let (autumn, bare) = (env.autumn(), env.bare());
         let mut todo: Vec<(f32, usize)> = vec![];
         for (k, w) in self.wanted.iter_mut().enumerate() {
-            if std::mem::take(w.get_mut()) == 0 { continue; }
+            let asked = std::mem::take(w.get_mut());
+            if asked == 0 { continue; }
             let cost = (SIZES[k / SNOWS % SIZES.len()] / 48.0).powi(2);
-            match &self.images[k] {
+            match &mut self.images[k] {
                 None => todo.push((1e3 - cost, k)),
                 Some(i) => {
+                    i.used = frame;
                     let m = &i.made;
                     let off = m.fwd.angle_between(fwd) * 14.0 + m.sun.angle_between(env.sun) * 5.0 + (m.light - light).length() / (light.length() + 0.05) * 1.2 + (m.autumn - autumn).abs() * 8.0 + (m.bare - bare).abs() * 8.0;
-                    if off > 0.30 { todo.push((off * (1.0 + (frame - m.at) as f32 * 0.02), k)); }
+                    if off > 0.30 && asked & 1 != 0 { todo.push((off * (1.0 + (frame - m.at) as f32 * 0.02), k)); }
                 }
             }
         }
+        self.tidy();
         todo.sort_by(|a, b| b.0.total_cmp(&a.0));
         let made = Made { sun: env.sun, light, autumn, bare, fwd, at: frame };
         let mut time = spare;
@@ -76,6 +84,12 @@ impl Grove {
         out
     }
     pub fn collect(&mut self, done: Vec<Seedling>) { for s in done { if s.image.is_some() { self.images[s.key] = s.image; } } }
+    /// Looks at a few pictures before every frame and drops those that nobody has needed for a long time.
+    fn tidy(&mut self) {
+        for _ in 0..8 { self.eye = (self.eye + 1) % self.images.len(); let i = &mut self.images[self.eye]; if i.as_ref().is_some_and(|i| i.used + LASTS < self.frame) { *i = None; } }
+    }
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { self.images.iter().flatten().map(|i| i.tex.capacity() * 4 + i.rim.capacity() * 4).sum() }
     pub fn clear(&mut self) { for i in &mut self.images { *i = None; } }
 }
 /// A picture of a tree on its way.
@@ -98,7 +112,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, seed: f32, two: f32, made: Made) -> Image {
-    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), lean: (0.0, 0.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made }; }
+    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), lean: (0.0, 0.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made, used: made.at }; }
     let ss = if ppu > 100.0 { 1 } else { 2 };
     let k = ppu * ss as f32;
     let (s, c) = yaw.sin_cos();
@@ -228,5 +242,31 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         for j in 0..ss { for i in 0..ss { let o = (y * ss + j) * sw + x * ss + i; if dep[o] > -1e8 { n += 1; for c in 0..3 { s[c] += col[o][c] as u32; } } } }
         if n > 0 { tex[y * w + x] = (n * 255 / (ss * ss) as u32) << 24 | (s[0] / n) << 16 | (s[1] / n) << 8 | s[2] / n; }
     } }
-    Image { w, h, foot: (-ox / sf, -oy / sf), lean, ppu, rim: super::raster::rims(&tex, w), tex, shade: less / full, made }
+    Image { w, h, foot: (-ox / sf, -oy / sf), lean, ppu, rim: super::raster::rims(&tex, w), tex, shade: less / full, made, used: made.at }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::cam::Camera;
+    /// Pictures nobody asks for go in time; what is on the screen stays, also when it stands in for something else.
+    #[test]
+    fn forgotten_trees_make_room() {
+        let mut g = Grove::new();
+        let env = Env::new(0.0, 0.4, 0.3, 0.6, 0.6, 0.0, glam::Vec2::X, glam::Vec2::ZERO, 0.0);
+        let view = Camera::new(glam::Vec2::splat(64.0)).view(glam::vec2(960.0, 540.0));
+        let made = Made { sun: env.sun, light: level(&env), autumn: env.autumn(), bare: env.bare(), fwd: view.fwd, at: 0 };
+        let blank = |used: u64| Some(Image { w: 1, h: 1, foot: (0.0, 1.0), lean: (0.0, 0.0), ppu: 1.0, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made, used });
+        let far = key(3, 0, 0, 0);
+        for k in [key(1, 0, 2, 0), key(2, 0, 3, 0), far] { g.images[k] = blank(0); }
+        let round = g.images.len() / 8 + 1;
+        for i in 0..3 * round {
+            if i == round { assert!(g.images[far].is_some(), "nothing goes before its time"); g.frame += LASTS; }
+            g.plan(&env, &view, 0.0);
+            let seen = [g.find(1, 0, SIZES[2], 0.0), g.find(2, 0, SIZES[4], 0.0)];
+            assert_eq!(seen, [Some(key(1, 0, 2, 0)), Some(key(2, 0, 3, 0))]);
+            assert!(seen.iter().flatten().all(|k| g.images[*k].is_some()), "gone while still in use");
+        }
+        assert!(g.images[far].is_none(), "a picture stays for ever");
+    }
 }

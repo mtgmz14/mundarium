@@ -3,6 +3,7 @@
 use super::super::mesh::{Mesh, bone, mat};
 use super::super::scene::{Library, SWIM};
 use super::art::*;
+use super::grove::LASTS;
 use super::raster::{Cutout, P, spans};
 use super::things::pose;
 use glam::{Mat3A, Vec3, Vec3A, vec3, vec3a};
@@ -20,15 +21,15 @@ const POSES: usize = 7;
 pub const WHITE: f32 = 2.0;
 const FINE: usize = 4;
 
-pub struct Picture { pub cut: Cutout, /** Place of the feet. */ pub foot: (f32, f32), pub ppu: f32, /** Whether the clothes are dyed, and their colour before that; banners otherwise. */ pub dyed: bool, pub own: Vec3A, pitch: f32, at: u64 }
-pub struct Crowd { pub pictures: Vec<Option<Picture>>, wanted: Vec<AtomicU8>, frame: u64 }
+pub struct Picture { pub cut: Cutout, /** Place of the feet. */ pub foot: (f32, f32), pub ppu: f32, /** Whether the clothes are dyed, and their colour before that; banners otherwise. */ pub dyed: bool, pub own: Vec3A, pitch: f32, at: u64, /** When it was last asked for. */ used: u64 }
+pub struct Crowd { pub pictures: Vec<Option<Picture>>, wanted: Vec<AtomicU8>, frame: u64, /** The picture looked at last by [`Self::tidy`]. */ eye: usize }
 /// A picture on its way.
 pub struct Sketch { key: usize, pitch: f32, at: u64, picture: Option<Picture> }
 
 fn key(slot: usize, turn: usize, pose: usize, size: usize) -> usize { ((slot * TURNS + turn) * POSES + pose) * SIZES.len() + size }
 
 impl Crowd {
-    pub fn new() -> Crowd { let n = Library::FOLK * TURNS * POSES * SIZES.len(); Crowd { pictures: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0 } }
+    pub fn new() -> Crowd { let n = Library::FOLK * TURNS * POSES * SIZES.len(); Crowd { pictures: (0..n).map(|_| None).collect(), wanted: (0..n).map(|_| AtomicU8::new(0)).collect(), frame: 0, eye: 0 } }
     /// The picture of somebody, or one like it; asks for the right one if it is missing. `side` and `ahead` are the heading
     /// as the viewer sees it, `px` the points per unit.
     #[inline]
@@ -48,19 +49,25 @@ impl Crowd {
         let k = key(slot, turn, pose, size);
         self.wanted[k].store(1, Ordering::Relaxed);
         let have = |k: usize| self.pictures[k].is_some().then_some(k);
-        have(k).or_else(|| (0..SIZES.len()).rev().find_map(|s| have(key(slot, turn, pose, s)))).or_else(|| have(key(slot, turn, 0, size))).or_else(|| (0..TURNS).find_map(|t| have(key(slot, t, 0, size))))
+        if self.pictures[k].is_some() { return Some(k); }
+        let other = (0..SIZES.len()).rev().find_map(|s| have(key(slot, turn, pose, s))).or_else(|| have(key(slot, turn, 0, size))).or_else(|| (0..TURNS).find_map(|t| have(key(slot, t, 0, size))));
+        // What stands in for something else is in use as well.
+        if let Some(o) = other { self.wanted[o].fetch_or(2, Ordering::Relaxed); }
+        other
     }
     /// What to paint next: whatever was asked for in the last frame, then pictures seen from another height than now.
     pub fn plan(&mut self, pitch: f32, spare: f32) -> Vec<Sketch> {
         self.frame += 1;
         let mut todo: Vec<(f32, usize)> = vec![];
         for (k, w) in self.wanted.iter_mut().enumerate() {
-            if std::mem::take(w.get_mut()) == 0 { continue; }
-            match &self.pictures[k] {
+            let asked = std::mem::take(w.get_mut());
+            if asked == 0 { continue; }
+            match &mut self.pictures[k] {
                 None => todo.push((1e3, k)),
-                Some(p) => { let off = (p.pitch - pitch).abs(); if off > 0.05 { todo.push((off * (1.0 + (self.frame - p.at) as f32 * 0.02), k)); } }
+                Some(p) => { p.used = self.frame; let off = (p.pitch - pitch).abs(); if off > 0.05 && asked & 1 != 0 { todo.push((off * (1.0 + (self.frame - p.at) as f32 * 0.02), k)); } }
             }
         }
+        self.tidy();
         todo.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut time = spare;
         let mut out = vec![];
@@ -73,6 +80,13 @@ impl Crowd {
         out
     }
     pub fn collect(&mut self, done: Vec<Sketch>) { for s in done { if s.picture.is_some() { self.pictures[s.key] = s.picture; } } }
+    /// Looks at a few pictures before every frame and drops those that nobody has needed for a long time. Once somebody is on
+    /// the way to the screen nothing may go any more: a picture often stands in for another one that is still missing.
+    fn tidy(&mut self) {
+        for _ in 0..64 { self.eye = (self.eye + 1) % self.pictures.len(); let p = &mut self.pictures[self.eye]; if p.as_ref().is_some_and(|p| p.used + LASTS < self.frame) { *p = None; } }
+    }
+    /// Memory in use, in bytes.
+    pub fn weight(&self) -> usize { self.pictures.iter().flatten().map(|p| p.cut.weight()).sum() }
 }
 impl Default for Crowd { fn default() -> Self { Self::new() } }
 
@@ -98,7 +112,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One figure, sixteen samples to a point, lit softly from above and from the left.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: u8, dyed: u8, ppu: f32, at: u64) -> Picture {
-    let blank = Picture { cut: Cutout::default(), foot: (0.0, 0.0), ppu, dyed: false, own: Vec3A::ONE, pitch, at };
+    let blank = Picture { cut: Cutout::default(), foot: (0.0, 0.0), ppu, dyed: false, own: Vec3A::ONE, pitch, at, used: at };
     if m.index.is_empty() { return blank; }
     let k = ppu * FINE as f32;
     let (sp, cp) = pitch.sin_cos();
@@ -175,12 +189,31 @@ fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: 
     } }
     let dress: Vec<Vec3A> = m.verts.iter().filter(|v| v.color[3] == mat::CLOTH && dyed == mat::CLOTH).map(|v| vec3a(lin(v.color[0]), lin(v.color[1]), lin(v.color[2]))).collect();
     let own = if dress.is_empty() { Vec3A::ONE } else { dress.iter().sum::<Vec3A>() / dress.len() as f32 };
-    Picture { cut: Cutout::new(w, h, body), foot: (-ox / f, -oy / f), ppu, dyed: dyed == mat::CLOTH, own, pitch, at }
+    Picture { cut: Cutout::new(w, h, body), foot: (-ox / f, -oy / f), ppu, dyed: dyed == mat::CLOTH, own, pitch, at, used: at }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Pictures nobody asks for go in time; what is on the screen stays, also when it stands in for something else.
+    #[test]
+    fn the_forgotten_make_room() {
+        let mut c = Crowd::new();
+        let blank = |used: u64| Some(Picture { cut: Cutout::new(1, 1, vec![[0; 8]]), foot: (0.0, 0.0), ppu: 1.0, dyed: false, own: Vec3A::ONE, pitch: 0.9, at: 0, used });
+        let far = key(3, 0, 0, 0);
+        for k in [key(1, 0, 0, 2), key(2, 0, 0, 0), far] { c.pictures[k] = blank(0); }
+        let round = c.pictures.len() / 64 + 1;
+        for i in 0..3 * round {
+            if i == round { assert!(c.weight() == 3 * c.pictures[far].as_ref().unwrap().cut.weight(), "nothing goes before its time"); c.frame += LASTS; }
+            assert_eq!(c.plan(0.9, 0.0).len(), 0);
+            // The first is seen as it is, the second only in a size that is not there, the third not at all.
+            let seen = [c.find(1, 1.0, 0.0, 0, 0.0, SIZES[2]), c.find(2, 1.0, 0.0, 0, 0.0, SIZES[4])];
+            assert_eq!(seen, [Some(key(1, 0, 0, 2)), Some(key(2, 0, 0, 0))]);
+            c.collect(vec![]);
+            assert!(seen.iter().flatten().all(|k| c.pictures[*k].is_some()), "gone while still in use");
+        }
+        assert!(c.pictures[far].is_none(), "a picture stays for ever");
+    }
     /// How long it takes to put small people into a finished band. Run with
     /// `cargo test --profile fast -p mundarium --lib speed_of_people -- --ignored --nocapture`.
     #[test]

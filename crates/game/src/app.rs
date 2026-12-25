@@ -781,6 +781,7 @@ impl App {
         let sharp = self.fineness();
         let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 4]), |t| (t.done, t.rest, t.flaws));
         let waves = self.canvas.as_ref().map_or([0; 3], Canvas::waves);
+        let kept = if self.log.age + real < 10.0 { [0.0; 5] } else { self.canvas.as_ref().map_or([0.0; 5], Canvas::kept) };
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
@@ -793,7 +794,7 @@ impl App {
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
         let share = |i: usize| flaws[i].saturating_sub(l.flaws[i]) as f32 / l.pictures.max(1) as f32;
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} odd_squares={:.3} late_season={:.2} waves={} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, share(0), share(1), share(2), share(3), { let n = |i: usize| waves[i].saturating_sub(l.waves[i]); format!("{}/{}/{}", n(0), n(1) / n(0).max(1), n(2)) }, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} kept_mb={} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} odd_squares={:.3} late_season={:.2} waves={} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), list(&kept, 1), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, share(0), share(1), share(2), share(3), { let n = |i: usize| waves[i].saturating_sub(l.waves[i]); format!("{}/{}/{}", n(0), n(1) / n(0).max(1), n(2)) }, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
         l.done = done; l.rest = rest; l.flaws = flaws; l.waves = waves; l.tris = 0;
         l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
     }
