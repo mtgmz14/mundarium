@@ -1,5 +1,13 @@
 # Changelog / Historia zmian
 
+## Unreleased / W przygotowaniu
+
+- With a graphics card the shadows of far mountains have soft edges too, rocks have no seams, and glitter lies only where the
+  sun is mirrored. / Także z kartą graficzną cienie dalekich gór mają miękkie krawędzie, skały nie mają szwów, a iskry na
+  wodzie są tylko tam, gdzie odbija się słońce.
+- Without one, large houses in the sun are no longer drawn as if they stood in the shade. / Bez karty duże domy stojące w
+  słońcu nie są już rysowane jak w cieniu.
+
 ## 0.9.0-beta.3
 
 What two rounds of outside criticism found. / Co znalazły dwie rundy krytyki z zewnątrz.

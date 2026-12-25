@@ -541,3 +541,16 @@ po chwili” zaczął zawodzić na maszynach Windows z GitHuba. Pomiar na nich, 
 priorytetem ten sam test trwa 12–14 s, ze zwykłym 6,7 s. Linux daje takiemu wątkowi mniejszy udział, a Windows nie daje nic,
 dopóki wszystkie rdzenie są zajęte, i dopiero po kilku sekundach budzi go na chwilę. Świat na drugim ekranie zastygałby więc,
 gdy na pierwszym coś się kompiluje. Na Windowsie wątek świata ma teraz zwykły priorytet.
+
+## D90. Te same cienie na karcie graficznej i na procesorze
+Porównałem oba sposoby rysowania obrazek po obrazku i wyrównałem to, co je różniło:
+- **Cienie gór na karcie** miały ostrą krawędź niezależnie od odległości. Ziemia ma teraz osobną mapę głębokości. Karta szuka
+  w niej 12 próbkami wzgórza stojącego dalej niż osiem pól i tym szerzej rozmywa krawędź (24 próbki), im dalej ono stoi. Domy i
+  drzewa zostają w dokładniejszej mapie i mają ostre cienie, a cień pojedynczego drzewa z odległego grzbietu znika. Ustawienie
+  „średnia jakość” pomija rozmywanie.
+- **Szwy na skałach**: tam, gdzie faktura przeskakiwała z jednego rzutu na drugi, karta źle dobierała jej szczegółowość i
+  zostawała kropkowana linia. Oba rzuty są teraz mieszane, a szczegółowość wynika z położenia.
+- **Iskry na wodzie** pojawiały się wszędzie jak kurz. Zostały tylko wokół miejsca, w którym gładkie morze odbiłoby słońce.
+- **Duże domy na procesorze** były w cieniu, choć stały w słońcu: gra pytała o światło w jednym punkcie przed domem, a gdy słońce
+  świeciło na róg, ten punkt leżał w środku budynku. Teraz pyta przed obiema oświetlonymi ścianami, w odległości wynikającej z
+  rozmiaru domu.
