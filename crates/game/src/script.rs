@@ -1,7 +1,7 @@
 //! Playing the game from a file or from the standard input, for tests and pictures: one command per line.
 //!
 //! wait SECONDS · move X Y · click X Y [left|right|middle] · drag X Y X2 Y2 [button] [SECONDS] · wheel X Y STEPS · key NAME · text WORDS
-//! shot FILE [clean] · size W H · speed 0..4 · look X Y DISTANCE [YAW] · town N [DISTANCE] · state N · person · building KIND · cast POWER X Y [SIZE] [X2 Y2]
+//! shot FILE [clean] · size W H · speed 0..4 · look X Y DISTANCE [YAW] · fly X Y DISTANCE [YAW] · town N [DISTANCE] · state N · person · building KIND · cast POWER X Y [SIZE] [X2 Y2]
 //! casttown POWER N [SIZE] · observe on|off · focus on|off · new SEED [SIZE] · load FILE [paused] · save FILE · print · day 0..1 · name TEXT · set KEY VALUE · until YEAR · say · quit
 //! lose (the graphics card goes away, as when its driver starts anew) · crash (the game breaks down)
 use std::io::BufRead;
