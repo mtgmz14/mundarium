@@ -180,7 +180,8 @@ impl Art {
                 // The noise repeats every 256 texels, so stretching by whole numbers keeps the pattern seamless.
                 let n = |a: usize, b: usize, c: usize| raw(x * a, y * b, c);
                 q(match k {
-                    0 => 0.88 + 0.24 * n(2, 2, 0),
+                    // Plaster and felt. A pattern is laid over colours that have been through the film, where it shows twice as much.
+                    0 => 0.945 + 0.11 * n(2, 2, 0),
                     1 => { let b = (fy * 12.0 / PATTERN as f32 + raw(x * 2, 40, 1) * 0.9).fract(); (0.76 + 0.48 * (raw(x * 6, y * 2, 0) * 0.65 + raw(x * 4 + 3, y * 2 + 90, 3) * 0.35)) * (0.84 + 0.16 * smooth(0.0, 0.40, b)) }
                     2 => { let row = y / 8; let u = x + if row % 2 == 1 { 4 } else { 0 }; let h = hash01((u / 8 % 16) as i32, row as i32, 5); let side = if u % 8 == 0 { 0.80 } else { 1.0 }; let low = [0.62, 0.86, 1.0, 1.02, 1.04, 1.04, 1.04, 1.02][7 - y % 8]; (0.85 + 0.30 * h) * side * low }
                     3 => { let row = y / 8; let u = x + if row % 2 == 1 { 8 } else { 0 }; let h = hash01((u / 16 % 8) as i32, row as i32, 9); let edge = if u % 16 == 0 || y % 8 == 0 { 0.72 } else { 1.0 }; (0.88 + 0.24 * h) * edge * (0.92 + 0.16 * n(2, 2, 0)) }

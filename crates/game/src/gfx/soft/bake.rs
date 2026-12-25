@@ -524,9 +524,10 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
     let one = |v: glam::Vec3| [F4::all(v.x), F4::all(v.y), F4::all(v.z)];
     let (sun, sky, low) = (one(e.sun_col), one(e.sky), one(e.low));
     let bounce = one(e.sun_col * e.sun.y.max(0.0) * 0.055);
-    let wetsun = one(e.sun_col * e.sun.y.max(0.0) * 0.85);
-    let wetsky = one(e.sky * 0.95);
-    let mirror = one((e.fog * 1.15 + e.sky * 0.5) * 0.075);
+    // Even water seen from above. What it mirrors when seen along its face is added by `raster.rs::swell`.
+    let wetsun = one(e.sun_col * e.sun.y.max(0.0) * 0.85 * 0.864);
+    let wetsky = one(e.sky * 0.95 * 0.864);
+    let mirror = one((e.fog * 1.15 + e.sky * 0.5) * 0.040);
     let pal = |i: usize| c3(l.pal[i]);
     let (lush, faded, wood, white) = (mul3(pal(2), F4::all(1.5)), mul3(pal(3), F4::all(1.5)), mul3(mix3(pal(4), pal(10), F4::all(far)), F4::all(1.5)), pal(8));
     let (sx, sy, sz) = (F4::all(e.sun.x), F4::all(e.sun.y), F4::all(e.sun.z));

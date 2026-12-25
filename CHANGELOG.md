@@ -42,6 +42,8 @@ runda krytyki oraz dokładniejsze spojrzenie na zimę, płomienie i długie sesj
   kamera leci płynniej, a noc nie zacina już obrazu.
 - Without a graphics card flames and explosions glow as they should: red where they are thin, yellow at the heart. / Bez
   karty graficznej płomienie i wybuchy żarzą się jak trzeba: czerwono tam, gdzie są rzadkie, i żółto w środku.
+- Without a graphics card the sea is alive now: crests mirror the sky and foam along the beaches shows from afar. / Bez karty
+  graficznej morze wreszcie żyje: grzbiety fal odbijają niebo, a pianę przy plażach widać z daleka.
 - Winter forests stay dark green under their snow, near and from high above, and evergreen crowns have leaves instead of
   streaks. / Zimowe lasy są ciemnozielone pod śniegiem, z bliska i z wysoka, a zimozielone korony mają liście zamiast smug.
 - Memory no longer grows while the camera wanders for hours. / Pamięć nie rośnie już, gdy kamera godzinami krąży po świecie.

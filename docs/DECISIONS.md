@@ -661,3 +661,12 @@ Procesor rysował zawsze ten bliższy i zimowe lasy wyglądały jak białe cętk
 odległości leży podobna ilość śniegu, a między nim widać zieleń; na gołych gałęziach śniegu jest niewiele. Odcień, którym różnią
 się drzewa, nie barwi już śniegu, a wzór dachówek niknie pod grubą warstwą. Święte drzewo Yrvenów jest zielone cały rok: na karcie
 gubiło liście, na procesorze nie. Zimozielone drzewa liściaste dostały własny materiał, bo wzór igieł robił z ich koron arbuzy.
+
+## D103. Morze odbija niebo także na procesorze
+Karta liczy odbicie nieba dla każdego punktu wody. Procesor miał tylko fale jako ciemniejsze i jaśniejsze pasma, cztery razy
+słabsze, więc otwarte morze wyglądało jak gładka plansza, a piana przy brzegu znikała już ze średniej odległości. Rachunek na
+wzorach karty pokazał, że widziane z góry fale zmieniają jasność tylko o 5%, a cała reszta to niebo: im niżej patrzymy i im
+bardziej grzbiet odchyla się od oka, tym więcej go widać. Udział nieba w barwach ekranu to z dobrym przybliżeniem
+1,13·t³ − 0,04, gdzie t = 1 − sinus kąta patrzenia + nachylenie fali, a sinus kąta to wysokość oka podzielona przez odległość.
+Tak liczy teraz procesor. Fale mają trzecią, najmniejszą tablicę dla dalekich ujęć, a piana zanika później niż one. Zwykła woda
+kosztuje tyle co przedtem (13 ns na punkt), woda przy brzegu o 5 ns więcej; nad samym morzem gra trzyma 59,5 kl./s jak przedtem.

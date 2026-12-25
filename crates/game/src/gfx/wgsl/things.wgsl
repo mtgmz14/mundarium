@@ -108,8 +108,8 @@ fn thing(v: Thing) -> ThingV {
 fn weave(mat: u32, l: vec3<f32>, seed: f32) -> f32 {
   let ln = abs(unit(cross(dpdx(l), dpdy(l))));
   let u = select(l.x, l.z, ln.x > ln.z);
-  // Length along a slope, so that courses keep their width on steep and on flat roofs.
-  let v = l.y / max(sqrt(max(1.0 - ln.y * ln.y, 0.0)), 0.25);
+  // Length along a slope, so that courses keep their width on steep roofs and on shallow ones. A flat one has no height to count.
+  let v = select(l.y / max(sqrt(max(1.0 - ln.y * ln.y, 0.0)), 0.25), l.z, ln.y > 0.97);
   let px = max(length(vec2(dpdx(v), dpdy(v))), length(vec2(dpdx(u), dpdy(u))));
   if (mat == 10u) {
     let a = textureSample(t_noise, s_rep, vec2(u * 1.7 + seed, v * 0.16)).r; let b = fract(v * 3.2 + textureSample(t_noise, s_rep, vec2(u * 0.35, seed)).g * 0.7);
