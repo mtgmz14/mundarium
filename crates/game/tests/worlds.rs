@@ -5,20 +5,23 @@ use mundarium::{canvas::{Canvas, Craft}, link::{Cmd, Link, Note}, stage::{Layer,
 use mundarium_sim::{map::MapCfg, model::Fx, power::Power, view::Focus, world::WorldCfg};
 use std::time::{Duration, Instant};
 
-struct Table { stage: Stage, canvas: Canvas, paint: Paint, link: Link }
+struct Table { stage: Stage, canvas: Canvas, paint: Paint, link: Link, last: Instant }
 impl Table {
     fn new() -> Table {
         let stage = Stage::new();
         let canvas = Canvas::open(None, (480, 270), Renderer::Processor, Craft { quality: 1, sharpness: 1.0, half: false, vsync: false }, &stage, 2).unwrap();
-        Table { stage, canvas, paint: Paint::new(), link: Link::start() }
+        Table { stage, canvas, paint: Paint::new(), link: Link::start(), last: Instant::now() }
     }
     fn begin(&mut self, seed: u64, size: u16) {
         self.link.send(Cmd::New(Box::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, ..Default::default() })));
         loop { if let Note::Ready { era, w, h, cfg, .. } = self.link.notes.recv_timeout(Duration::from_secs(60)).unwrap() { self.stage.open(era, w, h, *cfg); self.canvas.reset(); return; } }
     }
-    /// One picture, made just as the game makes it. `aim` is the time it may take.
+    /// One picture, made just as the game makes it: the time that has really passed counts, however slow the computer is.
+    /// `aim` is the time it may take.
     fn turn(&mut self, at: Vec2, dist: f32, aim: f32) -> bool {
-        self.stage.follow(&self.link, 0.016, 1.0);
+        let dt = self.last.elapsed().as_secs_f32().min(0.1);
+        self.last = Instant::now();
+        self.stage.follow(&self.link, dt, 1.0);
         if self.stage.parcel.is_none() { std::thread::sleep(Duration::from_millis(2)); return false; }
         (self.stage.want.at, self.stage.want.dist) = (at, dist);
         self.stage.cam = self.stage.want;
@@ -47,9 +50,12 @@ fn another_world_may_be_smaller_or_larger() {
         // Close to the far corner many pictures of the ground are still missing when the next world comes.
         let (mut n, mut side) = (0, 0.2);
         while n < 14 { if t.turn(Vec2::splat(size as f32 * side), 18.0, 16.0) { n += 1; side = 1.1 - side; t.canvas.rest(&t.stage, Instant::now() + Duration::from_millis(4)); } }
+        // At last where the people are: their houses must stand on ground of many colours, even at night.
+        let home = t.stage.frame().unwrap().towns.first().map(|x| x.pos).expect("nobody lives here");
+        while !t.turn(home, 18.0, 0.0) {}
         let p = t.picture();
         let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
-        assert!(bright > dark + 40, "world {i} shows nothing but one colour ({dark} to {bright})");
+        assert!(bright > dark + 140, "world {i} shows nothing but one colour ({dark} to {bright})");
     }
 }
 

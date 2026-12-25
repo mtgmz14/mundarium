@@ -2,8 +2,9 @@
 
 ## Teraz
 Etap 5. Rundy krytyki 1 i 2 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Zasady symulacji po
-zmianach D71–D85 są sprawdzone w serii światów. Następny krok to runda 3 z nowym krytykiem, który sprawdza też poprawki z
-drugiej.
+zmianach D71–D85 są sprawdzone w serii światów. Od tego czasu doszły praca w tle po kawałku (D87) oraz nowa woda i miękkie
+boki cieni na samym procesorze (D88). Runda 3 z nowym krytykiem, który sprawdza też poprawki z drugiej, idzie na wersji
+0.9.0-beta.3.
 
 Balans 24 światów po 400 lat ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51758290014)): żaden nie wymarł,
 na końcu 2339–6860 mieszkańców, udziały ludów 36/18/21/25 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery ludy żyją w

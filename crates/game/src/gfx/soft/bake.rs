@@ -50,6 +50,8 @@ type C3 = [F4; 3];
 #[inline(always)] fn c3(v: [f32; 4]) -> C3 { [F4::all(v[0]), F4::all(v[1]), F4::all(v[2])] }
 #[inline(always)] fn mix3(a: C3, b: C3, t: F4) -> C3 { [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)] }
 #[inline(always)] fn mul3(a: C3, k: F4) -> C3 { [a[0] * k, a[1] * k, a[2] * k] }
+/// The highest number for the depth of still water, in fiftieths of a cell; beyond it are rivers.
+pub const DEEPEST: usize = 118;
 /// A soft wave between 0 and 1 with a period of one.
 #[inline(always)] fn sway(x: F4) -> F4 { let t = (x - x.floor() - 0.5).abs() * 2.0; t * t * (F4::all(3.0) - t * 2.0) }
 
@@ -393,9 +395,9 @@ impl Painter<'_> {
                     // On a flat beach one number is as wide as a hand. A little sand strewn in keeps the foam from lying in steps.
                     let sand = f[0] * 37.0 + f[1] * 91.0 + f[2] * 53.0;
                     let sand = sand - sand.floor() - 0.5;
-                    // Rivers keep out of the range where surf rolls. They leave it at once: a slow change would run through all
-                    // of its numbers and draw a white thread across the water.
-                    let surf = (d * 50.0).min(F4::all(127.0)).max(F4::pick(F4::all(0.07).lt(run + sand * 0.02), F4::all(80.0), F4::all(0.0)));
+                    // Rivers have a number of their own, far from those where surf rolls. They take it at once: a slow change
+                    // would run through all of the others and draw a white thread across the water.
+                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.05), F4::all(125.0), (d * 50.0).min(F4::all(DEEPEST as f32)));
                     code = F4::pick(under, (F4::all(255.0) - surf + sand).max(F4::all(128.0)).min(F4::all(255.0)), code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();

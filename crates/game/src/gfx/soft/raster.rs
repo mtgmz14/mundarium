@@ -1,6 +1,8 @@
 //! Triangles, textured ground and sprites painted into a small tile that fits into the processor's cache.
 use super::super::noise;
+use super::art::{LACE, SWAY};
 use super::simd::F4;
+use mundarium_sim::util::smooth;
 
 /// Size of a tile. Rows are a little longer than the visible part, so that four pixels can be written at once.
 pub const TW: usize = 256;
@@ -324,9 +326,55 @@ unsafe fn weft(cr: &mut [u32], dr: &mut [f32], n: usize, c: F4, cx: F4, q: F4, q
     }
 }
 
-/// Water in motion: brightness of ripples and strength of foam for every distance from the shore.
-pub struct Sea { /** Two trains of ripples added up, repeating every `RIPPLE` texels, with one row to spare. */ pub ripple: Vec<i8>, /** Strength of ripples and, sixteen bits higher, of foam, for the code of a texel; nothing for land. */ pub code: [u32; 256], /** Colour of foam: blue, green, red. */ pub white: [i16; 3] }
-pub const RIPPLE: usize = 256;
+/// Water in motion.
+pub struct Sea {
+    /// Trains of ripples added up, repeating every `RIPPLE` texels, and the same at half the size for water far away. Both have
+    /// a little to spare at the end.
+    pub ripple: [Vec<i8>; 2],
+    /// For the code of a texel: strength of ripples and, sixteen bits higher, the depth plus one where there is surf. Nothing for land.
+    pub code: [u32; 256],
+    /// Colour of foam in full light: blue, green, red.
+    pub white: [i16; 3],
+    /// How far the surf has rolled in, in 1/256 of a wave, and how far the lace of foam has drifted, in 1/256 of a texel.
+    pub roll: i32, pub drift: [i32; 2],
+    /// See `Art::lace` and `Art::sway`.
+    pub lace: Vec<[u8; 2]>, pub sway: Vec<u8>,
+    /// A wave of the surf from its front to the next one, how it dies away with the depth, the rim of the water, where foam ends
+    /// at the land, and how lace holds together: all of 255.
+    line: [u8; 256], hold: [u8; 128], rim: [u8; 136], brink: [u8; 128], torn: [u8; 256],
+}
+/// Side of the table of ripples, and how many of its texels belong to a cell of land.
+pub const RIPPLE: usize = 512;
+const DENSE: f32 = 28.0;
+impl Sea {
+    /// Water without a wave.
+    pub fn new() -> Sea {
+        let of = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        let deep = |c: usize| c as f32 / 50.0;
+        Sea {
+            ripple: [vec![0; RIPPLE * RIPPLE + 1], vec![0; RIPPLE * RIPPLE / 4 + 1]], code: [0; 256], white: [255; 3], roll: 0, drift: [0; 2], lace: vec![[0; 2]; LACE * LACE], sway: vec![0; SWAY * SWAY],
+            line: std::array::from_fn(|i| { let x = i as f32 / 256.0; of(smooth(0.30, 0.02, x) * smooth(0.02, 0.10, x)) }), hold: std::array::from_fn(|c| of(smooth(1.45, 0.25, deep(c)))),
+            rim: std::array::from_fn(|c| of(smooth(0.13, 0.02, deep(c) - 0.08) * 0.80)), brink: std::array::from_fn(|c| of(smooth(0.0, 0.07, deep(c)))), torn: std::array::from_fn(|i| of(smooth(0.45, 0.77, i as f32 / 255.0 * 1.45))),
+        }
+    }
+    /// How much foam there is, of 255, where the water is `c` fiftieths of a cell deep, at a place in 1/256 of the finest ripple texels.
+    fn surf(&self, c: usize, x: i32, y: i32) -> i32 {
+        // One number out of four neighbours.
+        let tap = |get: &dyn Fn(usize) -> i32, side: usize, x: i32, y: i32| {
+            let (m, i, j, fx, fy) = (side as i32 - 1, x >> 8, y >> 8, x & 255, y & 255);
+            let at = |i: i32, j: i32| get(((j & m) * side as i32 + (i & m)) as usize);
+            ((at(i, j) * (256 - fx) + at(i + 1, j) * fx) * (256 - fy) + (at(i, j + 1) * (256 - fx) + at(i + 1, j + 1) * fx) * fy) >> 16
+        };
+        let c = c.min(127);
+        let sway = tap(&|k| self.sway[k] as i32, SWAY, x >> 2, y >> 2);
+        let line = self.line[((c as i32 * 1376 >> 8) + self.roll + (sway * 282 >> 8)) as usize & 255] as i32 * self.hold[c] as i32;
+        let (lx, ly) = (x + self.drift[0], y + self.drift[1]);
+        let line = if line < 256 { 0 } else { line * self.torn[tap(&|k| self.lace[k][0] as i32, LACE, lx, ly).clamp(0, 255) as usize] as i32 >> 16 };
+        let rim = if c > 12 { 0 } else { self.rim[(c as i32 + 4 + ((tap(&|k| self.lace[k][1] as i32, LACE, lx, ly) - 128) * 7 >> 8)).clamp(0, 135) as usize] as i32 };
+        line.max(rim) * self.brink[c] as i32 >> 8
+    }
+}
+impl Default for Sea { fn default() -> Self { Self::new() } }
 
 /// Side of a ground picture including the shared border.
 pub const LAND: usize = 130;
@@ -359,14 +407,15 @@ pub struct Turf<'a> {
 }
 /// The same table of ripples is laid over the water twice, the second time larger and turned, so that nothing seems to repeat.
 #[derive(Clone, Copy)]
-pub struct Wave { /** First ripple texel of both. */ from: [[f32; 2]; 2], /** Ripple texels per ground texel. */ step: f32 }
+pub struct Wave { /** First ripple texel of both. */ from: [[f32; 2]; 2], /** Ripple texels per ground texel. */ step: f32, /** The smaller table is fine enough. */ small: bool }
 /// How the second layer lies over the first.
-const TURN: (f32, f32) = (0.61 * 0.7986, 0.61 * 0.6018);
+const TURN: (f32, f32) = (0.61 * 0.7986, -0.61 * 0.6018);
 impl Wave {
-    /// For a picture that starts at `place`, counted in ripple texels, with `step` of them to a texel of the ground.
-    pub fn new([x, y]: [f32; 2], step: f32) -> Wave {
-        let m = |v: f32| v.rem_euclid(RIPPLE as f32);
-        Wave { from: [[m(x), m(y)], [m(x * TURN.0 - y * TURN.1), m(x * TURN.1 + y * TURN.0)]], step }
+    /// For a picture that starts at a place given in cells, with `fine` texels to a cell. From far away the smaller table will do.
+    pub fn new([x, y]: [f32; 2], fine: f32, small: bool) -> Wave {
+        let (k, side) = if small { (DENSE * 0.5, RIPPLE as f32 * 0.5) } else { (DENSE, RIPPLE as f32) };
+        let (x, y, m) = (x * k, y * k, |v: f32| v.rem_euclid(side));
+        Wave { from: [[m(x), m(y)], [m(x * TURN.0 - y * TURN.1), m(x * TURN.1 + y * TURN.0)]], step: k / fine, small }
     }
 }
 const TOP: i32 = ((LAND - 2) as i32) << 16;
@@ -408,7 +457,7 @@ fn fill<const N: usize, const BENT: bool>(t: &mut Tile, k: [&Knot; N], f: &Turf)
     if y >= last { return; }
     let (tx, ty) = (t.x, t.y);
     let (col, dep) = (&mut t.col[..], &mut t.dep[..]);
-    assert!(f.tex.len() >= LAND * LAND && f.sea.ripple.len() > RIPPLE * RIPPLE);
+    assert!(f.tex.len() >= LAND * LAND && f.sea.ripple[0].len() > RIPPLE * RIPPLE && f.sea.ripple[1].len() > RIPPLE * RIPPLE / 4);
     let (mut l, mut r) = ((top + N - 1) % N, (top + 1) % N);
     let (mut left, mut right) = (Side::new(k[top], k[l]), Side::new(k[top], k[r]));
     let mut turns = 0;
@@ -502,8 +551,8 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
                 let pair = |a: __m128i, b: __m128i, w: __m128i| { let (l, r) = (_mm_unpacklo_epi64(a, b), _mm_unpackhi_epi64(a, b)); _mm_add_epi16(l, _mm_mulhrs_epi16(_mm_sub_epi16(r, l), w)) };
                 let mut c0 = pair(one(a & 0xffffffff, 0), one(a >> 32, 1), _mm_shuffle_epi8(fu, p01));
                 let mut c1 = pair(one(b & 0xffffffff, 2), one(b >> 32, 3), _mm_shuffle_epi8(fu, p23));
-                if f.wave.is_some() && _mm_movemask_epi8(_mm_packs_epi16(_mm_cmpgt_epi16(c0, shore), _mm_cmpgt_epi16(c1, shore))) & 0x8888 != 0 {
-                    (c0, c1) = swell(c0, c1, &place, z4, f);
+                if let Some(wave) = &f.wave && _mm_movemask_epi8(_mm_packs_epi16(_mm_cmpgt_epi16(c0, shore), _mm_cmpgt_epi16(c1, shore))) & 0x8888 != 0 {
+                    (c0, c1) = swell(c0, c1, &place, z4, f, wave.small);
                 }
                 let g = _mm_srai_epi32::<8>(gain);
                 let g = _mm_packs_epi32(g, g);
@@ -531,30 +580,34 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
         }
     }
 }
+/// Height from which on the crest of a ripple mirrors the sky, and the least light foam has of its own.
+const GLINT: i32 = 26;
+const DUSK: i16 = 9;
 /// Ripples and foam on four pixels, colours given in 1/64.
 /// # Safety
 /// The ripples must have their full size.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, at: &[std::arch::x86_64::__m128i; 4], z: std::arch::x86_64::__m128, f: &Turf) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
+unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, at: &[std::arch::x86_64::__m128i; 4], z: std::arch::x86_64::__m128, f: &Turf, small: bool) -> (std::arch::x86_64::__m128i, std::arch::x86_64::__m128i) {
     use std::arch::x86_64::*;
     unsafe {
         let s = f.sea;
         let fade = _mm_min_ps(_mm_max_ps(_mm_sub_ps(_mm_mul_ps(z, _mm_set1_ps(f.far[0])), _mm_set1_ps(f.far[1])), _mm_setzero_ps()), _mm_set1_ps(1.0));
         let dim = |v: __m128i| _mm_cvtps_epi32(_mm_mul_ps(_mm_cvtepi32_ps(v), fade));
-        let m = _mm_set1_epi32(255);
-        let t = s.ripple.as_ptr();
+        let (m, side) = (_mm_set1_epi32((RIPPLE as i32 >> small as i32) - 1), _mm_cvtsi32_si128(RIPPLE.trailing_zeros() as i32 - small as i32));
+        let part = _mm_set1_epi32(255);
+        let t = s.ripple[small as usize].as_ptr();
         // One layer of ripples, times 4096.
         let layer = |ru: __m128i, rv: __m128i| {
             let (x, y) = (_mm_srai_epi32::<8>(ru), _mm_srai_epi32::<8>(rv));
             let x = _mm_and_si128(x, m);
-            let o0 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(y, m)));
-            let o1 = _mm_or_si128(x, _mm_slli_epi32::<8>(_mm_and_si128(_mm_add_epi32(y, _mm_set1_epi32(1)), m)));
+            let o0 = _mm_or_si128(x, _mm_sll_epi32(_mm_and_si128(y, m), side));
+            let o1 = _mm_or_si128(x, _mm_sll_epi32(_mm_and_si128(_mm_add_epi32(y, _mm_set1_epi32(1)), m), side));
             let (a, b) = (std::mem::transmute::<__m128i, [u32; 4]>(o0), std::mem::transmute::<__m128i, [u32; 4]>(o1));
             // Two neighbours from each of two rows make one number of 32 bits.
             let four = |i: usize| (t.add(a[i] as usize) as *const u16).read_unaligned() as u32 | ((t.add(b[i] as usize) as *const u16).read_unaligned() as u32) << 16;
             let q = _mm_set_epi32(four(3) as i32, four(2) as i32, four(1) as i32, four(0) as i32);
-            let (fx, fy) = (_mm_srli_epi32::<2>(_mm_and_si128(ru, m)), _mm_srli_epi32::<2>(_mm_and_si128(rv, m)));
+            let (fx, fy) = (_mm_srli_epi32::<2>(_mm_and_si128(ru, part)), _mm_srli_epi32::<2>(_mm_and_si128(rv, part)));
             let k = _mm_set1_epi32(64);
             let wx = _mm_or_si128(_mm_sub_epi32(k, fx), _mm_slli_epi32::<8>(fx));
             let wx = _mm_or_si128(wx, _mm_slli_epi32::<16>(wx));
@@ -566,16 +619,30 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
         // Strength for the depth under every pixel; land has none.
         let code = |c: __m128i, hi: bool| *s.code.get_unchecked(if hi { _mm_extract_epi16::<7>(c) as usize >> 6 } else { _mm_extract_epi16::<3>(c) as usize >> 6 } & 255);
         let kd = _mm_set_epi32(code(c1, true) as i32, code(c1, false) as i32, code(c0, true) as i32, code(c0, false) as i32);
-        let low = _mm_set1_epi32(0xffff);
-        // Brightness in 1/64, foam in 1/32768.
-        let d = dim(_mm_srai_epi32::<1>(_mm_madd_epi16(r, _mm_and_si128(kd, low))));
-        let tear = _mm_add_epi32(_mm_set1_epi32(150), _mm_add_epi32(r, r));
-        let w = _mm_min_epi32(_mm_srai_epi32::<1>(_mm_madd_epi16(_mm_srli_epi32::<16>(kd), tear)), _mm_set1_epi32(230 << 7));
-        let w = dim(_mm_max_epi32(w, _mm_setzero_si128()));
+        // Everything in 1/32768. Ripples are a share of the light that is there, so they are faint where it is dark; the crests
+        // also mirror a little of the sky.
+        let power = _mm_and_si128(kd, _mm_set1_epi32(0xffff));
+        let d = dim(_mm_madd_epi16(r, power));
+        let mut w = _mm_madd_epi16(_mm_max_epi32(_mm_sub_epi32(r, _mm_set1_epi32(GLINT)), _mm_setzero_si128()), power);
+        let shore = _mm_srli_epi32::<16>(kd);
+        if _mm_testz_si128(shore, shore) == 0 {
+            let (c, x, y) = (std::mem::transmute::<__m128i, [i32; 4]>(shore), std::mem::transmute::<__m128i, [i32; 4]>(at[0]), std::mem::transmute::<__m128i, [i32; 4]>(at[1]));
+            let foam: [i32; 4] = std::array::from_fn(|i| if c[i] == 0 { 0 } else { s.surf(c[i] as usize - 1, x[i] << small as i32, y[i] << small as i32) << 7 });
+            w = _mm_add_epi32(w, std::mem::transmute::<[i32; 4], __m128i>(foam));
+        }
+        let w = dim(_mm_min_epi32(w, _mm_set1_epi32(230 << 7)));
         let (p0, p1) = (_mm_set_epi8(-1, -1, 5, 4, 5, 4, 5, 4, -1, -1, 1, 0, 1, 0, 1, 0), _mm_set_epi8(-1, -1, 13, 12, 13, 12, 13, 12, -1, -1, 9, 8, 9, 8, 9, 8));
         let white = _mm_set_epi16(0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6, 0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6);
-        // More than white would not fit into sixteen bits later on.
-        let mix = |c: __m128i, p: __m128i| { let c = _mm_min_epi16(_mm_max_epi16(_mm_add_epi16(c, _mm_shuffle_epi8(d, p)), _mm_setzero_si128()), _mm_set1_epi16(16383)); _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(white, c), _mm_shuffle_epi8(w, p))) };
+        let green = _mm_set_epi8(-1, -1, 11, 10, 11, 10, 11, 10, -1, -1, 3, 2, 3, 2, 3, 2);
+        let mix = |c: __m128i, p: __m128i| {
+            let c = _mm_adds_epi16(c, _mm_mulhrs_epi16(c, _mm_shuffle_epi8(d, p)));
+            // More than white would not fit into sixteen bits later on.
+            let c = _mm_min_epi16(_mm_max_epi16(c, _mm_setzero_si128()), _mm_set1_epi16(16383));
+            // Foam in the shade is no brighter than the shade allows, and greyer than the water.
+            let grey = _mm_avg_epu16(c, _mm_shuffle_epi8(c, green));
+            let lit = _mm_min_epi16(white, _mm_adds_epi16(_mm_adds_epi16(grey, grey), _mm_add_epi16(_mm_srli_epi16::<2>(grey), _mm_set1_epi16(DUSK << 6))));
+            _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(lit, c), _mm_shuffle_epi8(w, p)))
+        };
         (mix(c0, p0), mix(c1, p1))
     }
 }
@@ -583,7 +650,13 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
 /// The picture and the ripples must have their full size.
 #[cfg(not(target_arch = "x86_64"))]
 #[inline(always)]
-unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b, c]: [F4; 3], [da, db, dc]: [F4; 3], f: &Turf) {
+unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, at: [F4; 3], by: [F4; 3], f: &Turf) { unsafe { turf_::<BENT>(cr, dr, n, at, by, f) } }
+/// The same without the instructions of one kind of processor.
+/// # Safety
+/// The picture and the ripples must have their full size.
+#[cfg(any(test, not(target_arch = "x86_64")))]
+#[inline(always)]
+unsafe fn turf_<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b, c]: [F4; 3], [da, db, dc]: [F4; 3], f: &Turf) {
     let (mut a, da, mut b, db, mut h, dh) = (a.arr(), da.arr(), b.arr(), db.arr(), c.arr(), dc.arr());
     for (c, d) in cr[..n].iter_mut().zip(dr) {
         if a[1] > *d {
@@ -594,7 +667,9 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
             let mut w = [(k & 255) as i32, (k >> 8 & 255) as i32, (k >> 16 & 255) as i32];
             let code = f.sea.code[(k >> 24) as usize];
             if let (true, Some(wave)) = (code != 0, f.wave) {
-                let one = |x: i32, y: i32| f.sea.ripple[((y & 255) << 8 | (x & 255)) as usize] as i32;
+                let (s, small) = (f.sea, wave.small as i32);
+                let side = RIPPLE as i32 >> small;
+                let one = |x: i32, y: i32| s.ripple[small as usize][((y & (side - 1)) * side + (x & (side - 1))) as usize] as i32;
                 // One layer of ripples, times 65536.
                 let layer = |o: [f32; 2], u: f32, v: f32| {
                     let (x, y) = (((o[0] + u) * 256.0) as i32, ((o[1] + v) * 256.0) as i32);
@@ -604,8 +679,13 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
                 let (u, v) = (a[2] / 65536.0 * wave.step, a[3] / 65536.0 * wave.step);
                 let r = (layer(wave.from[0], u, v) + layer(wave.from[1], u * TURN.0 - v * TURN.1, u * TURN.1 + v * TURN.0)) * 3 >> 18;
                 let fade = (a[1] * f.far[0] - f.far[1]).clamp(0.0, 1.0);
-                let foam = (((code >> 16) as i32 * (150 + r * 2) >> 8).clamp(0, 230) as f32 * fade) as i32;
-                for i in 0..3 { w[i] = (w[i] + ((r * (code & 0xffff) as i32 >> 7) as f32 * fade) as i32).max(0); w[i] += ((f.sea.white[i] as i32 - w[i]) * foam) >> 8; }
+                let power = (code & 0xffff) as i32;
+                let foam = if code >> 16 == 0 { 0 } else { s.surf((code >> 16) as usize - 1, (((wave.from[0][0] + u) * 256.0) as i32) << small, (((wave.from[0][1] + v) * 256.0) as i32) << small) << 7 };
+                let foam = (((r - GLINT).max(0) * power + foam).min(230 << 7) as f32 * fade) as i32;
+                let d = ((r * power) as f32 * fade) as i32;
+                for v in &mut w { *v = (*v + (*v * d >> 15)).clamp(0, 255); }
+                let green = w[1];
+                for i in 0..3 { w[i] += (((s.white[i] as i32).min((w[i] + green) / 2 * 9 / 4 + DUSK as i32) - w[i]) * foam) >> 15; }
             }
             for i in 0..3 {
                 let v = w[i] as f32;
@@ -1043,7 +1123,7 @@ mod tests {
     /// Every pixel of the tile is covered exactly once, whatever the shape of the squares.
     #[test]
     fn no_gaps() {
-        let sea = Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] };
+        let sea = Sea::new();
         let tex = vec![0x64808080u32; LAND * LAND];
         for (q, s) in [(7.3, 0.0), (13.7, 0.31), (31.9, -0.7), (64.2, 0.13)] {
             let (mut k, cols, rows) = net(q, s);
@@ -1058,7 +1138,7 @@ mod tests {
     /// and every channel goes its own way.
     #[test]
     fn bright_ground_bends_the_light() {
-        let sea = Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] };
+        let sea = Sea::new();
         let shown = |v: u32, gain: [f32; 3], lack: [f32; 3], all: f32| -> [f32; 3] {
             let tex = vec![0x64000000 | v * 0x010101; LAND * LAND];
             let (mut k, cols, rows) = net(23.0, 0.2);
@@ -1171,12 +1251,71 @@ mod tests {
             }
         }
     }
+    /// Other processors draw the same ground and the same water.
+    #[test]
+    fn ground_matches_the_plain_version() {
+        let art = super::super::art::Art::new();
+        let mut sea = Sea::new();
+        (sea.lace, sea.sway, sea.roll, sea.drift, sea.white) = (art.lace.clone(), art.sway.clone(), 77, [900, 5000], [250, 246, 238]);
+        for (k, t) in sea.ripple.iter_mut().enumerate() { let n = RIPPLE >> k; for (i, v) in t.iter_mut().enumerate() { let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32); *v = (((x * 63.0).sin() + (y * 44.0 + x * 19.0).cos()) * 55.0) as i8; } }
+        for c in 0..128 { sea.code[255 - c] = 50 | if c < 73 { (c as u32 + 1) << 16 } else { 0 }; }
+        // Water of every depth beside land, in many shades.
+        let tex: Vec<u32> = (0..LAND * LAND).map(|i| { let (x, y) = (i % LAND, i / LAND); (((x * 2) as u32) << 24) | ((60 + y) as u32) << 16 | ((70 + (x + y) / 2) as u32) << 8 | (90 + x) as u32 }).collect();
+        let (mut all, mut sum, mut far, mut foam) = (0, 0, 0, 0);
+        for (small, bent) in [(false, false), (true, false), (false, true), (true, true)] {
+            let f = Turf { tex: &tex, mist: [100, 90, 80], wave: Some(Wave::new([13.0, 57.0], 16.0, small)), far: [2.0, 0.0], sea: &sea };
+            for row in 0..60 {
+                let n = 200;
+                let z = 0.2 + row as f32 * 0.01;
+                let at = [F4::new(0.0, z, 0.0, row as f32 * 2.0 * 65536.0), F4::new(GAIN * 0.8, GAIN * 0.85, GAIN * 0.9, GAIN * 0.1), F4::new(GAIN * 0.7, GAIN * 0.7, GAIN * 0.7, GAIN * 0.9)];
+                let by = [F4::new(1.0, 0.0001, 0.63 * 65536.0, 0.05 * 65536.0), F4::new(300.0, 200.0, 100.0, 50.0), F4::all(100.0)];
+                let mut out = [[0u32; 203]; 2];
+                let mut deep = [[0.0f32; 203]; 2];
+                unsafe {
+                    if bent { turf::<true>(&mut out[0], &mut deep[0], n, at, by, &f); turf_::<true>(&mut out[1], &mut deep[1], n, at, by, &f); }
+                    else { turf::<false>(&mut out[0], &mut deep[0], n, at, by, &f); turf_::<false>(&mut out[1], &mut deep[1], n, at, by, &f); }
+                }
+                for i in 0..n {
+                    let (a, b) = (out[0][i], out[1][i]);
+                    for s in [0, 8, 16] { let d = ((a >> s & 255) as i32 - (b >> s & 255) as i32).unsigned_abs() as usize; (all, sum, far) = (all + 1, sum + d, far + (d > 6) as usize); }
+                    foam += (a & 255 > 170) as usize;
+                }
+            }
+        }
+        // Towards the end of a long row the places of the ripples part by a tenth of a texel, which shows at the rim of the foam.
+        assert!(sum < all && far * 1000 < all, "off by {} on average, {far} of {all} by a lot", sum as f32 / all as f32);
+        assert!(foam > 100, "no foam at all: {foam}");
+    }
+    /// Foam rolls along the shore and nowhere else, and waves are faint where there is hardly any light.
+    #[test]
+    fn waves_follow_depth_and_light() {
+        let art = super::super::art::Art::new();
+        let mut sea = Sea::new();
+        (sea.lace, sea.sway) = (art.lace.clone(), art.sway.clone());
+        let much = |c: usize| { let mut most = 0; for i in 0..4000 { most = most.max(sea.surf(c, i * 1777, i * 911)); } most };
+        assert!(much(2) > 90 && much(20) > 90, "no surf: {} {}", much(2), much(20));
+        assert_eq!((much(0), much(74)), (0, 0));
+        for (i, v) in sea.ripple[0].iter_mut().enumerate() { *v = if i / 9 % 2 == 0 { 50 } else { -50 }; }
+        for c in 0..128 { sea.code[255 - c] = 50; }
+        let swing = |shade: u32| {
+            let tex = vec![160 << 24 | shade * 0x010101; LAND * LAND];
+            let f = Turf { tex: &tex, mist: [0; 3], wave: Some(Wave::new([0.0; 2], 8.0, false)), far: [2.0, 0.0], sea: &sea };
+            let (mut out, mut deep) = ([0u32; 203], [0.0f32; 203]);
+            unsafe { turf::<false>(&mut out, &mut deep, 200, [F4::new(0.0, 0.8, 0.0, 65536.0), F4::new(GAIN, GAIN, GAIN, 0.0), F4::all(0.0)], [F4::new(1.0, 0.0, 0.31 * 65536.0, 0.0), F4::all(0.0), F4::all(0.0)], &f); }
+            let g: Vec<i32> = out[..200].iter().map(|v| (v >> 8 & 255) as i32).collect();
+            g.iter().max().unwrap() - g.iter().min().unwrap()
+        };
+        let (day, night) = (swing(120), swing(20));
+        assert!(day >= 12 && night <= day / 3, "waves by day {day}, by night {night}");
+    }
     /// How long a pixel of ground takes. Run with `--ignored --nocapture`.
     #[test]
     #[ignore]
     fn speed() {
-        let sea = Sea { ripple: (0..RIPPLE * RIPPLE + 1).map(|i| (i * 37 % 101) as i8).collect(), code: std::array::from_fn(|i| if i > 127 { 40 | (i as u32 & 7) << 16 } else { 0 }), white: [255; 3] };
-        for (name, alpha, wave, off) in [("land", 100u32, None, 0.0), ("land, light bent", 100, None, 1.0), ("land, ripples on", 100, Some(Wave::new([3.0, 5.0], 1.5)), 0.0), ("water", 200, Some(Wave::new([3.0, 5.0], 1.5)), 0.0)] {
+        let mut sea = Sea::new();
+        for t in &mut sea.ripple { for (i, v) in t.iter_mut().enumerate() { *v = (i * 37 % 101) as i8; } }
+        for c in 0..128 { sea.code[255 - c] = 50 | if c < 73 { (c as u32 + 1) << 16 } else { 0 }; }
+        for (name, alpha, wave, off) in [("land", 100u32, None, 0.0), ("land, light bent", 100, None, 1.0), ("land, ripples on", 100, Some(Wave::new([3.0, 5.0], 18.0, false)), 0.0), ("water", 160, Some(Wave::new([3.0, 5.0], 18.0, false)), 0.0), ("surf", 220, Some(Wave::new([3.0, 5.0], 18.0, false)), 0.0)] {
             let tex: Vec<u32> = (0..LAND * LAND).map(|i| (i as u32).wrapping_mul(2654435761) & 0xffffff | alpha << 24).collect();
             for q in [8.0, 16.0, 32.0, 64.0] {
                 let (mut k, cols, rows) = net(q, 0.1);

@@ -469,6 +469,9 @@ spadek 3 jednostek wyglądał jak pochyła niebieska szyba.
 Słońce ma tarczę, więc cień wieży u stóp jest ostry, a na końcu rozmyty. Tablice cieni pamiętają dwa promienie, spod górnego i
 spod dolnego brzegu słońca, a między nimi leży półcień. Zniknęły twarde ukośne linie za górami. Ostre cienie przesuwają się
 razem z kamerą w obrębie jednego światła: po skoku w inne miejsce są gotowe po około 0,25 s zamiast 4,5 s.
+Uzupełnienie: półcień był tylko na końcu cienia, a jego boki biegły po wodzie ostrą ukośną linią. Tablica niesie teraz z wiersza
+na wiersz także to, jaka część tarczy słońca jest zasłonięta. Test porównuje obie tablice z promieniami wysłanymi jeden po
+drugim: średnia jasność różni się od prawdy najwyżej o 1,6 %.
 
 ## D82. Poprawki tkania w ruchu
 - Kolejność rysowanych punktów idzie za przesunięciem obrazu, a punkty zza krawędzi okna liczą się jako nieznane. Wcześniej
@@ -520,3 +523,14 @@ Po poprawkach obrazu (D80–D83) widoki z daleka i przeloty zwolniły o 2–4 ms
   nie widzi obrazu gotowego w połowie.
 Do tego trzy drobiazgi: gdy kamera stoi, ziemia za brzegiem okna nie ma pierwszeństwa; piana nad progami rzek pojawia się
 dopiero z bliska; podczas ruchu cienie nadążają co drugą klatkę.
+
+## D88. Woda na samym procesorze
+Obok wersji z karty graficznej woda wyglądała jak dym: zmarszczki dodawały tyle samo jasności w słońcu, w cieniu i w nocy, a
+piana leżała równym paskiem. Teraz:
+- trzy ciągi fal o wydłużonych grzbietach płyną w różne strony, a ich tablica ma dwa razy więcej szczegółów (dla dalekich
+  widoków jest mniejsza);
+- fala zmienia jasność wody o część tego, co już jest, a grzbiet odbija trochę nieba, więc w ciemności fale prawie znikają;
+- przybój nadciąga w stronę brzegu postrzępioną koronką i nie jest jaśniejszy, niż pozwala na to cień;
+- rzeki mają własny numer głębokości, spokojniejsze fale i nie dostają przyboju przy ujściu.
+Punkt wody kosztuje tyle samo co przedtem (10–12 ns), a punkt przyboju 18 ns, ale takich jest mało. Prostą wersję dla
+procesorów ARM test porównuje z szybką.

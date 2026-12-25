@@ -55,7 +55,10 @@ pub struct Art {
     pub noise: Vec<Tiled>,
     /// Pattern pictures with half, quarter and eighth sizes; 128 leaves the colour as it is.
     pub cloth: Vec<Vec<Vec<u8>>>,
-    pub ripple: Vec<i8>,
+    /// Small waves in three sizes, `CHOP` points wide. Every row stands there twice, so that it can be read from any place on.
+    pub chop: [Vec<i8>; 3],
+    /// Foam at the beach, `LACE` points wide, and the run of the surf, `SWAY` points wide.
+    pub lace: Vec<[u8; 2]>, pub sway: Vec<u8>,
     pub sheet: super::raster::Sheet,
     /// Display value for the square root of light, as bytes and as numbers.
     pub tone: Vec<u8>,
@@ -64,6 +67,9 @@ pub struct Art {
 /// Highest square root of light in the tone table.
 pub const TONE_TOP: f32 = 3.0;
 pub const TONE: usize = 3072;
+pub const CHOP: [usize; 3] = [256, 128, 512];
+pub const LACE: usize = 128;
+pub const SWAY: usize = 128;
 
 /// The same film curve the other renderer applies at the end.
 pub fn tone(l: f32) -> f32 {
@@ -105,13 +111,16 @@ impl Art {
             while s > 16 { let p = set.last().unwrap(); let m = s / 2; set.push((0..m * m).map(|i| { let (x, y) = (i % m * 2, i / m * 2); ((p[y * s + x] as u32 + p[y * s + x + 1] as u32 + p[(y + 1) * s + x] as u32 + p[(y + 1) * s + x + 1] as u32 + 2) / 4) as u8 }).collect()); s = m; }
             cloth.push(set);
         }
-        let wave = noise::wave();
-        let half = noise::NOISE / 128;
-        let ripple = (0..128 * 128).map(|i| { let w = wave[(i / 128 * half) * noise::NOISE + i % 128 * half]; (((w[0] as f32 - 127.5) * 0.75 + (w[1] as f32 - 127.5) * 0.45) * 0.55).clamp(-60.0, 60.0) as i8 }).collect();
+        let chop = [(7, 4, 301, 26.0), (6, 3, 311, 22.0), (5, 3, 331, 13.0)];
+        let chop = std::array::from_fn(|k| {
+            let (n, (base, oct, seed, size)) = (CHOP[k], chop[k]);
+            let one = noise::chop(n, base, oct, seed);
+            (0..n * n * 2).map(|i| (one[i / (2 * n) * n + i % n] * size).clamp(-90.0, 90.0) as i8).collect()
+        });
         let sheet = super::raster::Sheet::new(&noise::sheet());
         let curve: Vec<f32> = (0..TONE + 4).map(|i| { let r = i as f32 / TONE as f32 * TONE_TOP; tone(r * r) }).collect();
         let tone = curve.iter().map(|v| (v * 255.0 + 0.5) as u8).collect();
-        Art { noise, cloth, ripple, sheet, tone, curve }
+        Art { noise, cloth, chop, lace: noise::lace(LACE), sway: noise::sway(SWAY), sheet, tone, curve }
     }
     /// Noise that repeats every `period` cells, at the sharpness that suits a sampling distance of `step` cells.
     pub fn noise(&self, period: f32, step: f32) -> (&Tiled, f32) {

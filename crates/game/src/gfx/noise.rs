@@ -74,6 +74,26 @@ pub fn wave() -> Vec<[u8; 4]> {
     let at = |x: usize, y: usize| h[(y % n) * n + x % n];
     (0..n * n).map(|i| { let (x, y) = (i % n, i / n); let k = 14.0; let q = |v: f32| (sat(v * k * 0.5 + 0.5) * 255.0) as u8; [q(at(x + 1, y) - at(x + n - 1, y)), q(at(x, y + 1) - at(x, y + n - 1)), (sat(at(x, y) - 0.4) * 255.0) as u8, 255] }).collect()
 }
+/// Slopes of small waves as light from one side shows them, `n` points wide and repeating, usually between -1 and 1. The crests
+/// are drawn out across the light.
+pub fn chop(n: usize, base: i32, oct: u32, s: u32) -> Vec<f32> {
+    // Leaning the noise over by its whole width stretches it, and its edges still match.
+    let h: Vec<f32> = (0..n * n).map(|i| { let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32); let x = (x + y).fract(); fbm(x, y, base, oct, s) + 0.6 * (1.0 - (fbm(x, y, base - 2, oct - 1, s + 76) * 2.0 - 1.0).abs()) }).collect();
+    let at = |x: usize, y: usize| h[y % n * n + x % n];
+    let slope: Vec<f32> = (0..n * n).map(|i| { let (x, y) = (i % n, i / n); (at(x + 1, y) - at(x + n - 1, y)) * 0.53 + (at(x, y + 1) - at(x, y + n - 1)) * 0.85 }).collect();
+    let mean = (slope.iter().map(|v| v * v).sum::<f32>() / slope.len() as f32).sqrt();
+    slope.into_iter().map(|v| v / mean).collect()
+}
+/// Foam at a beach: how much of it holds together, and how ragged the rim of the water is.
+pub fn lace(n: usize) -> Vec<[u8; 2]> {
+    (0..n * n).map(|i| {
+        let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
+        let ridge = 1.0 - (fbm(x, y, 9, 4, 71) * 2.0 - 1.0).abs() * 1.6;
+        [(sat((sat(ridge) + spread(fbm(x, y, 16, 3, 41)) as f32 / 255.0 * 0.45) / 1.45) * 255.0) as u8, spread(fbm(x, y, 20, 3, 11))]
+    }).collect()
+}
+/// By how much of a wave the surf runs ahead from place to place.
+pub fn sway(n: usize) -> Vec<u8> { (0..n * n).map(|i| spread(fbm((i % n) as f32 / n as f32, (i / n) as f32 / n as f32, 8, 3, 23))).collect() }
 /// Smaller and smaller versions of a square picture.
 pub fn mips(base: Vec<[u8; 4]>, side: usize) -> Vec<Vec<[u8; 4]>> {
     let mut out = vec![base];

@@ -196,7 +196,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -985,40 +985,53 @@ impl Land {
         self.nodes = nodes_;
         self.items = items_;
         (self.gains, self.before) = (gains_, before);
-        // Ripples come out slowly between 2.6 and 7 pixels per cell.
-        self.haze = [view.scale * view.fine / 4.4, 2.6 / 4.4];
+        // Ripples come out slowly between 4 and 24 pixels per cell.
+        self.haze = [view.scale * view.fine / 20.0, 4.0 / 20.0];
         self.mist = Vec3::from_array(art.show(env.fog).map(|v| v as f32));
     }
     fn water(&mut self, env: &Env, art: &Art, pool: &Pool) {
         let Some(was) = self.now.as_ref().map(|n| n.light.env) else { return };
-        // Water moves in the same direction as the wind, slowly.
         let t = env.time;
-        let (du, dv) = ((t * 1.1 + (t * 0.31).sin() * 1.5) * 256.0, (t * 0.8 + (t * 0.23).cos() * 1.5) * 256.0);
-        // Two trains of ripples cross each other; the second is twice as long. Added up once, looked up for every pixel.
-        const H: usize = RIPPLE / 2;
-        let (a0, b0, a1, b1) = (du as i32, dv as i32, -dv as i32, du as i32);
-        let spark = (env.sun_col.x * 5.0).min(14.0) as i32;
-        let table = Split::new(&mut self.sea.ripple);
-        pool.run(RIPPLE / 32, |_, k| for y in k * 32..(k + 1) * 32 {
-            let row = unsafe { table.range(y * RIPPLE, RIPPLE) };
-            let line = |v: i32| { let j = (v >> 8) as usize & (H - 1); (&art.ripple[j * H..(j + 1) * H], &art.ripple[((j + 1) & (H - 1)) * H..((j + 1) & (H - 1)) * H + H], (v & 255)) };
-            let ((p0, p1, pf), (q0, q1, qf)) = (line(y as i32 * 256 + b0), line(y as i32 * 128 + b1));
-            for (x, o) in row.iter_mut().enumerate() {
-                let get = |r0: &[i8], r1: &[i8], f: i32, u: i32| { let i = (u >> 8) as usize & (H - 1); let k = (i + 1) & (H - 1); let g = u & 255; let l = r0[i] as i32 * (256 - g) + r0[k] as i32 * g; let r = r1[i] as i32 * (256 - g) + r1[k] as i32 * g; (l * (256 - f) + r * f) >> 16 };
-                let v = get(p0, p1, pf, x as i32 * 256 + a0) + get(q0, q1, qf, x as i32 * 128 + a1);
-                *o = (v + ((v - 44).max(0) * spark >> 3)).clamp(-127, 127) as i8;
+        // Trains of ripples in three sizes go different ways. Added up once, looked up for every pixel.
+        let spark = (env.sun_col.x * 5.0).min(14.0) as i16;
+        let ways = [vec2(-2.8, -4.0), vec2(2.5, -1.3), vec2(-4.1, 3.1)];
+        let (whole, half) = self.sea.ripple.split_at_mut(1);
+        let (whole, half) = (Split::new(&mut whole[0]), Split::new(&mut half[0]));
+        pool.run(RIPPLE / 32, |_, k| {
+            let mut sums = [[0i16; RIPPLE]; 2];
+            for y in k * 32..(k + 1) * 32 {
+                let sum = &mut sums[y & 1];
+                *sum = [0; RIPPLE];
+                for ((&n, src), way) in CHOP.iter().zip(&art.chop).zip(ways) {
+                    // Place in 1/16 of a texel. Every row stands there twice, so nothing has to turn round at its end.
+                    let at = |v: f32| ((v * t).rem_euclid(n as f32) * 16.0) as usize % (n * 16);
+                    let (sx, sy) = (at(way.x), at(way.y));
+                    let row = |j: usize| &src[(j & (n - 1)) * 2 * n + (sx >> 4)..][..n + 1];
+                    let (a, b, fx, fy) = (row(y + (sy >> 4)), row(y + (sy >> 4) + 1), (sx & 15) as i16, (sy & 15) as i16);
+                    let mut line = [0i16; RIPPLE + 1];
+                    for ((o, a), b) in line.iter_mut().zip(a).zip(b) { *o = *a as i16 * (16 - fy) + *b as i16 * fy; }
+                    for part in sum.chunks_exact_mut(n) { for (o, w) in part.iter_mut().zip(line.windows(2)) { *o += (w[0] * (16 - fx) + w[1] * fx) >> 8; } }
+                }
+                // Steep crests throw back the sun.
+                for v in sum.iter_mut() { *v = (*v + ((*v - 44).max(0) * spark >> 3)).clamp(-127, 127); }
+                for (o, v) in unsafe { whole.range(y * RIPPLE, RIPPLE) }.iter_mut().zip(&*sum) { *o = *v as i8; }
+                if y & 1 == 1 {
+                    let small = unsafe { half.range(y / 2 * (RIPPLE / 2), RIPPLE / 2) };
+                    let [a, b] = &sums;
+                    for ((o, a), b) in small.iter_mut().zip(a.chunks_exact(2)).zip(b.chunks_exact(2)) { *o = ((a[0] + a[1] + b[0] + b[1] + 2) >> 2) as i8; }
+                }
             }
         });
-        let windy = 0.55 + env.wind.length() * 6.0;
+        if self.sea.sway != art.sway { (self.sea.lace, self.sea.sway) = (art.lace.clone(), art.sway.clone()); }
+        // Lines of foam roll towards the shore.
+        self.sea.roll = (stream(t * 0.085) * 256.0) as i32;
+        self.sea.drift = [(stream(t * 0.012) * (LACE * 256) as f32) as i32, (stream(t * 0.010) * (LACE * 256) as f32) as i32];
+        let windy = (0.55 + env.wind.length() * 6.0).min(1.2);
         for c in 0..128 {
             let d = c as f32 / 50.0;
-            let roll = stream(d * 1.05 + t * 0.085);
-            let line = smooth(0.30, 0.02, roll) * smooth(0.02, 0.10, roll) * smooth(1.45, 0.25, d);
-            let edge = smooth(0.13, 0.02, d) * 0.80;
-            // At the very edge there is none: between land and water a texel is neither.
-            let foam = line.max(edge) * 235.0 * smooth(0.0, 0.07, d);
-            let gain = (0.35 + 0.65 * smooth(0.1, 1.6, d)) * windy.min(1.2) * 46.0 * smooth(-0.02, 0.10, d);
-            self.sea.code[255 - c] = gain as u32 | (foam as u32) << 16;
+            // Rivers are smoother than the open water.
+            let power = if c > DEEPEST { 32.0 } else { (0.35 + 0.65 * smooth(0.1, 1.6, d)) * windy * 52.0 * smooth(-0.02, 0.10, d) };
+            self.sea.code[255 - c] = power as u32 | if d < 1.45 { (c as u32 + 1) << 16 } else { 0 };
         }
         let foam = art.show(palette(env.season, 0.0)[19].map(|v| v).into_iter().take(3).collect::<Vec<_>>().try_into().map(|c: [f32; 3]| Vec3::from_array(c) * (was.sun_col * was.sun.y.max(0.15) * 0.80 + was.sky)).unwrap());
         self.sea.white = [foam[2] as i16, foam[1] as i16, foam[0] as i16];
@@ -1033,8 +1046,7 @@ impl Land {
             let s = &self.slots[it.slot as usize];
             let n = it.n;
             // Ripples shrink to nothing for an eye above the clouds.
-            const RP: f32 = 14.0;
-            let wave = (it.px > 2.4).then(|| Wave::new([(s.tx * span(s.lv)) as f32 * RP, (s.tz * span(s.lv)) as f32 * RP], RP / texels(s.lv)));
+            let wave = (it.px > 4.0).then(|| Wave::new([(s.tx * span(s.lv)) as f32, (s.tz * span(s.lv)) as f32], texels(s.lv), it.px < 15.0));
             let f = Turf { tex: &s.lit, mist: [self.mist.z as i16, self.mist.y as i16, self.mist.x as i16], wave, far: self.haze, sea: &self.sea };
             for j in 0..n { for i in 0..n {
                 let o = it.first + j * (n + 1) + i;

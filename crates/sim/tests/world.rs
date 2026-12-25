@@ -81,6 +81,26 @@ fn worlds_of_the_first_format_still_open() {
     assert!(!w.people.is_empty());
 }
 
+/// A world kept in the second format, with a great work half built, a drought, an age of the climate and three towns in mourning.
+#[test]
+fn worlds_of_the_second_format_still_open() {
+    use mundarium_sim::model::{Hazard, Kind, YEAR};
+    let file = include_bytes!("data/format-2.mun");
+    let (head, mut w) = save::read(&mut &file[..]).expect("a world saved in the second format no longer opens");
+    assert_eq!((head.size, head.seed, head.year), (128, 35, (w.tick / YEAR) as u32));
+    assert_eq!((w.people.len(), w.towns.len(), w.states.len()), (head.people as usize, head.towns as usize, head.states as usize));
+    let mut f = mundarium_sim::util::Fnv::default();
+    f.bytes(format!("{:016x} {:?} {} {:?}", essence(&w), w.lore, w.chronicle.count, w.states.iter().map(|(i, s)| (i, &s.name, s.culture, s.capital)).collect::<Vec<_>>()).as_bytes());
+    assert_eq!(format!("{:016x}", f.0), include_str!("data/format-2.txt").trim());
+    let work = |w: &World| w.buildings.iter().find(|(_, b)| b.kind == Kind::Wonder && b.ruin == 0).map(|(_, b)| b.done);
+    let before = work(&w).expect("the great work is gone");
+    assert!(before < 1.0 && w.lore.grief.len() == 3 && w.lore.clime.is_some() && w.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. })));
+    // And it goes on: the work grows, and the drought ends one day.
+    run(&mut w, 6 * YEAR);
+    assert!(!w.people.is_empty() && work(&w).is_none_or(|v| v > before), "{before} {:?}", work(&w));
+    assert!(!w.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. })), "it is still dry after six years");
+}
+
 /// Saves hold the numbers of things, not their names. Whatever is new may only stand at the end of its list, or old worlds
 /// would open with other things in them.
 #[test]

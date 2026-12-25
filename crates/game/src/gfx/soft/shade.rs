@@ -2,6 +2,7 @@
 //! The table is swept once along the rays of the sun, so its cost does not depend on how many things cast shadows.
 use super::super::ground::{FINE, Ground};
 use super::raster::{P, spans};
+use super::simd::{F4, sat};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::util::{hash01, smooth};
 
@@ -28,9 +29,11 @@ pub struct Shade {
     sun: Vec3,
     top: Vec<f32>,
     /// Up to this height nothing of the sun is seen, and from the other one on all of it. Close to what throws a shadow they
-    /// are the same, far from it they part.
+    /// are the same, far from it they part. The lower one may lie below the ground: then a part of the sun is seen there.
     s: Vec<f32>,
     lit: Vec<f32>,
+    /// Of the last two rows of the sweep: the height below which all of the sun is gone, and how much of its breadth is covered.
+    back: Vec<f32>,
     row: usize,
     /// Rows of bare land, then things, then the sweep.
     stage: u8,
@@ -151,38 +154,80 @@ impl Shade {
         let dx = sx * step;
         // Fall of a ray over one row: one from the upper rim of the sun and one from the lower.
         let long = flat * step / self.res;
-        let drop = (self.sun.y / flat + DISC) * long;
-        let less = (self.sun.y / flat - DISC).max(0.004) * long;
-        let k = dx.floor();
-        let f = dx - k;
-        let k = k as isize;
+        let tall = self.sun.y / flat;
+        let (drop, less) = ((tall + DISC) * long, (tall - DISC).max(0.004) * long);
+        // The sun is as wide as it is high: at its sides a shadow spreads over as many texels for every unit between those rays.
+        let wide = self.res * (1.0 + dx * dx).sqrt() * (1.0 + tall * tall).sqrt();
         // A mountain outside throws its shadow into the table over the edge that faces the sun.
         let (at, res) = (self.at, self.res);
-        let edge = |y: usize, i: usize, top: f32| outer.map_or([top; 2], |t| t.over(at.x + i as f32 / res, at.y + y as f32 / res).map(|v| top.max(v)));
+        let edge = |y: usize, i: usize, top: f32| -> [f32; 3] {
+            let [d, l] = outer.map_or([top; 2], |t| t.over(at.x + i as f32 / res, at.y + y as f32 / res));
+            if l <= top { [top, top, 1.0] } else if d >= top { [d, l, 1.0] } else { [top, l, (l - top) / (l - d)] }
+        };
         for _ in 0..rows {
             if self.row >= self.h { break; }
             // Work away from the sun.
             let (y, up) = if sz > 0.0 { let y = self.h - 1 - self.row; (y, y + 1) } else { (self.row, self.row.wrapping_sub(1)) };
-            let top = &self.top[y * w..(y + 1) * w];
-            if self.row == 0 { for i in 0..w { [self.s[y * w + i], self.lit[y * w + i]] = edge(y, i, top[i]); } self.row += 1; continue; }
-            let rows = |s: &'_ mut Vec<f32>| -> (*mut f32, *const f32) { let s = s.as_mut_ptr(); unsafe { (s.add(y * w), s.add(up * w)) } };
-            // Safety: two different rows of the same table.
-            let of = |(a, b): (*mut f32, *const f32)| unsafe { (std::slice::from_raw_parts_mut(a, w), std::slice::from_raw_parts(b, w)) };
-            let ((line, prev), (bright, before)) = (of(rows(&mut self.s)), of(rows(&mut self.lit)));
-            let lo = (-k).max(0) as usize;
-            let hi = (w as isize - 1 - k.max(0)).clamp(0, w as isize) as usize;
-            let hi = hi.min((w as isize - 1 - k).max(0) as usize).min(w);
-            for i in 0..lo.min(w) { [line[i], bright[i]] = edge(y, i, top[i]); }
-            if lo < hi {
-                let n = hi - lo;
-                let p = (lo as isize + k) as usize;
-                for (line, prev, drop) in [(&mut *line, prev, drop), (&mut *bright, before, less)] {
-                    let (o, t, p0, p1) = (&mut line[lo..hi], &top[lo..hi], &prev[p..p + n], &prev[p + 1..p + n + 1]);
-                    for i in 0..n { o[i] = t[i].max(p0[i] + (p1[i] - p0[i]) * f - drop); }
-                }
-            }
-            for i in hi.max(lo).min(w)..w { [line[i], bright[i]] = edge(y, i, top[i]); }
+            let first = self.row == 0;
             self.row += 1;
+            // Swaying a little from row to row, the rays spread even when they run along the table.
+            let way = dx + if y & 1 == 0 { 0.03 } else { -0.03 };
+            let (k, f) = (way.floor() as isize, way - way.floor());
+            let (top, above) = (&self.top[y * w..(y + 1) * w], if first { &[][..] } else { &self.top[up * w..(up + 1) * w] });
+            let (lit, before) = if first { (&mut self.lit[y * w..(y + 1) * w], &[][..]) } else {
+                let (a, b) = self.lit.split_at_mut(y.max(up) * w);
+                if y > up { (&mut b[..w], &a[up * w..]) } else { (&mut a[y * w..], &b[..w]) }
+            };
+            let dark = &mut self.s[y * w..(y + 1) * w];
+            self.back.resize(w * 4, 0.0);
+            let (new, old) = self.back.split_at_mut(w * 2);
+            let (new, old) = if y & 1 == 0 { (new, &*old) } else { (old, &*new) };
+            let ((low, much), (low_, much_)) = (new.split_at_mut(w), old.split_at(w));
+            let lo = if first { w } else { ((-k).max(0) as usize).min(w) };
+            let hi = ((w as isize - 1 - k.max(0)).clamp(0, w as isize) as usize).max(lo);
+            let (lo, hi) = if hi - lo < 4 { (w, w) } else { (lo, hi) };
+            for i in (0..lo).chain(hi..w) {
+                let [d, l, c] = edge(y, i, top[i]);
+                (low[i], lit[i], much[i]) = (d, l, c);
+                dark[i] = if c > 0.985 { d } else { l - (l - top[i]) / c.max(1e-3) };
+            }
+            if lo >= hi { continue; }
+            let n = hi - lo;
+            let p = (lo as isize + k) as usize;
+            let (dark, lit, low, much, t) = (&mut dark[lo..hi], &mut lit[lo..hi], &mut low[lo..hi], &mut much[lo..hi], &top[lo..hi]);
+            let old: [[&[f32]; 4]; 2] = [p, p + 1].map(|p| [&low_[p..p + n], &before[p..p + n], &much_[p..p + n], &above[p..p + n]]);
+            let one = F4::all(1.0);
+            let mut i = 0;
+            while i < n {
+                let at = i.min(n - 4);
+                i += 4;
+                let y = F4::read(&t[at..]);
+                let mut put = |d: F4, l: F4, c: F4, seen: F4| { d.write(&mut low[at..]); l.write(&mut lit[at..]); c.write(&mut much[at..]); seen.write(&mut dark[at..]); };
+                // What hides the sun from here, seen from one of two places in the row before: the height below which all of the
+                // sun is gone, the one above which nothing is, and how much of its breadth is covered. Ground that is no higher
+                // than this spot hides nothing.
+                let from = |r: &[&[f32]; 4]| {
+                    let (d, l, c, t) = (F4::read(&r[0][at..]) - drop, F4::read(&r[1][at..]) - less, F4::read(&r[2][at..]), F4::read(&r[3][at..]) - drop);
+                    let near = y.lt(t);
+                    (F4::pick(near, d.max(t), d), l, F4::pick(near, one, c.and(y.lt(l))))
+                };
+                let ((d0, l0, c0), (d1, l1, c1)) = (from(&old[0]), from(&old[1]));
+                if y.lt(l0.max(l1)).bits() == 0 { put(y, y, one, y); continue; }
+                if c0.min(c1).lt(one).bits() == 0 && d0.min(d1).lt(y).bits() == 0 { let d = d0 + (d1 - d0) * f; put(d, l0 + (l1 - l0) * f, one, d); continue; }
+                let (a, b) = (c0 * (1.0 - f), c1 * f);
+                let c = a + b;
+                let m = one / c.max(F4::all(1e-6));
+                let (d, l) = ((a * d0 + b * d1) * m, (a * l0 + b * l1) * m);
+                // Carried on from row to row the edge would blur by itself. It is kept as sharp as it should be so far away.
+                let sharp = c * (one - c) * 4.0 / (((l - d) * wide + 1.2) * (c1 - c0).abs().max(F4::all(1e-4)));
+                let c = sat((c - 0.5) * sharp.max(one).min(F4::all(1.5)) + 0.5);
+                let shut = F4::all(0.004).lt(c).and(y.lt(l));
+                let (d, l, c) = (F4::pick(shut, d, y), F4::pick(shut, l, y), F4::pick(shut, c, one));
+                // Where only a part of the sun is hidden, the lower height tells how much.
+                let part = c * sat((l - y) / (l - d).max(F4::all(1e-3)));
+                let seen = F4::pick(F4::all(0.985).lt(part), d, l - (l - y) / part.max(F4::all(1e-3)));
+                put(d, l, c, F4::pick(shut, seen, y));
+            }
         }
         self.row >= self.h
     }
@@ -261,6 +306,31 @@ mod tests {
         let (near, far) = (edge(21.5, 40.0), edge(61.5, 250.0));
         assert!(near < 2.2 && far > near * 4.0, "near {near}, far {far}");
     }
+    /// The sides of a shadow part with the distance as well, not only its end.
+    #[test]
+    fn far_shadows_are_soft_at_their_sides() {
+        let g = Ground::new(256, 160);
+        for sun in [vec3(-1.0, 0.25, 0.0), vec3(-1.0, 0.25, 0.23), vec3(-1.0, 0.25, -0.23)] {
+            let sun = sun.normalize();
+            let mut s = Shade::default();
+            s.begin(Vec2::ZERO, vec2(256.0, 160.0), 2.0, sun);
+            s.land(&g, 0, s.h);
+            let q = [vec3(20.0, 60.0, 68.0), vec3(24.0, 60.0, 68.0), vec3(24.0, 60.0, 92.0), vec3(20.0, 60.0, 92.0)];
+            s.solid([q[0], q[1], q[2]]);
+            s.solid([q[0], q[2], q[3]]);
+            while !s.sweep(50, None) {}
+            // Width of the twilight across the shadow at some distance.
+            let away = -vec2(sun.x, sun.z).normalize();
+            let edge = |d: f32| {
+                let p = vec2(22.0, 80.0) + away * d;
+                let at = |k: f32| s.sun(vec3(p.x, 0.0, p.y + k)).unwrap();
+                assert!(at(0.0) < 0.05, "{sun}: no shadow after {d}");
+                (0..400).filter(|i| { let v = at(-20.0 + *i as f32 * 0.1); v > 0.05 && v < 0.95 }).count() as f32 * 0.1 / 2.0
+            };
+            let (near, far) = (edge(8.0), edge(150.0));
+            assert!(near < 1.0 && far > 2.0 && far < 6.0, "{sun}: near {near}, far {far}");
+        }
+    }
     /// A small table knows about a tower that stands outside of it.
     #[test]
     fn shadows_from_outside() {
@@ -287,7 +357,7 @@ mod tests {
             assert!(near.sun(vec3(beside.x, 0.0, beside.y)).unwrap() > 0.9, "{sun}");
         }
     }
-    /// The sharp table and the one of the whole map must agree on where the hills throw their shade.
+    /// The sharp table and the one of the whole map must agree with each other and with rays sent out one by one.
     #[test]
     fn tables_agree() {
         use mundarium_sim::{view::{Focus, Frame}, world::{World, WorldCfg}};
@@ -308,15 +378,29 @@ mod tests {
             near.begin(vec2(40.0, 40.0), Vec2::splat(48.0), 12.0, sun);
             near.land(&g, 0, near.h);
             while !near.sweep(50, Some(&wide)) {}
-            let (mut off, mut n, mut sum) = (0, 0, [0.0f32; 2]);
+            let (mut off, mut n, mut sum, mut err) = (0, 0, [0.0f32; 3], [0.0f32; 2]);
+            // The truth: how many of some rays from the disc of the sun get through.
+            let flat = vec2(sun.x, sun.z);
+            let side = flat.perp().normalize();
+            let rays = |p: Vec2, y: f32| (0..9).filter(|i| {
+                let (a, b) = ((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0);
+                let way = (flat.normalize() + side * a * DISC * 0.7 * (1.0 + (sun.y / flat.length()).powi(2)).sqrt()).normalize();
+                let rise = sun.y / flat.length() + b * DISC * 0.7;
+                !(1..700).any(|k| { let d = k as f32 * 0.1; let q = p + way * d; q.x > 0.0 && q.y > 0.0 && q.x < 127.0 && q.y < 127.0 && g.height(q) > y + 0.10 + rise * d })
+            }).count() as f32 / 9.0;
             for z in 42..86 { for x in 42..86 {
                 let p = vec2(x as f32 + 0.3, z as f32 + 0.6);
                 let y = g.height(p) + g.water(p).1.max(0.0);
                 let (a, b) = (wide.sun(vec3(p.x, y, p.y)).unwrap(), near.sun(vec3(p.x, y, p.y)).unwrap());
                 n += 1; sum[0] += a; sum[1] += b;
+                let t = rays(p, y); sum[2] += t; err[0] += (a - t).powi(2); err[1] += (b - t).powi(2);
                 if (a - b).abs() > 0.5 { off += 1; }
             } }
-            assert!(off * 100 < n * 3 && (sum[0] - sum[1]).abs() < 0.02 * n as f32, "{sun}: {off} of {n} places differ, light {} and {}", sum[0] / n as f32, sum[1] / n as f32);
+            let k = 1.0 / n as f32;
+            for (name, light, err) in [("wide", sum[0] * k, err[0] * k), ("near", sum[1] * k, err[1] * k)] {
+                assert!((light - sum[2] * k).abs() < 0.016 && err.sqrt() < 0.14, "{sun}, {name}: light {light}, by rays {}, off by {}", sum[2] * k, err.sqrt());
+            }
+            assert!(off * 100 < n * 2, "{sun}: {off} of {n} places differ");
         }
     }
 }
