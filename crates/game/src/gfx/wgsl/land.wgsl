@@ -212,7 +212,7 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * 1.7);
   // Glitter where small waves catch the light: around the place where a calm sea would show the sun.
   let sp = textureSample(t_noise, s_rep, p / 3.1 + vec2(t * 0.05, -t * 0.03)).r * textureSample(t_noise, s_rep, p / 2.3 - vec2(t * 0.04, t * 0.05)).r;
-  col += (g.sun_col.rgb * shade * pw(hv.y, 14.0) + lamps(p)) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
+  col += (g.sun_col.rgb * shade * pw(hv.y, 14.0) + lamps(p) * 0.3) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);
 
   // Surf: lines of foam roll towards the shore.
   let lace = textureSample(t_noise, s_rep, p / 4.6 + vec2(t * 0.012, t * 0.010));
