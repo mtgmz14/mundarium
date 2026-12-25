@@ -1,6 +1,9 @@
 # Changelog / Historia zmian
 
-## Unreleased / W przygotowaniu
+## 0.9.0-beta.4
+
+What the third round of criticism and a closer look at winter, flames and long sessions brought. / Co przyniosły trzecia
+runda krytyki oraz dokładniejsze spojrzenie na zimę, płomienie i długie sesje.
 
 - With a graphics card the shadows of far mountains have soft edges too, rocks have no seams, and glitter lies only where the
   sun is mirrored. / Także z kartą graficzną cienie dalekich gór mają miękkie krawędzie, skały nie mają szwów, a iskry na
