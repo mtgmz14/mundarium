@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "mundarium"
-version = "0.9.0-beta.2"
+version = "0.9.0-beta.3"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "mundarium-lab"
-version = "0.9.0-beta.2"
+version = "0.9.0-beta.3"
 dependencies = [
  "glam",
  "jpeg-encoder",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "mundarium-sim"
-version = "0.9.0-beta.2"
+version = "0.9.0-beta.3"
 dependencies = [
  "glam",
  "libm",

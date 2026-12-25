@@ -1,8 +1,8 @@
 # Changelog / Historia zmian
 
-## Unreleased / W przygotowaniu
+## 0.9.0-beta.3
 
-What the first round of outside criticism found. / Co znalazła pierwsza runda krytyki z zewnątrz.
+What two rounds of outside criticism found. / Co znalazły dwie rundy krytyki z zewnątrz.
 
 - Full sharpness at 1080p on the processor alone: the picture is woven from several frames instead of enlarged. / Pełna
   ostrość w 1080p na samym procesorze: obraz jest tkany z kilku klatek zamiast powiększany.
