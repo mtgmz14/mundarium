@@ -217,7 +217,7 @@ struct PuffV { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @
   let r = vec2(q.x * c - q.y * s, q.x * s + q.y * c) * k.at.w;
   var p = k.at.xyz;
   if (k.how.z < 0.5) { p += g.right.xyz * r.x + g.up.xyz * r.y; }
-  else if (k.how.z < 1.5) { p += vec3(r.x, 0.0, r.y); }
+  else if (k.how.z < 1.5) { p += vec3(r.x, dot(r, k.dir.xz), r.y); }
   else { let d = k.dir.xyz; let side = normalize(cross(d, select(g.fwd.xyz, vec3(0.0, 1.0, 0.0), k.how.z > 2.5)) + vec3(1e-5, 0.0, 0.0)); p += side * q.x * k.at.w + d * q.y * k.at.w * k.dir.w; }
   let pic = u32(k.how.y);
   var o: PuffV;

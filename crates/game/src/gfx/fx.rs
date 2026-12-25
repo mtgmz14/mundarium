@@ -1097,7 +1097,7 @@ fn bless(b: &mut Brush, s: &Shot, p: Vec2, r: f32, kind: u8, t: f32, life: f32, 
                 // Its shade on the ground tells how high it is.
                 let sun = s.env.sun;
                 let o = vec2(q.x, q.z) - vec2(sun.x, sun.z) / sun.y.max(0.2) * (q.y - b.g.surface(vec2(q.x, q.z))).max(0.0);
-                if b.g.map.inside(o) { b.put(Sprite::new(on(b, o, 0.05), span * 0.42, Vec3::ZERO, 0.30 * k * (1.0 - s.env.night), Pic::Shadow).flat()); }
+                if b.g.map.inside(o) { b.put(Sprite::new(on(b, o, 0.05), span * 0.42, Vec3::ZERO, 0.30 * k * (1.0 - s.env.night), Pic::Shadow).laid(b.g)); }
                 b.bird(q, vec2(next.x - q.x, next.z - q.z).normalize_or(Vec2::X), beat, span, white * 1.12, k);
             }
             let n = (60.0 + r * 13.0).min(320.0) as i32;
@@ -1203,7 +1203,7 @@ fn curse(b: &mut Brush, s: &Shot, p: Vec2, r: f32, kind: u8, t: f32, life: f32, 
                 let (span, k) = (0.66f32.max(4.2 / px), smooth(0.0, 0.10, f) * smooth(1.0, 0.90, f));
                 let sun = s.env.sun;
                 let o = vec2(q.x, q.z) - vec2(sun.x, sun.z) / sun.y.max(0.2) * (q.y - b.g.surface(vec2(q.x, q.z))).max(0.0);
-                if b.g.map.inside(o) { b.put(Sprite::new(on(b, o, 0.05), span * 0.42, Vec3::ZERO, 0.30 * k * (1.0 - s.env.night), Pic::Shadow).flat()); }
+                if b.g.map.inside(o) { b.put(Sprite::new(on(b, o, 0.05), span * 0.42, Vec3::ZERO, 0.30 * k * (1.0 - s.env.night), Pic::Shadow).laid(b.g)); }
                 b.bird(q, vec2(next.x - q.x, next.z - q.z).normalize_or(Vec2::X), beat, span, vec3(0.035, 0.032, 0.042) * (0.5 + 0.5 * b.amb), k);
             }
             // Covering the ground, not only adding light to it: on a bright square red would turn white.

@@ -500,7 +500,14 @@ impl Slight<'_> {
 impl Slight<'_> {
     /// Shadows of those who walk go with them. Woven into the land they would leave a trail of dots behind.
     fn blot(&mut self, s: &Sprite, at: Vec3) -> bool {
-        let (a, b) = if s.mode > 2.5 { let d = Vec3::from_array(s.dir); (d * s.size * s.long, d.cross(Vec3::Y).normalize_or(Vec3::X) * s.size) } else if s.mode > 0.5 && s.mode < 1.5 { (Vec3::X * s.size, Vec3::Z * s.size) } else { return false };
+        let (a, b) = if s.mode > 2.5 {
+            // Across its length it leans with the land as well.
+            let d = Vec3::from_array(s.dir);
+            let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
+            let (p, r) = (vec2(at.x, at.z), vec2(side.x, side.z) * s.size.max(0.2));
+            let rise = (self.land.surface(p + r) - self.land.surface(p - r)) / (2.0 * s.size.max(0.2));
+            (d * s.size * s.long, (side + Vec3::Y * rise.clamp(-1.5, 1.5)) * s.size)
+        } else if s.mode > 0.5 && s.mode < 1.5 { (vec3(1.0, s.dir[0], 0.0) * s.size, vec3(0.0, s.dir[2], 1.0) * s.size) } else { return false };
         let (Some((c, w)), Some((pa, wa)), Some((pb, wb))) = (self.view.project(at), self.view.project(at + a), self.view.project(at + b)) else { return true };
         // The land drawn here is a little simpler than the true one, and a shadow must not sink into it.
         let z = 1.0015 / w;
@@ -532,7 +539,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option
         let mut ok = true;
         for (k, (x, y)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate() {
             let r = vec2(x * cs - y * sn, x * sn + y * cs) * s.size;
-            let p = if s.mode < 0.5 { at + view.right * r.x + view.up * r.y } else if s.mode < 1.5 { at + vec3(r.x, 0.0, r.y) } else { let d = Vec3::from_array(s.dir); let side = d.cross(if s.mode > 2.5 { Vec3::Y } else { view.fwd }).normalize_or(view.right); at + side * x * s.size + d * y * s.size * s.long };
+            let p = if s.mode < 0.5 { at + view.right * r.x + view.up * r.y } else if s.mode < 1.5 { at + vec3(r.x, r.x * s.dir[0] + r.y * s.dir[2], r.y) } else { let d = Vec3::from_array(s.dir); let side = d.cross(if s.mode > 2.5 { Vec3::Y } else { view.fwd }).normalize_or(view.right); at + side * x * s.size + d * y * s.size * s.long };
             // Upright puffs step towards the eye, so that the ground does not cut them in half.
             match view.project(p) { Some((v, w)) => q[k] = P { x: v.x, y: v.y, z: if s.mode < 0.5 { 1.0 / (w - s.size * 0.75).max(view.near) } else if s.mode < 1.5 || s.mode > 2.5 { 1.001 / w } else { 1.0 / w } }, None => ok = false }
         }

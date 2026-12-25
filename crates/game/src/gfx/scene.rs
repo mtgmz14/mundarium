@@ -52,16 +52,28 @@ impl Sprite {
     pub fn new(pos: Vec3, size: f32, col: Vec3, a: f32, pic: Pic) -> Sprite { Sprite { pos: pos.to_array(), size, col: [col.x, col.y, col.z, a], dir: [0.0; 3], long: 1.0, spin: 0.0, pic: pic as u8 as f32, mode: 0.0, add: 0.0 } }
     pub fn spin(mut self, s: f32) -> Self { self.spin = s; self }
     pub fn light(mut self) -> Self { self.add = 1.0; self }
-    pub fn flat(mut self) -> Self { self.mode = 1.0; self }
+    pub fn flat(mut self) -> Self { (self.mode, self.dir) = (1.0, [0.0; 3]); self }
+    /// Flat, but leaning with the land, which would cut it in half on a slope. `dir` tells how far it rises to the east and south.
+    pub fn laid(mut self, ground: &Ground) -> Self {
+        let (p, r) = (vec2(self.pos[0], self.pos[2]), self.size.max(0.2));
+        let rise = |d: Vec2| ((ground.surface(p + d) - ground.surface(p - d)) / (2.0 * r)).clamp(-1.5, 1.5);
+        (self.mode, self.dir) = (1.0, [rise(vec2(r, 0.0)), 0.0, rise(vec2(0.0, r))]);
+        self
+    }
     /// Shadow of a small upright thing: `tall` units high, `size` wide, thrown away from the sun down or up the slope.
     pub fn shadow(at: Vec3, sun: Vec3, size: f32, tall: f32, a: f32, ground: &Ground) -> Sprite {
         let flat = vec2(-sun.x, -sun.z);
         let l = flat.length().max(0.02);
-        let len = (tall * l / sun.y.max(0.22)).min(tall * 3.0) + size;
+        // It begins behind the feet, for its ends are faint and it should touch them.
+        let reach = (tall * l / sun.y.max(0.22)).min(tall * 3.0);
+        let (from, len) = (-size * 0.35 - reach * 0.10, reach * 1.10 + size);
         let end = |k: f32| { let p = vec2(at.x, at.z) + flat / l * k; vec3(p.x, ground.surface(p).clamp(at.y - k.abs(), at.y + k.abs()), p.y) };
-        let (p, q) = (end(-size * 0.35), end(len - size * 0.35));
+        let (p, q) = (end(from), end(from + len));
         let way = (q - p) * 0.5;
-        let mut s = Sprite::new(p + way + Vec3::Y * 0.035, size, Vec3::ZERO, a, Pic::Shadow).along(way.normalize_or(Vec3::X), way.length() / size);
+        // On a hump the middle of the land lies above the line between both ends, in a hollow below it.
+        let mid = p + way;
+        let bulge = ((ground.surface(vec2(mid.x, mid.z)) - mid.y) * 0.5).clamp(-0.3, 0.3);
+        let mut s = Sprite::new(mid + Vec3::Y * (0.035 + bulge), size, Vec3::ZERO, a, Pic::Shadow).along(way.normalize_or(Vec3::X), way.length() / size);
         s.mode = 3.0;
         s
     }
@@ -523,7 +535,7 @@ impl Part {
                 }
             }
             else if px > 9.0 && s.over && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
-            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).laid(s.ground)); }
             self.drawn.people += 1;
         }
     }
@@ -546,7 +558,7 @@ impl Part {
             self.lists[s.lib.beast(b.kind, px)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: { let c = models::coat(b.kind, b.seed); [c[0], c[1], c[2], 0] }, anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
             if swims {}
             else if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55), s.ground)); }
-            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
+            else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).laid(s.ground)); }
             self.drawn.beasts += 1;
         }
     }
@@ -578,7 +590,7 @@ impl Part {
                 continue;
             }
             match p.errand {
-                Errand::Settle | Errand::Move | Errand::Refuge => { let n = (p.n as usize / 7).clamp(1, 5); let id = s.lib.misc(Misc::Cart); for i in 0..n { let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 }; self.lists[id].push(inst(q, s.ground.surface(q), (8.0 / px).clamp(1.0, 2.0))); } }
+                Errand::Settle | Errand::Move | Errand::Refuge => { let n = (p.n as usize / 7).clamp(1, 5); let id = s.lib.misc(Misc::Cart); for i in 0..n { let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 }; let (at, grow) = (s.ground.place(q), (8.0 / px).clamp(1.0, 2.0)); self.lists[id].push(inst(q, at.y, grow)); if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.36 * grow, 0.46 * grow, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); } } }
                 _ => { let id = s.lib.misc(Misc::Standard); let n = (p.n as usize / 14).clamp(1, 4); for i in 0..n { let q = p.pos + d * 0.3 + side * ((i as f32 - (n as f32 - 1.0) * 0.5) * 1.3); self.lists[id].push(inst(q, s.ground.surface(q), (15.0 / px).clamp(1.0, 3.2))); } }
             }
         }

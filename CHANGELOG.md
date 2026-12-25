@@ -46,6 +46,10 @@ runda krytyki oraz dokładniejsze spojrzenie na zimę, płomienie i długie sesj
   graficznej morze wreszcie żyje: grzbiety fal odbijają niebo, a pianę przy plażach widać z daleka.
 - Winter forests stay dark green under their snow, near and from high above, and evergreen crowns have leaves instead of
   streaks. / Zimowe lasy są ciemnozielone pod śniegiem, z bliska i z wysoka, a zimozielone korony mają liście zamiast smug.
+- On slopes the shadows of people and animals follow the ground instead of sinking into it, and carts have shadows too. / Na
+  zboczach cienie ludzi i zwierząt kładą się na gruncie, zamiast się w nim topić, a wozy też mają cień.
+- The world on the title screen is a new, larger one and opens on a summer morning. / Świat na ekranie tytułowym jest nowy i
+  większy, a otwiera się w letni poranek.
 - Memory no longer grows while the camera wanders for hours. / Pamięć nie rośnie już, gdy kamera godzinami krąży po świecie.
 - Rain falls in fine threads, the side of the sea darkens with depth, and rivers glitter less. / Deszcz pada cienkimi
   nitkami, bok morza ciemnieje z głębokością, a rzeki mniej błyszczą.

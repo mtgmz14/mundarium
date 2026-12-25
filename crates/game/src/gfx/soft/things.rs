@@ -600,6 +600,8 @@ pub fn blot(t: &mut impl Floor, d: &Blot) {
     let (ux, uy, vx, vy) = (d.b[1] / det, -d.b[0] / det, -d.a[1] / det, d.a[0] / det);
     let (zx, zy) = (d.z[1] * ux + d.z[2] * vx, d.z[1] * uy + d.z[2] * vy);
     let q = ux * ux + vx * vx;
+    // The land is never quite as even as the shadow. It takes it a little above and more below, and less and less of it, in cells.
+    let cells = 1.0 / (d.z[0] * d.z[0]);
     t.expect(e[0] as i32 - 2, e[2] as i32 + 2);
     for y in iy0..iy1 {
         let py = y as f32 + 0.5 - d.c[1];
@@ -615,9 +617,11 @@ pub fn blot(t: &mut impl Floor, d: &Blot) {
         let (mut u, mut v, mut z) = (px * ux + py * uy, px * vx + py * vy, d.z[0] + px * zx + py * zy);
         for (i, (o, far)) in col.iter_mut().zip(dep).enumerate() {
             let k = dark[((u * u + v * v) * FADE as f32).min(FADE as f32) as usize];
-            let seen = z > *far;
+            let above = (*far - z) * cells;
             (u, v, z) = (u + ux, v + vx, z + zx);
-            if !seen { continue; }
+            let take = (1.0 - ((above - 0.10) * 5.0).max((-0.40 - above) * 1.6)).clamp(0.0, 1.0);
+            if take <= 0.0 { continue; }
+            let k = (k as f32 * take) as u32;
             let k = 256 - veil.map_or(k, |v| k * (256 - v[i] as u32) >> 8);
             let c = *o;
             *o = c & 0xff000000 | (c & 0xff00ff) * k >> 8 & 0xff00ff | (c & 0x00ff00) * k >> 8 & 0x00ff00;
