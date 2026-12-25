@@ -534,3 +534,10 @@ piana leżała równym paskiem. Teraz:
 - rzeki mają własny numer głębokości, spokojniejsze fale i nie dostają przyboju przy ujściu.
 Punkt wody kosztuje tyle samo co przedtem (10–12 ns), a punkt przyboju 18 ns, ale takich jest mało. Prostą wersję dla
 procesorów ARM test porównuje z szybką.
+
+## D89. Zwykły priorytet wątku świata na Windowsie
+Wątek symulacji ustępował rysowaniu: na Linuksie przez `nice`, na Windowsie przez priorytet poniżej normalnego. Test „moc widać
+po chwili” zaczął zawodzić na maszynach Windows z GitHuba. Pomiar na nich, obok ośmiu zajętych wątków innego programu: z niskim
+priorytetem ten sam test trwa 12–14 s, ze zwykłym 6,7 s. Linux daje takiemu wątkowi mniejszy udział, a Windows nie daje nic,
+dopóki wszystkie rdzenie są zajęte, i dopiero po kilku sekundach budzi go na chwilę. Świat na drugim ekranie zastygałby więc,
+gdy na pierwszym coś się kompiluje. Na Windowsie wątek świata ma teraz zwykły priorytet.

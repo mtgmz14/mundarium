@@ -68,19 +68,14 @@ impl Pool {
 }
 impl Drop for Pool { fn drop(&mut self) { self.shared.state.lock().unwrap().quit = true; self.shared.wake.notify_all(); self.shared.doze.notify_all(); for t in self.threads.drain(..) { let _ = t.join(); } } }
 
-/// Makes room for others: the calling thread gives way to those that draw whenever all cores are busy.
+/// Makes room for others: the calling thread gives way to those that draw whenever all cores are busy. Only where that means
+/// a smaller share. Windows would give such a thread nothing at all for seconds while another program keeps all cores busy.
 pub fn give_way() {
     #[cfg(target_os = "linux")]
     unsafe {
         // On Linux every thread has a niceness of its own; 0 stands for the calling one.
         unsafe extern "C" { fn setpriority(which: i32, who: u32, prio: i32) -> i32; }
         setpriority(0, 0, 6);
-    }
-    #[cfg(windows)]
-    unsafe {
-        #[link(name = "kernel32")]
-        unsafe extern "system" { fn GetCurrentThread() -> *mut std::ffi::c_void; fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32; }
-        SetThreadPriority(GetCurrentThread(), -1);
     }
 }
 
