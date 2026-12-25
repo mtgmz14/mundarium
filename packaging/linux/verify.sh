@@ -60,6 +60,14 @@ quit" --size 1024x640
 A="$(print_of "$OUT/first.out.txt" tail)"; B="$(print_of "$OUT/second.out.txt" head)"
 need "the loaded world is the same in every detail: $B" test "$A" = "$B"
 
+echo "== A crash on purpose"
+rm -f "$HOME"/.local/share/mundarium/saves/auto-*.mun
+printf 'wait 5\ncrash\n' > "$OUT/crash.script.txt"
+CODE=0; timeout 120 mundarium --size 960x540 --load "$WORLD" --script "$OUT/crash.script.txt" > "$OUT/crash.out.txt" 2>&1 || CODE=$?
+need "the game went with its own code, $CODE" test "$CODE" = 3
+need "the world was saved before" bash -c "ls '$HOME'/.local/share/mundarium/saves/auto-*.mun"
+need "the reason is written down" test -s "$HOME/.local/share/mundarium/crash.txt"
+
 echo "== Removing"
 sudo apt-get remove -y mundarium >> "$OUT/install.log" 2>&1
 need "the program is gone" test ! -e /usr/bin/mundarium

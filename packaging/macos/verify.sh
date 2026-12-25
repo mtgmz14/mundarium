@@ -53,12 +53,16 @@ key Space
 observe on
 wait 15
 say
+lose
+wait 12
+say
 shot $OUT/4-observer.png
 save
 wait 2
 quit" --size 1024x640
 A="$(print_of "$OUT/first.out.txt" tail)"; B="$(print_of "$OUT/second.out.txt" head)"
 need "the loaded world is the same in every detail: $B" test "$A" = "$B"
+need "the game went on after the card was lost" test "$(grep '^year' "$OUT/second.out.txt" | sort -u | wc -l | tr -d ' ')" = 2
 need "without --data worlds go to the usual place" test -d "$(dirname "$WORLD")"
 play processor "wait 3
 town 0 40

@@ -20,7 +20,7 @@ function Desktop($name) {
 }
 
 # Plays a script in the game and returns what the game said.
-function Play($exe, $name, [string[]] $options, [string[]] $lines, $look = 0) {
+function Play($exe, $name, [string[]] $options, [string[]] $lines, $look = 0, $code = 0) {
   $script = "$Out\$name.script.txt"
   Set-Content $script $lines -Encoding ascii
   $p = Start-Process $exe -ArgumentList ($options + @("--script", $script, "--log", "$Out\$name.log")) -PassThru -RedirectStandardOutput "$Out\$name.out.txt" -RedirectStandardError "$Out\$name.err.txt"
@@ -30,7 +30,7 @@ function Play($exe, $name, [string[]] $options, [string[]] $lines, $look = 0) {
   $said = Get-Content "$Out\$name.out.txt"
   $said | ForEach-Object { Write-Host "   $_" }
   Get-Content "$Out\$name.err.txt" | ForEach-Object { Write-Host "   ! $_" }
-  Need ($p.ExitCode -eq 0) "$name ended by itself, code $($p.ExitCode)"
+  Need ($p.ExitCode -eq $code) "$name ended by itself, code $($p.ExitCode)"
   Need (-not ($said -match "unknown command|cannot set")) "$name understood every command"
   return $said
 }
@@ -75,8 +75,17 @@ $said = Play $exe "second" @("--size", "1024x640") @("load $world paused", "wait
 $after = ($said | Where-Object { $_ -match "^world tick" } | Select-Object -First 1)
 Need ($after -eq $before) "the loaded world is the same in every detail: $after"
 
-Say "With the graphics card (here Windows' own software driver)"
-Play $exe "card" @("--gpu", "--size", "960x540", "--load", $world) @("wait 8", "town 0 40", "wait 8", "say", "shot $Out\10-card.png", "quit") 10 | Out-Null
+Say "With the graphics card (here Windows' own software driver), whose driver then starts anew"
+$said = Play $exe "card" @("--gpu", "--size", "960x540", "--load", $world) @("wait 8", "town 0 40", "wait 8", "say", "lose", "wait 12", "say", "shot $Out\10-card.png", "quit") 10
+$told = @($said | Where-Object { $_ -match "^year" })
+Need ($told.Count -eq 2 -and $told[0] -ne $told[1]) "the game goes on without the lost card"
+Need ((Get-Item "$Out\10-card.png").Length -gt 30000) "and still draws"
+
+Say "A crash on purpose"
+Get-ChildItem "$Worlds\saves" -Filter auto-*.mun | Remove-Item
+Play $exe "crash" @("--size", "960x540", "--load", $world) @("wait 6", "crash") 0 3 | Out-Null
+Need (@(Get-ChildItem "$Worlds\saves" -Filter auto-*.mun).Count -eq 1) "the world was saved before the game went"
+Need (Test-Path "$Worlds\crash.txt") "the reason is written down"
 
 Say "Removing"
 $p = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru -Wait
