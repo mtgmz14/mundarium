@@ -288,7 +288,11 @@ impl World {
         want[Job::Builder as usize] = (1.0 + sites * 1.3 + if great { 5.0 } else { 0.0 }).min(1.0 + n * 0.18);
         let wood = t.stock[Good::Wood as usize];
         want[Job::Woodcutter as usize] = if wood < 14.0 + pop * 0.35 { 1.0 + n * 0.13 } else if wood < 40.0 + pop { n * 0.06 } else { 0.0 };
-        if !t.quarry.is_empty() { let short = t.stock[Good::Stone as usize] < 12.0 + pop * 0.35 || t.stock[Good::Ore as usize] < 5.0 + pop * 0.12; want[Job::Miner as usize] = n * if t.culture == Culture::Skarn { 0.15 } else { 0.05 } * if short { 1.3 } else { 0.4 }; }
+        if !t.quarry.is_empty() {
+            let (stone, ore) = (t.stock[Good::Stone as usize], t.stock[Good::Ore as usize]);
+            let (short, plenty) = (stone < 12.0 + pop * 0.35 || ore < 5.0 + pop * 0.12, stone > 60.0 + pop * 2.0 && ore > 8.0 + pop * 0.25);
+            want[Job::Miner as usize] = n * if t.culture == Culture::Skarn { 0.15 } else { 0.05 } * if short { 1.3 } else if plenty { 0.15 } else { 0.4 };
+        }
         if known.has(Tech::Bronze) { want[Job::Smith as usize] = ((count(Kind::Smithy) + count(Kind::Factory)) * 3.0).min(t.stock[Good::Ore as usize] / 2.0).min(n * 0.12); }
         want[Job::Artisan as usize] = ((count(Kind::Craft) + count(Kind::Factory) * 2.0) * 3.0).min(n * (0.07 + 0.02 * known.epoch() as f32)) * if wood < 4.0 { 0.3 } else { 1.0 };
         want[Job::Trader as usize] = if known.has(Tech::Wheel) || count(Kind::Market) > 0.0 { (0.8 + pop / 42.0) * (1.0 + 0.5 * count(Kind::Market)).min(2.0) } else if pop > 45.0 || (t.culture == Culture::Skarn && pop > 20.0) { 1.0 } else { 0.0 };
@@ -468,6 +472,19 @@ impl World {
 
     // ---- building ----------------------------------------------------------------------------------------
 
+    /// Timber and stone for a building, of which only a part has to be new. Peoples build with what their land gives them:
+    /// without a quarry timber takes the place of stone, and where the woods are gone brick and stone take the place of timber.
+    fn bill(&self, id: Id, kind: Kind, epoch: u8, timber: f32, stone: f32) -> (f32, f32) {
+        let t = &self.towns[id];
+        let (w, s, _) = kind.cost(epoch);
+        let (w, s) = (w * timber, s * stone);
+        let tent = t.culture == Culture::Tazgar && epoch < 2;
+        let (w, s) = match t.culture { Culture::Skarn => (w * 0.55, s * 1.25), Culture::Yrven => (w * 1.1, s * 0.35), Culture::Tazgar if tent => (w * 0.6, 0.0), _ => (w, s) };
+        let (no_wood, no_stone) = ((w - t.stock[Good::Wood as usize]).max(0.0), (s - t.stock[Good::Stone as usize]).max(0.0));
+        if t.quarry.is_empty() { (w + no_stone * 0.8, s - no_stone) }
+        else if no_wood > 0.0 && epoch > 0 && !tent && t.stock[Good::Stone as usize] > s + no_wood * 2.5 + 8.0 { (w - no_wood, s + no_wood * 2.5) }
+        else { (w, s) }
+    }
     fn plan_building(&mut self, id: Id, known: Known, ready: &[Kind], rooms: i32) {
         let t = &self.towns[id];
         let pop = t.people.len() as f32;
@@ -476,7 +493,7 @@ impl World {
         let all: Vec<Kind> = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).map(|b| b.kind).collect();
         let n = |k: Kind| all.iter().filter(|&&x| x == k).count() as f32;
         let sites = all.iter().filter(|&&k| k == Kind::House).count() as i32 - ready.iter().filter(|&&k| k == Kind::House).count() as i32;
-        let (cu, tent) = (t.culture, t.culture == Culture::Tazgar && t.epoch < 2);
+        let cu = t.culture;
         let years = t.stock[0] / (pop * RATION);
         let warlike = self.wars.iter().any(|w| w.a == t.state || w.b == t.state) || cu.traits().aggression > 1.2;
         let threatened = self.states.get(t.state).is_some_and(|s| s.relations.iter().any(|r| r.opinion < -25.0));
@@ -497,13 +514,8 @@ impl World {
         if pop > 190.0 && t.mood > 0.6 && t.wealth > 40.0 && n(Kind::Monument) < 1.0 { list.push((1.0, Kind::Monument)); }
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, k) in list.into_iter().take(3) {
-            let (w, s, _) = k.cost(self.towns[id].epoch);
-            // Peoples build with what their land gives them.
-            let (w, s) = match cu { Culture::Skarn => (w * 0.55, s * 1.25), Culture::Yrven => (w * 1.1, s * 0.35), Culture::Tazgar if tent => (w * 0.6, 0.0), _ => (w, s) };
-            let t = &mut self.towns[id];
-            let lack = (s - t.stock[Good::Stone as usize]).max(0.0);
-            // Without a quarry nearby stone is replaced by more timber.
-            let (w, s) = if t.quarry.is_empty() { (w + lack * 0.8, s - lack) } else { (w, s) };
+            let (w, s) = self.bill(id, k, self.towns[id].epoch, 1.0, 1.0);
+            let t = &self.towns[id];
             if t.stock[Good::Wood as usize] < w || t.stock[Good::Stone as usize] < s { continue; }
             let (epoch, culture) = (t.epoch, t.culture);
             let Some((p, a)) = self.find_site(id, k) else { continue };
@@ -538,7 +550,11 @@ impl World {
     fn great_work(&mut self, id: Id, years: f32) {
         let t = &self.towns[id];
         let (culture, state, pos, pop) = (t.culture, t.state, t.pos, t.people.len());
-        if t.epoch < 2 || pop < 95 || t.mood < 0.60 || years < 0.3 || t.unrest > 0.35 || t.moving || t.stock[Good::Wood as usize] < 12.0 || t.stock[Good::Stone as usize] < 30.0 { return; }
+        if t.epoch < 2 || pop < 95 || t.mood < 0.60 || years < 0.3 || t.unrest > 0.35 || t.moving { return; }
+        // The first beams and blocks; where the woods are gone everything is made of stone.
+        let (wood, stone) = (t.stock[Good::Wood as usize], t.stock[Good::Stone as usize]);
+        let (beams, blocks) = if wood >= 12.0 { (10.0, 25.0) } else { (0.0, 60.0) };
+        if stone < blocks + 5.0 { return; }
         let Some(s) = self.states.get(state) else { return };
         if s.capital != id || s.culture != culture || s.weariness > 0.35 || self.wars.iter().any(|w| w.a == state || w.b == state) || !self.rng.chance(0.03) { return; }
         // The next one is for the grandchildren to raise, and in another town.
@@ -546,21 +562,21 @@ impl World {
         if self.buildings.iter().any(|(_, b)| b.kind == Kind::Wonder && b.culture == culture && b.ruin == 0 && recent(b)) { return; }
         // On high ground if there is any, close enough to be seen from every door.
         let (home, r, slot) = (self.map.ground(pos), t.radius, id.slot() as u16);
-        let mut best: Option<(f32, Vec2)> = None;
+        let mut best: Option<(f32, Vec2, f32)> = None;
         for k in 0..260 {
             let (a, d) = (k as f32 * 2.399_963, 5.0 + (k as f32 / 260.0).sqrt() * r * 1.05);
             let p = pos + vec2(m::cos(a), m::sin(a)) * d;
-            if !self.map.inside(p) || !self.fits(id, Kind::Wonder, p) || self.facing(id, Kind::Wonder, p, a + std::f32::consts::PI).is_none() { continue; }
+            if !self.map.inside(p) || !self.fits(id, Kind::Wonder, p) { continue; }
+            let Some(front) = self.facing(id, Kind::Wonder, p, a + std::f32::consts::PI) else { continue };
             let c = self.map.cell(p);
             let v = (self.map.height[c] - home).clamp(-2.0, 5.0) * 0.5 - d * 0.16 - if self.map.owner[c] != slot { 3.0 } else { 0.0 };
-            if best.is_none_or(|b| v > b.0) { best = Some((v, p)); }
+            if best.is_none_or(|b| v > b.0) { best = Some((v, p, front)); }
         }
-        let Some((_, p)) = best else { return };
+        let Some((_, p, front)) = best else { return };
         let t = &mut self.towns[id];
-        t.stock[Good::Wood as usize] -= 10.0; t.stock[Good::Stone as usize] -= 25.0;
+        t.stock[Good::Wood as usize] -= beams; t.stock[Good::Stone as usize] -= blocks;
         let (epoch, name) = (t.epoch, t.name.clone());
-        let d = pos - p;
-        self.add_building(Kind::Wonder, id, p, m::atan2(d.y, d.x), culture, epoch, 0.01);
+        self.add_building(Kind::Wonder, id, p, front, culture, epoch, 0.01);
         self.note(p, 3, state, Fact::WonderBegun { town: name, culture });
     }
     pub(crate) fn wonder_lost(&mut self, pos: Vec2, town: Id, culture: Culture, peril: Option<Peril>) {
@@ -697,6 +713,7 @@ impl World {
         }
         for _ in 0..5 { let o = reach; for i in 0..N { reach[i] = reach[i].max((o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.5 - 0.05).max(o[i] * 0.5 + (o[(i + 1) % N] + o[(i + N - 1) % N]) * 0.25); } }
         let at = |x: f32| { let f = x.rem_euclid(N as f32); let i = f as usize % N; let r = lerp(reach[i], reach[(i + 1) % N], f.fract()); let a = x / N as f32 * std::f32::consts::TAU; c + vec2(m::cos(a), m::sin(a)) * r };
+        let doors = self.doors(id);
         let mut way = vec![];
         let mut x = 0.0f32;
         while x < N as f32 {
@@ -705,7 +722,7 @@ impl World {
             let mut dx = 0.05; while at(x + dx).distance(p) < 1.0 && dx < 3.0 { dx += 0.02; }
             let q = at(x + dx);
             let d = q - p;
-            way.push(self.beside((p + q) * 0.5, d).map(|at| (at, m::atan2(d.y, d.x))));
+            way.push(self.beside((p + q) * 0.5, d, &doors).map(|at| (at, m::atan2(d.y, d.x))));
             x += dx;
         }
         // A stretch ends in a tower, by the water or against a cliff; scraps of two or three pieces protect nobody.
@@ -730,9 +747,13 @@ impl World {
     }
 
     /// A dry and free place for a piece of wall that runs along `d`, on the line or a step beside it: walls go around houses.
-    fn beside(&self, p: Vec2, d: Vec2) -> Option<Vec2> {
+    fn beside(&self, p: Vec2, d: Vec2, doors: &[Vec2]) -> Option<Vec2> {
         let side = vec2(d.y, -d.x).normalize_or_zero();
-        [0.0, 0.8, -0.8, 1.6, -1.6, 2.4].into_iter().map(|o| p + side * o).find(|&q| self.map.inside(q) && { let c = self.map.cell(q); self.map.depth(c) < 0.05 && self.map.occ[c] == 0 })
+        [0.0, 0.8, -0.8, 1.6, -1.6, 2.4].into_iter().map(|o| p + side * o).find(|&q| self.map.inside(q) && { let c = self.map.cell(q); self.map.depth(c) < 0.05 && self.map.occ[c] == 0 } && doors.iter().all(|x| x.distance_squared(q) > 0.8))
+    }
+    /// Where people go in and out in a town; no wall belongs there.
+    fn doors(&self, id: Id) -> Vec<Vec2> {
+        self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate))).filter_map(|b| self.door(b)).collect()
     }
     /// Closes the breaches that wars and disasters have left. Of a wall that is mostly gone nothing is kept in mind.
     fn mend_walls(&mut self, id: Id) {
@@ -744,6 +765,7 @@ impl World {
         let round = parts.iter().map(|p| p.1.distance(c)).sum::<f32>() / parts.len() as f32 * std::f32::consts::TAU;
         if parts.len() as f32 > round * 1.15 { return; }
         parts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.x.total_cmp(&b.1.x)));
+        let doors = self.doors(id);
         let mut ring: Vec<(Vec2, f32, Kind)> = vec![];
         for i in 0..parts.len() {
             let ((_, a, ra), (_, b, rb)) = (parts[i], parts[(i + 1) % parts.len()]);
@@ -755,7 +777,7 @@ impl World {
                 // As far from the middle of the town as its neighbours are.
                 let q = a.lerp(b, f);
                 let q = c + (q - c).normalize_or_zero() * lerp(a.distance(c), b.distance(c), f);
-                let Some(at) = self.beside(q, b - a) else { continue };
+                let Some(at) = self.beside(q, b - a, &doors) else { continue };
                 if parts.iter().map(|p| p.1).chain(ring.iter().map(|p| p.0)).all(|p| p.distance(at) > 0.75) { ring.push((at, m::atan2(b.y - a.y, b.x - a.x), Kind::Wall)); }
             }
         }
@@ -875,18 +897,18 @@ impl World {
         let target = self.states.get(t.state).map_or(0, |s| s.epoch);
         if t.epoch != target && self.rng.chance(0.03) { let t = &mut self.towns[id]; if t.epoch < target { t.epoch += 1; } else { t.epoch -= 1; } }
         let t = &self.towns[id];
-        if t.stock[Good::Wood as usize] < 16.0 || t.hunger > 0.2 || !self.rng.chance(0.35) { return; }
+        if t.hunger > 0.2 || !self.rng.chance(0.35) { return; }
         // New houses come first, and nobody lives in a house without a roof: only large towns rebuild several at once.
         let open = t.buildings.iter().filter(|&&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Wonder))).count();
-        if open > t.people.len() / 150 { return; }
+        if open > t.people.len() / 100 { return; }
         let e = t.epoch;
         let old = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && b.epoch < e && !matches!(b.kind, Kind::Monument | Kind::Wonder))).min_by_key(|&b| (self.buildings[b].epoch, self.buildings[b].kind != Kind::Hall, b));
         let Some(b) = old else { return };
-        let (w, s, _) = self.buildings[b].kind.cost(e);
+        let (w, s) = self.bill(id, self.buildings[b].kind, e, 0.6, 0.4);
         let t = &mut self.towns[id];
-        if t.stock[Good::Wood as usize] < w * 0.6 || t.stock[Good::Stone as usize] < s * 0.4 { return; }
-        t.stock[Good::Wood as usize] -= w * 0.6;
-        t.stock[Good::Stone as usize] -= s * 0.4;
+        if t.stock[Good::Wood as usize] < w || t.stock[Good::Stone as usize] < s { return; }
+        t.stock[Good::Wood as usize] -= w;
+        t.stock[Good::Stone as usize] -= s;
         let b = &mut self.buildings[b];
         // The work begins today, not when the house was first built, or it would come before everything else.
         (b.epoch, b.done, b.hp, b.since) = (e, 0.45, 1.0, self.tick);

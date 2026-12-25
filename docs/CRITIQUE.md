@@ -36,3 +36,29 @@ Sam znalazłem i naprawiłem przy tym jeszcze: płatki śniegu w lecie, dachy bi
 stepie, mury w oderwanych kawałkach (D59), trzy takie same wpisy o uchodźcach z jednego miejsca, bezdomnych śpiących na rynku
 (D61), prawie czarne lasy w cieniu gór (D62), płaskie pasiaste ruiny i domy znikające po zawaleniu bez śladu (D65), a po
 bombie atomowej ludzi na pogawędkach w skażonym kraterze.
+
+## Runda 2 (25 grudnia 2026, wersja między beta 2 a beta 3)
+
+Nowy krytyk, cztery światy z lat 45–330, własne światy do 128 lat, 100 zdjęć jako dowody. Z uwag z rundy 1 uznał za
+naprawione: postacie z daleka, zarazę i drapieżniki, zielony las zimą, kamerę w górze, łaski, okno 480×270, kronikę
+tornada, zawody i jelenie. Reszta wróciła na listę.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | Gra zawiesza się przy wczytaniu świata z listy | Miejsca na obrazy ziemi zostawały zajęte przez poprzedni świat, a gra czekała na wolne bez końca. Wczytanie zwalnia je teraz wszystkie |
+| 2 | poważny | Ziemia i woda zmieniają się prostokątami: loty obserwatora, wulkan, powódź, 4K | Stare światło tylko tam, gdzie pasuje (D68), zmiany terenu falami (D70), fala tylko w całości i malowana co do pola (D83) |
+| 3 | średni | Ustawienia nie przetrwały ponownego uruchomienia | Start z `--cpu` lub `--gpu` nie wyłącza już zapisu ustawień |
+| 4 | średni | Późny świat stoi: od roku 228 nic nowego, w kółko te same miasta | Wieki klimatu i susze (D73), wielkie dzieła (D74), kruszenie się starych państw, łupieżcy zawracają (D75), miasta znów budują (D84) |
+| 5 | średni | Cichy początek, „Klęski: często” niewiele daje | Pierwsze razy i progi wzrostu w kronice (D71), klęski częściej i tam, gdzie mieszkają ludzie (D73) |
+| 6 | średni | Kronika i mieszkańcy nie reagują: 52 zabitych bez wpisu, głód bez ofiar | Liczenie strat, żałoba osady (D71), głód, który naprawdę zabija (D72) |
+| 7 | średni | Obraz w ruchu: siatka, rozmazane krawędzie, choinki jak papierowe piramidy, wypalony śnieg | Poprawki tkania (D82), śnieg z odcieniami (D68) |
+| 8 | średni | Obserwator przy 5× pokazuje pustą łąkę i stare wydarzenia, śpiących nie widać | Kolumny trzymają się razem, kamera patrzy na ludzi, znak wskazuje osobę, czas zwalnia (D69, D79) |
+| 9 | średni | Przystanie na rafach, 13 lat w budowie; bruk po urwisku; tafla wody na stoku | Budowle w zasięgu nóg (D76), źródło na stoku jest strumieniem z białą wodą (D80) |
+| 10 | drobne | Nazwy państw na cudzej ziemi, jedno państwo z dwiema nazwami, ucięty kreator w 480×270, dymki na samouczku, ciemne dachy po wczytaniu | Nazwa od ludu rządzącego, na każdym kawałku kraju (D78), przewijany kreator, karta samouczka wyżej, cienie gotowe od razu (D81) |
+| – | drobny | Kliknięcie nazwy osady nie zalicza kroku samouczka | Zalicza, sprawdzone na zdjęciu |
+| – | drobny | Ludzie po pierś w nurcie, pole na zalanym pasie | W głębokiej wodzie się płynie (D80), pola nie powstają na łachach (D76) |
+| – | drobny | Ucieczki z powodu trzęsienia sprzed 21–31 lat | Osada podaje najcięższy żal, który jeszcze pamięta (D71) |
+
+Przy sprawdzaniu znalazłem jeszcze: ogłaszanie tych samych pomników jako ukończonych po raz drugi, twarde ukośne krawędzie
+cieni gór (D81), drzwi zastawione sąsiednim domem i przebudowy, które blokowały nowe budowy (D84), pole uprawne pod lawą i
+ludzi stojących w wodzie głębszej niż oni sami.

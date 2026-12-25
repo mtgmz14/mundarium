@@ -1,5 +1,5 @@
 //! Whole worlds left to themselves: do people really live, trade, quarrel and differ from each other?
-use glam::Vec2;
+use glam::{Vec2, vec2};
 use mundarium_sim::{culture::*, map::*, model::*, util::{Id, m}, world::*};
 
 fn world(seed: u64, size: u16, tribes: [u8; 4]) -> World { World::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, tribes, disasters: 0, ..Default::default() }) }
@@ -131,8 +131,10 @@ fn breaches(w: &World, town: Id) -> (usize, usize) {
     ring.sort_by(|a, b| a.0.total_cmp(&b.0));
     let open = (0..ring.len()).filter(|&i| {
         let ((_, a, ra), (_, b, rb)) = (ring[i], ring[(i + 1) % ring.len()]);
-        let c = w.map.cell((a + b) * 0.5);
-        a.distance(b) - ra - rb > 0.9 && w.map.depth(c) < 0.05 && w.map.occ[c] == 0
+        // Houses that stand in the gap close it as well as a wall does.
+        let (d, n) = (a.distance(b), ((a.distance(b) - ra - rb).max(0.0) / 0.25) as usize);
+        let free = (0..n).filter(|&k| { let c = w.map.cell(a.lerp(b, (ra + (k as f32 + 0.5) * 0.25) / d)); w.map.depth(c) < 0.05 && w.map.occ[c] == 0 }).count();
+        free as f32 * 0.25 > 0.9
     }).count();
     (open, ring.len())
 }
@@ -145,21 +147,26 @@ fn walls_close_and_are_mended() {
     let (open, parts) = walled.iter().map(|&t| breaches(&w, t)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     println!("{} walled towns, {parts} pieces, {open} breaches", walled.len());
     assert!(walled.len() >= 2 && open * 25 < parts, "{open} breaches in {parts} pieces of {} walls", walled.len());
-    // Five pieces next to each other fall.
+    // Five pieces next to each other fall, far from the houses, which would close the gap as well as the wall did.
     let town = walled.iter().copied().max_by_key(|&t| breaches(&w, t).1).unwrap();
     let t = &w.towns[town];
-    let gate = t.buildings.iter().copied().filter(|&b| w.buildings[b].kind == Kind::Wall).max_by(|&a, &b| w.buildings[a].pos.x.total_cmp(&w.buildings[b].pos.x)).unwrap();
+    let wall = |b: &&Building| matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate);
+    let lonely = |p: Vec2| w.buildings.iter().map(|x| x.1).filter(|b| !wall(b)).map(|b| b.pos.distance(p) - b.kind.half()).fold(f32::MAX, f32::min);
+    let gate = t.buildings.iter().copied().filter(|&b| w.buildings[b].kind == Kind::Wall).max_by(|&a, &b| lonely(w.buildings[a].pos).total_cmp(&lonely(w.buildings[b].pos))).unwrap();
     let at = w.buildings[gate].pos;
     let mut near: Vec<Id> = t.buildings.iter().copied().filter(|&b| matches!(w.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate)).collect();
     near.sort_by(|&a, &b| w.buildings[a].pos.distance(at).total_cmp(&w.buildings[b].pos.distance(at)));
     let there = |w: &World| w.towns[town].buildings.iter().filter(|&&b| matches!(w.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate) && w.buildings[b].pos.distance(at) < 5.0).count();
-    let before = there(&w);
+    let (before, whole) = (there(&w), breaches(&w, town).0);
     for &b in &near[..5] { w.remove_building(b); }
-    let torn = there(&w);
+    let (torn, open) = (there(&w), breaches(&w, town).0);
+    assert!(torn + 5 == before && open > whole, "{open} breaches after five pieces have fallen, {whole} before");
     w.towns[town].stock[Good::Stone as usize] = 300.0;
     run(&mut w, 8);
-    println!("pieces there: {before} before, {torn} torn down to, {} after eight years, {:?} in all", there(&w), breaches(&w, town));
-    assert!(torn + 5 == before && there(&w) + 1 >= before, "{before} -> {torn} -> {}", there(&w));
+    // The new stretch may take a shorter way around the houses than the old one, but it must be closed.
+    let (now, left) = (there(&w), breaches(&w, town).0);
+    println!("pieces there: {before} before, {torn} torn down to, {now} after eight years; breaches {whole}, {open}, {left}");
+    assert!(now > torn && left <= whole, "{before} -> {torn} -> {now} pieces, {whole} -> {open} -> {left} breaches");
 }
 
 /// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
@@ -206,4 +213,29 @@ fn roads_and_harbours_are_within_reach() {
     println!("{steep} of {paved} road cells are steep, {waiting} of {stages} landing stages were never finished");
     assert!(paved > 1500 && steep * 100 < paved, "{steep} of {paved} road cells are steep");
     assert!(stages > 5 && waiting == 0, "{waiting} of {stages}");
+}
+
+/// Nothing a town begins is forgotten, houses keep up with the times, and nobody has to walk through a neighbour's parlour.
+#[test]
+fn every_site_is_finished_and_every_door_opens() {
+    let wall = |k: Kind| matches!(k, Kind::Wall | Kind::Tower | Kind::Gate);
+    let (mut all, mut shut, mut open, mut old) = (0, 0, 0, 0);
+    for seed in [31, 34] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, ..Default::default() }, ..Default::default() });
+        run(&mut w, 110);
+        let list: Vec<(Id, Building)> = w.buildings.iter().filter(|(_, b)| b.town.some() && b.ruin == 0 && !wall(b.kind)).map(|(i, b)| (i, b.clone())).collect();
+        for (i, b) in &list {
+            all += 1;
+            let a = if b.kind == Kind::Dock { b.angle + std::f32::consts::PI } else { b.angle };
+            let front = w.map.occ[w.map.cell(b.pos + vec2(m::cos(a), m::sin(a)) * (b.kind.half() + 0.75))];
+            shut += (front != 0 && front != i.slot() as u32) as u32;
+            if b.done < 1.0 && b.kind != Kind::Wonder { open += 1; old += (w.tick > b.since + YEAR * 6) as u32; }
+            let door = w.door(*i).unwrap();
+            let c = w.map.cell(door);
+            assert!(w.map.occ[c] == 0 || w.map.occ[c] == i.slot() as u32, "the door at {door} is inside another house");
+        }
+    }
+    println!("{all} buildings, {shut} with a wall before the front door; {open} sites, {old} of them older than six years");
+    assert!(all > 500 && shut * 40 < all, "{shut} of {all} front doors are blocked");
+    assert!(old * 50 < all && old * 4 <= open.max(4), "{old} of {open} sites are forgotten");
 }

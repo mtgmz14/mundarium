@@ -482,3 +482,14 @@ Uzupełnienie D70. Przy powodzi z bliska fala miała 150–325 obrazów i po sek
 kwadratami. Powód: każda zmiana wysokości wody oznaczała całe pole 16×16 jako zmienione. Teraz porównywane są wartości przed
 i po, pole po polu, i maluje się tylko to, co się naprawdę zmieniło (o połowę mniej obrazów). Fala czeka, aż będzie gotowa,
 a jej budżet rośnie z wielkością. Przy powodzi z odległości 30 fale trwają średnio 0,6 s i żadna nie pokazała się niepełna.
+
+## D84. Późny świat stał, bo brakowało drewna i budowniczych
+Pomiar w roku 160 pokazał miasta z 3718 jednostkami kamienia i zerem drewna: bez drewna nie dało się postawić ani przebudować
+domu. Trzy zmiany:
+- Tam, gdzie skończył się las, cegła i kamień zastępują drewno (dwa i pół za jedno). Odwrotnie było już wcześniej: bez
+  kamieniołomu buduje się z drewna. Górnicy nie zwożą już kamienia, którego nikt nie potrzebuje.
+- Przebudowa domu na styl nowej epoki liczyła się budowniczym od roku, w którym dom powstał, więc wyprzedzała wszystkie nowe
+  budowy, a przystanie stały zaczęte po dziesięć lat. Teraz liczy się od dnia rozpoczęcia, najwyżej jedna naraz na stu
+  mieszkańców. Gdy na plac nie da się dojść, budowniczy idzie na następny.
+- 6–9 % drzwi w starych miastach wychodziło na ścianę sąsiada i ludzie przechodzili przez cudzy dom. Nowy dom staje tak, żeby
+  jego drzwi były wolne i nie zasłaniał cudzych, a mur omija wejścia. Zostało 0,3–0,8 %, i tam wchodzi się bokiem.

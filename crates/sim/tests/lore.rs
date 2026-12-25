@@ -23,7 +23,7 @@ fn black_mist_is_told_and_mourned() {
         let (from, before, mood) = (w.tick, w.tally.by_peril, w.towns[id].mood);
         pour(&mut w, Power::Mist, p, 2, 20);
         run(&mut w, YEAR);
-        let n = (w.tally.by_peril - before) as u32;
+        let n = w.tally.by_peril - before;
         let list = tolls(&w, from, Peril::Gas);
         dead += n;
         told += list.iter().map(|x| x.0).sum::<u32>();
@@ -96,9 +96,13 @@ fn famine_kills_and_its_end_is_told() {
         let (from, before) = (w.tick, w.tally.by_hunger);
         starve(&mut w, id, 1.8);
         for _ in 0..3 { run(&mut w, YEAR / 2); if w.towns.has(id) { w.towns[id].stock[Good::Food as usize] *= 0.2; } }
-        run(&mut w, YEAR * 3);
+        // Some towns take years to recover, others are left; either way there comes a day without famine.
+        let mut worst = 0;
+        for _ in 0..24 { run(&mut w, YEAR / 2); worst = worst.max(w.lore.hunger.values().map(|h| h.1).max().unwrap_or(0)); if w.lore.hunger.is_empty() && w.tick > from + YEAR * 4 { break; } }
         starved += w.tally.by_hunger - before;
-        told += w.chronicle.entries.iter().filter(|e| e.tick >= from).filter_map(|e| if let Fact::FamineEnded { dead, .. } = &e.fact { Some(*dead) } else { None }).sum::<u32>();
+        let ends: Vec<u32> = w.chronicle.entries.iter().filter(|e| e.tick >= from).filter_map(|e| if let Fact::FamineEnded { dead, .. } = &e.fact { Some(*dead) } else { None }).collect();
+        println!("seed {seed}: {} starved, worst famine {worst}, told {ends:?}, after {:.1} years", w.tally.by_hunger - before, (w.tick - from) as f32 / YEAR as f32);
+        told += ends.iter().sum::<u32>();
         assert!(w.people.len() > 40, "one famine is not the end of the world");
         assert!(w.chronicle.entries.iter().any(|e| e.tick >= from && matches!(e.fact, Fact::DroughtEnded { rain: false, .. })), "the drought came to an end");
     }

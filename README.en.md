@@ -24,8 +24,9 @@ All pictures are screenshots of the running game, here with the Polish interface
 - **People**, each with a name, age, traits, family, trade and needs. Settlements grow into towns, towns form states, and
   states trade, make peace, invade each other, revolt and fall. Five epochs, from hearths to industry.
 - **Four peoples** that really live differently: farming Halmar, roaming Tazgar, forest Yrven and mining Skarn.
-- **32 powers** in six groups: land, life, favours, curses, elements and weapons. They act on the world and on each
-  other: fire spreads, rain puts it out, floods ruin fields, and poisoned land drives people away.
+- **33 powers** in six groups: land, life, favours, curses, elements and weapons. They act on the world and on each
+  other: fire spreads, rain puts it out and breaks droughts, floods ruin fields, and poisoned land drives people away.
+- **Great works** that take a people years to raise: a cathedral, a colossal steed, a tree full of houses, a stone guardian.
 - **A chronicle** in which every line comes from the simulation. A click takes the camera there.
 
 ## Download and installation

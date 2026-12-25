@@ -24,8 +24,9 @@ Wszystkie obrazy to zrzuty z działającej gry.
 - **Ludzie**, każdy z imieniem, wiekiem, cechami, rodziną, zawodem i potrzebami. Osady rosną w miasta, miasta tworzą
   państwa, a te handlują, zawierają pokój, najeżdżają się, buntują i upadają. Pięć epok, od ognisk po przemysł.
 - **Cztery ludy**, które naprawdę żyją inaczej: rolni Halmarowie, koczowniczy Tazgarzy, leśni Yrvenowie i górniczy Skarnowie.
-- **32 moce** w sześciu grupach: ziemia, życie, łaski, klątwy, żywioły i broń. Działają na świat i na siebie nawzajem:
-  ogień się rozchodzi, deszcz go gasi, powódź niszczy pola, a skażenie wygania ludzi.
+- **33 moce** w sześciu grupach: ziemia, życie, łaski, klątwy, żywioły i broń. Działają na świat i na siebie nawzajem:
+  ogień się rozchodzi, deszcz go gasi i łamie susze, powódź niszczy pola, a skażenie wygania ludzi.
+- **Wielkie dzieła**, które lud wznosi latami: katedra, kolosalny rumak, drzewo pełne domów i kamienny strażnik.
 - **Kronika**, w której każdy wpis wynika z symulacji. Kliknięcie przenosi kamerę na miejsce.
 
 ## Pobieranie i instalacja

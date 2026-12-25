@@ -28,7 +28,8 @@ fn strangers_meet_and_remember_each_other() {
 /// Share of the sick who die, with and without what later ages know.
 fn deadly(known: bool) -> f32 {
     let (mut ill, mut dead) = (0, 0);
-    for seed in [5, 7, 9, 11, 13, 15, 17, 19] {
+    // Where medicine is known few fall ill at all, so it takes many towns to learn how many of them die.
+    for seed in [5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27] {
         let mut w = world(seed, 192);
         run(&mut w, YEAR * 16);
         if known { let all: Vec<Id> = w.states.iter().map(|x| x.0).collect(); for s in all { for t in Tech::ALL { w.states[s].known.add(t); } } }

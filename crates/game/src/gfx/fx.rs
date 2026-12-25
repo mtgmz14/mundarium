@@ -636,7 +636,7 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
         Hazard::Tornado { pos, vel, r, age, life, fire, .. } => tornado(b, s.env.sun, *pos - *vel * (1.0 - al), *r * smooth(0.0, 50.0, *age as f32) * smooth(*life as f32, *life as f32 - 60.0, *age as f32), *fire),
         // An earthquake shakes the whole picture; a drought is told by yellow fields and dust, see `parched`.
         Hazard::Quake { .. } => {}
-        Hazard::Drought { pos, r, age, left, rained, .. } => parched(b, *pos, *r, smooth(0.0, 60.0, *age as f32) * smooth(0.0, 40.0, *left as f32) * (1.0 - *rained / 120.0).clamp(0.0, 1.0)),
+        Hazard::Drought { pos, r, age, left, rained, .. } => parched(b, *pos, *r, smooth(0.0, 60.0, *age as f32) * smooth(0.0, 40.0, *left) * (1.0 - *rained / 120.0).clamp(0.0, 1.0)),
         Hazard::Volcano { pos, age, r, peak, erupt, .. } => volcano(b, s, *pos, *age, *r, *peak, *erupt),
         Hazard::Meteor { pos, r, fuse } => {
             let left = (*fuse as f32 - al).max(0.0) * 0.1;

@@ -1,8 +1,8 @@
 # Postęp
 
 ## Teraz
-Etap 5. Runda krytyki 1 z co najmniej 5 jest zamknięta: wszystkie 10 dużych i 8 drobnych uwag ma w `CRITIQUE.md` opis
-poprawki. Następny krok to runda 2, prowadzona przez nowego krytyka, który sprawdza też poprawki z pierwszej.
+Etap 5. Rundy krytyki 1 i 2 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Następny krok to
+nowa seria balansu po zmianach zasad (D71–D84), potem runda 3 z nowym krytykiem, który sprawdza też poprawki z drugiej.
 
 Balans 24 światów po 400 lat po zmianach zasad ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51700496879)):
 żaden nie wymarł, na końcu 2793–6598 mieszkańców, udziały ludów 31/18/20/31 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery
@@ -10,7 +10,7 @@ ludy żyją w każdym świecie, 18,7 wojny i 2,3 buntu na 100 lat, najdłuższa 
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.
-- Etap 2 i 3: generator świata, natura z ekosystemem, cztery ludy, osady, państwa, wojny, pięć epok, 32 moce i ich
+- Etap 2 i 3: generator świata, natura z ekosystemem, cztery ludy, osady, państwa, wojny, pięć epok, 33 moce i ich
   wzajemne oddziaływania. Determinizm, zapis z wersją i sumą kontrolną, testy.
 - Etap 4: dwa sposoby rysowania (karta i sam procesor) z tym samym obrazem, ekran tytułowy, nowy świat z podglądem, zapisy z
   miniaturami, ustawienia, kronika, karty, wykresy, nakładki, obserwator, tryby okna na dwóch monitorach, tryb oszczędny,

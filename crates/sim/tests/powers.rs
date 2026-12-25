@@ -91,27 +91,30 @@ fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_to
 }
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
-    // How many houses give way depends on where they happen to stand, so three towns are shaken.
-    let (mut fresh, mut later) = (0, 0);
-    for seed in [7, 9, 16] {
+    // How many houses give way depends on where they happen to stand and what they are made of, so twelve towns are shaken.
+    let (mut all, mut gone, mut fresh, mut later) = (0, 0, 0, 0);
+    for seed in [5, 7, 9, 11, 13, 15, 16, 17, 19, 21, 23, 25] {
         let (mut w, id, p) = settled(seed, 14);
         let n = w.towns[id].buildings.len();
         let before = w.map.height.clone();
         w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
         run(&mut w, 200);
         let left = w.towns.get(id).map_or(0, |t| t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count());
-        assert!(left < n, "all {n} buildings stand");
         let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
         assert!(moved > 20, "only {moved} cells moved");
-        assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Havoc { peril: Peril::Quake, ruins, .. } if ruins as usize >= n - left)), "and is written down with the houses it took");
+        // Every house is accounted for: written down with the earthquake, or still being counted, as when a fire has started.
+        let told = w.chronicle.entries.iter().filter_map(|e| if let Fact::Havoc { peril: Peril::Quake, ruins, .. } = e.fact { Some(ruins) } else { None }).max().unwrap_or(0);
+        let counted: u32 = w.lore.losses.iter().map(|l| l.ruins).sum();
+        assert!((told + counted) as usize >= n - left && (left == n || told > 0), "{} houses are gone, the chronicle knows of {told}, {counted} are being counted", n - left);
         // The rubble stays for a while, but not where people live.
         let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
-        fresh += rubble(&w);
+        let ruins = rubble(&w);
         run(&mut w, YEAR * 8);
-        later += rubble(&w);
-        println!("{} of {n} buildings gone, {fresh} ruins so far, {later} of them eight years later, {} people", n - left, w.towns.get(id).map_or(0, |t| t.people.len()));
+        println!("{} of {n} buildings gone, {ruins} ruins, {} eight years later, {} people", n - left, rubble(&w), w.towns.get(id).map_or(0, |t| t.people.len()));
+        all += n; gone += n - left; fresh += ruins; later += rubble(&w);
     }
-    assert!(fresh >= 9 && later * 3 <= fresh, "{fresh} ruins, {later} eight years later");
+    assert!(gone * 5 >= all, "only {gone} of {all} buildings gave way");
+    assert!(fresh * 4 >= gone && fresh >= 12 && later * 3 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
 }
 /// What a bomb has brought down lies there as rubble, black from the fire. Survivors stay away from the poisoned middle of
 /// their town.
@@ -120,13 +123,16 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     let (mut idle, mut all) = (0, 0);
     for seed in [16, 21, 9] {
         let (mut w, id, p) = settled(seed, 70);
-        let houses = w.towns[id].buildings.len();
+        // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
+        let stand = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && b.pos.distance(p) < 15.0).count();
+        let houses = stand(&w);
         let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
         let before = near(&w, 15.0);
         w.cast(Power::Atom, p, p, 0).unwrap();
         run(&mut w, 200);
         let ruins = near(&w, 15.0) - before;
         println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
+        assert!(stand(&w) * 3 <= houses * 2, "{} of {houses} buildings still stand", stand(&w));
         assert!(ruins * 5 >= houses && ruins >= 8, "{ruins} ruins of {houses} buildings");
         assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
         // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.

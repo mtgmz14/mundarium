@@ -87,7 +87,7 @@ impl World {
         // Whatever strikes empty country is seen by nobody. Those who want calamities often want them where people live.
         let spot = |w: &mut World| {
             let mut c = w.rng.below(w.map.len());
-            if w.towns.len() > 0 && w.rng.chance(if often { 0.55 } else { 0.25 }) {
+            if !w.towns.is_empty() && w.rng.chance(if often { 0.55 } else { 0.25 }) {
                 let all: Vec<Vec2> = w.towns.iter().map(|x| x.1.pos).collect();
                 let p = all[w.rng.below(all.len())] + w.in_disc(26.0);
                 if w.map.inside(p) { c = w.map.cell(p); }
@@ -103,7 +103,7 @@ impl World {
         if self.rng.chance(0.0030 * k) { let (mut c, mut p) = spot(self); for _ in 0..5 { if self.map.is_water(c) { (c, p) = spot(self); } } let r = self.rng.range(2.4, 4.6); self.hazards.push(Hazard::Meteor { pos: p, r, fuse: 40 }); }
         if self.rng.chance(0.0034 * k) { let (c, p) = spot(self); if self.map.height[c] > 6.0 || (self.map.biome(c).water() && self.map.height[c] > -5.0) { self.start_volcano(p, 0.75); } }
         // The sky closes in spring, and mostly in a dry age.
-        if self.season() < 0.30 && self.wet < 0.4 && self.towns.len() > 0 && !self.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. })) && self.rng.chance(0.075 * k * (1.0 + 2.4 * smooth(0.0, 0.8, -self.wet))) {
+        if self.season() < 0.30 && self.wet < 0.4 && !self.towns.is_empty() && !self.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. })) && self.rng.chance(0.075 * k * (1.0 + 2.4 * smooth(0.0, 0.8, -self.wet))) {
             let all: Vec<Vec2> = self.towns.iter().map(|x| x.1.pos).collect();
             let p = all[self.rng.below(all.len())] + self.in_disc(10.0);
             let (r, left) = (self.rng.range(17.0, 29.0), self.rng.range(0.7, 1.9) * YEAR as f32);

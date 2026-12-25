@@ -53,6 +53,29 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - The observer never films a roof with a sleeper under it, and a screenshot no longer stops the picture. / Obserwator nie
   filmuje dachu, pod którym ktoś śpi, a zrzut ekranu nie zatrzymuje obrazu.
 - Roofs of grass and of sheet metal look like what they are. / Dachy z darni i z blachy wyglądają jak darń i blacha.
+- The world remembers: towns mourn their dead, slow losses are counted and told, and the first child, harvest or market of the
+  world is written down. / Świat pamięta: osady opłakują zmarłych, powolne straty są liczone i trafiają do kroniki, a pierwsze
+  dziecko, żniwa czy targ zostają zapisane.
+- Cold and dry ages of the climate, droughts, and drought as the 33rd power; rain sent from above ends one early. / Zimne i
+  suche wieki klimatu, susze oraz susza jako 33. moc; zesłany deszcz kończy ją wcześniej.
+- Famine kills those for whom there was not enough, and the chronicle tells how many. / Głód zabija tych, dla których nie
+  starczyło, a kronika podaje, ilu ich było.
+- Great works: a cathedral, a colossal steed, a tree full of houses and a stone guardian, each years in the making. / Wielkie
+  dzieła: katedra, kolosalny rumak, drzewo pełne domów i kamienny strażnik, budowane latami.
+- Old realms crumble, plunderers turn back at empty barns, and wars over a town end when it has changed hands. / Stare państwa
+  się kruszą, łupieżcy zawracają spod pustych spichlerzy, a wojny o miasto kończą się, gdy zmieni ono właściciela.
+- Towns keep building where the woods are gone, old houses follow the times without holding up new ones, and no door opens into
+  a neighbour's wall. / Miasta budują dalej tam, gdzie skończył się las, przebudowy nie wstrzymują nowych domów, a drzwi nie
+  wychodzą na ścianę sąsiada.
+- People swim in deep water, falling rivers foam, steep roads have steps, and shadows of mountains have soft edges. / Ludzie
+  pływają w głębokiej wodzie, rwące rzeki pienią się, strome drogi mają stopnie, a cienie gór miękkie krawędzie.
+- Harbours and roads only where people can get to; abandoned building sites are cleared. / Przystanie i drogi tylko tam, dokąd
+  da się dojść; porzucone place budowy znikają.
+- The name of a state follows the people who rule it and stands on every separate part of the country. / Nazwa państwa pochodzi
+  od rządzącego ludu i stoi na każdym oddzielnym kawałku kraju.
+- The observer looks at people instead of empty land and points at whom it speaks about. / Obserwator patrzy na ludzi, a nie na
+  pustą ziemię, i wskazuje, o kim mowa.
+- Worlds saved by earlier versions still open. / Światy zapisane we wcześniejszych wersjach dalej się otwierają.
 
 ## 0.9.0-beta.2
 
