@@ -56,7 +56,8 @@ impl Crowd {
         other
     }
     /// What to paint next: whatever was asked for in the last frame, then pictures seen from another height than now.
-    pub fn plan(&mut self, pitch: f32, spare: f32) -> Vec<Sketch> {
+    /// While the world rushes past (`rush`) that may be a little more.
+    pub fn plan(&mut self, pitch: f32, spare: f32, rush: bool) -> Vec<Sketch> {
         self.frame += 1;
         let mut todo: Vec<(f32, usize)> = vec![];
         for (k, w) in self.wanted.iter_mut().enumerate() {
@@ -64,7 +65,7 @@ impl Crowd {
             if asked == 0 { continue; }
             match &mut self.pictures[k] {
                 None => todo.push((1e3, k)),
-                Some(p) => { p.used = self.frame; let off = (p.pitch - pitch).abs(); if off > 0.05 && asked & 1 != 0 { todo.push((off * (1.0 + (self.frame - p.at) as f32 * 0.02), k)); } }
+                Some(p) => { p.used = self.frame; let off = (p.pitch - pitch).abs(); if off > if rush { 0.16 } else { 0.05 } && asked & 1 != 0 { todo.push((off * (1.0 + (self.frame - p.at) as f32 * 0.02), k)); } }
             }
         }
         self.tidy();
@@ -205,7 +206,7 @@ mod tests {
         let round = c.pictures.len() / 64 + 1;
         for i in 0..3 * round {
             if i == round { assert!(c.weight() == 3 * c.pictures[far].as_ref().unwrap().cut.weight(), "nothing goes before its time"); c.frame += LASTS; }
-            assert_eq!(c.plan(0.9, 0.0).len(), 0);
+            assert_eq!(c.plan(0.9, 0.0, false).len(), 0);
             // The first is seen as it is, the second only in a size that is not there, the third not at all.
             let seen = [c.find(1, 1.0, 0.0, 0, 0.0, SIZES[2]), c.find(2, 1.0, 0.0, 0, 0.0, SIZES[4])];
             assert_eq!(seen, [Some(key(1, 0, 0, 2)), Some(key(2, 0, 0, 0))]);

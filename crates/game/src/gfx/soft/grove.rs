@@ -48,12 +48,14 @@ impl Grove {
     pub fn light_of(&self, k: usize) -> Vec3 { self.images[k].as_ref().map_or(Vec3::ONE, |i| i.made.light) }
 
     /// What to paint next: trees asked for in the last frame, then the oldest pictures. `spare` is processor time in milliseconds.
-    pub fn plan(&mut self, env: &Env, view: &View, spare: f32) -> Vec<Seedling> {
+    /// While the world rushes past (`rush`) a tree may be seen a little from the wrong side.
+    pub fn plan(&mut self, env: &Env, view: &View, spare: f32, rush: bool) -> Vec<Seedling> {
         self.frame += 1;
         let (fwd, frame) = (view.fwd, self.frame);
         let light = level(env);
         let (autumn, bare) = (env.autumn(), env.bare());
         let mut todo: Vec<(f32, usize)> = vec![];
+        let least = if rush { 1.0 } else { 0.30 };
         for (k, w) in self.wanted.iter_mut().enumerate() {
             let asked = std::mem::take(w.get_mut());
             if asked == 0 { continue; }
@@ -64,7 +66,7 @@ impl Grove {
                     i.used = frame;
                     let m = &i.made;
                     let off = m.fwd.angle_between(fwd) * 14.0 + m.sun.angle_between(env.sun) * 5.0 + (m.light - light).length() / (light.length() + 0.05) * 1.2 + (m.autumn - autumn).abs() * 8.0 + (m.bare - bare).abs() * 8.0;
-                    if off > 0.30 && asked & 1 != 0 { todo.push((off * (1.0 + (frame - m.at) as f32 * 0.02), k)); }
+                    if off > least && asked & 1 != 0 { todo.push((off * (1.0 + (frame - m.at) as f32 * 0.02), k)); }
                 }
             }
         }
@@ -262,7 +264,7 @@ mod tests {
         let round = g.images.len() / 8 + 1;
         for i in 0..3 * round {
             if i == round { assert!(g.images[far].is_some(), "nothing goes before its time"); g.frame += LASTS; }
-            g.plan(&env, &view, 0.0);
+            g.plan(&env, &view, 0.0, false);
             let seen = [g.find(1, 0, SIZES[2], 0.0), g.find(2, 0, SIZES[4], 0.0)];
             assert_eq!(seen, [Some(key(1, 0, 2, 0)), Some(key(2, 0, 3, 0))]);
             assert!(seen.iter().flatten().all(|k| g.images[*k].is_some()), "gone while still in use");

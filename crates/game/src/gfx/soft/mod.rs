@@ -157,10 +157,11 @@ impl Soft {
         // After so many milliseconds work that can wait is put aside.
         let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let leafy = self.leafy(&calm);
-        let mut seedlings = if spare > 0.0 { self.grove.plan(&leafy, view, spare * 0.35) } else { vec![] };
+        let rush = ahead.is_some_and(|a| a.rush);
+        let mut seedlings = if spare > 0.0 { self.grove.plan(&leafy, view, spare * 0.35, rush) } else { vec![] };
         // Nobody should be a mere patch of colour for longer than a moment.
         let pitch = (-view.fwd.y).clamp(-1.0, 1.0).asin();
-        let mut sketches = self.crowd.plan(pitch, if aim <= 0.0 { 1e6 } else { 3.0 });
+        let mut sketches = self.crowd.plan(pitch, if aim <= 0.0 { 1e6 } else { 3.0 }, rush);
         let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, patience, 1e6);
         let mut next = shop.moment();
         for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
@@ -415,7 +416,7 @@ impl Soft {
             // Two threads often share one core, so four of them do the work of a little more than two.
             let spare = (left * threads * share).min(24.0);
             let leafy = self.leafy(&calm);
-            let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35);
+            let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35, ahead.is_some_and(|a| a.rush));
             let caster = casters(&self.casts, &self.sorts, scene);
             let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8, left * 0.8);
             let mut next = shop.moment();

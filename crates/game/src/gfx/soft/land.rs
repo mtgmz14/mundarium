@@ -93,6 +93,8 @@ pub struct Land {
     frame: u64,
     /// Seconds since the start, for changes that may wait.
     born: Instant, clock: f32,
+    /// Since when the world rushes past without a pause, if it does.
+    rushing: Option<f32>,
     now: Option<Moment>, /** Its light. */ shine: Shine,
     next: Option<Moment>,
     next_id: u32,
@@ -202,7 +204,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -501,6 +503,7 @@ impl Land {
         let mut lap = || { let n = Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         self.frame += 1;
         self.clock = self.born.elapsed().as_secs_f32();
+        self.rushing = if ahead.is_some_and(|a| a.rush) { self.rushing.or(Some(self.clock)) } else { None };
         self.seen = (focus, dist * 0.35);
         self.shape(g, view);
         self.sink(g, view, pool);
@@ -550,6 +553,8 @@ impl Land {
     /// of a wave is shown until all of it is painted, and what changes meanwhile waits for the next one.
     fn gather(&mut self) {
         if !self.wave.is_empty() { return; }
+        // On the way to somewhere else nobody notices that a field is a little riper. New ground is worth more then.
+        if !self.heaved && !self.stirred && self.hurries() { return; }
         let (frame, clock) = (self.frame, self.clock);
         for (k, s) in self.slots.iter_mut().enumerate() { if s.full && s.shown == frame && s.dirty.is_some() && s.due <= clock { s.wave = true; self.wave.push(k as u16); } }
         if self.wave.is_empty() { return; }
@@ -584,17 +589,21 @@ impl Land {
 
     // ---- work in the background --------------------------------------------------------------------------------
 
+    /// Whether the eye is on a way that will soon be over.
+    fn hurries(&self) -> bool { self.rushing.is_some_and(|t| self.clock - t < 6.0) }
     /// Whether the light is worth laying anew. Colours follow the hour on their own; this is about where shadows fall.
     fn due(&self, env: &Env, over: f32) -> bool {
         let Some(now) = &self.now else { return true };
         let (l, since) = (&now.light, self.turned.elapsed().as_secs_f32());
         if self.asked || (l.over - over).abs() > 0.01 { return true; }
-        if self.shifted && since > 0.25 { return true; }
+        if self.shifted && since > if self.hurries() { 3.0 } else { 0.25 } { return true; }
         let e = &l.env;
         let pale = ((e.sun_col - env.sun_col).length() + (e.sky - env.sky).length()) / (e.sun_col.length() + e.sky.length() + 0.1);
-        if e.sun.dot(env.sun) < 0.99994 || pale > 0.02 { return since > 0.35; }
+        // Shadows may stay a few degrees behind, and leaves a few days, while everything moves anyway.
+        let [turned, paled, degrees, days] = if self.hurries() { [0.9903, 0.20, 6.0, 0.10] } else { [0.99994, 0.02, 0.4, 0.02] };
+        if e.sun.dot(env.sun) < turned || pale > paled { return since > 0.35; }
         // Time has stopped, or gone on more slowly, and the season is not the one that was expected.
-        if (e.heat - env.heat).abs() > 0.4 || ((e.season - env.season + 0.5).rem_euclid(1.0) - 0.5).abs() > 0.02 { return since > 0.35; }
+        if (e.heat - env.heat).abs() > degrees || ((e.season - env.season + 0.5).rem_euclid(1.0) - 0.5).abs() > days { return since > 0.35; }
         // New houses and trees, lamps that are lit or put out.
         e.time != env.time && since > 3.0
     }
@@ -641,6 +650,9 @@ impl Land {
         if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
         if self.now.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.hasty = true; }
         let stead = Self::stead(g, view, focus, dist);
+        // A new light would have to be laid on everything that flies past. As long as the old one will do, it waits until the
+        // eye has arrived.
+        let rest = self.hurries() && self.now.is_some() && !self.due(env, over);
         if self.next.is_none() && self.due(env, over) {
             let old = self.past.take();
             // It will be shown when it is ready, and until the next one is: that is the hour and the season it is made for.
@@ -664,7 +676,7 @@ impl Land {
             self.idle = t;
         }
         if let Some(s) = &stead {
-            if let Some(n) = self.next.as_mut().filter(|n| n.ready && !Self::serves(&n.light, s)) {
+            if let Some(n) = self.next.as_mut().filter(|n| n.ready && !rest && !Self::serves(&n.light, s)) {
                 n.light.last = 1 - n.light.last;
                 let e = n.light.env;
                 n.light.near[n.light.last].begin(s.at, s.size, s.res, e.sun, e.bare());
@@ -679,7 +691,7 @@ impl Land {
         }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
-        if let Some((id, all, was)) = self.next.as_ref().filter(|n| n.ready).map(|n| (n.light.id, n.recast, Shine::of(&n.light.env))) {
+        if let Some((id, all, was)) = self.next.as_ref().filter(|n| n.ready && !rest).map(|n| (n.light.id, n.recast, Shine::of(&n.light.env))) {
             if (self.wave.is_empty() || all) && !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) {
                 self.reveal(true);
                 if all { self.since = id; }
@@ -693,8 +705,8 @@ impl Land {
             }
         }
         self.shine = self.now.as_ref().map_or_else(Shine::default, |n| Shine::of(&n.light.env));
-        let (ready, id, all) = self.next.as_ref().map_or((false, 0, false), |n| (n.ready, n.light.id, n.recast));
-        if let Some(next) = self.next.as_ref().filter(|n| !n.ready && spare > 0.0) { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.iter().any(|t| t.w > 1 && !t.done()) { desks.push(desk(0, Job::Near)); } }
+        let (ready, id, all) = self.next.as_ref().map_or((false, 0, false), |n| (n.ready && !rest, n.light.id, n.recast));
+        if let Some(next) = self.next.as_ref().filter(|n| !n.ready && !rest && spare > 0.0) { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.iter().any(|t| t.w > 1 && !t.done()) { desks.push(desk(0, Job::Near)); } }
         if spare > 0.0 && let Some(t) = self.side.take() { desks.push(Desk { table: Some(t), ..desk(0, Job::Side) }); }
         let mut time = spare - if desks.is_empty() { 0.0 } else { 3.0 };
         // Most urgent pictures first; what is already on the screen can wait a little.
@@ -1106,7 +1118,7 @@ mod tests {
             let mid = Vec2::splat(side as f32 * 0.5);
             let eye = |at: Vec2, dist: f32| { let mut c = Camera::new(Vec2::splat(side as f32)); (c.at, c.dist) = (at, dist); c.settle(&g, 10.0); c.view(vec2(size.0 as f32, size.1 as f32)) };
             // The next view lies elsewhere, so that its pictures are needed beside those of this one.
-            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, soon: false, still: false };
+            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, soon: false, still: false, rush: false };
             // In a test, drawing fails when the coarse pictures of the ground cannot all be painted.
             for _ in 0..3 { soft.draw(&mut frame, size, &g, &scene, &lib, &env, &eye(mid * 0.5, 60.0), None, Some(&ahead), 1.0, 0.0, 0.0); }
         };
