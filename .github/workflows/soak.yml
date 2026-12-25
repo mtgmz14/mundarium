@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag: { type: string, required: true, description: "Release to play, for example v1.0.0" }
-      minutes: { type: number, default: 65, description: "How long" }
+      minutes: { type: number, default: 65, description: "How long, at most 320" }
 
 permissions:
   contents: read
@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 170
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v7
       - name: Download from the release page
@@ -30,7 +30,7 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: |
           $exe = (Get-ChildItem game -Recurse -Filter Mundarium.exe).FullName
-          python tools\soak.py --game $exe --out soak --minutes $env:MINUTES --title "Godzinny test na Windows" -- --cpu --size 1000x640
+          python tools\soak.py --game $exe --out soak --minutes $env:MINUTES --title "Test wytrzymałości na Windows" -- --cpu --size 1000x640
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
         if: always()

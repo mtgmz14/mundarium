@@ -80,7 +80,8 @@ def chart(rows, title):
             out.append(f'<text x="{left - 8}" y="{y + 4:.1f}" fill="#8f8674" font-size="11" text-anchor="end">{i * step:g}</text>')
         pts = " ".join(f'{left + pw * r["t"] / end:.1f},{top + h - h * min(r[key], high) / high:.1f}' for r in rows)
         out.append(f'<polyline points="{pts}" fill="none" stroke="#5b86d0" stroke-width="2" stroke-linejoin="round"/>')
-        for q in range(0, int(end // 60) + 1, 10):
+        every = next(s for s in (10, 30, 60, 120) if end / 60 / s <= 12)
+        for q in range(0, int(end // 60) + 1, every):
             out.append(f'<text x="{left + pw * q * 60 / end:.1f}" y="{top + h + 16}" fill="#8f8674" font-size="11" text-anchor="middle">{q} min</text>')
 
     most = max(r["rss_mb"] for r in rows)
@@ -130,6 +131,8 @@ def main():
     late = [r for r in calm if r["t"] >= 600] or calm
     n = max(1, min(30, len(calm) // 4))
     worst = sorted(calm, key=lambda r: -r["worst"])[:5]
+    hours = [[r for r in rows if h * 3600 <= r["t"] < h * 3600 + 3600] for h in range(int(rows[-1]["t"] // 3600) + 1)]
+    hours = [h for h in hours if len(h) >= 60]
     lines = [
         f"exit code {code}, {rows[-1]['t'] / 60:.1f} minutes measured, {(time.time() - began) / 60:.1f} in all",
         f"years {rows[0]['year']:.0f} to {rows[-1]['year']:.0f}, people {min(r['people'] for r in calm):.0f} to {max(r['people'] for r in calm):.0f}",
@@ -137,6 +140,8 @@ def main():
         f"99 % of frames within {statistics.median(r['frame99'] for r in calm):.1f} ms (middle of all ten seconds)",
         f"memory: first five minutes {statistics.fmean(mem[:n]):.0f} MB, last five {statistics.fmean(mem[-n:]):.0f} MB, most {max(mem):.0f} MB",
         f"memory trend after ten minutes: {slope([r['t'] / 3600 for r in late], [r['rss_mb'] for r in late]):+.1f} MB per hour",
+        "hour by hour, memory: " + ", ".join(f"{statistics.fmean(r['rss_mb'] for r in h):.0f}" for h in hours) + " MB",
+        "hour by hour, FPS: " + ", ".join(f"{statistics.fmean(r['fps'] for r in h):.1f}" for h in hours),
         "longest frames: " + ", ".join(f"{r['worst']:.0f} ms at {r['t'] / 60:.0f} min" for r in worst),
     ]
     text = "\n".join(lines) + "\n"
