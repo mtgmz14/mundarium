@@ -313,3 +313,55 @@ chmura zabiera tylko słońce, które naprawdę dociera do ziemi (wie o tym mał
 drzewa pamięta, ile zostaje z jego barw bez słońca. Liście w obu silnikach dostają więcej światła nieba, bo przepuszczają je
 do wnętrza korony. O dziewięciu porach dnia średnia jasność obu obrazów różni się najwyżej o 2 na 255, a płynność się nie
 zmieniła.
+
+## D63. Kraj się zapełnia, zamiast puchnąć
+Po 400 latach na mapie średniej wielkości mieszkało od 4 do 14 tysięcy ludzi, a miasta zlewały się w jeden pas domów. Górny
+limit liczby osad niczego nie rozwiązywał, bo rosły wtedy same miasta. Teraz ciasnota działa tak jak w życiu:
+
+- Rodziny mają mniej dzieci, gdy osada jest większa, niż pozwala jej epoka, i gdy gęsto jest w całej okolicy (promień 55).
+- Nowa osada nie powstaje tam, gdzie okolica jest już pełna. Stały limit zniknął.
+- Tazgarzy wyruszają dalej (do 170) i wcześniej, więc jeźdźcy zajmują puste stepy zamiast tłoczyć się obok siebie.
+- Halmarowie mają o 4 % mniej dzieci niż dotąd, bo w trzech światach na cztery byli najliczniejsi.
+
+W 24 światach po 400 lat jest teraz 2,7–7,1 tysiąca mieszkańców, a udziały ludów to 31/18/22/29 % zamiast 40/16/18/26 %.
+Żaden lud nie dominuje: Halmarowie i Skarnowie są najliczniejsi po 42 % światów, Tazgarzy i Yrveni po 8 %.
+
+## D64. Tornado jest katastrofą, a nie wirem
+Tornado było cienkim stożkiem, który zrywał kilka dachów. Teraz ma lej z obracających się smug, chmurę nad sobą, kłąb pyłu
+albo wody u podstawy i unosi szczątki. Siła zależy od wielkości: małe burzy najwyżej kilka domów, wielkie 22–31. Kronika
+podaje nazwę osady, przez którą naprawdę przeszło, a słaby wir nad polem nie jest wiadomością.
+
+## D65. Po domu zostają gruzy
+Dom w budowie i ruina były tym samym domem ściętym na pewnej wysokości. Z bliska ścięty dach mienił się przypadkowymi pasami,
+bo wszystkie jego trójkąty leżały w jednej płaszczyźnie. Oba stany mają teraz własne modele dla każdego rodzaju budynku, ludu
+i epoki (`gfx/shells.rs`). Powstają z jednego planu: podłoga, mury prawdziwej grubości i to, co na nich stoi. W budowie rosną
+mury z otworami, potem krokwie, a dach pojawia się na końcu. W ruinie zostają poszarpane narożniki, komin, zwęglone belki
+i kawałek dachu w kolorze ludu. Ruina z roku na rok zapada się w trawę i obrasta mchem.
+
+Skoro ruiny wyglądają jak ruiny, zawalony dom nie znika już bez śladu. Gruzy leżą, dopóki ktoś nie potrzebuje miejsca albo ich
+nie uprzątnie (w zamieszkanej osadzie średnio po czterech latach). Po ogniu i bombie są czarne. Bez śladu znika tylko to, co
+trafiono wprost. Przy okazji bomba atomowa burzy też murowane kamienice, a nie tylko chaty: wcześniej domy z cegły stały
+nietknięte tuż za krawędzią krateru.
+
+Po wybuchu mieszkańcy umawiali się na pogawędki na dawnym placu, czyli w skażonym kraterze. Teraz zbierają się przy
+najbliższym domu, w którym jest bezpiecznie. To samo dotyczy zalanego placu i lawy.
+
+Biblioteka modeli urosła z 1544 do 3604 siatek, ale buduje się na wszystkich wątkach (55 ms zamiast 65), a modele dla
+procesora powstają dopiero, gdy coś pierwszy raz pojawia się w scenie. Pamięci ubyło: 396 zamiast 409 MB w gęstym świecie.
+
+## D66. Tkany obraz nie może być uboższy od pełnego
+Porównałem obrazy tkane w ruchu z obrazami tej samej chwili narysowanymi w całości (`studio --soft --weave 4 --pan 0.05`
+podaje różnicę i zapisuje jej mapę). Wyszły cztery wady:
+
+- Cienie idących ludzi i zwierząt były tkane z ziemią i zostawiały za sobą kropkowaną smugę. Są teraz osobnym kształtem
+  nakładanym w każdej klatce w całości, pod postaciami, i kładą się wzdłuż stoku.
+- Wzory dachów i ścian brały wielkość z rzadkich punktów zamiast z okna, więc strzecha wyglądała jak szachownica. Błąd
+  nieruchomego obrazu spadł z 3,6 do 2,0 na 255.
+- Pomijane były części mniejsze niż dwa rzadkie punkty, czyli przy zmęczonym procesorze osiem punktów okna. Domy z
+  większej odległości traciły okna i kosze. Próg liczy się teraz w punktach okna.
+- Ruch każdego kawałka zaokrąglał się do 1/16 punktu zawsze w tę samą stronę i przy równym locie błąd rósł do pół punktu.
+  Teraz zaokrągla się na przemian.
+
+Odrzucone po pomiarze: ostrzejszy filtr przesuwania (błąd rósł z 6,4 do 7,5–12) i ruch krawędzi według rzeczy bliższej oka
+(bez różnicy). Dachy Skarnów dostały wzór darni, dachy epoki prądu wzór blachy, a tynk i wojłok lekkie ziarno, takie samo w
+obu silnikach. Płynność zmierzona na zmianę ze starą wersją: 58,2 i 59,0 kl./s.

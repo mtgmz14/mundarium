@@ -363,7 +363,11 @@ impl Stage {
     pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
     pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
     /// The town whose land this is, or the closest one within `r`.
-    pub fn town_at(&self, p: Vec2, r: f32) -> Option<&TownView> { self.frame()?.towns.iter().filter(|t| t.pos.distance(p) < r).min_by(|a, b| a.pos.distance_squared(p).total_cmp(&b.pos.distance_squared(p))) }
+    pub fn town_at(&self, p: Vec2, r: f32) -> Option<&TownView> {
+        // Borders run where both towns are equally far away for their size.
+        let far = |t: &TownView| { let d = t.pos.distance(p); if d < t.radius { d / t.radius - 1.0 } else { d } };
+        self.frame()?.towns.iter().filter(|t| t.pos.distance(p) < r).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
     /// How close the eye is, 1 near the ground, 0 above the continent.
     pub fn nearness(&self) -> f32 { smooth(140.0, 14.0, self.cam.dist) }
 }

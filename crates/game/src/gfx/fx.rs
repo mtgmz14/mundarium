@@ -617,7 +617,7 @@ fn marches(b: &mut Brush, s: &Shot) {
 fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
     let al = s.alpha;
     match z {
-        Hazard::Tornado { pos, vel, r, age, life, fire, .. } => tornado(b, *pos - *vel * (1.0 - al), *r * smooth(0.0, 50.0, *age as f32) * smooth(*life as f32, *life as f32 - 60.0, *age as f32), *fire),
+        Hazard::Tornado { pos, vel, r, age, life, fire, .. } => tornado(b, s.env.sun, *pos - *vel * (1.0 - al), *r * smooth(0.0, 50.0, *age as f32) * smooth(*life as f32, *life as f32 - 60.0, *age as f32), *fire),
         Hazard::Quake { .. } => {}
         Hazard::Volcano { pos, age, r, peak, erupt, .. } => volcano(b, s, *pos, *age, *r, *peak, *erupt),
         Hazard::Meteor { pos, r, fuse } => {
@@ -683,49 +683,70 @@ fn falling(b: &mut Brush, at: Vec3, r: f32, k: f32, left: f32) {
     b.things.push((Misc::Rock, Inst { pos: at.to_array(), scale: size * 0.8, rot: [(b.t * 5.0).cos(), (b.t * 5.0).sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [120, 0, 0, 0] }));
     b.sparks(at, r * 1.2, left.fract() * 0.4, 0.5, 6, (left * 2.0) as i32, vec3(6.0, 3.0, 0.8));
 }
-fn tornado(b: &mut Brush, p: Vec2, r: f32, fire: f32) {
+/// A rope of dark air between the ground and a slowly turning cloud, bright on the side of the sun.
+fn tornado(b: &mut Brush, sun: Vec3, p: Vec2, r: f32, fire: f32) {
     if r < 0.1 { return; }
     let foot = b.land(p);
-    let top = 6.0 + r * 1.5;
+    let top = 7.0 + r * 1.8;
     let wet = b.wet(p);
-    let dust = if wet { vec3(0.60, 0.68, 0.72) } else { vec3(0.47, 0.38, 0.28) };
+    let soil = if wet { vec3(0.66, 0.74, 0.78) } else { vec3(0.52, 0.41, 0.29) };
+    let slate = vec3(0.33, 0.34, 0.37);
     let (t, wind) = (b.t, b.wind);
-    let sway = |y: f32| { let k = y / top; vec2((t * 1.1 + k * 2.8).sin(), (t * 0.9 + k * 2.2 + 1.0).cos()) * k * k * (0.7 + r * 0.25) + wind * k * 0.7 };
-    // Wide enough at the top to look into it from above, narrow where it touches the ground.
-    let wide = |k: f32| r * (0.16 + 0.16 * (1.0 - k).powi(8) + 0.92 * k.powf(1.7));
-    // Three strands of smoke wound around the axis: dark hollows between them show that it turns.
-    let turns = 34;
-    for i in 0..turns * 3 {
-        let k = ((i / 3) as f32 + 0.5) / turns as f32;
-        let strand = (i % 3) as f32 * TAU / 3.0;
-        let y = top * k;
-        let w = wide(k);
+    let sway = |y: f32| { let k = y / top; vec2((t * 0.9 - k * 3.2).sin(), (t * 0.7 - k * 2.7 + 1.0).cos()) * k.powf(1.3) * (0.5 + r * 0.24) + wind * k * 0.7 };
+    // Broad where it tears at the ground, slender above, open like a flower where the cloud begins.
+    let wide = |k: f32| r * (0.22 + 0.20 * (1.0 - k).powi(6) + 0.56 * k.powi(3));
+    let toward = vec2(-b.view.fwd.x, -b.view.fwd.z).normalize_or(Vec2::Y);
+    let shine = vec2(sun.x, sun.z).normalize_or(Vec2::X);
+    let body = |k: f32| soil.lerp(slate, smooth(0.02, 0.5, k));
+    let blazing = |k: f32, i: i32| blaze(0.52) * fire * (1.0 - k * 1.1).max(0.0) * (0.6 + 0.4 * (t * 13.0 + i as f32).sin());
+    for i in 0..22 { let k = (i as f32 + 0.5) / 22.0; let y = top * k; let c = p + sway(y); b.hot(vec3(c.x, foot.y + y, c.y), wide(k) * 1.1, body(k) * 0.40, blazing(k, i) * 0.4, 0.85 - 0.35 * k, i, -t * 4.0); }
+    // Its skin, only where it can be seen. All of it turns at one speed, so the winding bands stay whole.
+    for i in 0..28 {
+        let k = (i as f32 + 0.5) / 28.0;
+        let (y, w) = (top * k, wide(k));
         let c = p + sway(y);
-        let a = strand + k * 7.5 - t * (8.0 - 3.0 * k);
-        let q = vec3(c.x + a.cos() * w * 0.78, foot.y + y, c.y + a.sin() * w * 0.78);
-        let front = ((q - vec3(c.x, q.y, c.y)).normalize_or_zero().dot(-b.view.fwd) * 0.5 + 0.5) * 0.35 + 0.65;
-        let tone = dust.lerp(vec3(0.36, 0.36, 0.38), smooth(0.2, 1.0, k)) * front * if i % 3 == 0 { 0.62 } else { 1.0 };
-        let glow = blaze(0.52) * fire * (1.0 - k * 1.1).max(0.0) * (0.6 + 0.4 * (t * 13.0 + i as f32).sin());
-        b.hot(q, w * 0.52 + 0.12, tone, glow, lerp(0.80, 0.42, k), i, -a);
+        for j in 0..9 {
+            let a = j as f32 * TAU / 9.0 + k * 9.0 - t * 6.5;
+            let d = vec2(a.cos(), a.sin());
+            let face = d.dot(toward);
+            if face < -0.25 { continue; }
+            let lit = 0.5 + 0.5 * d.dot(shine);
+            let tone = body(k) * (0.42 + 1.05 * lit * lit) * [0.45, 1.0, 0.78][j % 3];
+            let n = i * 9 + j as i32;
+            b.hot(vec3(c.x + d.x * w * 0.74, foot.y + y, c.y + d.y * w * 0.74), w * 0.40 + 0.08, tone, blazing(k, n), 0.82 * smooth(-0.25, 0.35, face) * (1.0 - 0.35 * k * k), n, -a);
+        }
     }
-    for i in 0..16 { let k = (i as f32 + 0.5) / 16.0; let y = top * k * 0.8; let c = p + sway(y); b.hot(vec3(c.x, foot.y + y, c.y), wide(k * 0.8) * 0.75, dust * 0.42, Vec3::ZERO, 0.55, i, -t * 5.0); }
-    // Rags of cloud drawn in at the rim.
+    // The cloud above it winds up in three arms around an eye. The near side is thin and leaves the rope in sight.
     let c = p + sway(top);
-    for i in 0..18 { let a = i as f32 * 1.13 - t * (1.6 + 0.6 * h(i, 0, 621)); let d = r * (1.15 + 0.95 * h(i, 1, 622)); b.puff(vec3(c.x + a.cos() * d, foot.y + top + 0.3 * h(i, 2, 628), c.y + a.sin() * d), r * 0.42, vec3(0.44, 0.45, 0.48), 0.26, i, -a); }
-    b.dim(p, r * 3.4, 0.70);
-    // Dust at the foot and what it has torn off.
-    for i in 0..26 { let a = -t * (3.4 + 2.2 * h(i, 2, 623)) + i as f32 * 0.8; let d = r * (0.45 + 1.05 * h(i, 3, 624)); let q = p + vec2(a.cos(), a.sin()) * d; b.puff(vec3(q.x, b.g.surface(q) + 0.2 + 0.7 * h(i, 4, 625), q.y), 0.40 + r * 0.22, dust * (0.95 + 0.4 * h(i, 5, 629)), 0.50, i, -a); }
-    for i in 0..40 {
-        let k = h(i, 5, 626);
-        let y = 0.4 + top * 0.9 * k * (0.7 + 0.3 * (t * 0.8 + i as f32).sin());
-        let a = -t * (5.5 - 2.0 * k) + i as f32 * 2.1;
-        let d = r * (0.6 + 1.1 * k) + 0.3;
-        let c = p + sway(y);
-        let q = vec3(c.x + a.cos() * d, foot.y + y, c.y + a.sin() * d);
+    for i in 0..33 {
+        let s = (i / 3) as f32 / 11.0;
+        let a = (i % 3) as f32 * TAU / 3.0 + s * 2.6 - t * 1.3;
+        let d = vec2(a.cos(), a.sin());
+        let q = c + d * r * (0.80 + 1.05 * s);
+        let veil = 0.22 + 0.78 * smooth(0.75, -0.45, d.dot(toward));
+        b.puff(vec3(q.x, foot.y + top + 0.4 * s, q.y), r * (0.44 - 0.12 * s), vec3(0.50, 0.51, 0.55) * (0.62 + 0.55 * (0.5 + 0.5 * d.dot(shine))), 0.62 * (1.0 - 0.75 * s) * veil, i, -a);
+    }
+    if r > 3.0 {
+        let (n, f) = ((t * 1.1).floor(), (t * 1.1).fract());
+        if h(n as i32, 1, 633) > 0.5 { b.glow(vec3(c.x, foot.y + top, c.y), r * 2.4, vec3(0.72, 0.84, 1.25) * 3.0, 0.75 * smooth(0.0, 0.03, f) * smooth(0.24, 0.05, f)); }
+    }
+    b.dim(p, r * 3.2, 0.78);
+    // Dust it drives before it, and what it has torn off.
+    for i in 0..34 {
+        let a = i as f32 * 2.399 - t * (3.6 + 1.6 * h(i, 2, 623));
+        let q = p + vec2(a.cos(), a.sin()) * r * (0.38 + 0.80 * h(i, 3, 624));
+        b.puff(vec3(q.x, b.g.surface(q) + 0.2 + (0.5 + r * 0.14) * h(i, 4, 625), q.y), 0.42 + r * 0.23, soil * (0.80 + 0.5 * h(i, 5, 629)), 0.55, i, -a);
+    }
+    for i in 0..64 {
+        let up = (h(i, 5, 626) + t * (0.07 + 0.08 * h(i, 7, 634))).fract();
+        let y = 0.3 + top * 0.8 * up;
+        let a = i as f32 * 2.1 - t * (5.5 - 2.0 * up);
+        let q = p + sway(y) + vec2(a.cos(), a.sin()) * (r * (0.5 + 0.75 * up + 0.35 * h(i, 8, 635)) + 0.2);
+        let q = vec3(q.x, foot.y + y, q.y);
         if !b.view.sees(q, 0.5) { continue; }
-        let sz = (0.07 + 0.08 * h(i, 6, 627)).max(1.2 / b.view.wide_px(q));
-        let tone = if i % 3 == 0 { vec3(0.42, 0.28, 0.15) } else if wet { vec3(0.8, 0.88, 0.92) } else { vec3(0.16, 0.18, 0.08) };
-        b.put(Sprite::new(q, sz, tone * b.amb + blaze(0.5) * fire * 0.5, 0.95, Pic::Leaf).spin(t * 9.0 + i as f32));
+        let sz = (0.08 + 0.15 * h(i, 6, 627)).max(1.3 / b.view.wide_px(q));
+        let tone = if wet { vec3(0.8, 0.88, 0.92) } else { [vec3(0.42, 0.28, 0.15), vec3(0.16, 0.20, 0.08), vec3(0.70, 0.57, 0.31), vec3(0.24, 0.17, 0.11)][i as usize % 4] };
+        b.put(Sprite::new(q, sz, tone * b.amb + blaze(0.5) * fire * 0.5, 0.95 * smooth(1.0, 0.85, up), Pic::Leaf).spin(t * 9.0 + i as f32));
     }
     if fire > 0.1 { b.glow(foot + Vec3::Y * 2.0, r * 3.5, vec3(2.6, 0.9, 0.2), 0.5 * fire); b.lamp(p, r * 3.0 + 4.0, vec3(1.0, 0.45, 0.14) * fire); }
 }

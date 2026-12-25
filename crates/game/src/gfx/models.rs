@@ -7,13 +7,13 @@ use mundarium_sim::map::Tree;
 use mundarium_sim::model::{Beast, Kind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const WOOD: u32 = 0x7a5a3a; const DARKWOOD: u32 = 0x4f3823; const PALEWOOD: u32 = 0xa07d52; const STONE: u32 = 0x99917f; const DARKSTONE: u32 = 0x5f5d5e; const IRON: u32 = 0x4c5056; const GLASS: u32 = 0x31414f; const DOOR: u32 = 0x4a3222; const FLAME: u32 = 0xff9a3c; const BANNER: u32 = 0xe8e8e8;
+pub(super) const WOOD: u32 = 0x7a5a3a; pub(super) const DARKWOOD: u32 = 0x4f3823; pub(super) const PALEWOOD: u32 = 0xa07d52; pub(super) const STONE: u32 = 0x99917f; pub(super) const DARKSTONE: u32 = 0x5f5d5e; pub(super) const IRON: u32 = 0x4c5056; pub(super) const GLASS: u32 = 0x31414f; const DOOR: u32 = 0x4a3222; const FLAME: u32 = 0xff9a3c; const BANNER: u32 = 0xe8e8e8;
 
 /// Materials a people builds with in a given age.
 #[derive(Clone, Copy)]
-struct Kit { wall: (u32, u8), wall2: (u32, u8), trim: (u32, u8), roof: (u32, u8), roof2: (u32, u8) }
-fn kit(c: Culture, e: u8) -> Kit {
-    use mat::{PLAIN as P, PLANK as W, STONE as S, THATCH as H, TILE as T};
+pub(super) struct Kit { pub wall: (u32, u8), pub wall2: (u32, u8), pub trim: (u32, u8), pub roof: (u32, u8), pub roof2: (u32, u8) }
+pub(super) fn kit(c: Culture, e: u8) -> Kit {
+    use mat::{PLAIN as P, PLANK as W, STONE as S, THATCH as H, TILE as T, TURF as G};
     // walls, plinths, frames, roofs; each with the pattern of its material
     let k = |m: [u8; 3], wall, wall2, trim, roof, roof2| Kit { wall: (wall, m[0]), wall2: (wall2, m[1]), trim: (trim, P), roof: (roof, m[2]), roof2: (roof2, m[2]) };
     match (c, e) {
@@ -31,12 +31,12 @@ fn kit(c: Culture, e: u8) -> Kit {
         (Culture::Yrven, 1) => k([W, W, H], 0x7d6545, 0x685238, 0x4b3a25, 0x62733f, 0x506433),
         (Culture::Yrven, 2) => k([W, W, T], 0x8a7252, 0x6f5a3e, 0x503f2a, 0x546b4a, 0x475d3e),
         (Culture::Yrven, 3) => k([W, W, T], 0xb3a486, 0x86704f, 0x5b4933, 0x4d7063, 0x405f54),
-        (Culture::Yrven, _) => k([P, W, P], 0xc6bc9f, 0x8e7b5e, 0x5a4c3a, 0x5c9080, 0x4b7a6b),
-        (Culture::Skarn, 0) => k([S, S, P], 0x7a746c, 0x66615b, 0x4d3e2f, 0x6b7049, 0x5d623f),
+        (Culture::Yrven, _) => k([P, W, W], 0xc6bc9f, 0x8e7b5e, 0x5a4c3a, 0x5c9080, 0x4b7a6b),
+        (Culture::Skarn, 0) => k([S, S, G], 0x7a746c, 0x66615b, 0x4d3e2f, 0x6b7049, 0x5d623f),
         (Culture::Skarn, 1) => k([S, S, S], 0x837d76, 0x6d6862, 0x534331, 0x63605d, 0x53504e),
         (Culture::Skarn, 2) => k([S, S, T], 0x787472, 0x625f5e, 0x855c38, 0x515052, 0x444347),
         (Culture::Skarn, 3) => k([S, S, T], 0x706d6e, 0x5b595d, 0x986840, 0x4b4c51, 0x3f4046),
-        (Culture::Skarn, _) => k([S, S, P], 0x69686d, 0x53535a, 0xa56f43, 0x43454c, 0x36383f),
+        (Culture::Skarn, _) => k([S, S, W], 0x69686d, 0x53535a, 0xa56f43, 0x43454c, 0x36383f),
     }
 }
 
@@ -58,16 +58,22 @@ fn banner(b: &mut Builder, c: Vec3, h: f32, long: f32) {
 }
 fn barrel(b: &mut Builder, c: Vec3) { b.col(0x7b5633).lathe(c, 7, &[(0.075, 0.0), (0.095, 0.09), (0.075, 0.18), (0.0, 0.18)], true); }
 fn crate_(b: &mut Builder, c: Vec3, s: f32) { b.col(PALEWOOD).boxy(c, Vec3::splat(s)).col(WOOD).boxy(c + Vec3::Y * s, vec3(s * 1.06, 0.015, s * 1.06)); }
-fn logs(b: &mut Builder, c: Vec3, n: usize) { for i in 0..n { let row = i / 3; let o = vec3(((i % 3) as f32 - 1.0 + (row % 2) as f32 * 0.5) * 0.11, 0.05 + row as f32 * 0.09, 0.0); b.col(if i % 2 == 0 { 0x8a6a45 } else { 0x7a5c3a }).beam(c + o - Vec3::Z * 0.26, c + o + Vec3::Z * 0.26, 0.085); } }
-fn sheaf(b: &mut Builder, c: Vec3) { b.col(0xd2ae55).cyl(c, 0.10, 0.07, 0.14, 6).cyl(c + Vec3::Y * 0.14, 0.05, 0.12, 0.12, 6); }
+pub(super) fn logs(b: &mut Builder, c: Vec3, n: usize) { for i in 0..n { let row = i / 3; let o = vec3(((i % 3) as f32 - 1.0 + (row % 2) as f32 * 0.5) * 0.11, 0.05 + row as f32 * 0.09, 0.0); b.col(if i % 2 == 0 { 0x8a6a45 } else { 0x7a5c3a }).beam(c + o - Vec3::Z * 0.26, c + o + Vec3::Z * 0.26, 0.085); } }
+pub(super) fn sheaf(b: &mut Builder, c: Vec3) { b.col(0xd2ae55).cyl(c, 0.10, 0.07, 0.14, 6).cyl(c + Vec3::Y * 0.14, 0.05, 0.12, 0.12, 6); }
 
+/// Width and length of the houses, one pair for every variant.
+pub(super) const HOUSES: [(f32, f32); VARIANTS] = [(1.24, 1.50), (1.36, 1.36), (1.18, 1.66)];
+/// How high the walls of a people rise in a given age, for a building of nominal height `h`.
+pub(super) fn wall_height(c: Culture, e: u8, h: f32) -> f32 {
+    h * match c { Culture::Halmar => [0.82, 1.0, 1.12, 1.75, 2.05], Culture::Tazgar => [0.72, 0.72, 0.95, 1.10, 1.70], Culture::Yrven => [1.0, 0.92, 1.0, 1.05, 1.10], Culture::Skarn => [0.72, 0.95, 1.10, 1.30, 1.45] }[e as usize]
+}
 /// A volume in the manner of a culture: `w` along the front axis, `l` across, walls `h` high. Returns the height of the top.
 fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, seed: u32, grand: bool) -> f32 {
     let k = kit(c, e);
     let v = seed;
     match c {
         Culture::Halmar => {
-            let h = h * [0.82, 1.0, 1.12, 1.75, 2.05][e as usize];
+            let h = wall_height(c, e, h);
             let base = if e >= 1 { 0.10 } else { 0.03 };
             b.col(if e < 2 { 0x857a68 } else { 0x9b9384 }).boxy(at, vec3(w + 0.07, base, l + 0.07));
             let lower = if e == 2 || e == 3 { h * 0.42 } else { 0.0 };
@@ -110,7 +116,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
         Culture::Tazgar => {
             if e <= 1 {
                 let r = w.min(l) * 0.5;
-                let h = h * 0.72;
+                let h = wall_height(c, e, h);
                 let n = if grand { 16 } else { 12 };
                 b.col(k.wall).lathe(at, n, &[(r, 0.0), (r * 1.02, h * 0.5), (r * 0.98, h)], true);
                 b.col(k.trim).lathe(at, n, &[(r * 1.015, h * 0.80), (r * 1.01, h * 0.96)], true);
@@ -124,7 +130,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 b.col(k.trim).boxy(at + vec3(r * 1.02, h * 0.82, 0.0), vec3(0.10, 0.05, 0.40));
                 h + rh
             } else {
-                let h = h * [1.0, 1.0, 0.95, 1.10, 1.70][e as usize];
+                let h = wall_height(c, e, h);
                 b.col(k.wall2).boxy(at, vec3(w + 0.06, 0.09, l + 0.06)).col(k.wall).block(at + Vec3::Y * 0.09, vec3(w, h, l), vec2(0.95, 0.95));
                 let y = 0.09 + h;
                 b.col(k.trim).boxy(at + Vec3::Y * (y - 0.10), vec3(w * 0.985, 0.07, l * 0.985)).col(k.wall).boxy(at + Vec3::Y * y, vec3(w * 0.98, 0.09, l * 0.98)).col(k.wall2).boxy(at + Vec3::Y * (y + 0.05), vec3(w * 0.86, 0.045, l * 0.86));
@@ -157,7 +163,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 let n = 8;
                 let r = w.min(l) * 0.5;
                 let lift = [0.0, 0.16, 0.26, 0.20, 0.12][e as usize];
-                let h = h * [1.0, 0.92, 1.0, 1.05, 1.10][e as usize];
+                let h = wall_height(c, e, h);
                 b.col(k.trim); for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + d * r * 0.86, at + d * r * 0.86 + Vec3::Y * (lift + h), 0.06); }
                 b.col(k.wall2).cyl(at + Vec3::Y * lift, r * 1.02, r * 1.02, 0.06, n);
                 b.col(k.wall).lathe(at + Vec3::Y * (lift + 0.06), n, &[(r * 0.82, 0.0), (r * 0.84, h)], false);
@@ -182,7 +188,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
             }
         }
         Culture::Skarn => {
-            let h = h * [0.72, 0.95, 1.10, 1.30, 1.45][e as usize];
+            let h = wall_height(c, e, h);
             b.col(k.wall2).block(at, vec3(w + 0.10, 0.16, l + 0.10), vec2(0.97, 0.97));
             b.col(k.wall).block(at + Vec3::Y * 0.16, vec3(w, h - 0.16, l), vec2(0.90, 0.92));
             // Heavy corner stones.
@@ -229,7 +235,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
         b.seed(v * 977 + kind as u32 * 131 + 7);
         match kind {
             Kind::House => {
-                let (w, l) = [(1.24, 1.50), (1.36, 1.36), (1.18, 1.66)][v as usize % 3];
+                let (w, l) = HOUSES[v as usize % VARIANTS];
                 body(b, c, e, vec3(-0.06, 0.0, 0.0), w, l, 0.74, v, false);
                 match (c, v % 3) {
                     (Culture::Halmar, 0) => logs(b, vec3(0.05, 0.0, 0.94), 5), (Culture::Halmar, 1) => { barrel(b, vec3(0.76, 0.0, 0.52)); barrel(b, vec3(0.80, 0.0, 0.30)); }

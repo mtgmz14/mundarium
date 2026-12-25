@@ -932,7 +932,12 @@ fn state_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &StateDetail) {
     let _ = (s, Rule::Dynasty);
 }
 fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
-    let sub = if d.ruin > 0 { t("Ruina", "Ruin").to_string() } else if d.done < 1.0 { let p = round(d.done * 100.0); say!("W budowie, {p}%", "Under construction, {p}%") } else { let y = d.since + 1; say!("Od roku {y}", "Since year {y}") };
+    let sub = if d.ruin > 0 {
+        let (n, y) = (d.ruin, years(d.ruin as u64));
+        let pl = if n == 1 { "roku".into() } else { format!("{n} lat") };
+        // Collapsed in a disaster, or left to the weather.
+        if d.hp < 0.7 { say!("W gruzach od {pl}", "In rubble for {y}") } else { say!("W ruinie od {pl}", "In ruins for {y}") }
+    } else if d.done < 1.0 { let p = round(d.done * 100.0); say!("W budowie, {p}%", "Under construction, {p}%") } else { let y = d.since + 1; say!("Od roku {y}", "Since year {y}") };
     c.title(u, story::building(d.kind, d.culture), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
     if let Some((i, name)) = &d.town { c.link(u, Icon::Town, name, "", Focus::Town(*i), None); }
     if d.ruin == 0 { c.bar(u, Icon::Wall, t("Stan", "Condition"), d.hp, true, ""); }

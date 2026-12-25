@@ -148,6 +148,8 @@ impl Kind {
         match self { Kind::Hall => 1.5, Kind::House => 0.95, Kind::Granary | Kind::Smithy | Kind::Craft | Kind::Shrine | Kind::Mill | Kind::Mine | Kind::Dock => 1.05, Kind::Market | Kind::Barracks | Kind::School => 1.4,
             Kind::Factory => 1.6, Kind::Tower => 0.6, Kind::Wall | Kind::Gate => 0.5, Kind::Monument => 0.9 }
     }
+    /// Years a ruin of it can still be seen.
+    pub fn lasts(self, epoch: u8) -> u8 { [9, 16, 34, 40, 44][epoch as usize & 7] + if self == Kind::Monument { 60 } else { 0 } }
     /// Wood, stone and labour (ticks) needed.
     pub fn cost(self, epoch: u8) -> (f32, f32, f32) {
         let e = epoch as f32;

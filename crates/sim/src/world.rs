@@ -252,7 +252,12 @@ impl World {
     pub fn nearest_town(&self, p: Vec2, max: f32) -> Option<Id> {
         self.towns.iter().map(|(i, t)| (i, t.pos.distance_squared(p))).filter(|x| x.1 <= max * max).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
     }
-    pub fn near_name(&self, p: Vec2) -> String { self.nearest_town(p, 1e9).map(|t| self.town_name(t)).unwrap_or_default() }
+    /// The town whose land this is, or the nearest one within reach.
+    pub fn host(&self, p: Vec2, max: f32) -> Option<Id> {
+        let own = if self.map.inside(p) { self.map.owner[self.map.cell(p)] as usize } else { 0 };
+        self.towns.id_at(own).or_else(|| self.nearest_town(p, max))
+    }
+    pub fn near_name(&self, p: Vec2) -> String { self.host(p, 1e9).map(|t| self.town_name(t)).unwrap_or_default() }
 
     /// Path between cells, or `None` when the way is blocked. `far` allows long searches.
     pub fn route(&mut self, from: Vec2, to: usize, sail: bool, far: bool) -> Option<Vec<u32>> {
@@ -465,6 +470,9 @@ impl World {
     }
     pub fn add_building(&mut self, kind: Kind, town: Id, pos: Vec2, angle: f32, culture: Culture, epoch: u8, done: f32) -> Id {
         let cells = self.footprint(kind, pos);
+        // Rubble is cleared away first.
+        let rubble: Vec<Id> = self.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(pos) < kind.half() + b.kind.half() * 0.7).map(|x| x.0).collect();
+        for r in rubble { self.remove_building(r); }
         // Level the ground so that nothing hovers or sinks.
         if kind.half() > 0.7 && kind != Kind::Dock {
             let avg = cells.iter().map(|&c| self.map.height[c]).sum::<f32>() / cells.len().max(1) as f32;
@@ -483,11 +491,15 @@ impl World {
         id
     }
     pub fn remove_building(&mut self, id: Id) {
+        self.vacate(id);
+        self.buildings.remove(id);
+    }
+    /// Turns out whoever lives in a building and frees the ground under it.
+    fn vacate(&mut self, id: Id) {
         let Some(b) = self.buildings.get(id) else { return };
         let (cells, town) = (self.footprint(b.kind, b.pos), b.town);
         for c in cells { if self.map.occ[c] == id.slot() as u32 { self.map.occ[c] = 0; self.map.mark(c, DIRTY_GROUND); } }
         if let Some(t) = self.towns.get_mut(town) { t.buildings.retain(|&x| x != id); }
-        self.buildings.remove(id);
         for s in 1..self.people.slots() { if let Some(p) = self.people.at_mut(s) && p.home == id { p.home = Id::NONE; if p.inside { p.inside = false; p.until = 0; } } }
     }
     /// How much the ground under a building of this kind rises and falls.
@@ -510,18 +522,27 @@ impl World {
         self.damage(id, amount);
         self.peril = was;
     }
-    /// Damages a building; at zero it collapses with dust and debris.
+    /// Damages a building; at zero it collapses with dust and debris. Its ruins lie there until somebody needs the ground or
+    /// clears it, but what was hit far harder than it could bear is gone without a trace.
     pub fn damage(&mut self, id: Id, amount: f32) {
         let Some(b) = self.buildings.get_mut(id) else { return };
         b.hp -= amount;
         if b.hp <= 0.0 {
-            let (pos, size) = (b.pos, b.kind.half());
+            let (pos, size, whole) = (b.pos, b.kind.half(), b.ruin == 0);
+            let burnt = b.fire > 0.0 || matches!(self.peril, Some(Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam));
+            let leaves = whole && b.done > 0.6 && b.hp > -2.5;
             self.fx.push(Fx::Crash(pos, size));
-            self.razed += 1;
+            self.razed += whole as u32;
             for c in self.map.disc(pos, size + 0.6) { let s = &mut self.map.scorch[c.0]; *s = (*s).max(70); self.map.mark(c.0, DIRTY_GROUND); }
             // The roof comes down on whoever is inside.
             let inside: Vec<Id> = self.people.iter().filter(|(_, p)| p.inside && (p.home == id || p.goal == id)).map(|(i, _)| i).collect();
-            self.remove_building(id);
+            if leaves {
+                self.vacate(id);
+                let b = &mut self.buildings[id];
+                (b.ruin, b.town, b.tenants, b.fire, b.done) = (1, Id::NONE, 0, 0.0, 1.0);
+                // Of all its life it remembers only how black it has become.
+                b.hp = if burnt { 0.08 } else { 0.62 };
+            } else { self.remove_building(id); }
             let fate = Fate::Peril(self.peril.unwrap_or(Peril::Fire));
             for p in inside { let d = self.rng.range(10.0, 135.0); self.hurt(p, d, fate); }
         }

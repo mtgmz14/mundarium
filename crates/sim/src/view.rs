@@ -69,6 +69,10 @@ pub struct Frame {
 #[derive(Clone, Debug, Default)]
 pub struct Records { pub years: Vec<YearStat>, pub tally: Tally }
 
+/// Neighbours in the world become neighbours in the list. Whoever draws them asks the same corners of large tables again and
+/// again, and that is much quicker one after the other.
+fn near<T>(list: &mut [T], at: impl Fn(&T) -> Vec2) { list.sort_by_cached_key(|x| { let p = at(x); (p.y as u32 / 8) << 16 | p.x as u32 / 8 }); }
+
 impl World {
     /// Fills `out` with the current picture of the world. `seen` is the number of chronicle entries already delivered.
     pub fn frame(&mut self, focus: Focus, seen: u64, out: &mut Frame) {
@@ -120,6 +124,9 @@ impl World {
         out.hazards.clone_from(&self.hazards);
         out.fx.append(&mut self.fx);
         let (fire, gas, lava) = (&self.map.fire, &self.map.gas, &self.map.lava);
+        near(&mut out.people, |p| p.pos);
+        near(&mut out.beasts, |b| b.pos);
+        near(&mut out.buildings, |b| b.pos);
         out.fires.clear(); out.fires.extend(self.burning.iter().filter(|&&c| fire[c as usize] > 0).map(|&c| (c, fire[c as usize])));
         out.gas.clear(); out.gas.extend(self.gassed.iter().map(|&c| (c, gas[c as usize])));
         out.lava.clear(); out.lava.extend(self.molten.iter().map(|&c| (c, lava[c as usize])));

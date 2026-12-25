@@ -28,6 +28,19 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - Animals have their own outlines and coats of different colours. / Zwierzęta mają własne sylwetki i różną sierść.
 - The card of a person says what they are really doing. / Karta osoby mówi, co ona naprawdę robi.
 - Woods and meadows in the shade of a mountain keep their colours. / Lasy i łąki w cieniu góry zachowują barwy.
+- Collapsed and abandoned buildings leave real ruins, and houses under construction grow from walls to rafters to roofs. /
+  Zawalone i opuszczone budynki zostawiają prawdziwe ruiny, a domy w budowie rosną od murów przez krokwie do dachu.
+- A tornado looks and strikes like one, and an atomic bomb brings down brick houses too. / Tornado wygląda i uderza jak
+  tornado, a bomba atomowa burzy także murowane domy.
+- Survivors stay out of the poisoned middle of their town. / Ocaleni omijają skażony środek swojego miasta.
+- Open land stays between towns, a crowded country has fewer children, and the riders of the steppe settle far away. / Między
+  osadami zostaje wolna ziemia, w zatłoczonym kraju rodzi się mniej dzieci, a jeźdźcy ze stepu osiedlają się daleko.
+- The list of saved worlds opens at the newest one. / Lista zapisanych światów otwiera się na najnowszym.
+- Smoother views of a whole, densely settled continent without a graphics card. / Płynniejszy widok całego, gęsto
+  zaludnionego kontynentu bez karty graficznej.
+- Thatch, windows and small parts of houses stay sharp while the camera moves, and shadows of walking people leave no trail. /
+  Strzechy, okna i drobne części domów są ostre także w ruchu, a cienie idących ludzi nie zostawiają smug.
+- Roofs of grass and of sheet metal look like what they are. / Dachy z darni i z blachy wyglądają jak darń i blacha.
 
 ## 0.9.0-beta.2
 

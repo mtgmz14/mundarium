@@ -29,11 +29,22 @@ impl World {
             };
             let lost = (self.tally.deaths - before.0, self.razed - before.1);
             if let Hazard::Tornado { dead, .. } | Hazard::Quake { dead, .. } | Hazard::Volcano { dead, .. } | Hazard::Blast { dead, .. } | Hazard::Wave { dead, .. } | Hazard::Beam { dead, .. } = &mut h { dead.add(lost.0, lost.1); }
-            if keep { self.hazards.push(h); } else { self.epilogue(&h); }
+            if keep { self.passed_by(&mut h); self.hazards.push(h); } else { self.epilogue(&h); }
         }
         self.peril = None;
     }
 
+    /// A whirlwind walks on for minutes. Its toll is told as soon as it leaves the land of a town, under the name of that town.
+    fn passed_by(&mut self, h: &mut Hazard) {
+        let Hazard::Tornado { pos, vel, r, dead, .. } = h else { return };
+        if dead.dead() + dead.ruins() < 3 { return; }
+        let host = |p: Vec2| if self.map.inside(p) { self.map.owner[self.map.cell(p)] as usize } else { 0 };
+        let (from, to) = (host(*pos - *vel), host(*pos));
+        if from == to { return; }
+        let Some(at) = self.towns.at(from).map(|t| t.pos) else { return };
+        let told = Hazard::Tornado { pos: at, vel: Vec2::ZERO, r: *r, age: 0, life: 0, fire: 0.0, dead: std::mem::take(dead) };
+        self.epilogue(&told);
+    }
     /// Writes the outcome into the chronicle once a calamity has passed.
     fn epilogue(&mut self, h: &Hazard) {
         let (pos, peril, dead, r) = match h {
@@ -48,9 +59,11 @@ impl World {
         let peril = if peril == Peril::Bomb && self.scars.last().is_some_and(|s| s.0 == pos && s.1 < 0.0) { Peril::Meteor } else { peril };
         let (dead, ruins) = (dead.dead(), dead.ruins());
         if dead + ruins == 0 && !matches!(peril, Peril::Atom | Peril::Meteor | Peril::Tsunami) && self.nearest_town(pos, 40.0).is_none() { return; }
+        // What little a whirlwind did after its toll was told is not worth another line.
+        if peril == Peril::Tornado && dead + ruins < 3 && self.chronicle.since(self.tick.saturating_sub(900), |f| matches!(f, Fact::Havoc { peril: Peril::Tornado, .. })) { return; }
         let near = self.near_name(pos);
         let w = Self::gravity(dead, ruins).max(match peril { Peril::Atom => 5, Peril::Meteor => 3, _ => 1 });
-        let st = self.nearest_town(pos, r.max(30.0)).and_then(|t| self.towns.get(t)).map_or(Id::NONE, |t| t.state);
+        let st = self.host(pos, r.max(30.0)).and_then(|t| self.towns.get(t)).map_or(Id::NONE, |t| t.state);
         self.note(pos, w, st, Self::outcome(peril, near, dead, ruins));
         self.frighten(pos, r, peril, 0.20 + ((dead as f32 + ruins as f32 * 0.7) / 60.0).min(0.6));
     }
@@ -90,12 +103,14 @@ impl World {
 
     pub fn start_tornado(&mut self, pos: Vec2, dir: Vec2, k: f32) {
         let life = (self.rng.range(380.0, 700.0) * (0.6 + k * 0.6)) as u32;
-        self.hazards.push(Hazard::Tornado { pos, vel: dir.normalize_or(Vec2::X) * 0.12, r: 1.7 + 1.9 * k, age: 0, life, fire: 0.0, dead: Toll::default() });
+        self.hazards.push(Hazard::Tornado { pos, vel: dir.normalize_or(Vec2::X) * 0.085, r: 1.7 + 1.9 * k, age: 0, life, fire: 0.0, dead: Toll::default() });
     }
     fn tornado(&mut self, pos: &mut Vec2, vel: &mut Vec2, r: &mut f32, age: &mut u32, life: u32, fire: &mut f32) -> bool {
         *age += 1;
-        let turn = gnoise(*age as f32 / 70.0, pos.x * 0.01, self.cfg.map.seed as u32 ^ 77) * 0.06;
-        *vel = vec2(vel.x - vel.y * turn, vel.y + vel.x * turn).normalize_or(Vec2::X) * 0.125;
+        let turn = gnoise(*age as f32 / 100.0, pos.x * 0.01, self.cfg.map.seed as u32 ^ 77) * 0.04;
+        *vel = vec2(vel.x - vel.y * turn, vel.y + vel.x * turn).normalize_or(Vec2::X) * 0.085;
+        // A small one tears off roofs, a great one leaves nothing standing in its path.
+        let force = 0.014 + 0.013 * (*r - 1.7).max(0.0);
         *pos += *vel;
         if *age >= life || !self.map.inside(*pos) { return false; }
         let grown = smooth(0.0, 50.0, *age as f32) * smooth(life as f32, life as f32 - 60.0, *age as f32);
@@ -105,14 +120,14 @@ impl World {
         if *age % 2 != 0 || q < 0.4 { return true; }
         self.scare(*pos, q + 6.0, 30);
         for (c, d) in self.map.disc(*pos, q + 0.4) {
-            let near = 1.0 - d / (q + 0.8);
+            let near = smooth(q + 0.6, q * 0.4, d);
             if self.map.fire[c] > 0 { *fire = 1.0; }
             if self.map.gas[c] > 0.0 { self.map.gas[c] *= 0.85; }
             if self.map.rad[c] > 6 && self.rng.chance(0.2) { let k = self.map.rad[c] / 5; self.map.rad[c] -= k; let o = *pos + self.in_disc(9.0); if self.map.inside(o) { let n = self.map.cell(o); self.map.rad[n] = self.map.rad[n].saturating_add(k); self.map.mark(n, DIRTY_GROUND); } }
             if self.map.tree[c] != 0 && self.rng.chance(0.13 * near) { let t = self.map.tree[c]; self.map.tree[c] = 0; self.map.mark(c, DIRTY_TREES); self.fx.push(Fx::Fell(self.map.center(c), t)); }
             if self.map.crop[c] != 0 && self.rng.chance(0.25 * near) { self.unplough(c); }
             if !self.map.is_water(c) && self.map.scorch[c] < 60 && self.rng.chance(0.3 * near) { self.map.scorch[c] = 60; self.map.grass[c] /= 2; self.map.mark(c, DIRTY_GROUND); }
-            if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[b].epoch as usize; let soft = [2.0, 1.45, 1.1, 0.95, 0.8][e & 7]; self.damage(b, 0.019 * near * soft); }
+            if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[b].epoch as usize; let soft = [2.0, 1.45, 1.1, 0.95, 0.8][e & 7]; self.damage(b, force * near * soft); }
         }
         for (s, d) in self.crowd.near(*pos, q) {
             let Some(id) = self.people.id_at(s as usize) else { continue };
@@ -351,7 +366,7 @@ impl World {
             for (b, d, e) in hit {
                 let k = self.rng.range(0.7, 1.3);
                 let c = self.map.cell(self.buildings[b].pos);
-                self.damage(b, 1.75 * r2(d) * SHAKY[e as usize & 7] * k);
+                self.damage(b, if atom { 2.9 } else { 1.75 } * r2(d) * SHAKY[e as usize & 7] * k);
                 if self.rng.chance(r2(d) * 0.6) { self.ignite(c, 1.2); }
             }
             for (s, d) in self.crowd.near(pos, f) {

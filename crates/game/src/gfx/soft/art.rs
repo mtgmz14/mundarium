@@ -44,12 +44,12 @@ pub unsafe fn blend(p: *const u32, row: usize, fu: u32, fv: u32) -> u32 {
 pub const PATTERN: usize = 128;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
-pub enum Pattern { Grain, Thatch, Tile, Stone, Plank, Leaf, Strata, Wood, Needle }
-pub const PATTERNS: usize = 9;
+pub enum Pattern { Grain, Thatch, Tile, Stone, Plank, Leaf, Strata, Wood, Needle, Turf }
+pub const PATTERNS: usize = 10;
 /// Pattern texels per unit of the model, along the surface and up the slope.
-pub const DENSITY: [[f32; 2]; PATTERNS] = [[90.0, 90.0], [70.0, 34.0], [8.5 * 8.0, 6.5 * 8.0], [3.6 * 16.0, 6.2 * 8.0], [7.0 * 8.0, 24.0], [70.0, 70.0], [5.0, 9.0], [2.2, 12.0], [84.0, 84.0]];
+pub const DENSITY: [[f32; 2]; PATTERNS] = [[61.0, 61.0], [70.0, 34.0], [8.5 * 8.0, 6.5 * 8.0], [3.6 * 16.0, 6.2 * 8.0], [7.0 * 8.0, 24.0], [70.0, 70.0], [5.0, 9.0], [2.2, 12.0], [84.0, 84.0], [115.0, 115.0]];
 /// Logarithm of the larger of the two.
-pub const FINEST: [f32; PATTERNS] = [6.4919, 6.1293, 6.0875, 5.8480, 5.8074, 6.1293, 3.1699, 3.5850, 6.3923];
+pub const FINEST: [f32; PATTERNS] = [5.9307, 6.1293, 6.0875, 5.8480, 5.8074, 6.1293, 3.1699, 3.5850, 6.3923, 6.8455];
 
 pub struct Art {
     pub noise: Vec<Tiled>,
@@ -87,7 +87,7 @@ impl Art {
                 // The noise repeats every 256 texels, so stretching by whole numbers keeps the pattern seamless.
                 let n = |a: usize, b: usize, c: usize| raw(x * a, y * b, c);
                 q(match k {
-                    0 => 0.86 + 0.28 * n(2, 2, 0),
+                    0 => 0.88 + 0.24 * n(2, 2, 0),
                     1 => { let b = (fy * 12.0 / PATTERN as f32 + raw(x * 2, 40, 1) * 0.9).fract(); (0.76 + 0.48 * (raw(x * 6, y * 2, 0) * 0.65 + raw(x * 4 + 3, y * 2 + 90, 3) * 0.35)) * (0.84 + 0.16 * smooth(0.0, 0.40, b)) }
                     2 => { let row = y / 8; let u = x + if row % 2 == 1 { 4 } else { 0 }; let h = hash01((u / 8 % 16) as i32, row as i32, 5); let side = if u % 8 == 0 { 0.80 } else { 1.0 }; let low = [0.62, 0.86, 1.0, 1.02, 1.04, 1.04, 1.04, 1.02][7 - y % 8]; (0.85 + 0.30 * h) * side * low }
                     3 => { let row = y / 8; let u = x + if row % 2 == 1 { 8 } else { 0 }; let h = hash01((u / 16 % 8) as i32, row as i32, 9); let edge = if u % 16 == 0 || y % 8 == 0 { 0.72 } else { 1.0 }; (0.88 + 0.24 * h) * edge * (0.92 + 0.16 * n(2, 2, 0)) }
@@ -95,7 +95,9 @@ impl Art {
                     5 => 0.52 + 0.86 * raw(x * 2, y * 2, 0) * (0.55 + 0.75 * raw(x * 2 + 31, y * 2 + 77, 3)),
                     6 => { let a = n(2, 2, 0); let b = raw(x * 2, y * 4, 2); 0.74 + 0.36 * a + 0.22 * smooth(0.6, 0.9, b) }
                     7 => { let ring = raw(x * 2, y * 2, 1); let fibre = raw(x / 4 * 2, y * 6, 0); 0.55 + 0.55 * ring + 0.35 * fibre }
-                    _ => { let b = raw(x * 4, y * 2, 0); 0.58 + 0.78 * b }
+                    8 => { let b = raw(x * 4, y * 2, 0); 0.58 + 0.78 * b }
+                    // The other renderer smooths between the points of its noise, so it needs less here.
+                    _ => 0.62 + 0.45 * n(2, 2, 0) + 0.33 * (raw(x * 6 + 40, y * 4 + 90, 0) + raw(x * 6 + 41, y * 4 + 91, 0)) * 0.5,
                 })
             }).collect();
             let mut set = vec![full];

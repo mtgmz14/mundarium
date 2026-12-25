@@ -26,7 +26,12 @@ impl World {
             if (self.tick + s as u64 * 7) % YEAR != 0 { continue; }
             let Some(id) = self.buildings.id_at(s) else { continue };
             let b = &mut self.buildings[id];
-            if b.ruin > 0 { b.ruin += 1; let last = [9, 16, 34, 40, 44][b.epoch as usize & 7] + if b.kind == Kind::Monument { 60 } else { 0 }; if b.ruin > last { self.remove_building(id); } }
+            if b.ruin == 0 { continue; }
+            b.ruin += 1;
+            let (c, old) = (self.map.cell(b.pos), b.ruin > b.kind.lasts(b.epoch));
+            // What has collapsed frees its ground: fields spread over it, and where people live they clear the rubble away.
+            let cleared = self.map.occ[c] != s as u32 && (self.map.crop[c] != 0 || self.map.lava[c] > 0.0 || self.map.depth(c) > 0.6 && self.buildings[id].kind != Kind::Dock || self.map.owner[c] != 0 && self.rng.chance(0.24));
+            if old || cleared { self.remove_building(id); }
         }
     }
 
@@ -867,20 +872,52 @@ impl World {
         best.filter(|b| b.0 > 0.24).map(|b| b.1)
     }
 
+    /// People who live together at ease. Later ages feed and house more of them in one place, so fewer new towns are needed.
+    fn village(c: Culture, epoch: u8) -> f32 {
+        let first = match c { Culture::Halmar => 74.0, Culture::Tazgar => 86.0, Culture::Yrven => 60.0, Culture::Skarn => 66.0 };
+        first * (1.0 + epoch as f32 * 0.25)
+    }
+    /// The same for one town: a capital has room and work for many more, and a market or a harbour draws people as well.
+    pub fn ease(&self, id: Id) -> f32 {
+        let Some(t) = self.towns.get(id) else { return 1.0 };
+        let has = |k: Kind| t.buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == k && b.ready()));
+        let seat = self.states.get(t.state).is_some_and(|s| s.capital == id && s.towns.len() > 1);
+        Self::village(t.culture, t.epoch) * (1.0 + if seat { 1.0 } else { 0.0 } + if has(Kind::Market) { 0.15 } else { 0.0 } + if has(Kind::Dock) { 0.15 } else { 0.0 })
+    }
+    /// How full the country around a place is. At 1 its towns still have fields, a wood and open land between them.
+    pub fn press(&self, p: Vec2) -> f32 {
+        const REACH: f32 = 55.0;
+        const SPOTS: usize = 96;
+        let weight = |d: f32| smooth(REACH, REACH * 0.4, d);
+        let folk: f32 = self.towns.iter().map(|(_, t)| t.people.len() as f32 * weight(t.pos.distance(p))).sum();
+        let mut land = 0.0;
+        for i in 0..SPOTS {
+            let (a, r) = (i as f32 * 2.399_963, REACH * ((i as f32 + 0.5) / SPOTS as f32).sqrt());
+            let q = p + vec2(m::cos(a), m::sin(a)) * r;
+            // The sea feeds people too, but not many.
+            if self.map.inside(q) { land += weight(r) * if self.map.is_water(self.map.cell(q)) { 0.2 } else { 1.0 }; }
+        }
+        let cells = land * std::f32::consts::PI * REACH * REACH / SPOTS as f32;
+        folk * Self::ROOM / cells.max(200.0)
+    }
+    /// Cells of land for every person in a country that is full.
+    const ROOM: f32 = 11.0;
     /// Sends out settlers when the town is full and fed, or so crowded that the land around cannot feed it any more.
     fn expand(&mut self, id: Id, years: f32, known: Known) {
         let t = &self.towns[id];
         let pop = t.people.len();
-        // Later ages feed and house more people in one place, so fewer new towns are needed.
-        let limit = match t.culture { Culture::Halmar => 74, Culture::Tazgar => 86, Culture::Yrven => 60, Culture::Skarn => 66 } * (8 + known.epoch() as usize * 2) / 8;
+        // A horde splits as soon as its herds get in each other's way. Those who build in timber and stone stay together longer.
+        let limit = (Self::village(t.culture, known.epoch()) * if t.culture == Culture::Tazgar { 0.55 } else { 1.0 }) as usize;
         let crowded = pop > limit * 3 / 2;
         if pop < limit || years < 0.38 && !crowded || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
-        if self.people.len() > self.map.len() / 34 { return; }
         let (state, culture, pos) = (t.state, t.culture, t.pos);
         if self.wars.iter().any(|w| w.a == state || w.b == state) && self.rng.chance(0.7) { return; }
         let sail = known.has(Tech::Sailing) && t.buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Dock && b.ready())) && self.rng.chance(0.5);
-        let far = if sail { 230.0 } else { 74.0 + 8.0 * known.epoch() as f32 };
+        // Riders follow the grass across the whole land; others settle within sight of home.
+        let far = if sail { 230.0 } else if culture == Culture::Tazgar { 170.0 } else { 74.0 + 8.0 * known.epoch() as f32 };
         let Some(to) = self.find_home(culture, pos, culture.traits().spacing, far, sail, None) else { return };
+        // A country that is filling up keeps its last open land.
+        if self.press(self.map.center(to)) > 0.62 { return; }
         // Young families go; children follow their parents.
         let now = self.tick;
         let mut go: Vec<Id> = vec![];

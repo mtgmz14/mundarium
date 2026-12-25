@@ -175,3 +175,43 @@ fn paint(m: &Mesh, art: &Art, pitch: f32, turn: f32, act: u8, phase: f32, tool: 
     let own = if dress.is_empty() { Vec3A::ONE } else { dress.iter().sum::<Vec3A>() / dress.len() as f32 };
     Picture { cut: Cutout::new(w, h, body), foot: (-ox / f, -oy / f), ppu, dyed: dyed == mat::CLOTH, own, pitch, at }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// How long it takes to put small people into a finished band. Run with
+    /// `cargo test --profile fast -p mundarium --lib speed_of_people -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures, checks nothing"]
+    fn speed_of_people() {
+        use super::super::{loom::{Grain, Ledge, Under}, raster::{Feet, figure}};
+        let (lib, art) = (Library::new(), Art::new());
+        let mut rng = mundarium_sim::util::Rng::new(5);
+        for ppu in [11.0f32, 20.0, 38.0] {
+            let size = SIZES.partition_point(|s| *s < ppu * 0.94);
+            let kinds: Vec<Picture> = (0..64).map(|i| { let mut s = Sketch { key: key(i % 24, i % TURNS, i / 8 % 5, size), pitch: 0.9, at: 0, picture: None }; s.draw(&lib, &art); s.picture.unwrap() }).collect();
+            for n in [2usize, 4] {
+                let (w, h) = (1920, super::super::finish::BAND);
+                let (lw, lh) = (w / n, h / n);
+                let deep: Vec<f32> = (0..lw * lh).map(|i| 0.01 + i as f32 * 1e-9).collect();
+                let low = vec![0x203040u32; lw * lh];
+                let under = Under { low: &low, deep: &deep, grain: Grain { n, at: (0, 1) }, size: (lw, lh) };
+                let mut rows = vec![0x506070u32; w * h];
+                let list: Vec<(usize, Feet)> = (0..4000).map(|_| {
+                    let k = rng.below(kinds.len());
+                    let f = ppu / kinds[k].ppu;
+                    let (x, y) = (rng.range(2.0, w as f32 - 70.0), rng.range(-4.0, h as f32 - 6.0));
+                    (k, Feet { x, y, f, foot: y + kinds[k].foot.1 * f, z: 0.0101, up: 1e-7, down: 1e-7, tint: [250, 256, 240], cloth: [90, 120, 60] })
+                }).collect();
+                let mut best = f64::MAX;
+                for _ in 0..30 {
+                    let t = std::time::Instant::now();
+                    let mut ledge = Ledge::new(&mut rows, w, (0, w), 0, &under);
+                    for (k, p) in &list { figure(&mut ledge, p, &kinds[*k].cut); }
+                    best = best.min(t.elapsed().as_secs_f64());
+                }
+                println!("{ppu} points per unit, grain {n}: {:.0} ns for a person of {} x {}", best * 1e9 / list.len() as f64, kinds[0].cut.w, kinds[0].cut.h);
+            }
+        }
+    }
+}

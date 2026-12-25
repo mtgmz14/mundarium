@@ -24,7 +24,10 @@ pub mod mat {
     pub const THATCH: u8 = 10;
     pub const TILE: u8 = 11;
     pub const STONE: u8 = 12;
+    /// Boards, and sheets of metal folded together at their edges.
     pub const PLANK: u8 = 13;
+    /// Grass growing on a roof.
+    pub const TURF: u8 = 14;
 }
 /// Moving parts. The same numbers are understood by the shader and by the software renderer.
 pub mod bone {
@@ -62,7 +65,7 @@ impl Builder {
     pub fn at(&mut self, t: Vec3, yaw: f32, f: impl FnOnce(&mut Self)) -> &mut Self { self.with(Affine3A::from_rotation_translation(Quat::from_rotation_y(-yaw), t), f) }
     pub fn with(&mut self, m: Affine3A, f: impl FnOnce(&mut Self)) -> &mut Self { self.stack.push(self.now); self.now *= m; f(self); self.now = self.stack.pop().unwrap(); self }
     pub fn scaled(&mut self, s: Vec3, f: impl FnOnce(&mut Self)) -> &mut Self { self.with(Affine3A::from_scale(s), f) }
-    fn rnd(&mut self) -> f32 { self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223); (self.seed >> 8 & 0xffff) as f32 / 65535.0 }
+    pub fn rnd(&mut self) -> f32 { self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223); (self.seed >> 8 & 0xffff) as f32 / 65535.0 }
     pub fn seed(&mut self, s: u32) -> &mut Self { self.seed = s | 1; self }
 
     fn vert(&self, p: Vec3, n: Vec3, shade: f32) -> Vertex {

@@ -27,7 +27,7 @@ pub fn world() -> World {
 
 pub fn run() {
     if std::env::args().any(|a| a == "--help") {
-        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
+        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--pan SPEED] [--frames N]]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
         return;
     }
     if std::env::args().any(|a| a == "--icons") { return icons(); }
@@ -67,9 +67,9 @@ pub fn run() {
             "town" => { let t = towns.get(n[0] as usize).copied().unwrap_or((0, size * 0.5)); cam.at = t.1; cam.dist = n[1]; cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             "at" => { cam.at = vec2(n[0], n[1]); cam.dist = n[2]; cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0); }
             // power:index,size,ticks,distance uses a power next to the largest town
-            "power" => { if std::env::args().any(|a| a == "--fresh") { w = world(); w.frame(Focus::None, 0, &mut frame); if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); } if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; } } let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); fx.clear(); if let Err(e) = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8) { println!("refused: {e:?}"); } fx.feed(&std::mem::take(&mut w.fx)); let p = Power::ALL[n[0] as usize]; for i in 0..n[2] as u32 { if p.brush() && i < 25 { let _ = w.cast(p, t, t, n[1] as u8); } w.tick(); fx.step(0.1, w.wind); fx.feed(&std::mem::take(&mut w.fx)); } cam.at = t; cam.dist = n[3]; }
+            "power" => { if std::env::args().any(|a| a == "--fresh") { w = world(); w.frame(Focus::None, 0, &mut frame); if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); } if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; } } let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); fx.clear(); if let Err(e) = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8) { println!("refused: {e:?}"); } fx.feed(&std::mem::take(&mut w.fx)); let p = Power::ALL[n[0] as usize]; for i in 0..n[2] as u32 { if p.brush() && i < 25 { let _ = w.cast(p, t, t, n[1] as u8); } w.tick(); fx.step(0.1, w.wind); fx.feed(&std::mem::take(&mut w.fx)); } /* What moves away is followed. */ cam.at = w.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None }).unwrap_or(t); cam.dist = n[3]; }
             // sheet:epoch shows every building of an age, people and animals on a bare plain
-            "sheet" => { sheet(&lib, gpu.as_mut().expect("sheets need the other renderer"), n[0] as u8, &format!("{out}/{i:02}.png"), (sw, sh), n.get(1).copied().unwrap_or(0.0)); continue; }
+            "sheet" => { sheet(&lib, gpu.as_mut().expect("sheets need the other renderer"), n[0] as u8, &format!("{out}/{i:02}.png"), (sw, sh), n.get(1).copied().unwrap_or(0.0), n.get(2).copied()); continue; }
             _ => {}
         }
         w.frame(Focus::None, 0, &mut frame);
@@ -91,6 +91,16 @@ pub fn run() {
             let mut px = vec![0u32; (sw * sh) as usize];
             loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, None, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
+            // --weave 4 lets the camera glide and the world run, and compares the woven picture with a whole one.
+            if let Some(n) = arg("--weave").and_then(|n| n.parse::<usize>().ok()) {
+                let (a, b) = woven(r, &mut w, &mut ground, &mut scene, &mut fx, &mut frame, &lib, cam, (sw, sh), n);
+                let bytes = |p: &[u32]| -> Vec<u8> { p.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect() };
+                save_png(&format!("{out}/{i:02}-whole.png"), sw, sh, &bytes(&b));
+                // Where they differ, four times as bright.
+                let off: Vec<u32> = a.iter().zip(&b).map(|(a, b)| [0, 8, 16].into_iter().map(|s| ((a >> s & 255).abs_diff(b >> s & 255) * 4).min(255) << s).sum()).collect();
+                save_png(&format!("{out}/{i:02}-off.png"), sw, sh, &bytes(&off));
+                px = a;
+            }
             if let Some(n) = arg("--bench").and_then(|n| n.parse::<usize>().ok()) { bench(r, &mut ground, &mut scene, &mut fx, &frame, &lib, cam, (sw, sh), time, n); }
             px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect()
         } else {
@@ -110,6 +120,45 @@ pub fn run() {
         for (i, c) in cells.iter().enumerate() { for y in 0..h { let o = ((i / grid * h + y) * w * grid + i % grid * w) * 4; all[o..o + w * 4].copy_from_slice(&c[y * w * 4..(y + 1) * w * 4]); } }
         save_png(&format!("{out}/grid.png"), (w * grid) as u32, (h * rows) as u32, &all);
     }
+}
+
+/// Pictures woven one after the other while the camera glides and the world runs; the last one, and the same moment drawn whole.
+#[allow(clippy::too_many_arguments)]
+fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, frame: &mut Frame, lib: &Library, mut cam: Camera, size: (u32, u32), grain: usize) -> (Vec<u32>, Vec<u32>) {
+    let (pan, frames): (f32, usize) = (num("--pan", 0.05), num("--frames", 90));
+    let n = (size.0 * size.1) as usize;
+    let (mut out, mut whole) = (vec![0u32; n], vec![0u32; n]);
+    let start = w.tick as f32 * 0.1;
+    let mut spent = 0.0;
+    for i in 0..frames {
+        // Ten steps of the world and sixty pictures a second.
+        if i % 6 == 0 { w.tick(); w.frame(Focus::None, 0, frame); ground.update(&frame.chunks); frame.chunks.clear(); ground.molten(&frame.lava); }
+        let t = start + i as f32 / 60.0;
+        let env = Env::new(t, frame.day, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, fx.drift, fx.flash);
+        cam.at += vec2(0.8, 0.6) * cam.dist / 60.0 * pan;
+        cam.yaw += 0.02 / 60.0 * pan * 20.0;
+        cam.settle(ground, 1.0 / 60.0);
+        let cloth = cam.view(vec2(size.0 as f32, size.1 as f32));
+        scene.clear(lib);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, glade: None }, fx, None);
+        fx.step(1.0 / 60.0, frame.wind);
+        r.sync(ground, None);
+        r.loom.set(size, grain);
+        let g = r.loom.grain(grain);
+        let drawn = cloth.every(g.n, vec2(g.at.0 as f32, g.at.1 as f32));
+        let mut low = std::mem::take(&mut r.loom.low);
+        let before = std::time::Instant::now();
+        r.draw(&mut low, (drawn.size.x as u32, drawn.size.y as u32), ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
+        r.loom.low = low;
+        r.weave(&cloth, &mut out, &|_, _| {});
+        spent += before.elapsed().as_secs_f32() * 1000.0;
+        if i + 1 == frames { r.draw(&mut whole, size, ground, scene, lib, &env, &cloth, None, None, cam.zoom(), 0.0, 0.0); }
+    }
+    let off = |a: u32, b: u32| [0, 8, 16].into_iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).max().unwrap();
+    let (mut sum, mut much, mut most) = (0u64, 0usize, 0usize);
+    for (a, b) in out.iter().zip(&whole) { let d = off(*a, *b); sum += d as u64; much += (d > 20) as usize; most += (d > 50) as usize; }
+    println!("  woven one of {grain}: {:.2} off on average, {:.2} % of the points by more than 20, {:.3} % by more than 50; {:.1} ms a picture", sum as f64 / n as f64, much as f64 * 100.0 / n as f64, most as f64 * 100.0 / n as f64, spent / frames as f32);
+    (out, whole)
 }
 
 /// Time per frame while the camera glides, the clock runs and people walk.
@@ -140,7 +189,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
     println!("  bench {n}: median {:.2} ms, p95 {:.2}, p99 {:.2}, max {:.2} | scene {:.2} land {:.2} (plan {:.2} choose {:.2} net {:.2} water {:.2}) trees {:.2} things {:.2} puffs {:.2} raster {:.2} | cpu: things {:.1} ground {:.1} late {:.1} puffs {:.1} finish {:.1} chores {:.1} | quads {} painted {:.1} per frame, tris {}, late {}, people {}", all[n / 2], all[n * 95 / 100], all[n * 99 / 100], all[n - 1], s[0], s[1], s[12], s[13], s[14], s[15], s[2], s[3], s[4], s[5], s[7], s[8], s[9], s[10], s[11], s[16], r.land.stats.quads, s[6], r.times.tris, r.times.late, scene.drawn.people);
 }
 
-fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), page: f32) {
+fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), page: f32, row: Option<f32>) {
     use mundarium_sim::culture::Culture;
     let mut g = Ground::new(96, 64);
     g.map.height.fill(1.0); g.map.grass.fill(90); g.map.biome.fill(Biome::Steppe as u8); g.map.temp.fill(130); g.map.moist.fill(110);
@@ -149,13 +198,21 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
     let env = Env::new(100.0, num("--day", 0.45), num("--season", 0.35), 0.0, 0.0, 0.0, vec2(0.02, 0.01), Vec2::ZERO, 0.0);
     let mut cam = Camera::new(vec2(96.0, 64.0));
     cam.at = vec2(48.0, 33.0); cam.dist = 74.0; cam.tilt = -0.02;
-    if page > 0.0 { cam.dist = if page > 1.0 { 6.5 } else { 15.0 }; cam.at = vec2(48.0, 32.0); }
+    if let Some(c) = row { cam.dist = 34.0; cam.at = vec2(48.0, 11.0 + c * 14.0); cam.tilt = 0.0; }
+    else if page > 0.0 && page < 3.0 { cam.dist = if page > 1.0 { 6.5 } else { 15.0 }; cam.at = vec2(48.0, 32.0); }
     for _ in 0..60 { cam.settle(&g, 0.2); }
     let view = cam.view(vec2(size.0 as f32, size.1 as f32));
     let mut s = Scene::default();
     s.clear(lib);
     let mut put = |id: usize, x: f32, z: f32, yaw: f32, scale: f32, act: Act, tool: u8, k: [u8; 3]| { let h = g.height(vec2(x, z)); s.lists[id].push(Inst { pos: [x, h, z], scale, rot: [yaw.cos(), yaw.sin()], cut: 1e6, phase: x * 0.7 + z, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (x * 37.0) as u8, 1], extra: [0, (z * 53.0 + x * 11.0) as u8, 0, 0] }); };
-    if page == 0.0 {
+    if page >= 3.0 {
+        // Buildings that are not whole: 3 rising, 4 fallen.
+        use crate::gfx::shells::Way;
+        for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() {
+            let id = lib.shell(*k, c, epoch, 0, if page == 4.0 { Way::Down } else { Way::Up });
+            put(id, 8.0 + (i % 9) as f32 * 10.0 - if i >= 9 { -4.0 } else { 0.0 }, 8.0 + c as u8 as f32 * 14.0 + (i / 9) as f32 * 6.0, 1.2, 1.7, Act::Stand, 0, hue(c as u8 * 3));
+        } }
+    } else if page == 0.0 {
         for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() { put(lib.building(*k, c, epoch, 0), 8.0 + (i % 9) as f32 * 10.0 - if i >= 9 { -4.0 } else { 0.0 }, 8.0 + c as u8 as f32 * 14.0 + (i / 9) as f32 * 6.0, 1.2, 1.7, Act::Stand, 0, hue(c as u8 * 3)); } }
     } else if page > 1.0 {
         // Animals alone: from nearby standing, walking and grazing, then the plainer ones used from afar.

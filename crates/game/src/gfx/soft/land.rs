@@ -84,6 +84,8 @@ pub struct Land {
     rough: Vec<[f32; TOPE + 1]>,
     /// Net of every chunk: squares of `1 << e` fine steps, and how far it has moved on from the net twice as coarse.
     form: Vec<(u8, f32)>,
+    /// How far the drawn surface of every chunk lies from the true one.
+    dips: Vec<Dip>,
     /// Sharpness of the picture that covers every block of 4x4 cells.
     pub cover: Vec<u8>,
     over: Option<Arc<Vec<[u8; 4]>>>,
@@ -96,6 +98,28 @@ pub struct Land {
     /// Milliseconds that one picture takes to paint and to light.
     cost: [f32; 2],
 }
+/// The drawn surface of a chunk against the true one in every fine point, in parts of `UNIT`: first with a net twice as coarse
+/// as `of`, then with `of` itself. What is drawn lies between the two.
+#[derive(Clone)]
+struct Dip { of: u8, by: Vec<[i16; 2]> }
+impl Default for Dip { fn default() -> Dip { Dip { of: u8::MAX, by: vec![] } } }
+impl Dip {
+    const UNIT: f32 = 1024.0;
+    fn fill(&mut self, g: &Ground, x: usize, z: usize, e: u8) {
+        let mut t = [[0.0f32; SIDE + 1]; SIDE + 1];
+        for (j, row) in t.iter_mut().enumerate() { for (i, v) in row.iter_mut().enumerate() { *v = Land::face(g, x + i, z + j); } }
+        self.of = e;
+        self.by.clear();
+        for j in 0..=SIDE { for i in 0..=SIDE {
+            self.by.push([e as usize + 1, e as usize].map(|e| {
+                let q = 1usize << e.min(TOPE);
+                let (a, b) = ((i & !(q - 1)).min(SIDE - q), (j & !(q - 1)).min(SIDE - q));
+                let (u, v) = ((i - a) as f32 / q as f32, (j - b) as f32 / q as f32);
+                ((lerp(lerp(t[b][a], t[b][a + q], u), lerp(t[b + q][a], t[b + q][a + q], u), v) - t[j][i]) * Self::UNIT).round().clamp(-16000.0, 16000.0) as i16
+            }));
+        } }
+    }
+}
 #[derive(Default, Clone, Copy, Debug)]
 pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** Pictures in view that were lit for another moment. */ pub stale: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
 
@@ -105,7 +129,7 @@ fn glow(e: &Env) -> (Vec3, Vec3) { (e.sun_col * e.sun.y.max(0.0), e.sky * 0.95) 
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, born: Instant::now(), clock: 0.0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, frame: 0, born: Instant::now(), clock: 0.0, now: None, next: None, next_id: 1, past: None, turned: Instant::now(), eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -138,6 +162,7 @@ impl Land {
             self.prints = vec![0; chunks];
             self.rough = vec![[0.0; TOPE + 1]; chunks];
             self.form = vec![(0, 1.0); chunks];
+            self.dips = vec![Dip::default(); chunks];
             self.cover = vec![0; (g.map.w / 4) * (g.map.h / 4)];
             g.renew();
         }
@@ -147,6 +172,7 @@ impl Land {
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
             let was = self.bounds[i];
             if how & MOVED != 0 && self.measure(g, i, cx, cz) {
+                self.dips[i].of = u8::MAX;
                 let b = self.bounds[i];
                 if was != [0.0; 2] && ((b[0] - was[0]).abs() > 1.0 || (b[1] - was[1]).abs() > 1.0) { jumps += 1; }
                 // Shadows laid before the land moved would leave it in the dark.
@@ -252,15 +278,28 @@ impl Land {
         lerp(h, t, f)
     }
     /// How far the drawn surface lies above the true one, so that things can stand on it.
+    #[inline]
     pub fn sag(&self, g: &Ground, x: f32, z: f32) -> f32 {
         let (x, z) = (x * FINE as f32, z * FINE as f32);
         if x < 0.0 || z < 0.0 || x >= (g.fw - 1) as f32 || z >= (g.fh - 1) as f32 { return 0.0; }
         let (ix, iz) = (x as usize, z as usize);
         let c = iz / SIDE * g.cols() + ix / SIDE;
-        let (e, f) = self.form[c];
-        if e == 0 && f >= 1.0 { return 0.0; }
-        let over = |q: usize, h: &dyn Fn(usize, usize) -> f32| { let (x0, z0) = (ix & !(q - 1), iz & !(q - 1)); let (u, v) = ((x - x0 as f32) / q as f32, (z - z0 as f32) / q as f32); lerp(lerp(h(x0, z0), h(x0 + q, z0), u), lerp(h(x0, z0 + q), h(x0 + q, z0 + q), u), v) };
-        over(1 << e, &|x, z| Self::knot(g, x, z, e as usize, f)) - over(1, &|x, z| Self::face(g, x, z))
+        let ((e, f), d) = (self.form[c], &self.dips[c]);
+        if e == 0 && f >= 1.0 || d.of != e { return 0.0; }
+        let o = iz % SIDE * (SIDE + 1) + ix % SIDE;
+        let at = |o: usize| { let b = d.by[o]; b[0] as f32 + (b[1] - b[0]) as f32 * f };
+        lerp(lerp(at(o), at(o + 1), x - ix as f32), lerp(at(o + SIDE + 1), at(o + SIDE + 2), x - ix as f32), z - iz as f32) * (1.0 / Dip::UNIT)
+    }
+    /// Works out anew what `sag` has to know of the chunks in view.
+    fn sink(&mut self, g: &Ground, v: &View, pool: &Pool) {
+        let cols = g.cols();
+        let form = &self.form;
+        let todo: Vec<usize> = (0..form.len()).filter(|&i| {
+            let ((e, f), b) = (form[i], self.bounds[i]);
+            !(e == 0 && f >= 1.0) && self.dips[i].of != e && v.sees(vec3((i % cols * CHUNK) as f32 + 8.0, (b[0] + b[1]) * 0.5, (i / cols * CHUNK) as f32 + 8.0), 24.0)
+        }).collect();
+        let dips = Split::new(&mut self.dips);
+        pool.run(todo.len(), |_, j| { let i = todo[j]; unsafe { dips.at(i) }.fill(g, i % cols * SIDE, i / cols * SIDE, form[i].0); });
     }
 
     // ---- choosing pictures -------------------------------------------------------------------------------------
@@ -372,6 +411,7 @@ impl Land {
         self.clock = self.born.elapsed().as_secs_f32();
         self.seen = (focus, dist * 0.35);
         self.shape(g, view);
+        self.sink(g, view, pool);
         self.items.clear();
         self.wanted.clear();
         let (cols, rows) = (Self::cols(g, 0), g.map.h.div_ceil(span(0)));
@@ -718,3 +758,40 @@ impl Land {
 pub struct Moment_(Moment);
 impl Shop<'_> { pub fn moment(&mut self) -> Vec<Moment_> { self.next.take().map(Moment_).into_iter().collect() } }
 impl Default for Land { fn default() -> Self { Self::new() } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::cam::Camera;
+    /// Things stand exactly on the surface that is drawn, however coarse its net is.
+    #[test]
+    fn things_stand_on_the_drawn_land() {
+        let mut g = Ground::new(96, 96);
+        for j in 0..g.fh { for i in 0..g.fw { let (x, y) = (i as f32 * 0.21, j as f32 * 0.17); let o = j * g.fw + i; g.fine[o] = (x.sin() + (y * 1.3).cos()) * 2.0 + (x * 2.7 + y).sin() * 0.5; g.wet[o][1] = if (x + y).sin() > 0.6 { 0.4 } else { -0.3 }; } }
+        let mut land = Land::new();
+        land.soil(&mut g);
+        let pool = Pool::new(2);
+        let mut seen = [0; 2];
+        for dist in [40.0, 90.0, 160.0, 260.0] {
+            let mut cam = Camera::new(vec2(96.0, 96.0));
+            (cam.at, cam.dist) = (vec2(48.0, 48.0), dist);
+            cam.settle(&g, 10.0);
+            let v = cam.view(vec2(1280.0, 720.0));
+            land.shape(&g, &v);
+            land.sink(&g, &v, &pool);
+            for j in 0..190 { for i in 0..190 {
+                let (x, z) = (i as f32 * 0.5 + 0.11, j as f32 * 0.5 + 0.37);
+                if !v.sees(vec3(x, 1.0, z), 0.0) { continue; }
+                // Right over a corner of the fine net the drawn height is known by another way. Between chunks the coarser net rules.
+                let (a, b) = (i + 1, j + 1);
+                if a % SIDE == 0 || b % SIDE == 0 { continue; }
+                let c = b / SIDE * g.cols() + a / SIDE;
+                let want = land.lay(&g, a, b) - Land::face(&g, a, b);
+                let got = land.sag(&g, a as f32 / FINE as f32, b as f32 / FINE as f32);
+                assert!((want - got).abs() < 0.002, "{want} and {got} at {a} {b} with the net {:?}", land.form[c]);
+                seen[(want.abs() > 0.05) as usize] += 1;
+            } }
+        }
+        assert!(seen[1] > 2000, "the land is too flat to tell: {seen:?}");
+    }
+}

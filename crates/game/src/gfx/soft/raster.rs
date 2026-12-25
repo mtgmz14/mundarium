@@ -686,111 +686,135 @@ fn leaves(col: &mut [u32], dep: &mut [f32], line: &[u32], (mut u, us): (i32, i32
 pub struct Feet { pub x: f32, pub y: f32, pub f: f32, pub foot: f32, pub z: f32, pub up: f32, pub down: f32, pub tint: [u16; 3], pub cloth: [u16; 3] }
 /// Something to draw on row by row, with the distances of what is there already.
 pub trait Floor {
+    /// Whether distances written to it stay there.
+    const KEEPS: bool;
     /// Left, upper, right and lower end.
     fn ends(&self) -> [i32; 4];
+    /// All rows asked for until the next call lie between these columns.
+    #[inline]
+    fn expect(&mut self, _: i32, _: i32) {}
+    /// Whether nothing between two corners is nearer than `z` or floats above; then `free` rows will do.
+    #[inline]
+    fn open(&self, _: [i32; 4], _: f32) -> bool { false }
+    /// Only the colours of `n` points.
+    fn free(&mut self, x: i32, y: i32, n: usize) -> &mut [u32];
     /// `n` points of row `y` from `x` on: colours, distances and, if anything floats above them, how much of them it hides.
     fn row(&mut self, x: i32, y: i32, n: usize) -> (&mut [u32], &mut [f32], Option<&[u8]>);
 }
 impl Floor for Tile {
+    const KEEPS: bool = true;
     fn ends(&self) -> [i32; 4] { [self.x, self.y, self.x + self.w, self.y + self.h] }
     #[inline]
     fn row(&mut self, x: i32, y: i32, n: usize) -> (&mut [u32], &mut [f32], Option<&[u8]>) { let o = (y - self.y) as usize * PITCH + (x - self.x) as usize; (&mut self.col[o..o + n], &mut self.dep[o..o + n], None) }
+    fn free(&mut self, x: i32, y: i32, n: usize) -> &mut [u32] { let o = (y - self.y) as usize * PITCH + (x - self.x) as usize; &mut self.col[o..o + n] }
 }
 /// No picture of a figure is as wide as this.
 pub const WIDE: usize = 256;
 /// Picture of a figure. Every point has blue, green, red, cover and the share of dyed cloth, all multiplied by the cover.
+/// Every row ends with an empty point that does not count.
 #[derive(Default)]
 pub struct Cutout { pub w: usize, pub h: usize, body: Vec<[u8; 8]>, /** First and last point of every row that shows anything. */ rim: Vec<(u16, u16)> }
 impl Cutout {
     pub fn new(w: usize, h: usize, body: Vec<[u8; 8]>) -> Cutout {
         assert!(w < WIDE && body.len() == w * h);
         let rim = body.chunks_exact(w).map(|r| match r.iter().position(|p| *p != [0; 8]) { Some(a) => (a as u16, r.iter().rposition(|p| *p != [0; 8]).unwrap() as u16), None => (u16::MAX, 0) }).collect();
-        Cutout { w, h, body, rim }
+        Cutout { w, h, body: body.chunks_exact(w).flat_map(|r| r.iter().copied().chain([[0; 8]])).collect(), rim }
+    }
+    /// It will be drawn in a moment.
+    #[inline(always)]
+    pub fn soon(&self) {
+        if let Some(r) = self.rim.first() { super::soon(r); }
+        for l in self.body.chunks(8).take(12) { super::soon(&l[0]); }
     }
 }
 /// Puts a figure on the screen, blending its points so that it glides instead of jumping from pixel to pixel.
-pub fn figure(t: &mut impl Floor, p: &Feet, s: &Cutout) {
+pub fn figure<F: Floor>(t: &mut F, p: &Feet, s: &Cutout) {
     let (w, h) = (s.w, s.h);
     if w < 2 || h < 2 { return; }
-    let k = 1.0 / p.f;
+    // Places are counted in parts of 65536: `at` in the picture, `on` on the screen.
     let [left, top, right, low] = t.ends();
-    let (y0, y1) = (((p.y - 0.5).ceil() as i32).max(top), ((p.y + h as f32 * p.f - 0.5).ceil() as i32).min(low));
-    let (du, last) = ((k * 65536.0) as i32, ((w - 1) << 16) as i32 - 1);
-    // Only what has been written is read below.
-    let mut line = [const { std::mem::MaybeUninit::<[u16; 8]>::uninit() }; WIDE];
+    let part = |v: f32| (v.clamp(-30000.0, 30000.0) * 65536.0) as i32;
+    let (k, f) = (part(1.0 / p.f), part(p.f));
+    let up = |v: i32| (v + 0xffff) >> 16;
+    let (px, py) = (part(p.x - 0.5), part(p.y - 0.5));
+    let (y0, y1) = (up(py).max(top), up(py + h as i32 * f).min(low));
+    let span = (up(px - f / 2).max(left), up(px + w as i32 * f).min(right));
+    if y0 >= y1 || span.0 >= span.1 { return; }
+    // Hardly anybody stands behind something.
+    let free = t.open([span.0, y0, span.1, y1], p.z);
+    if !free { t.expect(span.0, span.1); }
+    let start = |on: i32, first: i32| (((on << 16) - first) as f32 * (1.0 / p.f)) as i32 - 0x8000;
+    let mut v = start(y0, py);
     for y in y0..y1 {
-        let at = y as f32 + 0.5;
-        let v = ((at - p.y) * k - 0.5).clamp(0.0, (h - 1) as f32 - 0.001);
-        let (iv, fv) = (v as usize, (v.fract() * 8.0) as u8);
+        let q = v.clamp(0, ((h as i32 - 1) << 16) - 1);
+        v += k;
+        let (iv, fv) = ((q >> 16) as usize, (q >> 13 & 7) as u8);
         let (a, b) = (s.rim[iv], s.rim[iv + 1]);
-        let (l, r) = (a.0.min(b.0), a.1.max(b.1));
+        let (l, r) = (a.0.min(b.0) as i32, a.1.max(b.1) as i32);
         if l > r { continue; }
-        let x0 = ((p.x + (l as f32 - 0.5) * p.f - 0.5).ceil() as i32).max(left);
-        let x1 = ((p.x + (r as f32 + 1.5) * p.f - 0.5).ceil() as i32).min(right);
+        let (x0, x1) = (up(px + l * f - f / 2).max(left), up(px + r * f + f / 2 + f).min(right));
         if x0 >= x1 { continue; }
-        // One row of points between two of the picture.
-        let (from, to) = ((l as usize).saturating_sub(2), (r as usize + 4).min(w));
-        between(&s.body[iv * w + from..iv * w + to], &s.body[(iv + 1) * w + from..(iv + 1) * w + to], fv, &mut line[from..to]);
-        let line = unsafe { &*(line.as_ptr() as *const [[u16; 8]; WIDE]) };
-        let z = p.z + if at < p.foot { (p.foot - at) * p.up } else { (at - p.foot) * p.down };
-        let u = (((x0 as f32 + 0.5 - p.x) * k - 0.5) * 65536.0) as i32;
+        let rows = [&s.body[iv * (w + 1)..][..w + 1], &s.body[(iv + 1) * (w + 1)..][..w + 1]];
+        let at = [start(x0, px), k];
+        if free { dress::<F, true>(t.free(x0, y, (x1 - x0) as usize), &mut [], None, rows, fv, at, 0.0, p); continue; }
+        let m = y as f32 + 0.5;
+        let z = p.z + if m < p.foot { (p.foot - m) * p.up } else { (m - p.foot) * p.down };
         let (col, dep, veil) = t.row(x0, y, (x1 - x0) as usize);
-        dress(col, dep, veil, line, [u, du, last], z, p);
+        dress::<F, false>(col, dep, veil, rows, fv, at, z, p);
     }
 }
-/// Weighs two rows of points in eighths.
-#[inline]
-fn between(a: &[[u8; 8]], b: &[[u8; 8]], f: u8, out: &mut [std::mem::MaybeUninit<[u16; 8]>]) {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use std::arch::x86_64::*;
-        let k = _mm_set1_epi16(i16::from_le_bytes([8 - f, f]));
-        for ((a, b), o) in a.iter().zip(b).zip(out) { _mm_storeu_si128(o.as_mut_ptr() as *mut _, _mm_maddubs_epi16(_mm_unpacklo_epi8(_mm_loadl_epi64(a.as_ptr() as *const _), _mm_loadl_epi64(b.as_ptr() as *const _)), k)); }
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    for ((a, b), o) in a.iter().zip(b).zip(out) { o.write(std::array::from_fn(|i| a[i] as u16 * (8 - f) as u16 + b[i] as u16 * f as u16)); }
-}
-/// One row of a figure in the colours of its owner. `at` holds the first place in `line`, the step and the last place.
+/// One row of a figure in the colours of its owner, between two rows of its picture weighed in eighths. `at` holds the
+/// first place in them and the step. With `FREE` nothing can hide it.
 #[cfg(target_arch = "x86_64")]
-fn dress(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, line: &[[u16; 8]; WIDE], at: [i32; 3], z: f32, p: &Feet) {
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn dress<F: Floor, const FREE: bool>(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, rows: [&[[u8; 8]]; 2], f: u8, at: [i32; 2], z: f32, p: &Feet) {
     use std::arch::x86_64::*;
-    const EIGHTHS: [[u16; 8]; 9] = { let mut o = [[0; 8]; 9]; let mut i = 0; while i < 9 { o[i] = [i as u16; 8]; i += 1; } o };
-    let [mut u, du, last] = at;
+    const EIGHTHS: [[u16; 8]; 8] = { let mut o = [[0; 8]; 8]; let mut i = 0; while i < 8 { o[i] = [i as u16; 8]; i += 1; } o };
+    let [mut u, du] = at;
+    let last = rows[0].len() as i32 - 2;
+    assert!(last >= 0 && rows[1].len() == rows[0].len() && (FREE || dep.len() == col.len()));
+    let (a, b) = (rows[0].as_ptr(), rows[1].as_ptr());
     unsafe {
-        let get = |a: &[u16; 8]| _mm_loadu_si128(a.as_ptr() as *const _);
         let four = |c: [u16; 3]| _mm_set_epi16(0, 0, 0, 0, 0, (c[0] << 2) as i16, (c[1] << 2) as i16, (c[2] << 2) as i16);
-        let (tint, cloth, all) = (four(p.tint), four(p.cloth), _mm_set1_epi16(16384));
-        for (i, (c, d)) in col.iter_mut().zip(dep).enumerate() {
-            let q = u.clamp(0, last);
+        let (tint, cloth, all, down) = (four(p.tint), four(p.cloth), _mm_set1_epi16(16384), _mm_set1_epi16(i16::from_le_bytes([8 - f, f])));
+        for (i, c) in col.iter_mut().enumerate() {
+            let q = u;
             u += du;
-            if z <= *d { continue; }
-            let (k, f) = ((q >> 16) as usize & (WIDE - 1), (q >> 13 & 7) as usize);
-            let mut s = _mm_add_epi16(_mm_mullo_epi16(get(&line[k]), get(&EIGHTHS[8 - f])), _mm_mullo_epi16(get(&line[(k + 1) & (WIDE - 1)]), get(&EIGHTHS[f])));
-            if let Some(v) = veil { s = _mm_mulhi_epu16(s, _mm_set1_epi16(((255 - v[i]) as u16 * 257) as i16)); }
+            if !FREE && z <= *dep.get_unchecked(i) { continue; }
+            // Two points of either row, one beside the other. The last one is empty, and before the first one it is empty too.
+            let k = (q >> 16).clamp(0, last) as usize;
+            let (a, b) = (_mm_loadu_si128(a.add(k) as *const _), _mm_loadu_si128(b.add(k) as *const _));
+            let (l, r) = (_mm_maddubs_epi16(_mm_unpacklo_epi8(a, b), down), _mm_maddubs_epi16(_mm_unpackhi_epi8(a, b), down));
+            let mut s = _mm_add_epi16(_mm_slli_epi16::<3>(l), _mm_mullo_epi16(_mm_sub_epi16(r, l), _mm_loadu_si128(EIGHTHS[(q >> 13 & 7) as usize].as_ptr() as *const _)));
+            if !FREE && let Some(v) = veil { s = _mm_mulhi_epu16(s, _mm_set1_epi16(((255 - v[i]) as u16 * 257) as i16)); }
             let cover = _mm_shufflelo_epi16::<0xff>(s);
             let keep = _mm_sub_epi16(all, _mm_add_epi16(cover, _mm_srli_epi16::<8>(cover)));
             let old = _mm_mulhi_epu16(_mm_slli_epi16::<2>(_mm_cvtepu8_epi16(_mm_cvtsi32_si128(*c as i32))), keep);
             let dyed = _mm_mulhi_epu16(_mm_shufflelo_epi16::<0>(_mm_unpackhi_epi64(s, s)), cloth);
             let o = _mm_add_epi16(_mm_add_epi16(_mm_mulhi_epu16(s, tint), dyed), old);
             *c = _mm_cvtsi128_si32(_mm_packus_epi16(o, o)) as u32 & 0xffffff;
-            if _mm_extract_epi16::<3>(s) > 140 * 64 { *d = z; }
+            if !FREE && F::KEEPS && _mm_extract_epi16::<3>(s) > 140 * 64 { *dep.get_unchecked_mut(i) = z; }
         }
     }
 }
 #[cfg(not(target_arch = "x86_64"))]
-fn dress(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, line: &[[u16; 8]; WIDE], at: [i32; 3], z: f32, p: &Feet) {
-    let [mut u, du, last] = at;
-    for (i, (c, d)) in col.iter_mut().zip(dep).enumerate() {
-        let q = u.clamp(0, last);
+#[allow(clippy::too_many_arguments)]
+fn dress<F: Floor, const FREE: bool>(col: &mut [u32], dep: &mut [f32], veil: Option<&[u8]>, rows: [&[[u8; 8]]; 2], down: u8, at: [i32; 2], z: f32, p: &Feet) {
+    let [mut u, du] = at;
+    let last = rows[0].len() as i32 - 2;
+    for (i, c) in col.iter_mut().enumerate() {
+        let q = u;
         u += du;
-        if z <= *d { continue; }
-        let (k, f) = ((q >> 16) as usize, (q >> 13 & 7) as u32);
+        if !FREE && z <= dep[i] { continue; }
+        let (k, f, g) = ((q >> 16).clamp(0, last) as usize, (q >> 13 & 7) as u32, down as u32);
         let thin = veil.map_or(256, |v| 256 - v[i] as u32);
-        let s: [u32; 5] = std::array::from_fn(|j| (line[k][j] as u32 * (8 - f) + line[k + 1][j] as u32 * f) * thin >> 8);
+        let side = |k: usize, j: usize| rows[0][k][j] as u32 * (8 - g) + rows[1][k][j] as u32 * g;
+        let s: [u32; 5] = std::array::from_fn(|j| (side(k, j) * (8 - f) + side(k + 1, j) * f) * thin >> 8);
         let keep = 16384 - (s[3] + (s[3] >> 8));
         let ch = |j: usize, sh: u32| ((s[j] * p.tint[2 - j] as u32 >> 14) + (s[4] * p.cloth[2 - j] as u32 >> 14) + ((*c >> sh & 255) * keep >> 14)).min(255) << sh;
         *c = ch(0, 0) | ch(1, 8) | ch(2, 16);
-        if s[3] > 140 * 64 { *d = z; }
+        if !FREE && F::KEEPS && s[3] > 140 * 64 { dep[i] = z; }
     }
 }
 

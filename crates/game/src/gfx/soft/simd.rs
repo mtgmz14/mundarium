@@ -23,6 +23,8 @@ mod imp {
         #[inline(always)] pub fn abs(self) -> F4 { unsafe { F4(_mm_andnot_ps(_mm_set1_ps(-0.0), self.0)) } }
         /// All bits set where `self < o`.
         #[inline(always)] pub fn lt(self, o: F4) -> F4 { unsafe { F4(_mm_cmplt_ps(self.0, o.0)) } }
+        /// What both masks have in common.
+        #[inline(always)] pub fn and(self, o: F4) -> F4 { unsafe { F4(_mm_and_ps(self.0, o.0)) } }
         /// `a` where the mask is set, `b` elsewhere.
         #[inline(always)] pub fn pick(mask: F4, a: F4, b: F4) -> F4 { unsafe { F4(_mm_blendv_ps(b.0, a.0, mask.0)) } }
         #[inline(always)] pub fn bits(self) -> i32 { unsafe { _mm_movemask_ps(self.0) } }
@@ -61,6 +63,7 @@ mod imp {
         #[inline(always)] pub fn floor(self) -> F4 { F4(self.0.map(f32::floor)) }
         #[inline(always)] pub fn abs(self) -> F4 { F4(self.0.map(f32::abs)) }
         #[inline(always)] pub fn lt(self, o: F4) -> F4 { self.on(o, |a, b| f32::from_bits(if a < b { u32::MAX } else { 0 })) }
+        #[inline(always)] pub fn and(self, o: F4) -> F4 { self.on(o, |a, b| f32::from_bits(a.to_bits() & b.to_bits())) }
         #[inline(always)] pub fn pick(mask: F4, a: F4, b: F4) -> F4 { F4(std::array::from_fn(|i| if mask.0[i].to_bits() >> 31 != 0 { a.0[i] } else { b.0[i] })) }
         #[inline(always)] pub fn bits(self) -> i32 { (0..4).map(|i| ((self.0[i].to_bits() >> 31) as i32) << i).sum() }
         #[inline(always)] pub fn channels(k: [u32; 4]) -> [F4; 4] { std::array::from_fn(|c| F4(k.map(|v| (v >> (c * 8) & 255) as f32 / 255.0))) }
@@ -99,6 +102,7 @@ mod tests {
         assert_eq!(a.abs().arr(), [1.0, 2.5, 3.25, 9.0]);
         assert_eq!(F4::pick(a.lt(F4::all(2.0)), F4::all(1.0), F4::all(0.0)).arr(), [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(a.lt(F4::all(2.0)).bits(), 0b0011);
+        assert_eq!(a.lt(F4::all(2.0)).and(F4::all(-1.0).lt(a)).bits(), 0b0001);
         let c = F4::channels([0x04030201, 0, 0xff, 0x80000000]);
         assert_eq!(c.map(|v| (v * 255.0 + 0.5).ints()), [[1, 0, 255, 0], [2, 0, 0, 0], [3, 0, 0, 0], [4, 0, 0, 128]]);
         assert!((sm(1.0, 0.0, F4::all(0.25)).arr()[0] - 0.84375).abs() < 1e-6);

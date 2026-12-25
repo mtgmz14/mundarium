@@ -30,7 +30,7 @@ pub struct Menu {
     pub stack: Vec<Screen>,
     cfg: WorldCfg, seed: String,
     made: u64, wanted: u64, busy: bool, stir: f32, inbox: Option<Receiver<Preview>>, land: f32, ore: usize, shown: bool,
-    saves: Vec<Entry>, picked: usize, doomed: Option<PathBuf>, thumbs: bool,
+    saves: Vec<Entry>, picked: usize, doomed: Option<PathBuf>, thumbs: bool, anew: bool,
     tab: usize,
     pub binding: Option<Action>,
 }
@@ -53,11 +53,11 @@ fn fresh_seed() -> u64 { let t = std::time::SystemTime::now().duration_since(std
 impl Default for Menu { fn default() -> Self { Self::new() } }
 impl Menu {
     pub fn new() -> Menu {
-        Menu { stack: vec![], cfg: WorldCfg::default(), seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, thumbs: false, tab: 0, binding: None }
+        Menu { stack: vec![], cfg: WorldCfg::default(), seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, thumbs: false, anew: false, tab: 0, binding: None }
     }
     pub fn top(&self) -> Option<Screen> { self.stack.last().copied() }
     pub fn open(&mut self, s: Screen, store: &Store) {
-        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; self.thumbs = false; }
+        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; self.thumbs = false; self.anew = true; }
         if s == Screen::New && self.seed.is_empty() { self.roll(true); }
         if s == Screen::New { self.shown = false; self.wanted += 1; self.stir = 0.0; }
         self.stack.push(s);
@@ -259,6 +259,8 @@ impl Menu {
     fn load(&mut self, u: &mut Ui, store: &Store) -> Option<Order> {
         let q = self.page(u, 860.0, 640.0, t("Zapisane światy", "Saved worlds"));
         if self.saves.is_empty() { u.para(q, Face::Slant, 15.0, MUTED, t("Nie ma tu jeszcze żadnego zapisu. Świat zapisuje się sam co kilka minut, a także wtedy, gdy z niego wychodzisz.", "There are no saves yet. A world saves itself every few minutes and whenever you leave it.")); return None; }
+        // A list opened anew starts with the latest world.
+        if std::mem::take(&mut self.anew) { u.forget(id("saves", 0)); }
         if !self.thumbs { self.thumbs = true; for (i, e) in self.saves.iter().take(24).enumerate() { if let Ok(h) = &e.head { let (w, hh, px) = &h.thumb; if *w > 0 && px.len() == *w as usize * *hh as usize * 3 { let rgba: Vec<u8> = px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(); u.p.keep_image(id("thumb", i as u64), *w as usize, *hh as usize, &rgba); } } } }
         let list = id("saves", 0);
         let mut y = u.begin_scroll(list, q);

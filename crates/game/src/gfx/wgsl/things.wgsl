@@ -95,7 +95,7 @@ fn thing(v: Thing) -> ThingV {
 @vertex fn thing_vs(v: Thing) -> ThingV { var o = thing(v); o.clip = g.vp * vec4(o.pos, 1.0); return o; }
 @vertex fn thing_shadow(v: Thing) -> @builtin(position) vec4<f32> { return g.lvp * vec4(thing(v).pos, 1.0); }
 
-/// Courses of tiles, thatch, masonry and boards, drawn over the plain colour when they are large enough to see.
+/// Courses of tiles, thatch, masonry and boards, or grass, drawn over the plain colour when they are large enough to see.
 fn weave(mat: u32, l: vec3<f32>, seed: f32) -> f32 {
   let ln = abs(unit(cross(dpdx(l), dpdy(l))));
   let u = select(l.x, l.z, ln.x > ln.z);
@@ -105,6 +105,10 @@ fn weave(mat: u32, l: vec3<f32>, seed: f32) -> f32 {
   if (mat == 10u) {
     let a = textureSample(t_noise, s_rep, vec2(u * 1.7 + seed, v * 0.16)).r; let b = fract(v * 3.2 + textureSample(t_noise, s_rep, vec2(u * 0.35, seed)).g * 0.7);
     return mix(1.0, (0.62 + 0.76 * a) * (0.80 + 0.20 * sm(0.0, 0.35, b)), sm(0.09, 0.02, px));
+  }
+  if (mat == 14u) {
+    let a = textureSample(t_noise, s_rep, vec2(u, v) * 0.9 + seed).r; let b = textureSample(t_noise, s_rep, vec2(u * 2.7, v * 1.8) + seed * 3.0).r;
+    return mix(1.0, 0.50 + 0.55 * a + 0.50 * b, sm(0.10, 0.02, px));
   }
   var size = vec2(8.5, 6.5); var gap = 0.80; var joint = 0.55; var spread = 0.30;
   if (mat == 12u) { size = vec2(3.6, 6.2); gap = 0.88; joint = 0.70; spread = 0.26; }
@@ -173,7 +177,7 @@ fn dye(seed: f32) -> vec3<f32> {
     case 6u: { col *= dye(seed) * (0.78 + two * 0.44); }
     case 7u: { col *= mix(vec3(0.46, 0.40, 0.36), vec3(1.06, 1.02, 1.0), sm(0.0, 0.75, two)); if ((flags & 4u) != 0u) { col = mix(col, vec3(0.28, 0.36, 0.16), 0.55); } }
     case 9u: { col *= 0.45 + seed * 1.1; if ((flags & 32u) != 0u) { col = vec3(0.52, 0.51, 0.49); } }
-    case 10u, 11u, 12u, 13u: { col *= weave(mat, in.local, seed) * (0.90 + 0.20 * grain.r); }
+    case 10u, 11u, 12u, 13u, 14u: { col *= weave(mat, in.local, seed) * (0.90 + 0.20 * grain.r); }
     default: { col *= 0.88 + 0.24 * grain.r; }
   }
   // Soot, and moss on what has been left to itself.

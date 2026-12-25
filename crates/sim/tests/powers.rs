@@ -64,12 +64,30 @@ fn a_meteor_on_land_leaves_a_crater() {
 fn a_tornado_tears_down_what_stands_in_its_way() {
     let (mut w, id, p) = settled(5, 14);
     let all: Vec<Id> = w.towns[id].buildings.clone();
-    let hp: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).map(|b| b.hp).sum();
+    let hp: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| b.ruin == 0).map(|b| b.hp).sum();
     w.cast(Power::Tornado, p - vec2(6.0, 0.0), p + vec2(20.0, 0.0), 2).unwrap();
     assert!(w.hazards.iter().any(|h| matches!(h, Hazard::Tornado { .. })));
     run(&mut w, 260);
-    let now: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).map(|b| b.hp).sum();
+    let now: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| b.ruin == 0).map(|b| b.hp).sum();
     assert!(now < hp * 0.92, "{hp} -> {now}");
+}
+#[test]
+fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_town() {
+    let (mut down, mut named, mut tried) = ([0u32; 2], 0, 0);
+    for seed in [7, 9, 11, 12] {
+        for (k, size) in [0u8, 2].into_iter().enumerate() {
+            let (mut w, id, p) = settled(seed, 40);
+            let (name, r, start) = (w.town_name(id), w.towns[id].radius, w.tick);
+            // Through the middle of the town, from one edge to the other.
+            w.cast(Power::Tornado, p - vec2(r * 0.7, 0.0), p, size).unwrap();
+            run(&mut w, 1500);
+            let told: Vec<(&String, u32)> = w.chronicle.entries.iter().filter(|e| e.tick >= start).filter_map(|e| match &e.fact { Fact::Havoc { peril: Peril::Tornado, near, ruins, .. } => Some((near, *ruins)), _ => None }).collect();
+            down[k] += told.iter().map(|t| t.1).sum::<u32>();
+            if size == 2 { tried += 1; if told.iter().any(|t| *t.0 == name) { named += 1; } }
+        }
+    }
+    assert!(down[1] >= 12 && down[1] > down[0] * 2, "ruins: small {}, great {}", down[0], down[1]);
+    assert!(named == tried, "only {named} of {tried} towns found in the chronicle");
 }
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
@@ -83,6 +101,41 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
     let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
     assert!(moved > 20, "only {moved} cells moved");
     assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Havoc { peril: Peril::Quake, ruins, .. } if ruins as usize >= n - left)), "and is written down with the houses it took");
+    // The rubble stays for a while, but not where people live.
+    let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
+    let fresh = rubble(&w);
+    run(&mut w, YEAR * 8);
+    println!("{fresh} ruins, {} eight years later, {} people", rubble(&w), w.towns.get(id).map_or(0, |t| t.people.len()));
+    assert!(fresh >= 3 && rubble(&w) * 3 <= fresh, "{fresh} ruins, {} eight years later", rubble(&w));
+}
+/// What a bomb has brought down lies there as rubble, black from the fire. Survivors stay away from the poisoned middle of
+/// their town.
+#[test]
+fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
+    let (mut w, id, p) = settled(16, 70);
+    let houses = w.towns[id].buildings.len();
+    let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
+    let before = near(&w, 15.0);
+    w.cast(Power::Atom, p, p, 0).unwrap();
+    run(&mut w, 200);
+    let ruins = near(&w, 15.0) - before;
+    println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
+    assert!(ruins >= 8, "{ruins} ruins of {houses} buildings");
+    assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
+    // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.
+    for (i, b) in w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 15.0) {
+        assert!(b.town.none() && !b.ready());
+        assert!(w.towns.iter().all(|(_, t)| !t.buildings.contains(&i)));
+    }
+    assert_eq!(near(&w, 2.5), 0, "a house in the crater");
+    // Nobody meets friends or gathers for a journey in the crater.
+    let (mut idle, mut all) = (0, 0);
+    for _ in 0..60 {
+        run(&mut w, 30);
+        for (_, q) in w.people.iter() { if q.town == id { all += 1; idle += (q.pos.distance(p) < 4.0 && matches!(q.plan, Plan::Meet | Plan::Stroll | Plan::Party)) as u32; } }
+    }
+    println!("{idle} of {all} idle in the crater");
+    assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }
 #[test]
 fn the_lance_burns_a_line_and_nothing_else() {

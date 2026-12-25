@@ -111,10 +111,17 @@ fn the_lost_find_a_home() {
     for (i, &p) in lost.iter().enumerate() { let q = &mut w.people[p]; q.pos = far + Vec2::splat(i as f32 * 0.1); q.path.clear(); q.plan = Plan::None; q.inside = false; }
     println!("{} people, {:.0} from home", lost.len(), far.distance(home));
     assert!(lost.len() >= 5 && far.distance(home) > 70.0);
-    run(&mut w, 4);
-    let left: Vec<_> = lost.iter().filter_map(|&p| w.people.get(p)).filter(|p| p.party.none()).collect();
-    let back = left.iter().filter(|p| w.towns.get(p.town).is_some_and(|t| t.pos.distance(p.pos) < t.radius + 20.0)).count();
-    assert!(left.len() >= 3 && back * 10 >= left.len() * 7, "{back} of {} are at home", left.len());
+    // What happens to them once they are home is another story: a war may call them up the day after.
+    let mut back = vec![false; lost.len()];
+    for _ in 0..3 * YEAR {
+        w.tick();
+        w.fx.clear();
+        for (b, &p) in back.iter_mut().zip(&lost) { *b |= w.people.get(p).is_some_and(|q| w.towns.get(q.town).is_some_and(|t| t.pos.distance(q.pos) < t.radius + 8.0)); }
+    }
+    let gone = back.iter().zip(&lost).filter(|(b, p)| !**b && w.people.get(**p).is_none()).count();
+    let back = back.iter().filter(|b| **b).count();
+    println!("{back} came home, {gone} died on the way");
+    assert!(gone <= 2 && back + gone == lost.len(), "{back} of {} came home, {gone} died", lost.len());
 }
 
 /// Places between two neighbouring pieces of a town's wall where anybody could walk in: dry and without a house.

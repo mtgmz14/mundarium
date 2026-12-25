@@ -55,43 +55,77 @@ const REACH: usize = 272;
 /// Room for a stretch of a row.
 pub struct Line { deep: [f32; REACH], veil: [u8; REACH] }
 impl Default for Line { fn default() -> Self { Line { deep: [0.0; REACH], veil: [0; REACH] } } }
+/// The ground slopes, and feet should not sink into it, so everything counts as a little farther away than it is.
+const BACK: f32 = 1.0 - 0.0009;
 impl Under<'_> {
+    /// Which coarse point is the nearest one to a point of the window, and which point of its group that is.
+    #[inline(always)]
+    fn near(&self, x: i32, at: usize) -> (i32, usize) {
+        let g = self.grain.n as i32;
+        let q = x - at as i32 + g / 2;
+        // Dividing is slow.
+        match g { 2 => (q >> 1, (q & 1) as usize), 4 => (q >> 2, (q & 3) as usize), _ => (q.div_euclid(g), q.rem_euclid(g) as usize) }
+    }
+    /// The coarse row that knows about row `y` of the window.
+    #[inline]
+    pub fn row(&self, y: i32) -> i32 { self.near(y, self.grain.at.1).0.clamp(0, self.size.1 as i32 - 1) }
+    /// Whether everything between two corners of the window is farther than `z`, with nothing above it.
+    #[inline]
+    pub fn open(&self, [x0, y0, x1, y1]: [i32; 4], z: f32) -> bool {
+        let lw = self.size.0;
+        let col = |x: i32| self.near(x, self.grain.at.0).0.clamp(0, lw as i32 - 1) as usize;
+        let (c0, c1) = (col(x0), col(x1 - 1));
+        for r in self.row(y0)..=self.row(y1 - 1) {
+            let o = r as usize * lw;
+            for (d, l) in self.deep[o + c0..=o + c1].iter().zip(&self.low[o + c0..=o + c1]) { if *d * BACK >= z || *l >> 24 > 3 { return false; } }
+        }
+        true
+    }
     /// Distances under `n` points of row `y` of the window from `x` on, as far as the nearest coarse points know them, and
-    /// how much of them is hidden by what floats above, if it is worth mentioning. They count as a little farther away than
-    /// they are: the ground slopes, and feet should not sink into it.
+    /// how much of them is hidden by what floats above, if it is worth mentioning.
     #[inline]
     pub fn line<'l>(&self, x: i32, y: i32, n: usize, room: &'l mut Line) -> (&'l mut [f32], Option<&'l [u8]>) {
-        const BACK: f32 = 1.0 - 0.0009;
-        let (g, (lw, lh)) = (self.grain.n as i32, self.size);
-        let near = |x: i32, at: usize| {
-            let q = x - at as i32 + g / 2;
-            // Dividing is slow, and most pictures have a grain of two.
-            if g == 2 { (q >> 1, (q & 1) as usize) } else { (q.div_euclid(g), q.rem_euclid(g) as usize) }
-        };
-        let r = near(y, self.grain.at.1).0.clamp(0, lh as i32 - 1) as usize;
+        let (skip, veiled) = self.fill(x, self.row(y) as usize, n, room);
+        (&mut room.deep[skip..skip + n], veiled.then_some(&room.veil[skip..skip + n]))
+    }
+    /// The same from the coarse row `r`. Tells where in `room` the first point is and whether anything floats above.
+    fn fill(&self, x: i32, r: usize, n: usize, room: &mut Line) -> (usize, bool) {
+        let (g, lw) = (self.grain.n, self.size.0);
         let (deep, low) = (&self.deep[r * lw..(r + 1) * lw], &self.low[r * lw..(r + 1) * lw]);
         // The first point may be the second or third one of its group.
-        let (mut c, skip) = near(x, self.grain.at.0);
+        let (mut c, skip) = self.near(x, self.grain.at.0);
         let end = skip + n;
         assert!(end + 8 <= REACH);
         let mut i = 0;
         let mut any = 0u32;
         #[cfg(target_arch = "x86_64")]
-        if g == 2 && c >= 0 {
+        if (g == 2 || g == 4) && c >= 0 {
             use std::arch::x86_64::*;
             unsafe {
                 let back = _mm_set1_ps(BACK);
                 let mut most = _mm_setzero_si128();
-                while i < end && c as usize + 4 <= lw {
+                let step = 4 * g;
+                while i < end && c as usize + 4 <= lw && i + step <= REACH {
                     let z = _mm_mul_ps(_mm_loadu_ps(deep.as_ptr().add(c as usize)), back);
-                    _mm_storeu_ps(room.deep.as_mut_ptr().add(i), _mm_unpacklo_ps(z, z));
-                    _mm_storeu_ps(room.deep.as_mut_ptr().add(i + 4), _mm_unpackhi_ps(z, z));
                     let v = _mm_srli_epi32::<24>(_mm_loadu_si128(low.as_ptr().add(c as usize) as *const _));
                     most = _mm_or_si128(most, v);
                     let v = _mm_packs_epi32(v, v);
                     let v = _mm_packus_epi16(v, v);
-                    _mm_storel_epi64(room.veil.as_mut_ptr().add(i) as *mut _, _mm_unpacklo_epi8(v, v));
-                    i += 8; c += 4;
+                    let v = _mm_unpacklo_epi8(v, v);
+                    let (d, u) = (room.deep.as_mut_ptr().add(i), room.veil.as_mut_ptr().add(i));
+                    let (a, b) = (_mm_unpacklo_ps(z, z), _mm_unpackhi_ps(z, z));
+                    if g == 2 {
+                        _mm_storeu_ps(d, a);
+                        _mm_storeu_ps(d.add(4), b);
+                        _mm_storel_epi64(u as *mut _, v);
+                    } else {
+                        _mm_storeu_ps(d, _mm_movelh_ps(a, a));
+                        _mm_storeu_ps(d.add(4), _mm_movehl_ps(a, a));
+                        _mm_storeu_ps(d.add(8), _mm_movelh_ps(b, b));
+                        _mm_storeu_ps(d.add(12), _mm_movehl_ps(b, b));
+                        _mm_storeu_si128(u as *mut _, _mm_unpacklo_epi16(v, v));
+                    }
+                    i += step; c += 4;
                 }
                 let most = _mm_or_si128(most, _mm_srli_si128::<8>(most));
                 any = _mm_cvtsi128_si32(_mm_or_si128(most, _mm_srli_si128::<4>(most))) as u32;
@@ -101,29 +135,40 @@ impl Under<'_> {
             let k = c.clamp(0, lw as i32 - 1) as usize;
             let (z, v) = (deep[k] * BACK, (low[k] >> 24) as u8);
             any |= v as u32;
-            for j in i..i + g as usize { room.deep[j] = z; room.veil[j] = v; }
-            i += g as usize; c += 1;
+            for j in i..i + g { room.deep[j] = z; room.veil[j] = v; }
+            i += g; c += 1;
         }
-        (&mut room.deep[skip..end], (any > 3).then_some(&room.veil[skip..end]))
+        (skip, any > 3)
     }
 }
 /// A part of a finished band on which living things are put. Distances are known only as far as the coarse picture goes.
-pub struct Ledge<'a> { rows: &'a mut [u32], w: usize, ends: [i32; 4], under: &'a Under<'a>, room: Line }
+pub struct Ledge<'a> { rows: &'a mut [u32], w: usize, ends: [i32; 4], under: &'a Under<'a>, room: Line, /** Columns whose distances lie in `room`, where the first of them is, and the coarse row they belong to. */ span: (i32, i32), skip: usize, of: i32, veiled: bool }
 impl<'a> Ledge<'a> {
     /// `rows` are whole rows of a window `w` points wide, the first of which is `y`; only the columns `a..b` may change.
     pub fn new(rows: &'a mut [u32], w: usize, (a, b): (usize, usize), y: usize, under: &'a Under<'a>) -> Ledge<'a> {
         let n = rows.len() / w;
-        Ledge { rows, w, ends: [a as i32, y as i32, b as i32, (y + n) as i32], under, room: Line::default() }
+        Ledge { rows, w, ends: [a as i32, y as i32, b as i32, (y + n) as i32], under, room: Line::default(), span: (0, 0), skip: 0, of: -1, veiled: false }
     }
 }
 impl super::raster::Floor for Ledge<'_> {
+    /// Things come in order, the nearest last, so nobody needs to know how far away they are.
+    const KEEPS: bool = false;
     fn ends(&self) -> [i32; 4] { self.ends }
     #[inline]
+    fn expect(&mut self, x0: i32, x1: i32) { self.span = (x0.max(self.ends[0]), x1.min(self.ends[2])); self.of = -1; }
+    #[inline]
+    fn open(&self, [x0, y0, x1, y1]: [i32; 4], z: f32) -> bool { self.under.open([x0, y0, x1, y1], z) }
+    #[inline]
+    fn free(&mut self, x: i32, y: i32, n: usize) -> &mut [u32] { let o = (y - self.ends[1]) as usize * self.w + x as usize; &mut self.rows[o..o + n] }
+    #[inline]
     fn row(&mut self, x: i32, y: i32, n: usize) -> (&mut [u32], &mut [f32], Option<&[u8]>) {
-        // Distances written here are forgotten: things come in order, the nearest last.
-        let (deep, veil) = self.under.line(x, y, n, &mut self.room);
+        if x < self.span.0 || x + n as i32 > self.span.1 { self.expect(x, x + n as i32); }
+        // A coarse row serves several fine ones.
+        let r = self.under.row(y);
+        if r != self.of { self.of = r; (self.skip, self.veiled) = self.under.fill(self.span.0, r as usize, (self.span.1 - self.span.0) as usize, &mut self.room); }
+        let i = self.skip + (x - self.span.0) as usize;
         let o = (y - self.ends[1]) as usize * self.w + x as usize;
-        (&mut self.rows[o..o + n], deep, veil)
+        (&mut self.rows[o..o + n], &mut self.room.deep[i..i + n], self.veiled.then_some(&self.room.veil[i..i + n]))
     }
 }
 
@@ -395,19 +440,19 @@ impl Drift {
 }
 /// Movement of a piece in 1/16 of a point, or nothing if it was not in the last picture.
 type Way = Option<(i32, i32)>;
-/// Movement of the piece around a point of the window.
+/// Movement of the piece around a point of the window. `nudge` is added before it is rounded.
 #[cfg(any(test, not(target_arch = "x86_64")))]
-fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32) -> Way {
+fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32, nudge: (f32, f32)) -> Way {
     let (hw, hh) = (w as f32 * 0.5, h as f32 * 0.5);
     let q = *m * glam::vec4(x / hw - 1.0, 1.0 - y / hh, 1.0, z);
     if q.w <= 1e-4 { return None; }
     let (px, py) = ((q.x / q.w + 1.0) * hw, (1.0 - q.y / q.w) * hh);
     let out = PIECE as f32 * 0.5;
     if !(px > -out && py > -out && px < w as f32 + out && py < h as f32 + out) { return None; }
-    Some((((px - x) * FINE as f32).round() as i32, ((py - y) * FINE as f32).round() as i32))
+    Some((((px - x) * FINE as f32 + nudge.0).round() as i32, ((py - y) * FINE as f32 + nudge.1).round() as i32))
 }
 /// The same for four places beside each other.
-fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4]) -> [Way; 4] {
+fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nudge: (f32, f32)) -> [Way; 4] {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         use std::arch::x86_64::*;
@@ -424,12 +469,12 @@ fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4]) -> 
         let within = |v: __m128, most: f32| _mm_and_ps(_mm_cmpgt_ps(v, all(-out)), _mm_cmplt_ps(v, all(most + out)));
         let seen = _mm_movemask_ps(_mm_and_ps(_mm_cmpgt_ps(qw, all(1e-4)), _mm_and_ps(within(tx, w as f32), within(ty, h as f32))));
         let (mut kx, mut ky) = ([0i32; 4], [0i32; 4]);
-        _mm_storeu_si128(kx.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_mul_ps(_mm_sub_ps(tx, px), all(FINE as f32))));
-        _mm_storeu_si128(ky.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_mul_ps(_mm_sub_ps(ty, all(y)), all(FINE as f32))));
+        _mm_storeu_si128(kx.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(_mm_sub_ps(tx, px), all(FINE as f32)), all(nudge.0))));
+        _mm_storeu_si128(ky.as_mut_ptr() as *mut _, _mm_cvtps_epi32(_mm_add_ps(_mm_mul_ps(_mm_sub_ps(ty, all(y)), all(FINE as f32)), all(nudge.1))));
         std::array::from_fn(|i| (seen >> i & 1 == 1).then_some((kx[i], ky[i])))
     }
     #[cfg(not(target_arch = "x86_64"))]
-    std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i]))
+    std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i], nudge))
 }
 /// Weights of four neighbours in 1/64 for every step within a point (Catmull and Rom).
 const TAPS: [[i8; 4]; FINE as usize] = {
@@ -455,6 +500,8 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
     let n = u.grain.n;
     let (b0, b1) = (h0 / PIECE, h1.div_ceil(PIECE));
     ways.clear();
+    // Steps are rounded sometimes up and sometimes down. In a steady flight the same small error would add up otherwise.
+    let nudge = (((count & 1023) as f32 * 0.754_878).fract() - 0.5, ((count & 1023) as f32 * 0.569_84).fract() - 0.5);
     for b in b0..b1 {
         let y = b * PIECE + PIECE / 2;
         let deep = &u.deep[(y / n).min(u.size.1 - 1) * u.size.0..][..u.size.0];
@@ -462,7 +509,7 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
         while a < cols {
             // Four at a time; at the end some are reckoned that nobody needs.
             let x: [usize; 4] = std::array::from_fn(|i| (a + i) * PIECE + PIECE / 2);
-            let k = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]));
+            let k = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]), nudge);
             ways.extend_from_slice(&k[..(cols - a).min(4)]);
             a += 4;
         }
@@ -1302,9 +1349,9 @@ mod tests {
             let x: [f32; 4] = std::array::from_fn(|i| rng.range(0.0, 1270.0).floor() + i as f32);
             let y = rng.range(0.0, 719.0).floor();
             let z: [f32; 4] = std::array::from_fn(|_| rng.range(0.004, 0.03));
-            let four = ways4(&m, size, x, y, z);
+            let four = ways4(&m, size, x, y, z, (0.2, -0.3));
             for i in 0..4 {
-                match (four[i], way(&m, size, x[i], y, z[i])) {
+                match (four[i], way(&m, size, x[i], y, z[i], (0.2, -0.3))) {
                     // Halves may be rounded either way.
                     (Some(p), Some(q)) => { seen += 1; assert!((p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1, "{p:?} or {q:?}"); }
                     (None, None) => lost += 1,
@@ -1337,13 +1384,13 @@ mod tests {
                 all = all.min(t.elapsed().as_secs_f64() * 1000.0);
                 let t = std::time::Instant::now();
                 let mut sum = 0;
-                for y in (4..h).step_by(PIECE) { for x in (4..w).step_by(PIECE) { if let Some(k) = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n]) { sum += k.0; } } }
+                for y in (4..h).step_by(PIECE) { for x in (4..w).step_by(PIECE) { if let Some(k) = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0)) { sum += k.0; } } }
                 std::hint::black_box(sum);
                 find = find.min(t.elapsed().as_secs_f64() * 1000.0);
             }
             // How many neighbours move alike.
             let mut runs = 0;
-            for y in (4..h).step_by(PIECE) { let mut was = None; for x in (4..w).step_by(PIECE) { let k = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n]); if k != was { runs += 1; was = k; } } }
+            for y in (4..h).step_by(PIECE) { let mut was = None; for x in (4..w).step_by(PIECE) { let k = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0)); if k != was { runs += 1; was = k; } } }
             println!("one of {n}: {all:.2} ms, {find:.2} of it for finding the way; {} pieces in {runs} runs", w.div_ceil(PIECE) * h.div_ceil(PIECE));
         }
     }

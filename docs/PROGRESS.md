@@ -1,14 +1,12 @@
 # Postęp
 
 ## Teraz
-Etap 5, runda krytyki 1 z co najmniej 5: poprawki po niej są prawie skończone.
+Etap 5. Runda krytyki 1 z co najmniej 5 jest zamknięta: wszystkie 10 dużych i 8 drobnych uwag ma w `CRITIQUE.md` opis
+poprawki. Następny krok to runda 2, prowadzona przez nowego krytyka, który sprawdza też poprawki z pierwszej.
 
-Z rundy 1 zostały drobne uwagi i sprawdzenie poprawek na zdjęciach. Potem uzupełnić kolumnę „Co zrobiłem” w `CRITIQUE.md` i
-zlecić rundę 2.
-
-Balans 24 światów po 400 lat, commit 80f8740 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51597298915)): żaden nie
-wymarł, na końcu 3229–6623 mieszkańców i 7–15 państw, 12–106 wojen, 1–12 upadków, najdłuższa cisza w kronice 3–16 lat. Udziały
-ludów jeszcze nieocenione; w jednym świecie Yrven mieli 68 % mieszkańców w roku 250.
+Balans 24 światów po 400 lat po zmianach zasad ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51691878052)):
+żaden nie wymarł, na końcu 2631–6825 mieszkańców, udziały ludów 31/18/21/29 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery
+ludy żyją w każdym świecie, 15,6 wojny na 100 lat, najdłuższa cisza w kronice średnio 7,8 roku.
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.

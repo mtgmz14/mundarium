@@ -5,7 +5,8 @@ use super::ground::Ground;
 use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
-use crate::pool::Pool;
+use super::shells::{self, Way};
+use crate::pool::{Pool, Split};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::{Culture, EPOCHS};
@@ -51,12 +52,15 @@ impl Sprite {
     pub fn spin(mut self, s: f32) -> Self { self.spin = s; self }
     pub fn light(mut self) -> Self { self.add = 1.0; self }
     pub fn flat(mut self) -> Self { self.mode = 1.0; self }
-    /// Shadow of a small upright thing: `tall` units high, `size` wide, thrown away from the sun.
-    pub fn shadow(at: Vec3, sun: Vec3, size: f32, tall: f32, a: f32) -> Sprite {
-        let flat = vec3(-sun.x, 0.0, -sun.z);
+    /// Shadow of a small upright thing: `tall` units high, `size` wide, thrown away from the sun down or up the slope.
+    pub fn shadow(at: Vec3, sun: Vec3, size: f32, tall: f32, a: f32, ground: &Ground) -> Sprite {
+        let flat = vec2(-sun.x, -sun.z);
         let l = flat.length().max(0.02);
         let len = (tall * l / sun.y.max(0.22)).min(tall * 3.0) + size;
-        let mut s = Sprite::new(at + flat / l * (len * 0.5 - size * 0.35) + Vec3::Y * 0.035, size, Vec3::ZERO, a, Pic::Shadow).along(flat / l, len * 0.5 / size);
+        let end = |k: f32| { let p = vec2(at.x, at.z) + flat / l * k; vec3(p.x, ground.surface(p).clamp(at.y - k.abs(), at.y + k.abs()), p.y) };
+        let (p, q) = (end(-size * 0.35), end(len - size * 0.35));
+        let way = (q - p) * 0.5;
+        let mut s = Sprite::new(p + way + Vec3::Y * 0.035, size, Vec3::ZERO, a, Pic::Shadow).along(way.normalize_or(Vec3::X), way.length() / size);
         s.mode = 3.0;
         s
     }
@@ -66,7 +70,7 @@ impl Sprite {
 // ---- library of meshes -------------------------------------------------------------------------------------
 
 #[derive(Default)]
-pub struct Library { pub meshes: Vec<Mesh>, house: usize, far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
+pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: usize, ruins_far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
 /// What a mesh of the library shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
@@ -74,30 +78,42 @@ pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, S
 pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth }
 impl Library {
     pub fn new() -> Library {
-        let mut m = vec![];
+        // First the list of what there is, then all threads build it.
+        let mut m: Vec<Box<dyn Fn() -> Mesh + Send + Sync>> = vec![];
         let house = m.len();
-        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(if kind == Kind::House || v == 0 { models::building(kind, c, e, v) } else { Mesh::default() }); } } } }
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(Box::new(move || if kind == Kind::House || v == 0 { models::building(kind, c, e, v) } else { Mesh::default() })); } } } }
+        let shells = m.len();
+        for way in [Way::Up, Way::Down] { for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(Box::new(move || if kind == Kind::House || v == 0 { shells::shell(kind, c, e, v, way) } else { Mesh::default() })); } } } } }
         let far = m.len();
-        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(models::building_far(kind, c, e)); } } }
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(Box::new(move || models::building_far(kind, c, e))); } } }
+        let ruins_far = m.len();
+        for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(Box::new(move || shells::ruin_far(c, e))); } }
         let people = m.len();
-        for simple in [false, true] { for c in Culture::ALL { for female in [false, true] { for k in 0..6u8 { m.push(models::person(c, female, k > 0, k.saturating_sub(1), simple)); } } } }
+        for simple in [false, true] { for c in Culture::ALL { for female in [false, true] { for k in 0..6u8 { m.push(Box::new(move || models::person(c, female, k > 0, k.saturating_sub(1), simple))); } } } }
         let people_far = m.len();
-        for c in Culture::ALL { for f in [false, true] { m.push(models::person_far(c, f)); } }
+        for c in Culture::ALL { for f in [false, true] { m.push(Box::new(move || models::person_far(c, f))); } }
         let beasts = m.len();
-        for simple in [false, true] { for b in Beast::ALL { m.push(models::beast(b, simple)); } }
+        for simple in [false, true] { for b in Beast::ALL { m.push(Box::new(move || models::beast(b, simple))); } }
         let trees = m.len();
-        for t in 0..10u8 { for v in 0..3 { m.push(models::tree(Tree::from_u8(t), v, false)); } }
+        for t in 0..10u8 { for v in 0..3 { m.push(Box::new(move || models::tree(Tree::from_u8(t), v, false))); } }
         let trees_far = m.len();
-        for t in 0..10u8 { m.push(models::tree(Tree::from_u8(t), 0, true)); }
+        for t in 0..10u8 { m.push(Box::new(move || models::tree(Tree::from_u8(t), 0, true))); }
         let tufts = m.len();
-        for k in 0..5 { m.push(models::tuft(k)); }
+        for k in 0..5 { m.push(Box::new(move || models::tuft(k))); }
         let ships = m.len();
-        for e in 0..EPOCHS as u8 { m.push(models::ship(e)); }
+        for e in 0..EPOCHS as u8 { m.push(Box::new(move || models::ship(e))); }
         let misc = m.len();
-        m.extend([models::boat(), models::cart(), models::cannon(), models::standard(), models::cube(), models::rock(), models::bomb(), models::scaffold(), models::bridge(false), models::bridge(true), models::pier(), Mesh::default()]);
-        Library { meshes: m, house, far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
+        for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default] { m.push(Box::new(f)); }
+        let mut meshes: Vec<Mesh> = (0..m.len()).map(|_| Mesh::default()).collect();
+        let pool = Pool::new(std::thread::available_parallelism().map_or(2, |n| n.get()).min(8));
+        { let s = Split::new(&mut meshes); pool.run(m.len(), |_, i| unsafe { *s.at(i) = m[i]() }); }
+        Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
     }
     pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { let v = if k == Kind::House { v as usize % models::VARIANTS } else { 0 }; self.house + ((k as usize * 4 + c as usize) * EPOCHS + e as usize) * models::VARIANTS + v }
+    /// The same building before it is finished or after its end.
+    pub fn shell(&self, k: Kind, c: Culture, e: u8, v: u16, way: Way) -> usize { self.shells - self.house + self.building(k, c, e, v) + if way == Way::Down { Kind::ALL.len() * Culture::ALL.len() * EPOCHS * models::VARIANTS } else { 0 } }
+    /// Any ruin from afar, with a half side of one unit.
+    pub fn ruin_far(&self, c: Culture, e: u8) -> usize { self.ruins_far + c as usize * EPOCHS + e as usize }
     pub fn building_far(&self, k: Kind, c: Culture, e: u8) -> usize { self.far + (k as usize * 4 + c as usize) * EPOCHS + e as usize }
     /// From this many points per unit on, people and animals show their boots, hands and round heads.
     const CLOSE: f32 = 118.0;
@@ -152,7 +168,7 @@ pub struct Scene {
     pub cloud: Vec<u8>,
     pub drawn: Stats,
     /// Room for everybody who helps to put the scene together.
-    parts: [Part; 3],
+    parts: [Part; 4],
 }
 /// Light on the ground.
 #[derive(Default)]
@@ -204,15 +220,19 @@ impl Scene {
         // The first part has most of the things, so they stay where it puts them.
         std::mem::swap(lists, &mut parts[0].lists);
         std::mem::swap(sprites, &mut parts[0].sprites);
-        let [a, b, c] = parts;
-        let (a, b, c) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new(&mut *b), Mutex::new((&mut *c, lamps, cloud)));
+        let [a, b, c, d] = parts;
+        let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new(&mut *b), Mutex::new(&mut *c), Mutex::new((&mut *d, lamps, cloud)));
         let open = &open[..];
+        let people = &s.frame.people[..];
+        // Animals are quicker to place than people.
+        let half = people.len() / 2 + s.frame.beasts.len().min(people.len()) / 8;
         let job = |k: usize| match k {
-            0 => { let (fx_part, lamps, cloud) = &mut *c.lock().unwrap(); fx.draw(fx_part, &mut lamps.glows, cloud, s); lamps.paint(s); }
-            1 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
-            _ => { let part = &mut *b.lock().unwrap(); part.people(s, open); part.beasts(s, open); part.parties(s); }
+            0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
+            1 => b.lock().unwrap().people(s, open, &people[..half]),
+            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); }
+            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); fx.draw(part, &mut lamps.glows, cloud, s); lamps.paint(s); }
         };
-        if let Some(pool) = pool { pool.run(3, |_, k| job(k)); } else { for k in 0..3 { job(k); } }
+        if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
         std::mem::swap(lists, &mut self.parts[0].lists);
         std::mem::swap(sprites, &mut self.parts[0].sprites);
         *drawn = self.parts[0].drawn;
@@ -349,21 +369,29 @@ impl Part {
             let p = vec3(b.pos.x, y, b.pos.y);
             if !s.view.sees(p, 3.2) { continue; }
             let px = s.view.wide_px(p);
-            let far = px < 8.5 && b.done >= 1.0;
-            let id = if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) };
-            let h = s.lib.meshes[id].height;
+            let far = px < 8.5;
+            // On the map of the whole continent houses are drawn a little larger, or towns would vanish.
+            let scale = 1.0 + 0.45 * smooth(9.0, 3.5, px);
+            let (id, scale, cut, sunk) = if b.ruin > 0 {
+                // A ruin sinks into the grass year by year.
+                let id = if far { s.lib.ruin_far(b.culture, b.epoch) } else { s.lib.shell(b.kind, b.culture, b.epoch, b.seed, Way::Down) };
+                let age = b.ruin as f32 / b.kind.lasts(b.epoch) as f32;
+                (id, if far { scale * b.kind.half() } else { scale }, 1e6, 0.58 * s.lib.meshes[id].height.min(1.0) * age.min(1.0).powf(1.6))
+            } else if b.done < 1.0 {
+                // Walls grow first, then the rafters; the roof comes last.
+                let id = s.lib.shell(b.kind, b.culture, b.epoch, b.seed, Way::Up);
+                (id, scale, (0.05 + s.lib.meshes[id].height * (b.done / 0.93).min(1.0)) * scale, 0.0)
+            } else { (if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) }, scale, 1e6, 0.0) };
             let c = s.ground.map.cell(b.pos);
             let snow = (s.soil.snow(s.ground.map.celsius(c)) * 255.0) as u8;
             let k = hue(b.hue);
             let mut flags = 0;
             if b.lit { flags |= fl::LIT; }
-            if b.ruin > 0 { flags |= fl::RUIN; }
+            // Moss takes its time.
+            if b.ruin > 3 { flags |= fl::RUIN; }
             if s.focus == Focus::Building(b.id) { flags |= fl::PICKED; }
-            // On the map of the whole continent houses are drawn a little larger, or towns would vanish.
-            let scale = 1.0 + 0.45 * smooth(9.0, 3.5, px);
-            let cut = if b.done < 1.0 { 0.06 + h * b.done } else if b.ruin > 0 { h * (0.62 - (b.ruin as f32 * 0.014).min(0.42)) } else { 1e6 };
             let deck = if b.kind == Kind::Dock { s.ground.water(b.pos).0.max(y) } else { y };
-            self.lists[id].push(Inst { pos: [p.x, deck - 0.02, p.z], scale, rot: [b.angle.cos(), b.angle.sin()], cut, phase: s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 70.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
+            self.lists[id].push(Inst { pos: [p.x, deck - 0.02 - sunk, p.z], scale, rot: [b.angle.cos(), b.angle.sin()], cut, phase: s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 30.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
             if b.done < 1.0 && px > 12.0 && !matches!(b.kind, Kind::Wall | Kind::Gate | Kind::Monument) { let r = b.kind.half(); let id = s.lib.misc(Misc::Scaffold); self.lists[id].push(Inst { pos: [p.x, y, p.z], scale: r, rot: [b.angle.cos(), b.angle.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             if b.lit && s.halo > 0.6 && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary) {
                 let late = hash01(b.seed as i32, 3, 8);
@@ -375,12 +403,13 @@ impl Part {
         }
     }
 
-    fn people(&mut self, s: &Shot, open: &[u8]) {
+    fn people(&mut self, s: &Shot, open: &[u8], people: &[PersonView]) {
         let clock = s.clock;
-        for p in &s.frame.people {
+        for p in people {
             if p.flags & pf::AFLOAT != 0 || open[s.ground.chunk_at(p.pos)] != 3 { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
-            let mut at = vec3(q.x, s.ground.surface(q), q.y);
+            let here = s.ground.here(q);
+            let mut at = vec3(q.x, here.surface(), q.y);
             if !s.view.sees(at, 1.0) { continue; }
             let px = s.view.wide_px(at);
             if px < 3.2 { continue; }
@@ -394,7 +423,7 @@ impl Part {
             let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
             let r = (seed >> 9 & 1023) as f32 * 0.0123;
             let mut swims = false;
-            if p.act == Act::Sail { at.y = s.ground.afloat(q); } else { (at.y, swims) = s.ground.footing(q, 0.27 * size); }
+            if p.act == Act::Sail { at.y = here.afloat(); } else { (at.y, swims) = here.footing(0.27 * size); }
             let moving = p.pos.distance_squared(p.prev) > 1e-6;
             let (act, rate) = match p.act {
                 Act::Walk | Act::Carry | Act::Run if !moving => (Act::Stand, 1.4),
@@ -423,7 +452,7 @@ impl Part {
             }
             // Soft contact shadow keeps small figures on the ground.
             if swims {}
-            else if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55))); }
+            else if px > 9.0 && s.halo > 0.6 && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.people += 1;
         }
@@ -433,19 +462,20 @@ impl Part {
         for b in &s.frame.beasts {
             if open[s.ground.chunk_at(b.pos)] != 3 { continue; }
             let q = b.prev.lerp(b.pos, s.alpha);
-            let mut at = vec3(q.x, s.ground.surface(q), q.y);
+            let here = s.ground.here(q);
+            let mut at = vec3(q.x, here.surface(), q.y);
             if !s.view.sees(at, 1.0) { continue; }
             let px = s.view.wide_px(at);
             if px < 4.0 { continue; }
             let grow = (6.5 / (px * 0.5)).clamp(1.0, 1.9) * smooth(4.0, 5.5, px);
             let swims;
-            (at.y, swims) = s.ground.footing(q, 0.30 * b.size * grow);
+            (at.y, swims) = here.footing(0.30 * b.size * grow);
             let moving = b.pos.distance_squared(b.prev) > 1e-6;
             let (act, rate) = match b.act { Act::Run if moving => (Act::Run, 15.0), Act::Walk if moving => (Act::Walk, 8.0), Act::Graze => (Act::Graze, 1.2), Act::Fight => (Act::Run, 12.0), _ => (Act::Stand, 1.0) };
             let d = b.dir.normalize_or(Vec2::X);
             self.lists[s.lib.beast(b.kind, px)].push(Inst { pos: at.to_array(), scale: b.size * grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * rate + (b.seed & 255) as f32, tint: { let c = models::coat(b.kind, b.seed); [c[0], c[1], c[2], 0] }, anim: [act as u8, 0, b.seed as u8, if s.focus == Focus::Beast(b.id) { fl::PICKED } else { 0 }], extra: [0, (b.seed >> 8) as u8, 0, 0] });
             if swims {}
-            else if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55))); }
+            else if px > 9.0 && s.halo > 0.6 { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.27 * b.size * grow, 0.55 * b.size * grow, 0.60 * (1.0 - s.env.night * 0.55), s.ground)); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.26 * b.size * grow, Vec3::ZERO, 0.32 * (1.0 - s.env.night * 0.6), Pic::Shadow).flat()); }
             self.drawn.beasts += 1;
         }

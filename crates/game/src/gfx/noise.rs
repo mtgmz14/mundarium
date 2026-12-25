@@ -35,6 +35,8 @@ pub const CELL: usize = SHEET / 4;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pic { Glow, Smoke, Flame, Spark, Ring, Drop, Flake, Cloud, Smoke2, Cloud2, Star, Shadow, Splash, Leaf, Mist, Dust }
 
+/// How dark a soft shadow is at a share `r` of the way from its middle to its edge.
+pub fn blot(r: f32) -> f32 { smooth(1.0, 0.15, r) * 0.75 }
 pub fn sheet() -> Vec<[u8; 4]> {
     let mut out = vec![[0u8; 4]; SHEET * SHEET];
     for k in 0..16usize {
@@ -53,7 +55,7 @@ pub fn sheet() -> Vec<[u8; 4]> {
                 5 => (smooth(1.0, 0.2, u.abs() * 1.3) * smooth(-1.0, 0.9, -v) * smooth(1.0, 0.85, v.abs()), 1.0),
                 6 => { let s = ((a * 3.0).cos().abs()).powf(6.0); (smooth(0.9, 0.2, r) * (0.35 + 0.65 * s), 1.0) }
                 10 => { let s = (0.05 / (u.abs() + 0.02)).min(1.0) * (1.0 - v.abs()).max(0.0) + (0.05 / (v.abs() + 0.02)).min(1.0) * (1.0 - u.abs()).max(0.0); ((s * 0.5 + (1.0 - r).max(0.0).powi(4)) * edge, 1.0) }
-                11 => (smooth(1.0, 0.15, r) * 0.75, 0.0),
+                11 => (blot(r), 0.0),
                 12 => { let n = fbm(a / std::f32::consts::TAU + 0.5, r * 0.25, 9, 2, 3); (smooth(0.22, 0.0, (r - 0.55 - n * 0.3).abs()) * edge, 1.0) }
                 13 => (smooth(0.55, 0.45, (u * 0.8).hypot(v * 1.6)), 0.85 + 0.15 * (u * 3.0).sin()),
                 _ => { let n = fbm(u * 0.5 + 0.5, v * 0.5 + 0.5, 3, 4, 127); (smooth(0.95, 0.0, r) * (0.45 + 0.55 * n), 0.9 + 0.1 * n) }

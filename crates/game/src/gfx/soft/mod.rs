@@ -25,14 +25,16 @@ use grove::Grove;
 use land::Land;
 use raster::*;
 use shade::Shade;
+use std::sync::OnceLock;
 use things::*;
 
 pub struct Soft {
     pool: Pool,
     art: Art,
-    models: Vec<Model>,
+    /// Made when they are first seen: no world shows more than a part of them.
+    models: Vec<OnceLock<Model>>,
     sorts: Vec<Sort>,
-    casts: Vec<Cast>,
+    casts: Vec<OnceLock<Cast>>,
     /// Which meshes move by themselves.
     alive: Vec<bool>,
     tints: Tints,
@@ -66,24 +68,13 @@ impl Soft {
     pub fn new(lib: &Library, threads: usize) -> Soft {
         let pool = Pool::new(threads);
         let n = lib.meshes.len();
-        let mut models: Vec<Option<Model>> = (0..n).map(|_| None).collect();
-        { let s = Split::new(&mut models); pool.run(n, |_, i| unsafe { *s.at(i) = Some(Model::new(&lib.meshes[i])) }); }
         let sorts: Vec<Sort> = (0..n).map(|i| lib.sort(i)).collect();
-        let casts = (0..n).map(|i| {
-            let m = &lib.meshes[i];
-            if m.index.is_empty() { return Cast::None; }
-            match sorts[i] {
-                Sort::House | Sort::HouseFar | Sort::Ship | Sort::Misc => { let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos); Cast::Solid(m.index.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() > 0.03).collect()) }
-                Sort::Tree(k, _) => Cast::Crown { r: m.radius * 0.88, h: m.height, sharp: if k == 3 { 1.0 } else { 0.0 } },
-                _ => Cast::None,
-            }
-        }).collect();
         let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb].map(|m| lib.misc(m));
         let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
-        Soft { pool, art: Art::new(), models: models.into_iter().map(|m| m.unwrap()).collect(), sorts, casts, alive, tints: Tints::new(), loom: loom::Loom::default(), land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, actors, weight: vec![], tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
+        Soft { pool, art: Art::new(), models: (0..n).map(|_| OnceLock::new()).collect(), sorts, casts: (0..n).map(|_| OnceLock::new()).collect(), alive, tints: Tints::new(), loom: loom::Loom::default(), land: Land::new(), grove: Grove::new(), crowd: Crowd::new(), stand: stand::Stand::default(), outs, actors, weight: vec![], tiles, puffs: vec![], puff_bins: vec![], smooth_edges: true, times: Times::default(), owed: 0.0, pace: 1.0 }
     }
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); self.loom.forget(); }
@@ -95,6 +86,21 @@ impl Soft {
     }
 
     pub fn pool(&self) -> &Pool { &self.pool }
+    /// Prepares the models of what is seen for the first time.
+    fn meet(&self, scene: &Scene, lib: &Library) {
+        let new: Vec<usize> = scene.lists.iter().enumerate().filter(|(i, l)| !l.is_empty() && self.models[*i].get().is_none()).map(|x| x.0).collect();
+        self.pool.run(new.len(), |_, n| {
+            let i = new[n];
+            let m = &lib.meshes[i];
+            self.models[i].get_or_init(|| Model::new(m));
+            self.casts[i].get_or_init(|| match self.sorts[i] {
+                _ if m.index.is_empty() => Cast::None,
+                Sort::House | Sort::HouseFar | Sort::Ship | Sort::Misc => { let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos); Cast::Solid(m.index.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-6).collect()) }
+                Sort::Tree(k, _) => Cast::Crown { r: m.radius * 0.88, h: m.height, sharp: if k == 3 { 1.0 } else { 0.0 } },
+                _ => Cast::None,
+            });
+        });
+    }
     /// Draws one picture into `frame`, or only a coarse one if `whole` is how the entire window sees the world: then
     /// [`Soft::weave`] has to follow. `aim` is the time a frame should take, in milliseconds (0: as long as it needs);
     /// `veil` the strength of the map laid over the land, `ahead` what will be seen next.
@@ -105,6 +111,7 @@ impl Soft {
         let (w, h) = (size.0 as usize, size.1 as usize);
         let calm = env.calm();
         assert_eq!(frame.len(), w * h);
+        self.meet(scene, lib);
         let fog = (env.air(zoom), env.dawn(zoom));
         let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
         let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
@@ -177,7 +184,7 @@ impl Soft {
         pool_run(&self.pool, jobs.len(), |id, j| {
             let out = unsafe { outs.at(id) };
             let (mesh, a, b) = jobs[j];
-            let model = &models[mesh];
+            let model = models[mesh].get().unwrap();
             for k in &scene.lists[mesh][a..b] {
                 let mut k = *k;
                 // Shadows know the true lie of the land; the thing itself stands on the simplified one.
@@ -225,16 +232,19 @@ impl Soft {
                     }
                     s => {
                         let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else { 0.0 };
-                        let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
-                        let spot = Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) };
+                        // Things at rest keep their colours for a while and rarely ask how bright it is.
+                        let spot = || {
+                            let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
+                            Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) }
+                        };
                         // What moves by itself is drawn point by point, the rest is woven.
                         let (sun, grid, out, px) = match (&sun_whole, &wide) { (Some(s), Some(g)) if alive[mesh] => (s, g, unsafe { actors.at(id) }, px * view.fine), _ => (&sun, &grid, &mut *out, px) };
                         let small = s == Sort::PersonFar || s == Sort::Person && px < NEAR;
-                        if small || s == Sort::Beast && px < NEAR * 0.85 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot, grid, out) { sun.speck(model, k, spot, grid, if small { 0.17 } else { 0.30 }, out); } }
+                        if small || s == Sort::Beast && px < NEAR * 0.85 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot(), grid, out) { sun.speck(model, k, spot(), grid, if small { 0.17 } else { 0.30 }, out); } }
                         else if let (Some(s), Some(g), false) = (&sun_whole, &wide, alive[mesh]) {
-                            sun.place(model, k, spot, grid, px, Parts::Still, Some(tints), out);
-                            if model.lively { s.place(model, k, spot, g, px * view.fine, Parts::Moving, Some(tints), unsafe { actors.at(id) }); }
-                        } else { sun.place(model, k, spot, grid, px, Parts::All, Some(tints), out); }
+                            sun.place(model, k, &spot, grid, px, Parts::Still, Some(tints), out);
+                            if model.lively { s.place(model, k, &spot, g, px * view.fine, Parts::Moving, Some(tints), unsafe { actors.at(id) }); }
+                        } else { sun.place(model, k, &spot, grid, px, Parts::All, Some(tints), out); }
                     }
                 }
             }
@@ -289,9 +299,10 @@ impl Soft {
             mark(0);
             land.draw(t);
             mark(1);
-            small(t, outs, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
+            small(t, outs, crowd, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
                 Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
                 Late::Dash(d) => dash(t, d),
+                Late::Blot(d) => blot(t, d),
                 Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
                 Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h, rim: &im.rim }); }
             });
@@ -330,12 +341,13 @@ impl Soft {
                     match l {
                         Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
                         Late::Dash(d) => dash(t, d),
+                        Late::Blot(d) => blot(t, d),
                         Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
                         Late::Stamp { .. } => {}
                     }
                 }
                 // Small figures alone go straight onto the picture, from the farthest to the nearest.
-                if !solid { small(&mut loom::Ledge::new(rows, w, (cx, cx + cw), cy, under), actors, bin, late, |t, l| one(t, l, crowd)); continue; }
+                if !solid { small(&mut loom::Ledge::new(rows, w, (cx, cx + cw), cy, under), actors, crowd, bin, late, |t, l| one(t, l, crowd)); continue; }
                 let mut p = finish::Patches::default();
                 let (ox, oy) = (cx as f32, cy as f32);
                 for o in actors {
@@ -343,6 +355,7 @@ impl Soft {
                     for &(_, i) in &o.late_bins[bin] { match &o.late[i as usize] {
                         Late::Dot { x0, y0, x1, y1, .. } => p.touch(x0 - ox, y0 - oy, x1 - ox, y1 - oy),
                         Late::Dash(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
+                        Late::Blot(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
                         Late::Figure { put, picture } => { let c = &crowd.pictures[*picture as usize].as_ref().unwrap().cut; p.touch(put.x - ox, put.y - oy, put.x + c.w as f32 * put.f - ox, put.y + c.h as f32 * put.f - oy); }
                         Late::Stamp { .. } => {}
                     } }
@@ -350,7 +363,7 @@ impl Soft {
                 let t = unsafe { tiles.at(id) };
                 let hidden = finish::lay_out(t, rows, w, (cx, cy), cw, under, &p);
                 for o in actors { paint_all(t, o, bin, art); }
-                small(t, actors, bin, late, |t, l| one(t, l, crowd));
+                small(t, actors, crowd, bin, late, |t, l| one(t, l, crowd));
                 finish::take_in(t, rows, w, (cx, cy), cw, edges, hidden.then_some(under), &p);
             }
             then(b, rows);
@@ -398,13 +411,35 @@ impl Soft {
 }
 /// People drawn as small pictures become bodies with moving limbs from this many points of the window per unit on.
 const NEAR: f32 = 53.0;
-/// Draws the late things of one tile, the farthest first.
-fn small<T>(t: &mut T, outs: &[Out], bin: usize, n: usize, f: impl Fn(&mut T, &Late)) {
+/// Draws the late things of one tile, the farthest first. They lie in the caches of other cores and all over the memory, so
+/// they are asked for a little ahead.
+fn small<T>(t: &mut T, outs: &[Out], crowd: &crowd::Crowd, bin: usize, n: usize, f: impl Fn(&mut T, &Late)) {
     if n == 0 { return; }
     let mut late: Vec<(f32, u32, u32)> = Vec::with_capacity(n);
     for (w, o) in outs.iter().enumerate() { late.extend(o.late_bins[bin].iter().map(|l| (l.0, w as u32, l.1))); }
     late.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, w, i) in late { f(t, &outs[w as usize].late[i as usize]); }
+    let get = |i: usize| late.get(i).map(|&(_, w, i)| &outs[w as usize].late[i as usize]);
+    let picture = |l: Option<&Late>| if let Some(Late::Figure { picture, .. }) = l { Some(&crowd.pictures[*picture as usize]) } else { None };
+    for i in 0..9 { if let Some(l) = get(i) { soon(l); } }
+    for i in 0..5 { if let Some(p) = picture(get(i)) { soon(p); } }
+    for i in 0..late.len() {
+        if let Some(l) = get(i + 9) { soon(l); }
+        if let Some(p) = picture(get(i + 5)) { soon(p); }
+        if let Some(Some(p)) = picture(get(i + 2)) { p.cut.soon(); }
+        f(t, get(i).unwrap());
+    }
+}
+/// Asks for something that will be needed in a moment.
+#[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
+pub fn soon<T>(v: &T) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let at = v as *const T as *const i8;
+        _mm_prefetch::<_MM_HINT_T0>(at);
+        _mm_prefetch::<_MM_HINT_T0>(at.add(std::mem::size_of::<T>().max(1) - 1));
+    }
 }
 /// How particles are shared out when the picture is woven: `out` takes those that are too thin and too quick for it, in
 /// points of the window, and the land tells what floats high above it.
@@ -412,6 +447,7 @@ struct Slight<'a> { view: &'a View, grid: &'a Grid, out: &'a mut Out, land: &'a 
 impl Slight<'_> {
     /// Takes a particle if it is small enough.
     fn take(&mut self, s: &Sprite, at: Vec3, art: &Art) -> bool {
+        if s.pic as u8 == crate::gfx::noise::Pic::Shadow as u8 { return self.blot(s, at); }
         if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
         // The bright part of a picture is less than half as wide as the whole. A leaf is broader and much shorter.
         let (wide, long) = if s.pic as u8 == crate::gfx::noise::Pic::Leaf as u8 { if s.mode < 0.5 { (0.48, 0.0) } else { (0.62, 0.33) } } else { (0.385, 0.92) };
@@ -425,6 +461,22 @@ impl Slight<'_> {
         self.out.late.push(Late::Dash(d));
         let bins = &mut self.out.late_bins;
         self.grid.touch(e[0], e[1], e[2], e[3], |b| bins[b].push((w, id)));
+        true
+    }
+}
+impl Slight<'_> {
+    /// Shadows of those who walk go with them. Woven into the land they would leave a trail of dots behind.
+    fn blot(&mut self, s: &Sprite, at: Vec3) -> bool {
+        let (a, b) = if s.mode > 2.5 { let d = Vec3::from_array(s.dir); (d * s.size * s.long, d.cross(Vec3::Y).normalize_or(Vec3::X) * s.size) } else if s.mode > 0.5 && s.mode < 1.5 { (Vec3::X * s.size, Vec3::Z * s.size) } else { return false };
+        let (Some((c, w)), Some((pa, wa)), Some((pb, wb))) = (self.view.project(at), self.view.project(at + a), self.view.project(at + b)) else { return true };
+        // The land drawn here is a little simpler than the true one, and a shadow must not sink into it.
+        let z = 1.0015 / w;
+        let d = Blot { c: c.to_array(), a: (pa - c).to_array(), b: (pb - c).to_array(), z: [z, 1.0015 / wa - z, 1.0015 / wb - z], dark: s.col[3].min(1.0) };
+        let (id, e) = (self.out.late.len() as u32, d.ends());
+        self.out.late.push(Late::Blot(d));
+        let bins = &mut self.out.late_bins;
+        // Everything else stands on the ground and comes later.
+        self.grid.touch(e[0], e[1], e[2], e[3], |b| bins[b].push((-1.0, id)));
         true
     }
 }
@@ -461,13 +513,13 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
     }
 }
 /// Everything that throws a shadow on the ground, ready to be laid into a table.
-fn casters<'a>(casts: &'a [Cast], sorts: &'a [Sort], scene: &'a Scene) -> impl Fn(&mut Shade) + Sync + 'a {
+fn casters<'a>(casts: &'a [OnceLock<Cast>], sorts: &'a [Sort], scene: &'a Scene) -> impl Fn(&mut Shade) + Sync + 'a {
     move |s: &mut Shade| {
             for (i, list) in scene.lists.iter().enumerate() {
-                if list.is_empty() || matches!(casts[i], Cast::None) { continue; }
+                let Some(cast) = casts[i].get().filter(|c| !list.is_empty() && !matches!(c, Cast::None)) else { continue };
                 for k in list {
                     let at = Vec3::from_array(k.pos);
-                    match &casts[i] {
+                    match cast {
                         Cast::Crown { r, h, sharp } => { let r = r * k.scale; if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, h * k.scale, *sharp); } }
                         Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * k.rot[1], p.y.min(top), p.x * k.rot[1] + p.z * k.rot[0]) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
                         Cast::None => {}

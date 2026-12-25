@@ -76,6 +76,21 @@ fn lattice(x: f32, y: f32, s: u32) -> f32 {
     lerp(lerp(h(0, 0), h(1, 0), u), lerp(h(0, 1), h(1, 1), u), v)
 }
 
+/// What is found at one point of the land.
+#[derive(Clone, Copy)]
+pub struct Here { land: f32, /** Water surface and depth. */ level: f32, deep: f32, /** A bridge leads over it. */ deck: bool }
+impl Here {
+    /// Where feet or keels rest: ground, water or the deck of a bridge.
+    pub fn surface(self) -> f32 { if self.deep <= 0.0 { self.land } else if self.deck { self.level + 0.24 } else if self.deep < 0.35 { self.land } else { self.level } }
+    /// Where a boat rests, also below a bridge.
+    pub fn afloat(self) -> f32 { if self.deep > 0.0 { self.level } else { self.land } }
+    /// The same for a body that can swim: in deep water it sinks in by `draught`. Also says whether it swims.
+    pub fn footing(self, draught: f32) -> (f32, bool) {
+        if self.deep <= 0.0 { return (self.land, false); }
+        if self.deck { return (self.level + 0.24, false); }
+        (self.land.max(self.level - draught), self.deep > draught)
+    }
+}
 impl Ground {
     pub fn new(w: usize, h: usize) -> Ground {
         let n = w * h;
@@ -345,25 +360,14 @@ impl Ground {
         let k = |i: usize| lerp(lerp(self.wet[o][i], self.wet[o + 1][i], fx), lerp(self.wet[o + self.fw][i], self.wet[o + self.fw + 1][i], fx), fy);
         (k(0), k(1))
     }
+    /// Ground and water at one point, for several questions about it.
+    #[inline]
+    pub fn here(&self, p: Vec2) -> Here {
+        let (land, (level, deep)) = (self.height(p), self.water(p));
+        Here { land, level, deep, deck: deep > 0.0 && self.map.depth(self.map.cell(p)) > SHALLOW && self.map.on_road(p) }
+    }
     /// Where feet or keels rest: ground, water or the deck of a bridge.
-    pub fn surface(&self, p: Vec2) -> f32 {
-        let g = self.height(p);
-        let (l, d) = self.water(p);
-        if d <= 0.0 { return g; }
-        let c = self.map.cell(p);
-        if self.map.depth(c) > SHALLOW && self.map.on_road(p) { l + 0.24 } else if d < 0.35 { g } else { l }
-    }
-    /// Where a boat rests, also below a bridge.
-    pub fn afloat(&self, p: Vec2) -> f32 { let (l, d) = self.water(p); if d > 0.0 { l } else { self.height(p) } }
-    /// The same for a body that can swim: in deep water it sinks in by `draught`. Also says whether it swims.
-    pub fn footing(&self, p: Vec2, draught: f32) -> (f32, bool) {
-        let g = self.height(p);
-        let (l, d) = self.water(p);
-        if d <= 0.0 { return (g, false); }
-        let c = self.map.cell(p);
-        if self.map.depth(c) > SHALLOW && self.map.on_road(p) { return (l + 0.24, false); }
-        (g.max(l - draught), d > draught)
-    }
+    pub fn surface(&self, p: Vec2) -> f32 { self.here(p).surface() }
     pub fn normal(&self, p: Vec2) -> Vec3 { let e = 0.45; vec3(self.height(p - vec2(e, 0.0)) - self.height(p + vec2(e, 0.0)), 2.0 * e, self.height(p - vec2(0.0, e)) - self.height(p + vec2(0.0, e))).normalize() }
     pub fn place(&self, p: Vec2) -> Vec3 { vec3(p.x, self.surface(p), p.y) }
     /// First point where a ray meets the land or the water.

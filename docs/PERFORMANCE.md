@@ -72,6 +72,27 @@ Co dały poszczególne kroki w widoku tłumu: prostsze modele ludzi i zwierząt 
 gęstości według obciążenia → 59,0, przesuwanie starego obrazu 4,2 → 3,0 ms na jednym wątku, drobniejsze łaty 8×8 przy
 łączeniu i rzadsza siatka terenu ok. 1 ms na klatkę.
 
+### Późny, zaludniony świat z daleka
+Pomiary powyżej są ze świata z roku 125. Kontynent z roku 300 (6,2 tys. mieszkańców, 58 miast, 3 tys. budynków w kadrze) był
+trudniejszy: z daleka 51–57 kl./s. `perf` w maszynie wirtualnej nie działa, więc napisałem na chwilę próbnik na sygnale
+`SIGPROF`, który zapisuje adres wykonywanej instrukcji. Co pokazał i co z tym zrobiłem:
+
+| Co kosztowało | przed | po | jak |
+|---|---|---|---|
+| daleki dom | 3,1 µs | 1,8 µs | cztery trójkąty naraz; barwy i światło liczone tylko wtedy, gdy są potrzebne; dwa miejsca w pamięci barw zamiast jednego |
+| mała postać na gotowym obrazie | 653 ns | 282 ns | odległości czytane raz na postać, liczby całkowite zamiast zmiennoprzecinkowych |
+| „o ile uproszczony teren leży nad prawdziwym” | 7 % całej pracy | poniżej 1 % | tabela na kawałek mapy zamiast liczenia dla każdej rzeczy w każdej klatce |
+| układanie sceny | 2,4 ms | 1,3–1,5 ms | ludzie dzieleni między dwa wątki, listy ułożone według miejsca na mapie |
+
+Obraz się przy tym nie zmienił: dziewięć widoków porównanych punkt po punkcie przed i po.
+
+| Widok (6,2 tys. mieszkańców, 1920×1080) | przed | po | praca nad klatką po, mediana / 95. centyl |
+|---|---|---|---|
+| okolica z odległości 200 | 55–58 kl./s | **59,2–59,8** | 11,9 / 19,1 ms |
+| cały świat (370) | 51–56 | **57–59** | 13,4 / 22 ms |
+
+W świecie z roku 125 (5,5 tys.) jest teraz: miasto 60,0, tłum z bliska 59,5, okolica 59,9, cały świat 59,1 kl./s.
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 

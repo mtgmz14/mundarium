@@ -41,8 +41,8 @@ impl World {
     /// Calls people together for a journey. `None` when there is no way to the goal.
     pub fn start_party(&mut self, errand: Errand, state: Id, from: Id, town: Id, cell: usize, men: Vec<Id>) -> Option<Id> {
         if men.is_empty() { return None; }
-        let t = self.towns.get(from)?;
-        let (base, r) = (t.pos, t.radius);
+        let r = self.towns.get(from)?.radius;
+        let base = self.square(from);
         let goal = self.map.center(cell);
         let mut pos = base;
         let mut path = vec![];

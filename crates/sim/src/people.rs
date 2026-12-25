@@ -12,6 +12,8 @@ use glam::{Vec2, vec2};
 pub const PACE: f32 = 0.145;
 /// Food eaten by an adult in a year.
 pub const RATION: f32 = 12.0;
+/// Nobody lingers on ground with more fallout than this.
+const POISONED: u8 = 45;
 const CARE: u64 = 20;
 
 impl World {
@@ -159,6 +161,10 @@ impl World {
         let settled = if self.map.rad[self.map.cell(p.pos)] > 40 { 0.15 } else { 1.0 };
         let chance = 0.40 * p.culture.traits().fertility * food * roof * modern * settled * smooth(44.0, 34.0, age) * (0.6 + p.mood * 0.6) * if blessed { 1.7 } else { 1.0 };
         if !self.rng.chance(chance * dt) { return; }
+        // Narrow streets and a crowded country make small families. Towns stop growing long before they swallow the woods between them.
+        let crowd = (n / self.ease(town)).max(self.press(t.pos)).powi(4);
+        if !self.rng.chance(1.0 / (1.0 + crowd * 0.41)) { return; }
+        let p = &self.people[id];
         let (culture, father, pos, home, line, mt) = (p.culture, p.spouse, p.pos, p.home, p.line, p.traits);
         let ft = self.people.get(father).map_or(0, |f| f.traits);
         let female = self.rng.chance(0.5);
@@ -253,7 +259,8 @@ impl World {
     /// home. Who finds none stays with whoever lives nearby.
     fn head_home(&mut self, id: Id) {
         let (pos, town) = (self.people[id].pos, self.people[id].town);
-        let c = self.dry(self.towns[town].pos, self.towns[town].pos);
+        let heart = self.square(town);
+        let c = self.dry(heart, heart);
         match self.route(pos, c, false, true) {
             Some(path) => { let now = self.tick; let p = &mut self.people[id]; p.path = path; p.plan = Plan::Join; p.stage = 0; p.cell = c as u32; p.until = now + 1; p.inside = false; }
             None => { self.people[id].stage = 0; self.homeless(id); }
@@ -309,12 +316,13 @@ impl World {
         let (age, town, home, job, tired, pos) = (p.age(self.tick), p.town, p.home, p.job, p.tired, p.pos);
         let t = &self.towns[town];
         let (tpos, radius) = (t.pos, t.radius);
+        let heart = self.square(town);
         if pos.distance(tpos) > radius + 45.0 || p.plan == Plan::None && p.stage > 2 { self.head_home(id); return; }
         if p.load.is_some() { self.haul(id); return; }
         if tired > lerp(1.0, 0.5, night) {
             let bed = if self.buildings.get(home).is_some_and(|b| b.ready()) { Some(home) } else { self.lodging(town, id) };
             if bed.is_none_or(|b| !self.go_to_building(id, b, Plan::Sleep, 0)) {
-                let c = self.dry(tpos + self.in_disc_of(id, 3.0), tpos);
+                let c = self.dry(heart + self.in_disc_of(id, 3.0), heart);
                 self.people[id].goal = Id::NONE;
                 self.go(id, c, Plan::Sleep, 0);
             }
@@ -322,9 +330,9 @@ impl World {
         }
         if age < 14.0 {
             // Children play near home.
-            let from = self.buildings.get(home).map_or(tpos, |b| b.pos);
+            let from = self.buildings.get(home).map_or(heart, |b| b.pos);
             let q = from + self.in_disc(4.5);
-            let c = self.dry(q, tpos);
+            let c = self.dry(q, heart);
             let plan = if self.rng.chance(0.5) { Plan::Meet } else { Plan::Stroll };
             self.go(id, c, plan, 0);
             return;
@@ -336,14 +344,14 @@ impl World {
                 let shrine = self.towns[town].buildings.iter().copied().find(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && matches!(b.kind, Kind::Shrine | Kind::Monument)));
                 if let Some(b) = shrine { self.go_to_building(id, b, Plan::Pray, 0); return; }
             }
-            let q = tpos + self.in_disc(4.0);
-            let c = self.dry(q, tpos);
+            let q = heart + self.in_disc(4.0);
+            let c = self.dry(q, heart);
             self.go(id, c, Plan::Meet, 0);
             return;
         }
         if job != Job::None && self.find_work(id, job, pos, town, tpos, radius) { return; }
-        let q = tpos + self.in_disc(radius * 0.6);
-        let c = self.dry(q, tpos);
+        let q = heart + self.in_disc(radius * 0.6);
+        let c = self.dry(q, heart);
         self.go(id, c, Plan::Stroll, 0);
     }
     /// Whoever has no house of their own finds a bed with others, always under the same roof. Only a new camp sleeps on the ground.
@@ -352,10 +360,18 @@ impl World {
         if roofs.is_empty() { None } else { Some(roofs[who.slot() % roofs.len()]) }
     }
     fn in_disc_of(&self, id: Id, r: f32) -> Vec2 { let a = (id.0 % 628) as f32 * 0.01; vec2(m::cos(a), m::sin(a)) * r }
-    /// The cell under `p` if one can stand there, otherwise the fallback.
-    /// The closest place to `p` where one can stand without wet feet. Far out in the water there is none: then `or`.
+    /// Where a town comes together: in its middle, or, while that is poisoned, burning or under water, by the nearest house
+    /// where one can stand in safety.
+    pub fn square(&self, town: Id) -> Vec2 {
+        let t = &self.towns[town];
+        let safe = |p: Vec2| { let c = self.map.cell(p); self.map.rad[c] < POISONED && self.map.lava[c] <= 0.0 && self.map.fire[c] == 0 && self.map.depth(c) < 0.4 };
+        if safe(t.pos) { return t.pos; }
+        let homely = |b: &&Building| b.ready() && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) && safe(b.pos);
+        t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(homely).map(|b| b.pos).min_by(|a, b| a.distance_squared(t.pos).total_cmp(&b.distance_squared(t.pos))).unwrap_or(t.pos)
+    }
+    /// The closest place to `p` where one can stand without wet feet or falling ill. Far out in the water there is none: then `or`.
     pub fn dry(&self, p: Vec2, or: Vec2) -> usize {
-        let good = |c: usize| self.map.occ[c] == 0 && (self.map.depth(c) < 0.08 || self.map.road[c] != 0);
+        let good = |c: usize| self.map.occ[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < 0.08 || self.map.road[c] != 0);
         if !self.map.inside(p) { return self.map.cell(or); }
         let c = self.map.cell(p);
         if good(c) { return c; }
