@@ -143,7 +143,11 @@ impl Canvas {
     /// Light and season of the ground in the last picture, if they may lag behind the time.
     pub fn laid(&self) -> Option<crate::gfx::env::Env> { match &self.back { Back::Mill { soft, .. } => soft.land.lit_for().copied(), _ => None } }
 }
-fn bytes(p: &[u32]) -> Vec<u8> { p.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect() }
+fn bytes(p: &[u32]) -> Vec<u8> {
+    let mut o = vec![0; p.len() * 4];
+    for (q, c) in o.chunks_exact_mut(4).zip(p) { q.copy_from_slice(&((c >> 16 & 0xff) | (c & 0xff00) | (c & 0xff) << 16 | 0xff00_0000).to_le_bytes()); }
+    o
+}
 
 /// Shrinks a picture to a small one for the list of saved worlds, keeping the middle.
 pub fn thumbnail((w, h, px): &(u32, u32, Vec<u8>), tw: usize, th: usize) -> (u16, u16, Vec<u8>) {
@@ -168,6 +172,8 @@ pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn colours_change_places_for_a_file() { assert_eq!(super::bytes(&[0x0012_3456, 0xff_ab_cd_ef]), [0x12, 0x34, 0x56, 255, 0xab, 0xcd, 0xef, 255]); }
     #[test]
     fn small_picture_keeps_the_middle() {
         // Left half red, right half blue, in a wide picture.
