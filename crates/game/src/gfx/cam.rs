@@ -25,7 +25,7 @@ pub struct Camera {
 pub struct View { /** Points of the window for one drawn point, in a row or in a column. */ pub fine: f32, /** The same as far as the ground is concerned, which may be plainer. */ pub land: f32, pub vp: Mat4, pub inv: Mat4, pub eye: Vec3, pub fwd: Vec3, pub right: Vec3, pub up: Vec3, pub size: Vec2, pub near: f32, pub far: f32, pub scale: f32, pub planes: [Vec4; 6] }
 
 /// A view that will be needed in a moment, so that the ground can be painted before the eye gets there.
-pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool }
+pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool, /** The eye rests, and nothing is in a hurry. */ pub still: bool }
 
 pub fn persp(fov: f32, aspect: f32, n: f32, f: f32) -> Mat4 {
     let k = 1.0 / (fov * 0.5).tan();

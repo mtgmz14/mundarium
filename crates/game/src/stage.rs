@@ -139,7 +139,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false, still: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -274,12 +274,13 @@ impl Stage {
         let land = self.drawn.land;
         // What will be seen next: the end of a flight, or else the way things are moving now, with a rim around the picture.
         self.ahead = match self.flight.as_ref().map(Flight::goal) {
-            Some((goal, left)) => Ahead { view: View { fine, land: fine, ..goal.view(inner) }, at: goal.at, dist: goal.dist, soon: left < 0.7 },
+            Some((goal, left)) => Ahead { view: View { fine, land: fine, ..goal.view(inner) }, at: goal.at, dist: goal.dist, soon: left < 0.7, still: false },
             None => {
                 let (c, m, s) = (self.cam, self.motion, 0.55);
                 let by = (vec2(m[0], m[1]) * s).clamp_length_max(c.dist * 0.8);
                 let to = Camera { at: c.at + by, dist: (c.dist * (m[2] * s).clamp(-0.7, 0.7).exp()).clamp(Camera::NEAR, c.farthest()), yaw: c.yaw + (m[3] * s).clamp(-0.5, 0.5), ..c };
-                Ahead { view: View { fine, land, ..to.wide(inner, 1.12) }, at: to.at, dist: to.dist, soon: false }
+                let still = by.length() < c.dist * 0.004 && m[2].abs().max(m[3].abs()) < 0.01;
+                Ahead { view: View { fine, land, ..to.wide(inner, 1.12) }, at: to.at, dist: to.dist, soon: false, still }
             }
         };
         let Some(p) = &self.parcel else { return };

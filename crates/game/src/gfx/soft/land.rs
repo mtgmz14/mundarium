@@ -26,21 +26,43 @@ const TOPE: usize = SIDE.trailing_zeros() as usize;
 const PATIENCE: f32 = 1.2;
 /// For how many seconds more the coarse pictures of places out of sight may lag behind.
 const STALE: f32 = 8.0;
+/// Rows of a picture painted in one go. After each a worker looks whether its time is up, and puts the picture aside if so:
+/// between two frames there is hardly ever time for a whole one.
+const STRIP: usize = 22;
 /// Urgency of work that has to be done at once, whatever time there is.
 const URGENT: f32 = -10.0;
 
+/// A picture put aside half painted: what has to be painted, the first row still to do, and the light laid so far, that of
+/// now and that of the next moment, if any.
+#[derive(Clone, Copy, Debug)]
+struct Part { rect: [usize; 4], row: usize, id: u32, next: u32 }
+/// The smallest box around two others.
+fn around(a: Option<[usize; 4]>, b: [usize; 4]) -> [usize; 4] { a.map_or(b, |a| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) }
+
 #[derive(Default)]
-struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
+struct Pic { part: Option<Part>, lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
 
 /// A square of land to draw with a picture that covers it. Place and size in cells, `n` squares along each side.
 #[derive(Clone, Copy, Debug)]
-pub struct Item { slot: u16, x: usize, z: usize, size: usize, n: usize, first: usize, bbox: [i32; 4], px: f32 }
+pub struct Item { slot: u16, x: usize, z: usize, size: usize, n: usize, first: usize, /** Where the light over it was kept in the last frame, if that is still good. */ old: Option<u32>, bbox: [i32; 4], px: f32 }
+
+/// Light over a corner of a net against the light in the picture, before mist and dark corners; see `Knot`. It takes longer
+/// to find out than all the rest and changes slowly, so it is kept for a few frames.
+#[derive(Clone, Copy, Default, Debug)]
+struct Gain { by: [f32; 3], pale: [f32; 3], off: f32 }
+/// Where the light over a net was put in the last frame, for which picture, and in which frame it was found.
+#[derive(Clone, Copy, Default, Debug)]
+struct Trace { place: [u16; 4], slot: u16, was: Shine, frame: u64, first: u32, made: u64 }
+/// Nets remembered from one frame to the next; two that share a place are only worked out more often.
+const TRACES: usize = 4096;
+/// Every net gets the light of now once in so many frames.
+const TURNS: usize = 4;
 
 /// Moment for which pictures are lit, with everything needed to do it.
 struct Moment { light: Light, ready: bool, /** Another map lies over the land: nothing lit before may be shown any more. */ recast: bool }
 
 /// Work on the ground that may go on while a frame is being put together.
-pub struct Desk { slot: usize, lv: usize, tx: usize, tz: usize, job: Job, paint: Paint, lit: Vec<u32>, next: Vec<u32>, rect: [usize; 4], both: bool, /** The light of the next moment is laid along with that of this one. */ twin: bool, table: Option<Shade>, pub ms: f32 }
+pub struct Desk { slot: usize, lv: usize, tx: usize, tz: usize, job: Job, paint: Paint, lit: Vec<u32>, next: Vec<u32>, rect: [usize; 4], /** The first row to be painted, and the first one that is left when it is put aside. */ rows: [usize; 2], /** A picture that has not been there before. */ fresh: bool, /** The one on the screen stays until this is ready. */ both: bool, /** The light of the next moment is laid along with that of this one. */ twin: bool, table: Option<Shade>, pub ms: f32 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Job { /** Something new or changed on the land. */ Paint, /** Light of the next moment. */ Relight, /** Shadows over the whole map. */ Wide, /** Sharp shadows around the eye. */ Near, /** The same for the light of now, when the eye has moved on. */ Side }
 /// Where sharp shadows are needed: corner and size of the table, samples to a cell, and the part that must not be missing.
@@ -53,6 +75,10 @@ pub struct Land {
     index: Vec<Vec<u16>>,
     pub items: Vec<Item>,
     pub nodes: Vec<Knot>,
+    /// Light over the corners in this frame and in the last one, and where to find it.
+    gains: Vec<Gain>, before: Vec<Gain>, traces: Vec<Trace>,
+    /// How bright the ground was in the last frames where it is level, turned to the sun, or slopes to one of four sides.
+    bright: [[Vec3; 6]; TURNS],
     /// Pictures asked for and not ready: urgency, level, column, row, and whether the eye misses them now.
     wanted: Vec<(f32, usize, usize, usize, bool)>,
     /// How many pictures the view needs, and how much of the usual sharpness they get so that all fit in memory.
@@ -141,7 +167,7 @@ fn stream(x: f32) -> f32 { x - x.floor() }
 /// Puts a used buffer aside. A few dozen are enough for the largest wave.
 fn keep(spare: &mut Vec<Vec<u32>>, v: Vec<u32>) { if v.capacity() > 0 && spare.len() < 48 { spare.push(v); } }
 /// As much of the light of a moment as is needed to tell how a picture lit in it would look in that of another.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Shine { dir: Vec3, sun: Vec3, sky: Vec3, low: Vec3, heat: f32, season: f32 }
 impl Shine {
     fn of(e: &Env) -> Shine { Shine { dir: e.sun, sun: e.sun_col, sky: e.sky, low: e.low, heat: e.heat, season: e.season } }
@@ -170,11 +196,11 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
-        for s in &mut self.slots { (s.full, s.busy, s.lit_id, s.next_id, s.used, s.shown, s.dirty, s.wave, s.held) = (false, false, 0, 0, 0, 0, None, false, false); }
+        for s in &mut self.slots { (s.full, s.busy, s.lit_id, s.next_id, s.used, s.shown, s.dirty, s.wave, s.held, s.part) = (false, false, 0, 0, 0, 0, None, false, false, None); }
         self.wave.clear();
         // Places of the old world may not exist in the new one.
         (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
@@ -202,7 +228,7 @@ impl Land {
         let chunks = g.cols() * g.rows();
         if self.index.is_empty() || self.bounds.len() != chunks {
             self.index = (0..LEVELS).map(|lv| vec![NONE; Self::cols(g, lv) * g.map.h.div_ceil(span(lv))]).collect();
-            for s in &mut self.slots { s.full = false; }
+            for s in &mut self.slots { (s.full, s.part) = (false, None); }
             self.bounds = vec![[0.0; 2]; chunks];
             self.prints = vec![0; chunks];
             self.rough = vec![[0.0; TOPE + 1]; chunks];
@@ -228,14 +254,14 @@ impl Land {
             }
             // Smallest box around the changed cells among those inside a frame, and two more cells on every side: what a cell is
             // made of shows a little beyond it, too.
-            let around = |x0: i32, z0: i32, x1: i32, z1: i32| -> Option<[f32; 4]> {
+            let inside = |x0: i32, z0: i32, x1: i32, z1: i32| -> Option<[f32; 4]> {
                 let c = |v: i32| v.clamp(0, CHUNK as i32) as usize;
                 let row = ((1u32 << c(x1)) - (1u32 << c(x0)).min(1u32 << c(x1))) as u16;
                 let (mut first, mut last, mut all) = (CHUNK, 0, 0u16);
                 for (v, bits) in cells.iter().enumerate().take(c(z1)).skip(c(z0)) { let b = bits & row; if b != 0 { first = first.min(v); last = v + 1; all |= b; } }
                 (all != 0).then(|| [(cx + all.trailing_zeros() as usize) as f32 - 2.0, (cz + first) as f32 - 2.0, (cx + CHUNK - all.leading_zeros() as usize) as f32 + 2.0, (cz + last) as f32 + 2.0])
             };
-            let Some([x0, z0, x1, z1]) = around(0, 0, CHUNK as i32, CHUNK as i32) else { continue };
+            let Some([x0, z0, x1, z1]) = inside(0, 0, CHUNK as i32, CHUNK as i32) else { continue };
             for lv in 0..LEVELS {
                 let (s, t) = (span(lv), texels(lv));
                 let cols = Self::cols(g, lv);
@@ -245,12 +271,12 @@ impl Land {
                     if k == NONE { continue; }
                     let (ox, oz) = ((tx * s) as f32, (tz * s) as f32);
                     let (px, pz) = ((tx * s) as i32 - cx as i32, (tz * s) as i32 - cz as i32);
-                    let Some([x0, z0, x1, z1]) = around(px - 2, pz - 2, px + s as i32 + 2, pz + s as i32 + 2) else { continue };
+                    let Some([x0, z0, x1, z1]) = inside(px - 2, pz - 2, px + s as i32 + 2, pz + s as i32 + 2) else { continue };
                     let q = |v: f32| (v * t).clamp(0.0, LAND as f32) as usize;
                     let r = [q(x0 - ox), q(z0 - oz), (q(x1 - ox) + 1).min(LAND), (q(z1 - oz) + 1).min(LAND)];
                     let s = &mut self.slots[k as usize];
                     s.due = if s.dirty.is_some() { s.due.min(due) } else { due };
-                    s.dirty = Some(s.dirty.map_or(r, |d| [d[0].min(r[0]), d[1].min(r[1]), d[2].max(r[2]), d[3].max(r[3])]));
+                    s.dirty = Some(around(s.dirty, r));
                 } }
             }
         }
@@ -420,7 +446,7 @@ impl Land {
             let k = z / CHUNK * c + x / CHUNK;
             if part < span(lv) { let b = self.bounds[k]; if !Self::seen(v, vec3(x as f32, b[0], z as f32), vec3((x + part) as f32, b[1], (z + part) as f32)) { continue; } }
             let n = (part * FINE >> self.form[k].0).max(if part as f32 * px > 110.0 { 2 } else { 1 }).min(part * FINE);
-            self.items.push(Item { slot, x, z, size: part, n, first: 0, bbox: [0; 4], px: px * v.fine });
+            self.items.push(Item { slot, x, z, size: part, n, first: 0, old: None, bbox: [0; 4], px: px * v.fine });
         } }
         let bw = g.map.w / 4;
         for z in z0 / 4..((z0 + span(lv)).div_ceil(4)).min(g.map.h / 4) { for x in x0 / 4..((x0 + span(lv)).div_ceil(4)).min(bw) { self.cover[z * bw + x] = shown as u8; } }
@@ -449,7 +475,7 @@ impl Land {
             let s = &mut self.slots[k as usize];
             if s.used == frame { return; }
             s.used = frame;
-            if s.full && s.lit_id == id && s.dirty.is_none() { return; }
+            if s.full && s.lit_id == id && s.dirty.is_none() && s.part.is_none() { return; }
         }
         self.stats.coming += 1;
         self.wanted.push((0.5 + vec2(x + s * 0.5, z + s * 0.5).distance(a.at) / (a.dist * 0.35 + 1.0), lv, tx, tz, false));
@@ -544,6 +570,7 @@ impl Land {
         for k in std::mem::take(&mut self.wave) {
             let s = &mut self.slots[k as usize];
             if s.held { std::mem::swap(&mut s.lit, &mut s.hold); }
+            if s.full && let Some(p) = s.part.take() { s.dirty = Some(around(s.dirty, p.rect)); }
             (s.wave, s.held) = (false, false);
             keep(&mut self.spare, std::mem::take(&mut s.hold));
         }
@@ -597,14 +624,14 @@ impl Land {
         if let Some(s) = stead { light.near[0].begin(s.at, s.size, s.res, env.sun); }
         Moment { light, ready: false, recast }
     }
-    /// Decides what the workers should do besides drawing. `spare` is processor time in milliseconds, `longest` the most
-    /// that a single piece may take.
+    /// Decides what the workers should do besides drawing. `spare` is processor time in milliseconds, `most` the time after
+    /// which work that can be put aside is, and `longest` what a piece that cannot may take.
     #[allow(clippy::too_many_arguments)]
-    pub fn plan<'a>(&mut self, g: &'a Ground, scene: &Scene, casters: &'a (dyn Fn(&mut Shade) + Sync), env: &Env, view: &View, art: &'a Art, focus: Vec2, dist: f32, over: f32, spare: f32, longest: f32) -> (Shop<'a>, Vec<Desk>) {
+    pub fn plan<'a>(&mut self, g: &'a Ground, scene: &Scene, casters: &'a (dyn Fn(&mut Shade) + Sync), env: &Env, view: &View, art: &'a Art, focus: Vec2, dist: f32, over: f32, spare: f32, most: f32, longest: f32) -> (Shop<'a>, Vec<Desk>) {
         let t0 = Instant::now();
         (self.stats.painted, self.stats.lit, self.stats.turned) = (0, 0, false);
         let mut desks = vec![];
-        let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], both: false, twin: false, table: None, ms: 0.0 };
+        let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], rows: [0; 2], fresh: false, both: false, twin: false, table: None, ms: 0.0 };
         if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
         if self.now.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.hasty = true; }
         let stead = Self::stead(g, view, focus, dist);
@@ -672,6 +699,8 @@ impl Land {
         } } }
         let rush = self.press > 0.0;
         want.extend(self.wave.iter().map(|&k| &self.slots[k as usize]).filter(|s| s.wave && !s.held).map(|s| (if rush { -3.0 } else { 0.3 }, s.lv, s.tx, s.tz, false)));
+        // What has been begun is finished first.
+        want.extend(self.slots.iter().filter(|s| s.part.is_some() && s.full && !s.wave).map(|s| (-2.5, s.lv, s.tx, s.tz, false)));
         want.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut must = 12;
         // Changes of the land may not hold up the light: seasons and hours would stand still where much is going on. Under a
@@ -691,19 +720,39 @@ impl Land {
             s.used = frame;
             if s.busy { continue; }
             let whole = !s.full || self.now.as_ref().is_some_and(|m| m.light.id != s.lit_id || Self::dull(&m.light, g, lv, tx, tz, s.fine));
-            if !whole && (s.dirty.is_none() || s.held || s.shown == frame && !s.wave) { continue; }
+            // A picture put aside before the light has changed has to be begun again.
+            let now_id = self.now.as_ref().map_or(0, |m| m.light.id);
+            if let Some(p) = s.part.take_if(|p| p.id != now_id || s.full && whole) && s.full { s.dirty = Some(around(s.dirty, p.rect)); s.hold.clear(); }
+            if s.part.is_none() && !whole && (s.dirty.is_none() || s.held || s.shown == frame && !s.wave) { continue; }
             let part = |r: Option<[usize; 4]>| r.map_or(0.0, |d| 0.1 + 0.9 * ((d[2] - d[0]) * (d[3] - d[1])) as f32 / (LAND * LAND) as f32);
-            let soiled = if s.full { part(s.dirty) } else { 1.0 };
-            let cost = self.cost[0] * soiled + self.cost[1] * (if whole { 1.0 } else { soiled } + if ready && !s.full { 1.0 } else { 0.0 });
-            if cost > longest { continue; }
+            let left = s.part.map(|p| [p.rect[0], p.row, p.rect[2], p.rect[3]]);
+            let soiled = if left.is_some() { part(left) } else if s.full { part(s.dirty) } else { 1.0 };
+            let cost = self.cost[0] * soiled + self.cost[1] * (if whole && s.full { 1.0 } else { soiled } + if ready && !s.full { soiled } else { 0.0 });
+            // Only a picture that is shown until it is ready can be put aside.
+            let cost = if whole && s.full { if cost > longest { continue; } cost } else {
+                let rows = if s.full { left.or(s.dirty).map_or(1, |r| r[3] - r[1]) } else { left.map_or(LAND, |r| r[3] - r[1]) };
+                let strip = cost * (STRIP as f32 / rows.max(1) as f32).min(1.0);
+                if strip > longest { continue; }
+                cost.min(most.max(strip))
+            };
             let mut d = desk(k as usize, Job::Paint);
             (d.lv, d.tx, d.tz) = (lv, tx, tz);
-            if !s.full { s.dirty = None; } else if let Some(r) = s.dirty.take() { d.rect = r; } else { d.rect = [0; 4]; }
-            if whole { d.both = false; } else { d.lit = self.spare.pop().unwrap_or_default(); d.lit.clone_from(&s.lit); d.both = true; }
-            // Light for the next moment is only kept in step when it has already been laid. What is new gets both at once, or
-            // the change would have to wait for it.
-            d.twin = ready && !s.full;
-            if s.next_id == id && ready && s.full { d.next.clone_from(&s.next); } else { s.next_id = 0; }
+            d.fresh = !s.full;
+            if let Some(p) = s.part {
+                // Where it was left.
+                (d.rect, d.both) = (p.rect, s.full);
+                d.rows[0] = p.row;
+                d.lit = std::mem::take(if s.full { &mut s.hold } else { &mut s.lit });
+                if p.next != 0 && p.next == id && ready { d.next = std::mem::take(&mut s.next); }
+            } else {
+                if !s.full { s.dirty = None; } else if let Some(r) = s.dirty.take() { d.rect = r; } else { d.rect = [0; 4]; }
+                d.rows[0] = d.rect[1];
+                if whole { d.both = false; } else { d.lit = self.spare.pop().unwrap_or_default(); d.lit.clone_from(&s.lit); d.both = true; }
+                // Light for the next moment is only kept in step when it has already been laid. What is new gets both at once, or
+                // the change would have to wait for it.
+                d.twin = ready && !s.full;
+                if s.next_id == id && ready && s.full { d.next.clone_from(&s.next); } else { s.next_id = 0; }
+            }
             d.paint = std::mem::take(&mut s.paint);
             s.busy = true;
             time -= cost;
@@ -714,7 +763,7 @@ impl Land {
             for k in 0..self.slots.len() {
                 if time <= 0.0 { break; }
                 let s = &mut self.slots[k];
-                if s.busy || !Self::wants(s, id, frame, all) { continue; }
+                if s.busy || s.part.is_some() || !Self::wants(s, id, frame, all) { continue; }
                 let mut d = desk(k, Job::Relight);
                 (d.lv, d.tx, d.tz) = (s.lv, s.tx, s.tz);
                 d.paint = std::mem::take(&mut s.paint);
@@ -741,10 +790,22 @@ impl Land {
             Job::Paint => {
                 let now = &self.now.as_ref().unwrap().light;
                 let painter = Painter { g: shop.g, art: shop.art, pal: &shop.pal };
-                if d.rect[2] > d.rect[0] { painter.paint(d.lv, d.tx, d.tz, d.rect, &mut d.paint); }
-                let r = if d.both { d.rect } else { [0, 0, LAND, LAND] };
-                light(shop.g, shop.art, &d.paint, now, d.lv, d.tx, d.tz, r, &mut d.lit);
-                if d.twin || !d.next.is_empty() { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, d.lv, d.tx, d.tz, if d.twin { [0, 0, LAND, LAND] } else { d.rect }, &mut d.next); }
+                let then = (d.twin || !d.next.is_empty()).then(|| unsafe { &next.at(0).0.light });
+                let (first, end) = (d.rows[0], d.rect[3]);
+                let mut goes = 0.0;
+                loop {
+                    let row = d.rows[0];
+                    let to = if d.fresh || d.both { if end - row < STRIP * 3 / 2 { end } else { row + STRIP } } else { end };
+                    let r = [d.rect[0], row, d.rect[2], to];
+                    if d.rect[2] > d.rect[0] { painter.paint(d.lv, d.tx, d.tz, r, &mut d.paint); }
+                    let all = if d.fresh || d.both { r } else { [0, 0, LAND, LAND] };
+                    light(shop.g, shop.art, &d.paint, now, d.lv, d.tx, d.tz, all, &mut d.lit);
+                    if let Some(l) = then { light(shop.g, shop.art, &d.paint, l, d.lv, d.tx, d.tz, r, &mut d.next); }
+                    d.rows[0] = to;
+                    goes += 1.0;
+                    if to >= end || t.elapsed().as_secs_f32() * 1000.0 * (goes + 1.0) / goes > most { break; }
+                }
+                d.rows[1] = d.rows[0] - first;
             }
             Job::Relight => { let n = unsafe { &next.at(0).0 }; light(shop.g, shop.art, &d.paint, &n.light, d.lv, d.tx, d.tz, [0, 0, LAND, LAND], &mut d.next); }
         }
@@ -760,12 +821,25 @@ impl Land {
                 Job::Side => self.side = d.table,
                 Job::Paint => {
                     let s = &mut self.slots[d.slot];
-                    s.paint = d.paint; s.busy = false; s.full = true;
+                    s.paint = d.paint; s.busy = false;
+                    if d.rect[2] - d.rect[0] == LAND && d.rows[1] >= STRIP {
+                        let all = d.ms * LAND as f32 / d.rows[1] as f32 - self.cost[1] * if d.next.is_empty() { 1.0 } else { 2.0 };
+                        self.cost[0] += (all - self.cost[0]).max(-self.cost[0] * 0.5) * 0.1;
+                    }
+                    if d.rows[0] < d.rect[3] {
+                        let next = if d.next.is_empty() { 0 } else { s.next = d.next; id };
+                        s.part = Some(Part { rect: d.rect, row: d.rows[0], id: self.now.as_ref().map_or(0, |n| n.light.id), next });
+                        if d.both { s.hold = d.lit; } else { s.lit = d.lit; }
+                        s.next_id = 0;
+                        if s.wave { self.pushed = Instant::now(); }
+                        continue;
+                    }
+                    s.part = None;
+                    s.full = true;
                     if d.both && s.wave { s.hold = d.lit; s.held = true; self.pushed = Instant::now(); } else { keep(&mut self.spare, std::mem::replace(&mut s.lit, d.lit)); (s.wave, s.held) = (false, false); }
                     s.lit_id = self.now.as_ref().map_or(0, |n| n.light.id);
                     if let Some(n) = &self.now { s.was = Shine::of(&n.light.env); if !d.both { s.fine = n.light.grain(g, d.lv, d.tx, d.tz); } }
-                    if !d.next.is_empty() { s.next = d.next; s.next_id = id; if d.twin && let Some(n) = &self.next { s.next_fine = n.light.grain(g, d.lv, d.tx, d.tz); } }
-                    if d.rect[2] - d.rect[0] == LAND { self.cost[0] += (d.ms - self.cost[1] * if d.twin { 2.0 } else { 1.0 } - self.cost[0]).max(-self.cost[0] * 0.5) * 0.1; }
+                    if !d.next.is_empty() { s.next = d.next; s.next_id = id; if d.fresh && let Some(n) = &self.next { s.next_fine = n.light.grain(g, d.lv, d.tx, d.tz); } }
                 }
                 Job::Relight => { let s = &mut self.slots[d.slot]; s.paint = d.paint; s.next = d.next; s.next_id = id; s.next_fine = self.next.as_ref().map_or(0.0, |n| n.light.grain(g, d.lv, d.tx, d.tz)); s.busy = false; self.cost[1] += (d.ms - self.cost[1]) * 0.1; }
             }
@@ -783,7 +857,7 @@ impl Land {
         let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && self.slots[i].used < self.frame && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used)? };
         let s = &mut self.slots[k];
         if s.full || s.used > 0 { let old = s.tz * Self::cols(g, s.lv) + s.tx; if let Some(e) = self.index[s.lv].get_mut(old) { if *e == k as u16 { *e = NONE; } } }
-        (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.shown, s.dirty, s.wave, s.held) = (lv, tx, tz, false, 0, 0, 0, None, false, false);
+        (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.shown, s.dirty, s.wave, s.held, s.part) = (lv, tx, tz, false, 0, 0, 0, None, false, false, None);
         (s.fine, s.next_fine) = (0.0, 0.0);
         Some(k as u16)
     }
@@ -799,13 +873,32 @@ impl Land {
 
     #[allow(clippy::too_many_arguments)]
     fn weave(&mut self, g: &Ground, scene: &Scene, env: &Env, view: &View, art: &Art, pool: &Pool, fog: (f32, f32)) {
+        if self.now.is_none() { self.items.clear(); return; }
+        let shine = Shine::of(env);
+        // Light that changes by less than a shade of grey does so unseen. Dusk is faster than that, and so is lightning.
+        let bright = [Vec3::Y, env.sun, vec3(0.6, 0.8, 0.0), vec3(-0.6, 0.8, 0.0), vec3(0.0, 0.8, 0.6), vec3(0.0, 0.8, -0.6)].map(|n| shine.on(n, 1.0) + 0.01);
+        let turn = |f: u64| (f % TURNS as u64) as usize;
+        self.bright[turn(self.frame)] = bright;
+        let good: [bool; TURNS] = std::array::from_fn(|age| self.frame >= age as u64 && bright.iter().zip(&self.bright[turn(self.frame - age as u64)]).all(|(a, b)| (*a - *b).abs().cmple(*a * 0.01).all()));
         let mut total = 0;
-        for it in &mut self.items { it.first = total; total += (it.n + 1) * (it.n + 1); }
+        for it in &mut self.items {
+            it.first = total;
+            total += (it.n + 1) * (it.n + 1);
+            let (place, was) = ([it.x as u16, it.z as u16, it.size as u16, it.n as u16], self.slots[it.slot as usize].was);
+            // Places are multiples of a power of two, which a mere remainder would crowd into a few rooms.
+            let k = (((it.x + it.z * 1021 + it.size) as u32).wrapping_mul(0x9E37_79B1) >> 20) as usize % TRACES;
+            let t = &mut self.traces[k];
+            let same = t.frame + 1 == self.frame && t.place == place && t.slot == it.slot && t.was == was;
+            it.old = (same && !(k + self.frame as usize).is_multiple_of(TURNS) && good.get((self.frame - t.made) as usize) == Some(&true) && !scene.lamps.flashes(vec2(it.x as f32, it.z as f32), it.size as f32)).then_some(t.first);
+            *t = Trace { place, slot: it.slot, was, frame: self.frame, first: it.first as u32, made: if it.old.is_some() { t.made } else { self.frame } };
+        }
+        std::mem::swap(&mut self.gains, &mut self.before);
+        let (mut gains_, before) = (std::mem::take(&mut self.gains), std::mem::take(&mut self.before));
+        gains_.resize(total, Gain::default());
         let mut nodes_ = std::mem::take(&mut self.nodes);
         let mut items_ = std::mem::take(&mut self.items);
         nodes_.resize(total, Knot::default());
         let Some(now) = self.now.as_ref().map(|n| &n.light) else { return };
-        let shine = Shine::of(env);
         let lamps_now = env.night > 0.02 || now.dark || scene.lamps.light.iter().step_by(7).any(|l| l[0] > 0.02);
         let reach = vec2(env.sun.x, env.sun.z) / env.sun.y.max(0.25) * 16.0;
         let cloudy = scene.cloud.len() == 128 * 128 && scene.cloud.iter().any(|c| *c > 3);
@@ -826,6 +919,7 @@ impl Land {
         let light = &scene.lamps.light;
         let whole = light.len() == g.map.w * g.map.h;
         let nodes = Split::new(&mut nodes_);
+        let gains = Split::new(&mut gains_);
         let items = Split::new(&mut items_);
         let land = &*self;
         const PART: usize = 8;
@@ -837,50 +931,60 @@ impl Land {
             let shown = &land.slots[it.slot as usize];
             // A picture lit a while ago gets the brightness and the colours of now; only its shadows are old.
             let old = shown.was;
+            // As long as the light has hardly changed, sun and shade have changed by the same little bit.
+            let steady = old.apart(&shine) < 0.03;
             let tpc = texels(shown.lv) * 65536.0;
             let (px, pz) = ((shown.tx * span(shown.lv)) as f32, (shown.tz * span(shown.lv)) as f32);
             let out = unsafe { nodes.range(it.first, (n + 1) * (n + 1)) };
+            let gain = unsafe { gains.range(it.first, (n + 1) * (n + 1)) };
+            if let Some(o) = it.old { gain.copy_from_slice(&before[o as usize..][..(n + 1) * (n + 1)]); }
             let mut bb = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
             for j in 0..=n { for i in 0..=n {
                 let (fx, fz) = (it.x * FINE + i * step, it.z * FINE + j * step);
                 let (x, z) = (fx as f32 / FINE as f32, fz as f32 / FINE as f32);
                 let p = vec3(x, land.lay(g, fx, fz), z);
+                let light_on = &mut gain[j * (n + 1) + i];
+                if it.old.is_none() {
+                    let face = g.norm[fz.min(g.fh - 1) * g.fw + fx.min(g.fw - 1)];
+                    let (nx, nz) = (face[0] as f32 / 127.5 - 1.0, face[1] as f32 / 127.5 - 1.0);
+                    let up = vec3(nx, (1.0 - nx * nx - nz * nz).max(0.0).sqrt(), nz);
+                    // What lies in the shade of a hill has only the light of the sky, and no cloud makes it darker.
+                    let over = cloud(vec2(x, z));
+                    let sunny = if steady && over > 0.99 { 1.0 } else { now.hills.sun(p + Vec3::Y * 0.3).unwrap_or(1.0) };
+                    let (mut b, mut was) = (shine.on(up, sunny * over), old.on(up, sunny));
+                    if lamps_now {
+                        was += Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z));
+                        if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); }
+                    }
+                    let (b, was) = (curve(b), curve(was));
+                    light_on.off = 0.0;
+                    for i in 0..3 {
+                        // Grey, seen through the film: how bright it is in the picture and how bright it should be.
+                        let v0 = was[i].max(0.004);
+                        let v1 = b[i].min(v0 * 7.0);
+                        let (p, q) = (v0 * (1.0 - v1), v1 * (1.0 - v0));
+                        light_on.by[2 - i] = v1 / v0;
+                        light_on.pale[2 - i] = (p * 0.9 + q * 0.1) / (p * 0.1 + q * 0.9);
+                        light_on.off = light_on.off.max((v1 / v0 - 1.0).abs());
+                    }
+                }
                 let c = view.vp * p.extend(1.0);
                 let o = &mut out[j * (n + 1) + i];
                 if c.w < view.near { *o = Knot { y: f32::NAN, ..Knot::default() }; bb = [i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2]; continue; }
                 let w = 1.0 / c.w;
                 let (sx, sy) = ((c.x * w * 0.5 + 0.5) * view.size.x, (0.5 - c.y * w * 0.5) * view.size.y);
                 bb = [bb[0].min(sx as i32 - 1), bb[1].min(sy as i32 - 1), bb[2].max(sx as i32 + 1), bb[3].max(sy as i32 + 1)];
-                let face = g.norm[fz.min(g.fh - 1) * g.fw + fx.min(g.fw - 1)];
-                let (nx, nz) = (face[0] as f32 / 127.5 - 1.0, face[1] as f32 / 127.5 - 1.0);
-                let up = vec3(nx, (1.0 - nx * nx - nz * nz).max(0.0).sqrt(), nz);
-                // What lies in the shade of a hill has only the light of the sky, and no cloud makes it darker.
-                let sunny = now.hills.sun(p + Vec3::Y * 0.3).unwrap_or(1.0);
-                let (mut b, mut was) = (shine.on(up, sunny * cloud(vec2(x, z))), old.on(up, sunny));
-                if lamps_now {
-                    was += Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z));
-                    if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); }
-                }
                 let m = ((1.0 - fade(c.w * fog.0 * 0.0011)) + fog.1 * fade(p.y.max(0.0) * 0.55)).clamp(0.0, 0.85);
                 let dim = corner(sx / view.size.x, sy / view.size.y) * GAIN;
                 let all = dim * (1.0 - m);
-                let (b, was) = (curve(b), curve(was));
-                let mut k = Knot { a: [sx, w, (x - px) * tpc, (z - pz) * tpc], b: [0.0, 0.0, 0.0, m * dim], c: [0.0, 0.0, 0.0, all], y: sy, off: 0.0 };
-                for i in 0..3 {
-                    // Grey, seen through the film: how bright it is in the picture and how bright it should be.
-                    let v0 = was[i].max(0.004);
-                    let v1 = b[i].min(v0 * 7.0);
-                    let (p, q) = (v0 * (1.0 - v1), v1 * (1.0 - v0));
-                    let gain = v1 / v0;
-                    k.off = k.off.max((gain - 1.0).abs());
-                    (k.b[2 - i], k.c[2 - i]) = (gain * all, (p * 0.9 + q * 0.1) / (p * 0.1 + q * 0.9) * all);
-                }
-                *o = k;
+                let (b, c) = (light_on.by, light_on.pale);
+                *o = Knot { a: [sx, w, (x - px) * tpc, (z - pz) * tpc], b: [b[0] * all, b[1] * all, b[2] * all, m * dim], c: [c[0] * all, c[1] * all, c[2] * all, all], y: sy, off: light_on.off };
             } }
             it.bbox = bb;
         });
         self.nodes = nodes_;
         self.items = items_;
+        (self.gains, self.before) = (gains_, before);
         // Ripples come out slowly between 2.6 and 7 pixels per cell.
         self.haze = [view.scale * view.fine / 4.4, 2.6 / 4.4];
         self.mist = Vec3::from_array(art.show(env.fog).map(|v| v as f32));
@@ -971,7 +1075,7 @@ mod tests {
             let mid = Vec2::splat(side as f32 * 0.5);
             let eye = |at: Vec2, dist: f32| { let mut c = Camera::new(Vec2::splat(side as f32)); (c.at, c.dist) = (at, dist); c.settle(&g, 10.0); c.view(vec2(size.0 as f32, size.1 as f32)) };
             // The next view lies elsewhere, so that its pictures are needed beside those of this one.
-            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, soon: false };
+            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, soon: false, still: false };
             // In a test, drawing fails when the coarse pictures of the ground cannot all be painted.
             for _ in 0..3 { soft.draw(&mut frame, size, &g, &scene, &lib, &env, &eye(mid * 0.5, 60.0), None, Some(&ahead), 1.0, 0.0, 0.0); }
         };
@@ -979,6 +1083,107 @@ mod tests {
         let taken = soft.land.slots.iter().filter(|s| s.used >= soft.land.frame).count();
         assert!(taken + 125 > SLOTS, "only {taken} pictures of the old world in use, which proves nothing");
         for side in [640, 256, 640] { show(&mut soft, side); }
+    }
+    /// Pictures of the ground painted in many short goes look like those painted at once, and nobody sees them half done.
+    #[test]
+    fn a_picture_put_aside_is_finished_later() {
+        let (art, scene, pool) = (Art::new(), Scene::default(), Pool::new(2));
+        let env = Env::new(0.0, 0.4, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
+        let nothing = |_: &mut Shade| {};
+        let run = |most: f32| {
+            let mut g = Ground::new(96, 96);
+            let shape = |g: &mut Ground, sea: f32| for j in 0..g.fh { for i in 0..g.fw { let (x, y) = (i as f32 * 0.21, j as f32 * 0.17); let o = j * g.fw + i; g.fine[o] = (x.sin() + (y * 1.3).cos()) * 2.0; g.wet[o] = [sea, sea - g.fine[o], 0.0, 0.0]; } };
+            shape(&mut g, -1.2);
+            let mut land = Land::new();
+            let mut cam = Camera::new(vec2(96.0, 96.0));
+            (cam.at, cam.dist) = (vec2(48.0, 48.0), 40.0);
+            cam.settle(&g, 10.0);
+            let v = cam.view(vec2(1280.0, 720.0));
+            // One round of work. Tells how many pictures were put aside, and whether there was anything to do.
+            let round = |land: &mut Land, g: &mut Ground| -> (usize, bool) {
+                land.soil(g);
+                land.prepare(g, &scene, &env, &v, None, &art, &pool, cam.at, cam.dist, (0.0, 0.0));
+                let (mut shop, mut desks) = land.plan(g, &scene, &nothing, &env, &v, &art, cam.at, cam.dist, 0.0, 1e6, most, 1e6);
+                let mut next = shop.moment();
+                { let (n, k) = (Split::new(&mut next), Split::new(&mut desks)); for i in 0..k.len() { unsafe { land.work(k.at(i), &shop, &n, most) } } }
+                drop(shop);
+                let aside = desks.iter().filter(|d| d.job == Job::Paint && d.rows[0] < d.rect[3]).count();
+                let idle = desks.is_empty();
+                land.collect(g, next.pop(), desks);
+                (aside, idle)
+            };
+            let look = |land: &Land| -> Vec<((usize, usize, usize), u64)> {
+                let mut all: Vec<_> = land.slots.iter().filter(|s| s.full && s.shown == land.frame).map(|s| { let mut f = mundarium_sim::util::Fnv::default(); for c in &s.lit { f.bytes(&c.to_le_bytes()); } ((s.lv, s.tx, s.tz), f.0) }).collect();
+                all.sort_unstable();
+                all
+            };
+            // How much is done in a round depends on how busy the machine is.
+            let (mut aside, mut rest) = (0, 0);
+            for _ in 0..20_000 { let (a, idle) = round(&mut land, &mut g); aside += a; rest = if idle { rest + 1 } else { 0 }; if rest > 3 { break; } }
+            assert!(rest > 3, "there is no end of work");
+            let before = look(&land);
+            assert!(before.len() > 10 && before.iter().all(|b| b.0.0 >= 2), "nothing sharp to be seen: {}", before.len());
+            // The sea rises. Until all that is in view is ready, everything stays as it was.
+            shape(&mut g, 0.0);
+            g.renew();
+            let (mut waited, mut after) = (0, vec![]);
+            rest = 0;
+            while rest < 4 {
+                let (a, idle) = round(&mut land, &mut g);
+                (aside, rest) = (aside + a, if idle { rest + 1 } else { 0 });
+                after = look(&land);
+                // Higher land may come into view at the edges.
+                let same: Vec<bool> = before.iter().filter_map(|b| after.iter().find(|a| a.0 == b.0).map(|a| a.1 == b.1)).collect();
+                assert!(same.len() * 10 > before.len() * 9, "other pictures are shown");
+                if same.iter().all(|s| *s) { waited += 1; } else { assert!(same.iter().all(|s| !*s), "old land beside the new"); }
+            }
+            (before, after, aside, waited)
+        };
+        let (a, b) = (run(1e6), run(0.02));
+        assert!(a.2 == 0 && b.2 > 100 && b.3 > a.3, "put aside {} and {}, waited {} and {}", a.2, b.2, a.3, b.3);
+        assert!(a.0 == b.0, "pictures differ before the flood");
+        assert!(a.1 == b.1, "pictures differ after the flood");
+    }
+    /// Light over the land is kept for some frames. Even while the sun goes down at the highest speed that makes no difference
+    /// that could be seen, and lightning is there at once.
+    #[test]
+    fn light_that_is_kept_is_as_good_as_new() {
+        let (art, pool) = (Art::new(), Pool::new(2));
+        let mut scene = Scene::default();
+        let mut g = Ground::new(96, 96);
+        for j in 0..g.fh { for i in 0..g.fw { let (x, y) = (i as f32 * 0.21, j as f32 * 0.17); let o = j * g.fw + i; g.fine[o] = (x.sin() + (y * 1.3).cos()) * 2.0; g.norm[o] = [(127.0 + 60.0 * x.cos()) as u8, (127.0 + 60.0 * y.sin()) as u8, 255, 0]; } }
+        scene.lamps.light = vec![[0.0; 3]; 96 * 96];
+        let mut land = Land::new();
+        let mut cam = Camera::new(vec2(96.0, 96.0));
+        (cam.at, cam.dist) = (vec2(48.0, 48.0), 40.0);
+        cam.settle(&g, 10.0);
+        let v = cam.view(vec2(1280.0, 720.0));
+        let (mut kept, mut off) = (0, 0.0f32);
+        for k in 0..400 {
+            // Twenty seconds for a day, sixty pictures in a second.
+            let t = k as f32 / 60.0;
+            let env = Env::new(t, 0.62 + t / 20.0, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, if k == 200 { 0.8 } else { 0.0 });
+            scene.cloud = (0..128 * 128).map(|i| (120.0 + 100.0 * ((i % 128) as f32 * 0.09 + t * 0.2).sin()) as u8).collect();
+            land.soil(&mut g);
+            land.prepare(&g, &scene, &env, &v, None, &art, &pool, cam.at, cam.dist, (0.0, 0.0));
+            if k > 60 {
+                kept += land.items.iter().filter(|i| i.old.is_some()).count();
+                // The same once more, with nothing kept. After that everything is put back.
+                let was = (land.nodes.clone(), land.gains.clone(), land.before.clone(), land.traces.clone());
+                land.traces.fill(Trace::default());
+                land.weave(&g, &scene, &env, &v, &art, &pool, (0.0, 0.0));
+                assert!(was.0.len() == land.nodes.len() && !was.0.is_empty());
+                for (a, b) in was.0.iter().zip(&land.nodes) { if a.y.is_nan() { continue; } for i in 0..3 { off = off.max((a.b[i] - b.b[i]).abs() / b.b[i].max(0.2 * GAIN)); } }
+                (land.nodes, land.gains, land.before, land.traces) = was;
+            }
+            let (mut shop, mut desks) = land.plan(&g, &scene, &|_: &mut Shade| {}, &env, &v, &art, cam.at, cam.dist, 0.0, 20.0, 1e6, 1e6);
+            let mut next = shop.moment();
+            { let (n, k) = (Split::new(&mut next), Split::new(&mut desks)); for i in 0..k.len() { unsafe { land.work(k.at(i), &shop, &n, 1e6) } } }
+            drop(shop);
+            land.collect(&g, next.pop(), desks);
+        }
+        assert!(kept > 1000, "nothing was kept: {kept}");
+        assert!(off < 0.02, "kept light is off by {off}");
     }
     /// Things stand exactly on the surface that is drawn, however coarse its net is.
     #[test]

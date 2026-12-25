@@ -509,3 +509,14 @@ Po zmianie w latach 80–120 jest średnio 444 Tazgarów zamiast 213, a śmierte
 ## D86. Linie światła bez przerw
 Pierścienie mocy i pioruny składają się z odcinków, które bledną na końcach, więc wyglądały jak linia przerywana. Sąsiednie
 odcinki zachodzą teraz na siebie tak, że jasność jest równa. Piorun ma drobno łamany przebieg, jasny rdzeń i odnogi.
+
+## D87. Praca w tle po kawałku
+Po poprawkach obrazu (D80–D83) widoki z daleka i przeloty zwolniły o 2–4 ms na klatkę. Profil pokazał dwie główne przyczyny.
+- Jasność ziemi liczyła się od nowa w każdym z ok. 18 tys. narożników siatki, w każdej klatce, choć światło zmienia się
+  powoli. Teraz wynik jest pamiętany i odświeżany co czwartą klatkę, a wcześniej, gdy jasność zmieni się o ponad 1 % albo coś
+  w pobliżu błyśnie. Test porównuje światło zapamiętane z policzonym na nowo: różnica nie przekracza 2 %.
+- Namalowanie jednego obrazu ziemi trwa 4–9 ms, więc nigdy nie mieściło się w przerwie między klatkami i zawsze trafiało w
+  klatkę. Teraz idzie pasami po 22 wiersze i można je w każdej chwili odłożyć. Test pilnuje, że wynik jest ten sam i że nikt
+  nie widzi obrazu gotowego w połowie.
+Do tego trzy drobiazgi: gdy kamera stoi, ziemia za brzegiem okna nie ma pierwszeństwa; piana nad progami rzek pojawia się
+dopiero z bliska; podczas ruchu cienie nadążają co drugą klatkę.

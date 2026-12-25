@@ -412,7 +412,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     let frost = |q: Vec2| if c.kind == Sky::Ash { 0.0 } else { smooth(1.8, -1.2, b.g.map.celsius(b.g.map.cell(q)) + s.soil.heat) };
     let cold = frost(p.clamp(Vec2::ONE, vec2(b.g.map.w as f32, b.g.map.h as f32) - 2.0));
     // Shafts of rain seen from afar.
-    let far = smooth(17.0, 8.0, px) * k * c.power.min(1.0);
+    let far = smooth(15.0, 8.0, px) * k * c.power.min(1.0);
     if far > 0.02 && c.kind != Sky::Ash {
         let n = (c.r * 0.8) as i32 + 5;
         for i in 0..n {

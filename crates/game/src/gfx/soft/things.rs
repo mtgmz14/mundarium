@@ -387,11 +387,13 @@ impl Sun<'_> {
         let own = (at.x * 37.0) as i32 as u8 ^ (at.z * 53.0) as i32 as u8;
         for &Found { i, p, rim } in found.iter() {
             let t = &m.tris[i as usize];
-            let c = t.map(|i| {
-                let k = &mut known[m.same[i as usize] as usize];
-                if *k == 0 { let (d, s) = dyes.get_or_insert_with(|| { let s = spot(); (self.dyes(m, inst, s), s) }); *k = colour(i as usize, d, s); }
-                [*k as u8, (*k >> 8) as u8, (*k >> 16) as u8]
-            });
+            // A plain loop: `map` becomes a call of its own here, for every triangle.
+            let mut c = [[0u8; 3]; 3];
+            for (c, i) in c.iter_mut().zip(t) {
+                let k = &mut known[m.same[*i as usize] as usize];
+                if *k == 0 { let (d, s) = dyes.get_or_insert_with(|| { let s = spot(); (self.dyes(m, inst, s), s) }); *k = colour(*i as usize, d, s); }
+                *c = [*k as u8, (*k >> 8) as u8, (*k >> 16) as u8];
+            }
             let (tex, mip, uv) = match weave(m.mat[t[0] as usize], depth > 5.4 && !m.body) {
                 Some(w) => {
                     // How many times the pattern has to be halved so that it does not flicker.

@@ -123,7 +123,7 @@ impl Soft {
         if self.land.blank(g) { self.land.turn(); }
         for _ in 0..40 {
             if !self.land.blank(g) { break; }
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6, 1e6);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6, 1e6, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
             self.land.collect(g, next.pop(), desks);
@@ -138,17 +138,21 @@ impl Soft {
         self.times.flaws[1] += (missing > 0) as usize;
         self.times.flaws[2] += (self.land.stats.odd > 0.75) as usize;
         self.times.flaws[3] += (self.land.stats.late > 1.0) as usize;
+        // What lies beyond the edge of the window is wanted soon only if the eye moves.
+        if ahead.is_some_and(|a| a.still) { self.land.stats.coming = 0; }
         let (fresh, blurred) = (missing > 60, missing + self.land.stats.coming > 5);
         let slow = self.pace;
         self.owed = (self.owed + (if blurred { 9.0 } else { 5.0 }) * slow).min(30.0 * slow);
         // Somebody who has just laid a map over the land is waiting for it.
         let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh || self.land.press > 26.0 { self.land.press.max(26.0) } else if self.land.press > 0.0 { self.land.press } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
+        // After so many milliseconds work that can wait is put aside.
+        let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let leafy = self.leafy(&calm);
         let mut seedlings = if spare > 0.0 { self.grove.plan(&leafy, view, spare * 0.35) } else { vec![] };
         // Nobody should be a mere patch of colour for longer than a moment.
         let pitch = (-view.fwd.y).clamp(-1.0, 1.0).asin();
         let mut sketches = self.crowd.plan(pitch, if aim <= 0.0 { 1e6 } else { 3.0 });
-        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, 1e6);
+        let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, patience, 1e6);
         let mut next = shop.moment();
         for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
         self.times.land = ms(t0);
@@ -276,7 +280,6 @@ impl Soft {
         // Things at rest get their smooth edges from weaving.
         let edges = self.smooth_edges && whole.is_none();
         let deep = Split::new(&mut self.loom.deep);
-        let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let planted = desks.len() + seedlings.len();
         let chores = planted + sketches.len();
         let (desk, moment, seedling, sketch, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), Split::new(&mut sketches), &shop);
@@ -397,7 +400,7 @@ impl Soft {
             let leafy = self.leafy(&calm);
             let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35);
             let caster = casters(&self.casts, &self.sorts, scene);
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8, left * 0.8);
             let mut next = shop.moment();
             for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
             let n = desks.len() + seedlings.len();
@@ -496,7 +499,8 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, art: &Art, sc
     order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     for (_, i) in order {
         let s: &Sprite = &scene.sprites[i as usize];
-        if s.col[3] < 0.004 || s.size <= 0.0 { continue; }
+        // Hardly a shade of grey: nobody sees it, but a large one costs as much as any other.
+        if s.col[3] < 0.012 || s.size <= 0.0 { continue; }
         let at = Vec3::from_array(s.pos);
         if let Some(q) = &mut slight && q.take(s, at, art) { continue; }
         let (sn, cs) = s.spin.sin_cos();

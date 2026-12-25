@@ -193,6 +193,8 @@ pub struct Lamps {
     /// Short-lived lights: place, reach and colour. Filled by the effects.
     pub glows: Vec<(Vec2, f32, Vec3)>,
     glowed: bool,
+    /// Places and reach of the flashes in the last frame, of which there are `gone`, and in this one.
+    struck: Vec<(Vec2, f32)>, gone: usize,
 }
 /// What one of several workers adds to the scene.
 #[derive(Default)]
@@ -300,7 +302,7 @@ impl Part {
             }
             for (m, b) in &bridges[i] { self.lists[s.lib.misc(*m)].push(*b); }
             if px > 46.0 && s.detail > 0.0 { self.litter(s, i, cols); }
-            if px > 13.0 { self.rapids(s, i, cols); }
+            if px > 17.0 { self.rapids(s, i, cols); }
         }
     }
     fn plant(i: usize, g: &Ground, list: &mut Vec<(u8, u8, Inst)>, bridges: &mut Vec<(Misc, Inst)>) {
@@ -359,10 +361,11 @@ impl Part {
             if fall < 0.16 { continue; }
             let at = vec3(mid.x, g.water(mid).0, mid.y);
             let px = s.view.wide_px(at);
-            if px < 13.0 || !s.view.sees(at, 1.5) { continue; }
+            // From farther away the threads of foam painted on the water say enough.
+            if px < 19.0 || !s.view.sees(at, 1.5) { continue; }
             let rush = smooth(0.16, 0.80, fall);
             let r = |k: i32, j: u32| hash01(x as i32 * 11 + k, y as i32 * 7 - k, 70 + j);
-            let near = smooth(13.0, 22.0, px);
+            let near = smooth(19.0, 30.0, px);
             let side = d.perp();
             let frozen = g.map.celsius(c) + s.soil.heat < -9.0;
             let way = vec3(d.x, -fall / 1.2, d.y).normalize();
@@ -387,7 +390,7 @@ impl Part {
                 q.mode = 3.0;
                 self.sprites.push(q);
             }
-            if fall > 0.75 && px > 16.0 {
+            if fall > 0.75 {
                 let t = (s.clock * 0.28 + r(3, 6)).fract();
                 let p = mid + d * (0.35 + 0.5 * t) + side * (r(3, 8) - 0.5) * 0.6;
                 self.sprites.push(Sprite::new(vec3(p.x, g.water(p).0 + 0.12 + 0.45 * t, p.y), 0.30 + 0.45 * t, light, 0.20 * near * smooth(0.75, 1.4, fall) * smooth(0.0, 0.25, t) * (1.0 - t), Pic::Mist).spin(r(3, 9) * 6.0));
@@ -582,12 +585,17 @@ impl Part {
 impl Lamps {
     /// Lamps and fires that stay long enough to be painted into remembered pictures.
     pub fn steady(&self) -> &[[f32; 3]] { if self.still.is_empty() { &self.light } else { &self.still } }
+    /// Whether something in a square of land flashes now or did so in the last frame.
+    pub fn flashes(&self, at: Vec2, size: f32) -> bool { self.struck.iter().any(|&(p, r)| p.distance_squared(p.clamp(at, at + size)) < r * r) }
     /// Paints the glow of windows, fires and molten rock into the light map. A few times per second is enough.
     fn paint(&mut self, s: &Shot) {
         let (w, h) = (s.ground.map.w, s.ground.map.h);
         self.new = false;
         let quick = !self.glows.is_empty() || self.glowed;
         self.glowed = !self.glows.is_empty();
+        self.struck.drain(..self.gone);
+        self.gone = self.struck.len();
+        self.struck.extend(self.glows.iter().map(|g| (g.0, g.1 + 1.0)));
         let ease = 1.0 - (-(s.env.time - self.last).abs() * 9.0).exp();
         self.last = s.env.time;
         if !self.going.is_empty() {

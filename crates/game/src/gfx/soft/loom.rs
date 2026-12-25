@@ -327,6 +327,8 @@ impl Loom {
                 for r in [&mut r.gain, &mut r.was] { r[o - 1] = r[o]; let v = r[last]; r[last + 1..=o + lw].fill(v); }
                 loud(&r.gain[o..o + lw + EDGE], &mut r.loud[(y - a) * (cols + 2) + 1..][..cols]);
             }
+            // While everything moves, every other picture is soon enough for shadows and clouds.
+            let relit = still || (b + self.count).is_multiple_of(2);
             // Distrust spreads to the neighbours. A group of coarse points is busy if any of them or the next one has any.
             r.doubt.resize((end - first) * lp, 0);
             let groups = ((w - at.0).div_ceil(n) + 1).div_ceil(GROUP);
@@ -341,6 +343,7 @@ impl Loom {
                     let d = &doubt[EDGE - 1 + g * GROUP..][..GROUP + 1];
                     *b = u64::from_ne_bytes(d[..8].try_into().unwrap()) != 0 || d[8] != 0;
                 }
+                if !relit { continue; }
                 let near = [y.max(1) - 1, y, y + 1].map(|v| v.clamp(a, z - 1) - a);
                 let loud = near.map(|v| &r.loud[v * (cols + 2)..][..cols + 2]);
                 let lit = &mut r.lit[(y - first) * (groups + 1)..][..groups + 1];
@@ -373,7 +376,7 @@ impl Loom {
                 // First everything seen before gets the shadows of now.
                 let (lit, also) = (&r.lit[(ta - first) * (groups + 1)..][..groups], &r.lit[(tb - first) * (groups + 1)..][..groups]);
                 let (qa, qb) = (&r.lift[(ta - first) * lp..][..lp], &r.lift[(tb - first) * lp..][..lp]);
-                for g in 0..groups {
+                for g in 0..if relit { groups } else { 0 } {
                     if !(lit[g] || f > 0 && also[g]) { continue; }
                     let from = (g * GROUP) as i32 * n as i32 + at.0 as i32 - n as i32;
                     let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min((GROUP * n) as i32) as usize);

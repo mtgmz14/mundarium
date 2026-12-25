@@ -31,6 +31,8 @@ What the first round of outside criticism found. / Co znalazła pierwsza runda k
 - Opening a world from the list no longer freezes the game. / Wczytanie świata z listy nie zawiesza już gry.
 - Floods, volcanoes and raised land appear as a whole instead of square by square. / Powódź, wulkan i podnoszony teren
   pokazują się w całości, a nie kwadrat po kwadracie.
+- The ground is painted bit by bit between frames, so distant views run more smoothly at high speed. / Ziemia maluje się po
+  kawałku między klatkami, więc dalekie widoki przy dużej prędkości są płynniejsze.
 - Snow keeps its shades in the sun, and no square of another season or hour is left in the picture. / Śnieg w słońcu ma
   odcienie, a w obrazie nie zostają kwadraty innej pory roku ani dnia.
 - The observer slows time down for battles, risings and disasters. / Obserwator zwalnia czas na bitwy, bunty i klęski.

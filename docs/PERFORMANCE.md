@@ -93,6 +93,26 @@ Obraz się przy tym nie zmienił: dziewięć widoków porównanych punkt po punk
 
 W świecie z roku 125 (5,5 tys.) jest teraz: miasto 60,0, tłum z bliska 59,5, okolica 59,9, cały świat 59,1 kl./s.
 
+### Praca w tle po kawałku
+Poprawki obrazu po drugiej rundzie krytyki (zmiany pokazywane całą falą, białe progi rzek, miękkie cienie) spowolniły dalekie
+widoki i przeloty. Co z tym zrobiłem, opisuje D87. Pomiar: 1920×1080, ostrość na stałe 0,40, dwa przebiegi po kolei.
+„Przed” to wersja sprzed tych poprawek obrazu, która rysuje mniej i ma starsze zasady świata.
+
+| Widok | przed | z poprawkami obrazu | teraz | praca nad klatką teraz, mediana / 95. centyl |
+|---|---|---|---|---|
+| góry z roku 250, odległość 120, 1× | 58,5 i 59,3 | 56,9–58,7 | **59,2 i 58,7** | 12,8 / 19,7 ms |
+| to samo, 5× | 53,9 i 52,3 | – | **57,6 i 57,0** | 15,4 / 22,8 ms |
+| góry, odległość 40, 1× | 60,0 i 60,0 | 59,8–60,0 | **60,0 i 60,0** | 8,4 / 12,3 ms |
+| gęste miasto (dense3), 60, 1× | 60,0 i 59,0 | – | **59,9 i 59,9** | 11,1 / 16,8 ms |
+| to samo, 5× | 56,5 i 58,0 | – | **58,3 i 57,0** | 14,9 / 22,7 ms |
+| największe miasto (big16), 60, 1× | 56,8 i 59,0 | – | **57,7 i 59,8** | 13,6 / 21,1 ms |
+| to samo, 5× | 51,6 i 51,9 | – | **52,2 i 47,6** | 18,6 / 29,2 ms |
+| 3840×2160, góry, odległość 120, ostrość dobierana | 39,6–41,8 | – | **40,8–42,3** | 22,5 / 32,2 ms |
+
+- Światło w narożnikach siatki ziemi: 1,8 → 1,0 ms na klatkę.
+- Malowanie ziemi wewnątrz klatek: 2,6–3,5 → 1,6–1,8 ms procesora. Reszta mieści się teraz w przerwach.
+- Najtrudniejsze chwile bez zmian: pięć powodzi naraz 29–44 kl./s, wybuch wulkanu 50 kl./s.
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 
