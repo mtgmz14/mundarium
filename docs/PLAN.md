@@ -17,7 +17,7 @@ Stan: `[ ]` do zrobienia, `[x]` działa i sprawdzone, `[-]` wycięte (powód w D
 ## Etap 3. Symulacja i moce
 Świat
 - [x] Ustawienia mapy: seed, rozmiar, typ, klimat, surowce
-- [x] Pory roku, pogoda, wahania klimatu
+- [x] Pory roku, pogoda, epoki klimatu, susze
 - [x] Rośliny: wzrost, rozsiewanie, wycinka, pożary
 - [x] Zwierzęta: roślinożercy, drapieżniki, rozmnażanie, polowania
 
@@ -30,12 +30,13 @@ Cywilizacje
 - [x] Państwa: władcy, relacje z pamięcią krzywd, sojusze, wojny, pokój
 - [x] Armie, bitwy, oblężenia, podboje, najazdy
 - [x] Bunty, secesje, upadki, ruiny, migracje
+- [x] Pamięć świata: rekordy, żałoba, zdobycze i wielkie dzieła, do których wraca kronika
 
 Moce
 - [x] Ziemia: podnoszenie, obniżanie, wygładzanie, źródło rzeki
 - [x] Życie: cztery ludy, las, stada, drapieżniki
 - [x] Łaski: zdrowie, urodzaj, natchnienie, pojednanie, oczyszczenie
-- [x] Klątwy: niezgoda, jałowość, zaraza
+- [x] Klątwy: niezgoda, jałowość, zaraza, susza
 - [x] Żywioły: deszcz, burza, piorun, ogień, powódź, tornado, trzęsienie ziemi, wulkan, meteoryt
 - [x] Broń: bomba, bomba atomowa, lanca słoneczna, czarna mgła
 - [x] Wzajemne oddziaływania (ogień–deszcz, lawa–woda, powódź–pola, skażenie–migracje, meteoryt w morzu–tsunami)
@@ -59,10 +60,10 @@ Moce
 
 ## Etap 6. Wydanie
 - [x] Ikona, README ze zrzutami, LICENSE, CREDITS, CHANGELOG (zrzuty do odświeżenia przed 1.0.0)
-- [ ] GitHub Actions: testy i budowanie wydań
+- [x] GitHub Actions: testy na czterech systemach, budowanie i sprawdzanie wydań
 - [ ] Windows: instalator + ZIP; Linux; macOS
 - [ ] Instalator z Releases: instalacja, uruchomienie, zapis, wczytanie, odinstalowanie
-- [ ] Sumy SHA-256, opis SmartScreen
+- [x] Sumy SHA-256, opis SmartScreen
 - [ ] 1.0.0
 
 ## Definicja ukończenia
