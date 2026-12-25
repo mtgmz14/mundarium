@@ -56,7 +56,7 @@ pub struct Gpu {
     vb: wgpu::Buffer, ib: wgpu::Buffer, ranges: Vec<(u32, u32)>,
     grids: wgpu::Buffer, grid_ranges: [(u32, u32); 3],
     inst: Grow, puffs: Grow, patches: Grow, water: Grow, casters: Grow,
-    shadow: wgpu::TextureView, shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
+    /** Depths as the sun sees them: of things and, half as fine, of the land. */ shadow: [wgpu::TextureView; 2], shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
     land: Option<Land>, targets: Option<Targets>, ui: Board,
 }
 pub const CLOUD: u32 = 128;
@@ -109,7 +109,7 @@ impl Gpu {
         let mut e = vec![uni(0), smp(1, wgpu::SamplerBindingType::Filtering), smp(2, wgpu::SamplerBindingType::Filtering), smp(3, wgpu::SamplerBindingType::Comparison), tex(4, false)];
         e.extend((5..18).map(|b| tex(b, true)));
         let world = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("world"), entries: &e });
-        let shade = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shadow"), entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: vf, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None }] });
+        let shade = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shadow"), entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry { binding, visibility: vf, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None }) });
         let screen = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("screen"), entries: &[tex(0, true), smp(1, wgpu::SamplerBindingType::Filtering), tex(2, true), uni(3)] });
         let sampler = |rep: bool, mips: bool, cmp: Option<wgpu::CompareFunction>| { let a = if rep { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge }; dev.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: a, address_mode_v: a, address_mode_w: a, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: if mips { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest }, compare: cmp, anisotropy_clamp: 1, ..Default::default() }) };
         let (s_lin, s_rep, s_cmp) = (sampler(false, false, None), sampler(true, true, None), sampler(false, false, Some(wgpu::CompareFunction::LessEqual)));
@@ -155,9 +155,9 @@ impl Gpu {
         Ok(Gpu { ui, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None })
     }
 
-    fn shadow_map(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, side: u32) -> (wgpu::TextureView, wgpu::BindGroup) {
-        let v = dev.create_texture(&desc2(side, side, 1, 1, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)).create_view(&Default::default());
-        let b = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v) }] });
+    fn shadow_map(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, side: u32) -> ([wgpu::TextureView; 2], wgpu::BindGroup) {
+        let v = [side, side / 2].map(|s| dev.create_texture(&desc2(s, s, 1, 1, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)).create_view(&Default::default()));
+        let b = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[0, 1].map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(&v[i]) }) });
         (v, b)
     }
 
@@ -333,13 +333,16 @@ impl Gpu {
         }
         let r = ((hi - lo).length() * 0.5 + 4.0).min(mw.hypot(mh) * 0.5);
         let shadows = self.quality.shadow > 0 && env.sun_col.max_element() > 0.05;
-        let lvp = env.light_view((lo + hi) * 0.5, r, self.quality.shadow.max(1) as f32);
+        let (lvp, deep) = env.light_view((lo + hi) * 0.5, r, self.quality.shadow.max(1) as f32);
+        // Shadows of hills: how wide their edge gets with the distance, how the level ground leans in the sun's picture, and
+        // from where on a hill counts as far (eight cells).
+        let ridge = [0.014 * deep / (2.0 * r), -2.0 * r * vec2(env.sun.x, env.sun.z).length() / (env.sun.y.max(0.05) * deep), 8.0 / deep];
         let m4 = |m: Mat4| m.to_cols_array_2d();
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
         let upx = 1.0 / view.px(vec3(view.eye.x, 0.0, view.eye.z) + vec3(view.fwd.x, 0.0, view.fwd.z) * (view.eye.y / -view.fwd.y));
         let glob = Globals {
             vp: m4(view.vp), inv: m4(view.inv), lvp: m4(lvp), eye: v4(view.eye, env.time), right: v4(view.right, env.night), up: v4(view.up, env.heat), fwd: v4(view.fwd, zoom), sun: v4(env.sun, env.autumn()), sun_col: v4(env.sun_col, env.bare()), sky: v4(env.sky, env.dawn(zoom)), low: v4(env.low, upx), fog: v4(env.fog, env.air(zoom)),
-            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, 0.0, 0.0, 0.0], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
+            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, ridge[0], ridge[1], ridge[2]], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&glob));
         self.queue.write_buffer(&t.looks[0], 0, bytemuck::bytes_of(&Look { texel: [1.0 / t.inner.0 as f32, 1.0 / t.inner.1 as f32, if self.quality.bloom { 0.16 } else { 0.0 }, 0.42], grade: [0.37, 1.00, 0.18, (env.time * 7.13).fract() * 100.0] }));
@@ -380,12 +383,11 @@ impl Gpu {
         let grid = |p: &mut wgpu::RenderPass, buf: &wgpu::Buffer, r: &[std::ops::Range<u32>; 3]| { p.set_index_buffer(self.grids.slice(..), wgpu::IndexFormat::Uint32); for k in 0..3 { if !r[k].is_empty() { let (a, n) = self.grid_ranges[k]; p.set_vertex_buffer(0, buf.slice(r[k].start as u64 * size_of::<[u32; 4]>() as u64..)); p.draw_indexed(a..a + n, 0, 0..r[k].len() as u32); } } };
         let things = |p: &mut wgpu::RenderPass, shadow: bool| { if batches.is_empty() { return; } p.set_vertex_buffer(0, self.vb.slice(..)); p.set_index_buffer(self.ib.slice(..), wgpu::IndexFormat::Uint32); for (i, r) in &batches { if shadow && (*i >= lib.tuft(0) && *i <= lib.tuft(4) || *i == lib.misc(Misc::Plinth)) { continue; } let (a, n) = self.ranges[*i]; p.set_vertex_buffer(1, self.inst.buf.slice(r.start as u64 * size_of::<Inst>() as u64..)); p.draw_indexed(a..a + n, 0, 0..r.len() as u32); } };
         if shadows {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shadow"), color_attachments: &[], depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &self.shadow, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() });
-            p.set_bind_group(0, &land.bind, &[]);
-            p.set_pipeline(&self.pipes.land_shadow);
-            grid(&mut p, &self.casters.buf, &pcr);
-            p.set_pipeline(&self.pipes.thing_shadow);
-            things(&mut p, true);
+            for (k, view) in self.shadow.iter().enumerate() {
+                let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shadow"), color_attachments: &[], depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() });
+                p.set_bind_group(0, &land.bind, &[]);
+                if k == 0 { p.set_pipeline(&self.pipes.thing_shadow); things(&mut p, true); } else { p.set_pipeline(&self.pipes.land_shadow); grid(&mut p, &self.casters.buf, &pcr); }
+            }
         }
         {
             let (tv, resolve) = match &t.colour { Some(c) => (c, Some(&t.hdr)), None => (&t.hdr, None) };

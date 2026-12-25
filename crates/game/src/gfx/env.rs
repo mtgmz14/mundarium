@@ -51,8 +51,8 @@ impl Env {
         let wave = |s: f32| 9.5 * ((s - 0.40) * std::f32::consts::TAU).cos();
         Env { pace: self.pace, ..Env::new(self.time, day, season, self.heat + wave(season) - wave(self.season), self.warm, self.gloom, self.wind, self.drift, self.flash) }
     }
-    /// Orthographic view from the light, fitted around a sphere.
-    pub fn light_view(&self, centre: Vec3, r: f32, texels: f32) -> Mat4 {
+    /// Orthographic view from the light, fitted around a sphere, and how deep it reaches.
+    pub fn light_view(&self, centre: Vec3, r: f32, texels: f32) -> (Mat4, f32) {
         let up = if self.sun.y > 0.99 { Vec3::X } else { Vec3::Y };
         let right = self.sun.cross(up).normalize();
         let u = right.cross(self.sun);
@@ -60,7 +60,7 @@ impl Env {
         let t = 2.0 * r / texels;
         let c = centre - right * (centre.dot(right).rem_euclid(t)) - u * (centre.dot(u).rem_euclid(t));
         let far = r * 2.0 + 120.0;
-        super::cam::ortho(2.0 * r, 2.0 * r, 0.0, far) * super::cam::look(c + self.sun * (far * 0.5), -self.sun, up)
+        (super::cam::ortho(2.0 * r, 2.0 * r, 0.0, far) * super::cam::look(c + self.sun * (far * 0.5), -self.sun, up), far)
     }
     /// Thickness of the air between the eye and the land. A model looked at from above stays clear.
     pub fn air(&self, zoom: f32) -> f32 { self.haze * 3.0 * lerp(1.0, 0.30, smooth(0.62, 0.98, zoom)) }
