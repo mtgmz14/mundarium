@@ -78,7 +78,7 @@ fn pose(v: Thing) -> Posed {
 fn thing(v: Thing) -> ThingV {
   var q = pose(v);
   let mat = u32(round(v.color.a * 255.0));
-  if (mat == 3u || mat == 8u) {
+  if (mat == 3u || mat == 8u || mat == 15u) {
     // Wind bends the crowns.
     let w = length(g.wind.xy); let ph = g.eye.w * (1.1 + w * 3.0) + v.at.x * 0.55 + v.at.z * 0.35;
     let k = (0.012 + w * 0.22) * v.pos.y * v.pos.y;
@@ -160,10 +160,10 @@ fn dye(seed: f32) -> vec3<f32> {
       glow = vec3(2.6, 1.35, 0.48) * on * select(0.25, 1.0, h > 0.28) * (0.75 + h * 0.5);
       col = mix(col, vec3(0.20, 0.27, 0.34), 0.35);
     }
-    case 3u, 8u: {
+    case 3u, 8u, 15u: {
       // Light falls through leaves: more of the sky gets to them than to a wall.
       ao = 0.80 + 0.54 * sm(0.15, 1.35, in.local.y);
-      let leafy = select(0.0, 1.0, mat == 3u);
+      let leafy = select(0.0, 1.0, mat == 3u); let broad = mat != 8u;
       let fall = in.extra.z * leafy;
       var warm = mix(vec3(0.62, 0.36, 0.05), vec3(0.50, 0.13, 0.03), sm(0.35, 0.8, seed));
       warm = mix(warm, vec3(0.60, 0.48, 0.09), sm(0.75, 0.9, two));
@@ -175,11 +175,11 @@ fn dye(seed: f32) -> vec3<f32> {
       col = mix(col, vec3(0.16, 0.12, 0.085), g.sun_col.w * leafy * 0.8);
       let hang = vec2(in.local.x + in.local.y * 0.8, in.local.z + in.local.y * 0.6);
       let hang_x = vec2(lx.x + lx.y * 0.8, lx.z + lx.y * 0.6); let hang_y = vec2(ly.x + ly.y * 0.8, ly.z + ly.y * 0.6);
-      let leafs = textureSampleGrad(t_noise, s_rep, select(hang, laid, mat == 3u) / 1.35 + seed, select(hang_x, laid_x, mat == 3u) / 1.35, select(hang_y, laid_y, mat == 3u) / 1.35);
+      let leafs = textureSampleGrad(t_noise, s_rep, select(hang, laid, broad) / 1.35 + seed, select(hang_x, laid_x, broad) / 1.35, select(hang_y, laid_y, broad) / 1.35);
       col *= 0.58 + 0.80 * leafs.r;
       col = mix(vec3(dot(col, vec3(0.30, 0.59, 0.11))), col, 0.86);
       // Ragged outline instead of a smooth ball.
-      if (mat == 3u && dot(n, unit(g.eye.xyz - in.pos)) < 0.42 * leafs.a) { discard; }
+      if (broad && dot(n, unit(g.eye.xyz - in.pos)) < 0.42 * leafs.a) { discard; }
       n = unit(n + (vec3(leafs.r, leafs.a, leafs.g) - 0.5) * 0.9);
     }
     case 4u: { glow = col * (1.1 + 2.4 * g.right.w) * (0.86 + 0.14 * sin(g.eye.w * 7.0 + in.pos.x * 3.0 + seed * 40.0)); }
@@ -200,7 +200,7 @@ fn dye(seed: f32) -> vec3<f32> {
   var c = lit(col, n, in.pos, ao, 1.0 - 0.72 * sm(0.05, 0.75, n.y), snow);
   let v = normalize(g.eye.xyz - in.pos);
   if (mat == 5u) { let h = normalize(v + g.sun.xyz); c += (g.sun_col.rgb * pow(max(dot(n, h), 0.0), 34.0) * 0.9 + g.sky.rgb * 0.25 * pw(1.0 - dot(n, v), 2.0)) * (0.5 + col); }
-  if (mat == 3u || mat == 8u) { c += col * g.sun_col.rgb * pow(max(dot(-v, g.sun.xyz), 0.0), 3.0) * 0.25; }
+  if (mat == 3u || mat == 8u || mat == 15u) { c += col * g.sun_col.rgb * pow(max(dot(-v, g.sun.xyz), 0.0), 3.0) * 0.25; }
   if ((flags & 8u) != 0u) { glow += vec3(0.18, 0.50, 0.10) * (0.25 + 0.75 * g.right.w); }
   c += glow;
   let rim = pw(1.0 - max(dot(n, v), 0.0), 2.0);

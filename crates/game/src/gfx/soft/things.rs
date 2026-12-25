@@ -67,7 +67,7 @@ impl Model {
         for i in order {
             let t = &m.index[i * 3..i * 3 + 3];
             let mut tri = [0u16; 3];
-            let leaves = matches!(m.verts[t[0] as usize].color[3], mat::LEAF | mat::NEEDLE);
+            let leaves = matches!(m.verts[t[0] as usize].color[3], mat::LEAF | mat::EVER);
             let side = if leaves { let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).abs(); if n.y >= n.x && n.y >= n.z { 0 } else if n.x > n.z { 1 } else { 2 } } else { 0 };
             for (k, &v) in t.iter().enumerate() {
                 if place[v as usize][side] == u16::MAX {
@@ -82,7 +82,7 @@ impl Model {
                     let k = q.color[3];
                     o.pos.push(p); o.nrm.push(n); o.mat.push(k); o.joint.push(g as u8);
                     o.base.push(if k == mat::BANNER { Vec3A::ONE } else { vec3a(lin(q.color[0]), lin(q.color[1]), lin(q.color[2])) });
-                    o.ao.push(if k == mat::LEAF || k == mat::NEEDLE { 0.60 + 0.40 * smooth(0.0, 0.6, p.y) } else { 0.62 + 0.38 * smooth(0.0, 0.5, p.y) });
+                    o.ao.push(if matches!(k, mat::LEAF | mat::EVER | mat::NEEDLE) { 0.60 + 0.40 * smooth(0.0, 0.6, p.y) } else { 0.62 + 0.38 * smooth(0.0, 0.5, p.y) });
                     let u = if n.x.abs() > n.z.abs() { p.z } else { p.x };
                     o.uv.push(if leaves { [[p.x, p.z], [p.z, p.y], [p.x, p.y]][side] } else { [u, if n.y.abs() > 0.97 { p.z } else { p.y / (1.0 - n.y * n.y).max(0.0).sqrt().max(0.25) }] });
                 }
@@ -446,6 +446,7 @@ impl Sun<'_> {
         let fall = k.extra[2] as f32 / 255.0;
         mul[mat::LEAF as usize] = mix(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two) * mix(Vec3A::ONE, vec3a(1.7, 0.95, 0.35), smooth(seed * 0.55, seed * 0.55 + 0.45, fall)) * mix(Vec3A::ONE, vec3a(0.74, 0.60, 0.58), self.bare);
         mul[mat::NEEDLE as usize] = Vec3A::splat(0.80 + 0.38 * two);
+        mul[mat::EVER as usize] = mix(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two);
         let snow = k.tint[3] as f32 / 255.0;
         let w0 = (at - self.view.eye).dot(self.view.fwd).max(self.view.near);
         let c = self.view.vp * at.extend(1.0);
@@ -529,7 +530,7 @@ impl Sun<'_> {
     }
 }
 /// What a material looks like from close by. That plaster and felt are uneven shows only from very near.
-fn weave(m: u8, near: bool) -> Option<Pattern> { match m { mat::THATCH => Some(Pattern::Thatch), mat::TILE => Some(Pattern::Tile), mat::STONE => Some(Pattern::Stone), mat::PLANK => Some(Pattern::Plank), mat::LEAF => Some(Pattern::Leaf), mat::NEEDLE => Some(Pattern::Needle), mat::TURF => Some(Pattern::Turf), mat::PLAIN if near => Some(Pattern::Grain), _ => None } }
+fn weave(m: u8, near: bool) -> Option<Pattern> { match m { mat::THATCH => Some(Pattern::Thatch), mat::TILE => Some(Pattern::Tile), mat::STONE => Some(Pattern::Stone), mat::PLANK => Some(Pattern::Plank), mat::LEAF => Some(Pattern::Leaf), mat::NEEDLE | mat::EVER => Some(Pattern::Needle), mat::TURF => Some(Pattern::Turf), mat::PLAIN if near => Some(Pattern::Grain), _ => None } }
 /// Colour of somebody's clothes relative to the common cloth of their people: linen, madder, woad, moss, plain.
 fn dye(seed: f32) -> Vec3A { DYES[((seed * 255.0 + 0.5) as usize * 7 >> 4) % DYES.len()] }
 const DYES: [Vec3A; 7] = [vec3a(1.45, 1.75, 2.30), vec3a(1.05, 0.46, 0.55), vec3a(1.0, 1.0, 1.0), vec3a(0.42, 0.78, 1.90), vec3a(1.30, 1.45, 1.60), vec3a(0.60, 0.98, 0.80), vec3a(0.62, 0.60, 0.66)];

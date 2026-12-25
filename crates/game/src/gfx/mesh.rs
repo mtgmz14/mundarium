@@ -28,6 +28,8 @@ pub mod mat {
     pub const PLANK: u8 = 13;
     /// Grass growing on a roof.
     pub const TURF: u8 = 14;
+    /// Broad leaves that stay on the tree all the year.
+    pub const EVER: u8 = 15;
 }
 /// Moving parts. The same numbers are understood by the shader and by the software renderer.
 pub mod bone {

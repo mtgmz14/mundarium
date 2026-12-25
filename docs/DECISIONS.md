@@ -660,4 +660,4 @@ wcześniej przygaszane o tyle, ile błysk im doda.
 Procesor rysował zawsze ten bliższy i zimowe lasy wyglądały jak białe cętki. Teraz na igłach w obu sposobach i z każdej
 odległości leży podobna ilość śniegu, a między nim widać zieleń; na gołych gałęziach śniegu jest niewiele. Odcień, którym różnią
 się drzewa, nie barwi już śniegu, a wzór dachówek niknie pod grubą warstwą. Święte drzewo Yrvenów jest zielone cały rok: na karcie
-gubiło liście, na procesorze nie.
+gubiło liście, na procesorze nie. Zimozielone drzewa liściaste dostały własny materiał, bo wzór igieł robił z ich koron arbuzy.

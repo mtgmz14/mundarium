@@ -176,7 +176,7 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         let cs = vs.map(|q| vec3a(lin(q.color[0]), lin(q.color[1]), lin(q.color[2])));
         let raw = vs.map(|q| (q.color[0] as f32 + q.color[1] as f32 + q.color[2] as f32) / 255.0 * 0.42);
         let mt = vs[0].color[3];
-        let leafy = mt == mat::LEAF;
+        let (leafy, broad) = (mt == mat::LEAF, mt == mat::LEAF || mt == mat::EVER);
         let inv = 1.0 / a;
         spans(q, [0, 0, sw as i32, sh as i32], |y, xa, xb| for x in xa..xb {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -190,12 +190,12 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             let mut n = (nr[0] * b0 + nr[1] * b1 + nr[2] * b2).normalize_or(Vec3::Y);
             let mut c = cs[0] * b0 + cs[1] * b1 + cs[2] * b2;
             let ao;
-            if leafy || mt == mat::NEEDLE {
-                let (lu, lv) = if leafy { laid(&ps, l) } else { (l.x + l.y * 0.8, l.z + l.y * 0.6) };
+            if broad || mt == mat::NEEDLE {
+                let (lu, lv) = if broad { laid(&ps, l) } else { (l.x + l.y * 0.8, l.z + l.y * 0.6) };
                 let f = leaf.at(lu * lk + seed * leaf.side as f32, lv * lk + seed * leaf.side as f32);
                 let [fr, fg, _, fa] = f.to_le_bytes().map(|v| v as f32 / 255.0);
                 if leafy && made.bare > 0.0 && fallen((lu, lv)) { continue; }
-                if leafy && n.dot(eye) < 0.42 * fa { continue; }
+                if broad && n.dot(eye) < 0.42 * fa { continue; }
                 // Light falls through leaves: more of the sky gets to them than to a wall.
                 ao = 0.80 + 0.54 * smooth(0.15, 1.35, l.y);
                 c *= mixv(Vec3A::ONE, vec3a(1.12, 1.0, 0.72), seed * 0.6) * (0.80 + 0.38 * two);
@@ -223,7 +223,7 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             let still = (low + (sky - low) * h) * ao + bounce * ((1.0 - n.y * 0.6) * ao);
             if x % 2 == 0 && y % 2 == 0 { dull[y as usize / 2 * sw.div_ceil(2) + x as usize / 2] = art.show(Vec3::from(c * still)); }
             let mut out = c * (sun * (n.dot(e.sun).max(0.0) * lit) + still);
-            if leafy || mt == mat::NEEDLE { out += c * sun * (v.fwd.dot(e.sun).max(0.0).powi(3) * 0.25); }
+            if broad || mt == mat::NEEDLE { out += c * sun * (v.fwd.dot(e.sun).max(0.0).powi(3) * 0.25); }
             col[o] = art.show(Vec3::from(out));
         });
     }

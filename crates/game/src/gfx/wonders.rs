@@ -261,7 +261,7 @@ fn elder(b: &mut Builder, look: Look) {
         let a = (i as f32 + 0.5 * (k % 2) as f32) / n as f32 * TAU + k as f32 * 0.7;
         let (dr, dy, ds) = (b.rnd() - 0.5, b.rnd() - 0.5, 0.88 + 0.26 * b.rnd());
         let at = vec3(a.cos() * (r + dr * 0.34), y + dy * 0.36, a.sin() * (r + dr * 0.34));
-        b.col([0x9db56a, 0x88a458, 0xafc27c, 0x93ad62, 0xa4bb72][(i * 3 + k) % 5]).mat(mat::LEAF).blob(at, vec3(s, s * 0.72, s) * ds, if look == Look::Far { 4 } else { 5 }, if look == Look::Far { 6 } else { 8 }, 0.30);
+        b.col([0x9db56a, 0x88a458, 0xafc27c, 0x93ad62, 0xa4bb72][(i * 3 + k) % 5]).mat(mat::EVER).blob(at, vec3(s, s * 0.72, s) * ds, if look == Look::Far { 4 } else { 5 }, if look == Look::Far { 6 } else { 8 }, 0.30);
     } }
     stones(b, false);
     if look == Look::Rising { return; }
