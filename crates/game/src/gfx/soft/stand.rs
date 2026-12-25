@@ -19,8 +19,10 @@ impl Stand {
         self.faces.clear();
         let (w, h) = (g.map.w as f32, g.map.h as f32);
         let pal = palette(0.35, 0.0);
-        let water = |d: f32| { let (a, b) = (Vec3A::from_slice(&pal[17]) * 0.85, Vec3A::from_slice(&pal[18]) * 0.75); a.lerp(b, smooth(0.0, 5.5, d)) + vec3a(0.10, 0.15, 0.15) * smooth(0.3, 0.0, d) + vec3a(0.01, 0.025, 0.025) };
         let noise = &art.noise[0];
+        // Water behind glass: a bright line on top, then darker with depth and never quite even.
+        let water = |u: f32, d: f32| { let (a, b) = (Vec3A::from_slice(&pal[17]) * 0.85, Vec3A::from_slice(&pal[18]) * 0.75); a.lerp(b, smooth(0.0, 5.5, d)) + vec3a(0.20, 0.30, 0.30) * smooth(0.14, 0.0, d) + vec3a(0.02, 0.05, 0.05) * ((noise.at(u * 11.0, d * 36.0) >> 8 & 255) as f32 / 255.0) };
+        const SHELVES: [f32; 9] = [0.0, 0.14, 1.2, 2.4, 3.8, 5.5, 8.0, 11.0, 1e3];
         let wob = |a: f32, k: f32| (noise.at(a * k, 31.0) >> 8 & 255) as f32 / 255.0 - 0.5;
         let layers: [(f32, Vec3A); 6] = [(0.0, vec3a(0.115, 0.075, 0.040)), (0.95, vec3a(0.235, 0.140, 0.070)), (2.8, vec3a(0.330, 0.245, 0.150)), (4.8, vec3a(0.180, 0.160, 0.145)), (7.45, vec3a(0.105, 0.100, 0.105)), (60.0, Vec3A::ZERO)];
         let step = FINE * 2;
@@ -42,7 +44,11 @@ impl Stand {
                     let uv = |u: f32, y: f32| [u * DENSITY[6][0], -y * DENSITY[6][1]];
                     self.faces.push(Face { p: [pa.with_y(la), pb.with_y(lb), pb.with_y(tb), pa.with_y(ta)], n: nrm, c: [c * 0.92, c * 0.92, c * 1.06, c * 1.06], uv: [uv(ua, la), uv(ub, lb), uv(ub, tb), uv(ua, ta)], tex: Pattern::Strata as u8, own: 0.0, smooth: k == 0 });
                 }
-                if da + db > 0.0 { let q = 0.35; self.faces.push(Face { p: [pa.with_y(ha), pb.with_y(hb), pb.with_y(hb + db), pa.with_y(ha + da)], n: nrm, c: [water(da) , water(db), water(0.0), water(0.0)], uv: [[0.0; 2]; 4], tex: 255, own: q, smooth: true }); }
+                for z in SHELVES.windows(2) {
+                    let (ta, tb, la, lb) = (z[0].min(da), z[0].min(db), z[1].min(da), z[1].min(db));
+                    if la <= ta && lb <= tb { break; }
+                    self.faces.push(Face { p: [pa.with_y(ha + da - la), pb.with_y(hb + db - lb), pb.with_y(hb + db - tb), pa.with_y(ha + da - ta)], n: nrm, c: [water(ua, la), water(ub, lb), water(ub, tb), water(ua, ta)], uv: [[0.0; 2]; 4], tex: 255, own: 0.35, smooth: true });
+                }
                 i = e;
             }
         };

@@ -435,7 +435,7 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
     if near < 0.02 { return; }
     // Drops, only where the eye is.
     let reach = (dist * 0.62).min(c.r);
-    let n = (match c.kind { Sky::Rain | Sky::Snow => lerp(330.0, 760.0, cold), Sky::Storm => lerp(480.0, 860.0, cold), Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
+    let n = (match c.kind { Sky::Rain | Sky::Snow => lerp(820.0, 760.0, cold), Sky::Storm => lerp(1200.0, 860.0, cold), Sky::Ash => 150.0 } * near * s.detail.clamp(0.4, 1.0)) as i32;
     let tall = (dist * 0.42).clamp(5.0, y0.max(6.0));
     let drift = vec3(b.wind.x, 0.0, b.wind.y);
     for i in 0..n {
@@ -447,9 +447,11 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
             Sky::Rain | Sky::Storm | Sky::Snow if h(i, 5, 569) >= frost(o) => {
                 let f = (b.t * (1.5 + 0.5 * h(i, 1, 565)) + h(i, 2, 566)).fract();
                 let y = g + tall * (1.0 - f);
-                let v = (vec3(drift.x * 0.35, -1.0, drift.z * 0.35)).normalize() * (0.55 + dist * 0.010);
+                // Fine threads: a few near the eye are plain to see, the rest is a veil.
+                let near_by = h(i, 6, 570).powi(3);
+                let v = (vec3(drift.x * 0.35, -1.0, drift.z * 0.35)).normalize() * (0.55 + dist * 0.010) * (0.75 + 0.6 * near_by);
                 let q = vec3(o.x, y, o.y);
-                if b.view.sees(q, 1.0) { b.streak(q - v, q, 0.0075f32.max(0.75 / b.view.wide_px(q)), vec3(1.45, 1.60, 1.80) * (b.amb + 0.10), 0.72 * near, false); }
+                if b.view.sees(q, 1.0) { b.streak(q - v, q, 0.0075f32.max((0.5 + 0.25 * near_by) / b.view.wide_px(q)), vec3(1.25, 1.40, 1.60) * (b.amb + 0.10), (0.22 + 0.40 * near_by) * near, false); }
                 if i % 3 == 0 && px > 16.0 {
                     let f = (b.t * 1.9 + h(i, 3, 567)).fract();
                     b.put(Sprite::new(vec3(o.x, g + 0.03, o.y), 0.03 + 0.13 * f, vec3(0.85, 0.92, 1.0) * b.amb, 0.5 * (1.0 - f) * near, Pic::Ring).flat());
