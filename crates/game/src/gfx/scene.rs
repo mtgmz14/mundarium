@@ -192,6 +192,8 @@ pub struct Lamps {
     pub new: bool,
     /// Short-lived lights: place, reach and colour. Filled by the effects.
     pub glows: Vec<(Vec2, f32, Vec3)>,
+    /// Lights that are over in a moment, for a renderer that lays them over the finished picture.
+    pub glints: Vec<(Vec3, f32, Vec3)>,
     glowed: bool,
     /// Places and reach of the flashes in the last frame, of which there are `gone`, and in this one.
     struck: Vec<(Vec2, f32)>, gone: usize,
@@ -209,6 +211,8 @@ pub struct Shot<'a> {
     /// Clock for movement of bodies; stands still in pause.
     pub clock: f32,
     pub focus: Focus, pub zoom: f32, pub detail: f32,
+    /// Lightning is laid over the finished picture and does not light the world itself.
+    pub over: bool,
     /// Season that the ground shows. It may lag behind the time by a moment, and what stands on the ground has to agree with it.
     pub soil: &'a Env,
     /// Trees shrink where they would hide this place from the eye; the second number tells how much.
@@ -238,7 +242,7 @@ impl Scene {
             0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
             1 => b.lock().unwrap().people(s, open, &people[..half]),
             2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); }
-            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); fx.draw(part, &mut lamps.glows, cloud, s); lamps.paint(s); }
+            _ => { let (part, lamps, cloud) = &mut *d.lock().unwrap(); let Lamps { glows, glints, .. } = &mut **lamps; fx.draw(part, glows, glints, cloud, s); lamps.paint(s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
         std::mem::swap(lists, &mut self.parts[0].lists);

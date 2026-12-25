@@ -547,7 +547,7 @@ impl App {
         let aim = if self.curtain >= 1.0 { 0.0 } else { 1000.0 / self.wanted_fps().clamp(20.0, 60.0) };
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
-        if world { self.stage.compose(focus, craft.detail(), c.halo(), c.pool()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
+        if world { self.stage.compose(focus, craft.detail(), c.halo(), !c.card(), c.pool()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
         let drawn = c.draw(&self.stage, world, &mut self.ui.p, aim, snap);
         if let Err(e) = drawn {
             if !self.canvas.as_ref().is_some_and(|c| c.card()) { return Err(e); }

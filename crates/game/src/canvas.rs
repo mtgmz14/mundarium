@@ -1,5 +1,5 @@
 //! Where pictures end up: a window drawn by the graphics card, a window drawn by the processor, or memory.
-use crate::gfx::{cam::View, gpu::{Gpu, Quality}, soft::{Soft, finish::double, loom::Grain}};
+use crate::gfx::{cam::View, gpu::{Gpu, Quality}, soft::{Soft, blaze::Blaze, finish::{BAND, double}, loom::Grain}};
 use crate::stage::Stage;
 use crate::store::Renderer;
 use crate::ui::paint::Paint;
@@ -114,20 +114,24 @@ impl Canvas {
                     let over = snap != Some(false);
                     let to: &mut [u32] = if half { cloth } else { &mut *out };
                     let inner = (s.drawn.size.x as u32, s.drawn.size.y as u32);
+                    // Lightning is no light of the world here, it comes over the finished picture.
+                    let (calm, blaze) = (s.env.calm(), Blaze::new(&s.env, &s.view, &s.scene.lamps.glints));
+                    let flash = |b: usize, rows: &mut [u32]| if let Some(z) = &blaze { z.over(rows, w as usize, b * BAND); };
                     if s.drawn.fine <= 1.0 {
                         soft.loom.clear();
-                        soft.draw(to, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, None, Some(&s.ahead), zoom, aim, s.veil_goal());
+                        soft.draw(to, inner, &s.ground, &s.scene, &s.lib, &calm, &s.drawn, None, Some(&s.ahead), zoom, aim, s.veil_goal());
+                        if let (Some(z), false) = (&blaze, half) { z.whole(to, (w as usize, h as usize), soft.pool()); }
                         self.laps[0] = lap();
                     } else {
                         soft.loom.set(mesh, s.drawn.fine as usize);
                         let mut low = std::mem::take(&mut soft.loom.low);
-                        soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, Some(&s.cloth), Some(&s.ahead), zoom, aim, s.veil_goal());
+                        soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &calm, &s.drawn, Some(&s.cloth), Some(&s.ahead), zoom, aim, s.veil_goal());
                         soft.loom.low = low;
                         self.laps[0] = lap();
                         done = over && !half;
-                        soft.weave(&s.cloth, to, &|b, rows| if done { bands.band(b, rows) });
+                        soft.weave(&s.cloth, to, &|b, rows| { if !half { flash(b, rows); } if done { bands.band(b, rows); } });
                     }
-                    if half { done = over; double(cloth, out, (w as usize, h as usize), soft.pool(), &|b, rows| if done { bands.band(b, rows) }); }
+                    if half { done = over; double(cloth, out, (w as usize, h as usize), soft.pool(), &|b, rows| { flash(b, rows); if done { bands.band(b, rows); } }); }
                 }
                 self.laps[1] = lap();
                 if snap == Some(false) { self.shot = Some((w, h, bytes(out))); }

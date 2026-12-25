@@ -300,11 +300,13 @@ impl Stage {
             _ => None,
         };
     }
-    pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32, pool: Option<&crate::pool::Pool>) {
+    /// With `over` flashes are laid over the finished picture, see [`crate::gfx::soft::blaze`].
+    pub fn compose(&mut self, focus: Focus, detail: f32, halo: f32, over: bool, pool: Option<&crate::pool::Pool>) {
         self.scene.clear(&self.lib);
         let Some(p) = &self.parcel else { return };
-        let soil = self.laid.map_or(self.env, |l| Env { season: l.season, heat: l.heat, ..self.env });
-        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &self.env, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo, glade: self.glade };
+        let env = if over { self.env.calm() } else { self.env };
+        let soil = self.laid.map_or(env, |l| Env { season: l.season, heat: l.heat, ..env });
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &env, over, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo, glade: self.glade };
         self.scene.build(&shot, &self.fx, pool);
     }
 

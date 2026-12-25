@@ -1,6 +1,6 @@
 //! Pictures without a window: grows a world (or loads one), places the camera and saves what it sees.
 //! `mundarium studio --seed 3 --years 80 --views "far;town:0,60;at:120,200,30" --out dir`
-use crate::gfx::{cam::Camera, env::Env, fx::Fx, gpu::*, ground::Ground, scene::*, soft::Soft};
+use crate::gfx::{cam::{Camera, View}, env::Env, fx::Fx, gpu::*, ground::Ground, scene::*, soft::{Soft, blaze::Blaze, finish::double}};
 use glam::{Vec2, vec2};
 use mundarium_sim::{map::*, model::*, power::Power, save, view::*, world::*};
 
@@ -27,7 +27,7 @@ pub fn world() -> World {
 
 pub fn run() {
     if std::env::args().any(|a| a == "--help") {
-        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--pan SPEED] [--frames N]] [--from DAY]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
+        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--half] [--pan SPEED] [--frames N]] [--from DAY]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
         return;
     }
     if std::env::args().any(|a| a == "--icons") { return icons(); }
@@ -79,11 +79,13 @@ pub fn run() {
         for _ in 0..60 { cam.settle(&ground, 0.2); }
         let time = w.tick as f32 * 0.1;
         let gloom = (frame.gloom + Fx::overcast(&frame.clouds, cam.at, cam.dist)).min(0.8);
-        let env = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
+        let lit = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
+        // The processor lays lightning over the finished picture.
+        let env = if soft.is_some() { lit.calm() } else { lit };
         let view = cam.view(vec2(sw as f32, sh as f32));
         scene.clear(&lib);
         let t = std::time::Instant::now();
-        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo, glade: None }, &fx, None);
+        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo, over: soft.is_some(), glade: None }, &fx, None);
         let t1 = t.elapsed();
         let px: Vec<u8> = if let Some(r) = &mut soft {
             // Pictures of the ground arrive bit by bit; wait for the last one.
@@ -97,6 +99,7 @@ pub fn run() {
                 save_png(&format!("{out}/{i:02}-from.png"), sw, sh, &px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect::<Vec<u8>>());
             }
             loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, None, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
+            if let Some(b) = Blaze::new(&lit, &view, &scene.lamps.glints) { b.whole(&mut px, (sw as usize, sh as usize), r.pool()); }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
             // --weave 4 lets the camera glide and the world run, and compares the woven picture with a whole one.
             if let Some(n) = arg("--weave").and_then(|n| n.parse::<usize>().ok()) {
@@ -132,7 +135,8 @@ pub fn run() {
 /// Pictures woven one after the other while the camera glides and the world runs; the last one, and the same moment drawn whole.
 #[allow(clippy::too_many_arguments)]
 fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, frame: &mut Frame, lib: &Library, mut cam: Camera, size: (u32, u32), grain: usize) -> (Vec<u32>, Vec<u32>) {
-    let (pan, frames): (f32, usize) = (num("--pan", 0.05), num("--frames", 90));
+    let (pan, frames, half): (f32, usize, bool) = (num("--pan", 0.05), num("--frames", 90), std::env::args().any(|a| a == "--half"));
+    let mut small = vec![];
     let n = (size.0 * size.1) as usize;
     let (mut out, mut whole) = (vec![0u32; n], vec![0u32; n]);
     let start = w.tick as f32 * 0.1;
@@ -145,26 +149,34 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
         cam.at += vec2(0.8, 0.6) * cam.dist / 60.0 * pan;
         cam.yaw += 0.02 / 60.0 * pan * 20.0;
         cam.settle(ground, 1.0 / 60.0);
-        let cloth = cam.view(vec2(size.0 as f32, size.1 as f32));
+        let view = cam.view(vec2(size.0 as f32, size.1 as f32));
+        // --half puts the picture together with every other row and column and then enlarges it.
+        let cloth = if half { View { fine: 1.0, land: 1.0, ..view.every(2, Vec2::splat(0.5)) } } else { view };
+        let mesh = (cloth.size.x as u32, cloth.size.y as u32);
+        small.resize(if half { (mesh.0 * mesh.1) as usize } else { 0 }, 0);
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         r.sync(ground, None);
-        r.loom.set(size, grain);
-        let g = r.loom.grain(grain, &cloth);
-        let drawn = cloth.every(g.n, vec2(g.at.0 as f32, g.at.1 as f32));
-        let mut low = std::mem::take(&mut r.loom.low);
+        let to: &mut [u32] = if half { &mut small } else { &mut out };
         let before = std::time::Instant::now();
-        r.draw(&mut low, (drawn.size.x as u32, drawn.size.y as u32), ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
-        r.loom.low = low;
-        r.weave(&cloth, &mut out, &|_, _| {});
+        if grain > 1 {
+            r.loom.set(mesh, grain);
+            let g = r.loom.grain(grain, &cloth);
+            let drawn = cloth.every(g.n, vec2(g.at.0 as f32, g.at.1 as f32));
+            let mut low = std::mem::take(&mut r.loom.low);
+            r.draw(&mut low, (drawn.size.x as u32, drawn.size.y as u32), ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
+            r.loom.low = low;
+            r.weave(&cloth, to, &|_, _| {});
+        } else { r.draw(to, mesh, ground, scene, lib, &env, &cloth, None, None, cam.zoom(), 0.0, 0.0); }
+        if half { double(&small, &mut out, (size.0 as usize, size.1 as usize), r.pool(), &|_, _| {}); }
         spent += before.elapsed().as_secs_f32() * 1000.0;
-        if i + 1 == frames { r.draw(&mut whole, size, ground, scene, lib, &env, &cloth, None, None, cam.zoom(), 0.0, 0.0); }
+        if i + 1 == frames { r.draw(&mut whole, size, ground, scene, lib, &env, &view, None, None, cam.zoom(), 0.0, 0.0); }
     }
     let off = |a: u32, b: u32| [0, 8, 16].into_iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).max().unwrap();
     let (mut sum, mut much, mut most) = (0u64, 0usize, 0usize);
     for (a, b) in out.iter().zip(&whole) { let d = off(*a, *b); sum += d as u64; much += (d > 20) as usize; most += (d > 50) as usize; }
-    println!("  woven one of {grain}: {:.2} off on average, {:.2} % of the points by more than 20, {:.3} % by more than 50; {:.1} ms a picture", sum as f64 / n as f64, much as f64 * 100.0 / n as f64, most as f64 * 100.0 / n as f64, spent / frames as f32);
+    println!("  woven one of {grain}{}: {:.2} off on average, {:.2} % of the points by more than 20, {:.3} % by more than 50; {:.1} ms a picture", if half { " in halves" } else { "" }, sum as f64 / n as f64, much as f64 * 100.0 / n as f64, most as f64 * 100.0 / n as f64, spent / frames as f32);
     (out, whole)
 }
 
@@ -183,7 +195,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         let view = cam.view(vec2(size.0 as f32, size.1 as f32));
         let t0 = std::time::Instant::now();
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: 1.0, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);

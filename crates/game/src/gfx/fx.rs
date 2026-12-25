@@ -109,13 +109,14 @@ impl Fx {
     pub fn busy(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ { self.live.iter().filter_map(|l| match l.what { Event::Impact(p, r) | Event::Flash(p, r) | Event::Atom(p, r) => Some((p, r)), _ => None }) }
 
     /// Adds sprites and things to `part`, short-lived lights to `glows` and the shade of clouds to `cloud`.
-    pub fn draw(&self, part: &mut Part, glows: &mut Vec<(Vec2, f32, Vec3)>, cloud: &mut Vec<u8>, s: &Shot) {
+    pub fn draw(&self, part: &mut Part, glows: &mut Vec<(Vec2, f32, Vec3)>, glints: &mut Vec<(Vec3, f32, Vec3)>, cloud: &mut Vec<u8>, s: &Shot) {
         let e = s.env;
         let amb = e.sun_col * (0.40 * (1.0 - e.gloom * 0.3)) + e.sky * 0.95;
         glows.clear();
+        glints.clear();
         cloud.clear();
         cloud.resize(SHADE * SHADE, 0);
-        let mut b = Brush { out: &mut part.sprites, view: s.view, g: s.ground, amb, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows, shade: cloud, things: vec![] };
+        let mut b = Brush { out: &mut part.sprites, view: s.view, g: s.ground, amb, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows, glints: s.over.then_some(glints), shade: cloud, things: vec![] };
         self.sky(&mut b, s);
         for c in &s.frame.clouds { weather(&mut b, s, c); }
         fires(&mut b, s);
@@ -152,7 +153,7 @@ impl Fx {
     }
 }
 
-struct Brush<'a> { out: &'a mut Vec<Sprite>, view: &'a View, g: &'a Ground, /** Daylight falling on something white. */ amb: Vec3, halo: f32, /** Cells per second. */ wind: Vec2, t: f32, glows: &'a mut Vec<(Vec2, f32, Vec3)>, shade: &'a mut Vec<u8>, things: Vec<(Misc, Inst)> }
+struct Brush<'a> { out: &'a mut Vec<Sprite>, view: &'a View, g: &'a Ground, /** Daylight falling on something white. */ amb: Vec3, halo: f32, /** Cells per second. */ wind: Vec2, t: f32, glows: &'a mut Vec<(Vec2, f32, Vec3)>, /** Where the shortest lights go, if not there. */ glints: Option<&'a mut Vec<(Vec3, f32, Vec3)>>, shade: &'a mut Vec<u8>, things: Vec<(Misc, Inst)> }
 impl Brush<'_> {
     fn put(&mut self, s: Sprite) { if s.col[3] > 0.006 && s.size > 0.0 { self.out.push(s); } }
     /// Something soft that is lit by the day: smoke, dust, steam.
@@ -273,6 +274,8 @@ impl Brush<'_> {
         }
     }
     fn lamp(&mut self, p: Vec2, r: f32, col: Vec3) { self.glows.push((p, r, col)); }
+    /// The same for a light that is gone before anybody has looked twice.
+    fn glint(&mut self, p: Vec3, r: f32, col: Vec3) { if let Some(g) = &mut self.glints { g.push((p, r, col)); } else { self.lamp(vec2(p.x, p.z), r, col); } }
     fn land(&self, p: Vec2) -> Vec3 { self.g.place(p) }
     fn wet(&self, p: Vec2) -> bool { let (w, _) = self.g.water(p); w > self.g.height(p) + 0.08 }
 
@@ -1378,7 +1381,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             b.glow(at + Vec3::Y * 0.3, 3.6, vec3(3.0, 3.6, 6.0), 0.8 * k);
             b.glow(at + Vec3::Y * 16.0, 7.0, vec3(1.6, 2.0, 3.6), 0.55 * k);
             b.sparks(at + Vec3::Y * 0.1, 1.6, t, 0.55, 12, seed, vec3(7.0, 6.0, 4.0));
-            b.lamp(p, 15.0, vec3(1.6, 2.0, 3.4) * k);
+            b.glint(at, 15.0, vec3(1.6, 2.0, 3.4) * k);
         }
         Event::Ignite(p) => if let Some(at) = near(b, p, 9.0) { flames(b, at, 0.35 * (1.0 - f), 1.0 - f, 1, seed, 0.3); },
         Event::Steam(p) => if let Some(at) = near(b, p, 5.0) { for i in 0..3 { let e = h(seed, i, 686); b.puff(at + vec3((e - 0.5) * 0.8 + b.wind.x * t, 0.2 + (1.2 + e) * f * 1.8, b.wind.y * t), 0.25 + 0.75 * f, vec3(0.92, 0.95, 0.98), 0.50 * smooth(0.0, 0.1, f) * (1.0 - f), seed + i, f); } },

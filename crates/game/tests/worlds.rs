@@ -35,7 +35,7 @@ impl Table {
         let canvas = &self.canvas;
         self.stage.look(vec2(w as f32, h as f32), canvas.half(), &|v| canvas.grain(v), true);
         let veil = self.stage.lay(0.016);
-        self.stage.compose(Focus::None, 0.6, self.canvas.halo(), self.canvas.pool());
+        self.stage.compose(Focus::None, 0.6, self.canvas.halo(), !self.canvas.card(), self.canvas.pool());
         self.canvas.sync(&mut self.stage, veil);
         self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).unwrap();
     }

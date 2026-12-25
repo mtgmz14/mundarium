@@ -5,6 +5,7 @@ pub mod bake;
 pub mod crowd;
 pub mod grove;
 pub mod land;
+pub mod blaze;
 pub mod loom;
 pub mod raster;
 pub mod shade;
