@@ -113,6 +113,21 @@ widoki i przeloty. Co z tym zrobiłem, opisuje D87. Pomiar: 1920×1080, ostroś�
 - Malowanie ziemi wewnątrz klatek: 2,6–3,5 → 1,6–1,8 ms procesora. Reszta mieści się teraz w przerwach.
 - Najtrudniejsze chwile bez zmian: pięć powodzi naraz 29–44 kl./s, wybuch wulkanu 50 kl./s.
 
+### Woda z falami i miękkie boki cieni
+Zmiany D81 i D88 rysują więcej niż wersja przed nimi. Pomiar jak wyżej: 1920×1080, ostrość na stałe 0,40, 1×, dwa przebiegi.
+
+| Widok | przed | teraz | praca nad klatką przed → teraz, mediana / 95. centyl |
+|---|---|---|---|
+| morze i góry, odległość 90 | 60,0 i 60,0 | **60,0 i 59,7** | 7,9 / 11,5 → 8,4 / 11,8 ms |
+| wyspy, odległość 200 | 60,0 i 60,0 | **60,0 i 59,6** | – |
+| brzeg z bliska, odległość 34 | 60,0 i 60,0 | **60,0 i 59,9** | – |
+
+- Tabela cieni całej mapy: 2 ms ze starą, twardą krawędzią. Pierwsza wersja z miękkimi bokami potrzebowała 18 ms, a po
+  przepisaniu na cztery miejsca naraz 5 ms. Liczy się w tle, co kilka sekund.
+- Ostre cienie po skoku kamery są gotowe po ok. 0,25 s, wcześniej po 4,5 s.
+- Pamięć w gęstym świecie: 409 → 396 MB, bo modele dla procesora powstają dopiero wtedy, gdy coś pierwszy raz pojawia się
+  w scenie (D65).
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 
