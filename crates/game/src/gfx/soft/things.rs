@@ -3,7 +3,7 @@
 use super::super::cam::View;
 use super::super::env::Env;
 use super::super::mesh::{Mesh, bone, mat};
-use super::super::scene::{Inst, fl};
+use super::super::scene::{Inst, SWIM, fl};
 use super::art::*;
 use super::crowd::Crowd;
 use super::raster::*;
@@ -11,7 +11,11 @@ use super::simd::F4;
 use glam::{Affine3A, Mat4, Quat, Vec2, Vec3, Vec3A, Vec4, vec3, vec3a};
 use mundarium_sim::model::Act;
 use mundarium_sim::util::{hash01, smooth};
+use std::f32::consts::PI;
 use std::sync::{Mutex, MutexGuard};
+
+/// How far a swimmer leans forward; the same number stands in the shader.
+const SLANT: f32 = 1.22;
 
 /// Mesh laid out for quick lighting. Parts are ordered from large to small, so that details can be left out from afar.
 pub struct Model {
@@ -221,7 +225,9 @@ fn arm(act: u8, ph: f32, left: bool) -> f32 {
     let side = if left { 1.0 } else { -1.0 };
     match act {
         1 => -0.50 * s * side, 2 => 0.35 - 0.95 * s * side, 3 => if left { 0.2 - 0.3 * s } else { 2.15 }, 4 => 1.55 + 0.95 * s, 5 => 0.95 + 0.40 * s, 6 => if left { 0.75 } else { 1.35 + 0.80 * s }, 7 => 1.05 + 0.50 * s, 8 => 0.55 + 0.05 * s,
-        9 => if left { 0.15 + 0.2 * (ph * 0.7).cos() } else { 0.75 + 0.45 * s }, 10 => 2.35 + 0.12 * s, 11 => if left { 1.15 } else { 1.45 + 1.05 * s }, 12 => 1.50, 13 => 0.85 + 0.45 * s, _ => 0.05 * s * side,
+        9 => if left { 0.15 + 0.2 * (ph * 0.7).cos() } else { 0.75 + 0.45 * s }, 10 => 2.35 + 0.12 * s, 11 => if left { 1.15 } else { 1.45 + 1.05 * s }, 12 => 1.50, 13 => 0.85 + 0.45 * s,
+        // One arm after the other comes forward over the water.
+        SWIM => -ph + if left { 0.0 } else { PI }, _ => 0.05 * s * side,
     }
 }
 fn tool(act: u8, ph: f32, b: u8) -> f32 {
@@ -239,7 +245,7 @@ pub(super) fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3
         0 => if walk || run { Affine3A::from_translation(vec3(0.0, ph.cos().abs() * 0.012, 0.0)) } else { Affine3A::IDENTITY },
         1 => around(-0.06 + 0.05 * (ph * 0.5).sin()),
         2 | 3 => around(arm(act, ph, b == 2)),
-        4 | 5 => { let side = if b == 4 { 1.0 } else { -1.0 }; around(if walk { 0.52 * s * side } else if run { 0.92 * s * side } else if matches!(act, 11 | 4 | 7 | 5) { 0.28 * side } else if act == 13 { 1.2 } else { 0.0 }) }
+        4 | 5 => { let side = if b == 4 { 1.0 } else { -1.0 }; around(if walk { 0.52 * s * side } else if run { 0.92 * s * side } else if matches!(act, 11 | 4 | 7 | 5) { 0.28 * side } else if act == 13 { 1.2 } else if act == SWIM { 0.24 * (ph * 2.0).sin() * side } else { 0.0 }) }
         6..=14 => {
             if b != held { return None; }
             if b == 13 { Affine3A::IDENTITY } else {
@@ -255,6 +261,8 @@ pub(super) fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3
     };
     // The dead and the sleeping lie on their backs.
     if act == Act::Fall as u8 || act == Act::Lie as u8 { return Some(Affine3A::from_cols(vec3a(0.0, 1.0, 0.0), vec3a(-1.0, 0.0, 0.0), vec3a(0.0, 0.0, 1.0), vec3a(0.2, 0.07, 0.0)) * m); }
+    // A swimmer lies on the chest, with the head out of the water and the legs a little lower.
+    if act == SWIM { let (s, c) = SLANT.sin_cos(); return Some(Affine3A::from_cols(vec3a(c, -s, 0.0), vec3a(s, c, 0.0), vec3a(0.0, 0.0, 1.0), vec3a(-0.20, -0.07, 0.0)) * m); }
     Some(m)
 }
 
@@ -491,7 +499,7 @@ impl Sun<'_> {
         let h = m.height * px * 0.86;
         let half = (wide * px * 0.5).max(0.8);
         let z = w * 1.0008;
-        let lying = k.anim[0] == Act::Fall as u8 || k.anim[0] == Act::Lie as u8;
+        let lying = k.anim[0] == Act::Fall as u8 || k.anim[0] == Act::Lie as u8 || k.anim[0] == SWIM;
         let parts: [(f32, f32, f32, u32); 2] = if lying { [(half * 2.2, 0.0, h * 0.26, pack(own[0] * light)), (0.0, 0.0, 0.0, 0)] } else { [(half, h * step, h * 0.68, pack(own[0] * light)), (half * 0.72, h * 0.62, h, pack(own[1] * light))] };
         for (hw, lo, hi, c) in parts {
             if hw <= 0.0 { continue; }

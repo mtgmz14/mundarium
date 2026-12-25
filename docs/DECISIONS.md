@@ -397,3 +397,88 @@ stały obok siebie kwadraty starej i nowej ziemi. Teraz wszystko, co zmieniło s
 jednej chwili, a kolejne zmiany z symulacji czekają na następną falę. Fala trwa zwykle 0,1–0,25 s, dla wulkanu i powodzi
 dostaje więcej czasu procesora. Krytyk widział schodki przez 7 s w 1080p i ponad 20 s w 4K; po zmianie nie ma ich w żadnej z
 18 klatek serii w obu rozdzielczościach.
+
+## D71. Świat pamięta
+Krytyk pokazał światy, w których czarna mgła zabrała 52 z 281 osób, a kronika milczała i nastroje zostały na 84 %. Straty od
+rzeczy, które się skradają (ogień, woda, gaz, mróz, skażenie), liczą się teraz do czasu, aż się uspokoi, i trafiają do
+kroniki jednym wpisem. Każda za wczesna śmierć zostaje w żałobie osady, tym cięższa, im osada mniejsza. Osada ma listę
+żalów, które bledną z latami, i podaje najcięższy z nich. Zniknęły więc ucieczki „z powodu trzęsienia ziemi” sprzed
+trzydziestu lat. Smutek przychodzi od razu, a radość wraca powoli.
+
+Świat pamięta też, co widział po raz pierwszy: pierwsze dziecko, żniwa, targ, szkołę, młyn, osadę większą niż wszystkie
+dotychczas, a także wielkie wymieranie. To najtańszy sposób na ciekawsze pierwsze stulecie: nic nie jest losowane, kronika
+tylko zauważa to, co i tak się stało.
+
+## D72. Głód zabija tych, dla których nie starczyło
+Ludzie głodowali wszyscy po trochu, więc wpis o głodzie pojawiał się często, a umierało od niego 0–15 osób na tysiące. Teraz
+połowa racji oznacza połowę głodu, a nie powolne konanie. Gdy spichlerz się kończy, z pustymi rękami odchodzą zawsze ci
+sami, najpierw umierają dzieci i starzy, a wszyscy szukają korzeni, których szybko brakuje. Kronika pisze o głodzie dopiero
+przy pierwszej ofierze i podaje na końcu, ilu ich było.
+
+## D73. Klimat ma swoje wieki, a niebo swoje susze
+Późny świat stał w miejscu między innymi dlatego, że nic z zewnątrz nie poruszało gospodarki. Wahania temperatury i opadów
+już były, ale nikt ich nie czuł. Teraz zimny wiek zabiera do 34 % plonów, suchy do 20 %, a kronika nazywa ich początek i
+koniec. Czasem nad jakąś krainą zamyka się niebo: chmury rozpraszają się, zanim dotrą, trawa żółknie, zboże więdnie, a pożary
+wybuchają łatwiej. Deszcz zesłany z góry łamie suszę, a ludzie to pamiętają.
+
+Z tego wzięła się 33. moc, klątwa suszy. Działa tak samo jak susza z natury i ma z czym się łączyć: z deszczem, burzą,
+pożarem i głodem. Ustawienie „Klęski: często” uderza częściej (3,2 raza) i częściej tam, gdzie mieszkają ludzie.
+
+## D74. Wielkie dzieła
+Każdy lud może wznieść jedną wielką budowlę: Halmarowie katedrę, Tazgarzy kolosalnego rumaka, Yrveni drzewo z domami w
+koronie, Skarnowie kamiennego strażnika. Zaczyna ją stolica państwa w pokoju, z pełnym spichlerzem i zadowolonymi
+mieszkańcami, od trzeciej epoki. Budowa trwa 8–27 lat i widać ją z daleka jako rusztowanie. Ukończona podnosi nastroje i
+szacunek sąsiadów, zniszczona zostaje ruiną i żałobą. Następną tego samego ludu wolno zacząć dopiero po 80 latach i w innym
+mieście. Pomniki i wielkie dzieła nie są przebudowywane na styl nowej epoki, bo wtedy kronika ogłaszała je jako ukończone
+po raz drugi.
+
+## D75. Stare państwa się kruszą
+Duże państwo (od czterech osad), które trwa ponad 70 lat bez rozłamu, z każdym pokoleniem słabiej trzyma prowincje. Łupieżcy
+zawracają spod osady, którą w tym samym roku ktoś już złupił, a wojna o miasto kończy się szybciej, gdy miasto zmieniło
+właściciela. Dzięki temu te same osady nie są w kółko palone i odbijane.
+
+## D76. Budowle tylko tam, gdzie da się dojść
+Przystań stawało się na rafie, do której nikt nie doniósł drewna, i stała tam 13 lat w stanie „2 %”. Miejsce na przystań musi
+być teraz osiągalne lądem, a budowniczowie wchodzą od strony brzegu. Plac budowy, którego nikt nie tknął przez cztery lata,
+wraca do magazynu z połową drewna. Dróg nie wytycza się po ścianach skalnych, wędrowcy wolą obejście, a bruk na takiej
+ścianie się osypuje. Pola nie powstają na łachach otoczonych wodą, a te, które odcięła rzeka, wracają do natury. Strome
+odcinki dróg dostały stopnie.
+
+## D77. Zapis w wersji 2
+Pamięć świata (D71) stoi na samym końcu zapisu. Zapis w wersji 1 dostaje przy otwarciu pustą pamięć, a potem uzupełnia ją z
+tego, co widać w świecie: jakie budynki już stoją, ile jest ludzi, czego osady się boją. Pilnuje tego test, który otwiera
+zachowany świat w pierwszym formacie.
+
+## D78. Nazwa państwa pochodzi od ludu, który nim rządzi
+To samo państwo nazywało się „Królestwo” w jednej osadzie i „Gildia” w drugiej, bo rodzaj brał się od ludu osady. Teraz bierze
+się od ludu rządzącego. Na nakładce państw nazwa stoi na każdym oddzielnym kawałku ziemi, w jego środku, a nie na środku
+całości, który bywał u sąsiada albo w morzu.
+
+## D79. Obserwator patrzy tam, gdzie są ludzie
+„Zwiadowcy” i „Najeźdźcy w drodze” pokazywały pustą łąkę, bo kamera leciała do punktu, w którym oddział jest według mapy,
+a ludzie szli rozciągnięci daleko za nim. Czoło kolumny czeka teraz na maruderów, a kamera patrzy na najgęstszą grupę i
+czeka z podpisem, aż będzie w kadrze. Złoty znak wskazuje osobę, o której mowa. Wydarzenia starsze niż rok lub dwa lata
+świata nie są już pokazywane jako nowe, a bliskie ujęcia oddziałów i stad biegną najwyżej przy 2×.
+
+## D80. Pływacy i bystrza
+Na wodzie głębszej niż po pierś człowiek stał albo szedł jak po ziemi. Teraz płynie: leży na wodzie, pracuje rękami i zostawia
+ślad. Rzeki o dużym spadku mają białą wodę: smugi wzdłuż nurtu, pianę płynącą w dół, głazy i mgiełkę pod progiem. Dotąd
+spadek 3 jednostek wyglądał jak pochyła niebieska szyba.
+
+## D81. Dalekie cienie są miękkie, a ostre idą za kamerą
+Słońce ma tarczę, więc cień wieży u stóp jest ostry, a na końcu rozmyty. Tablice cieni pamiętają dwa promienie, spod górnego i
+spod dolnego brzegu słońca, a między nimi leży półcień. Zniknęły twarde ukośne linie za górami. Ostre cienie przesuwają się
+razem z kamerą w obrębie jednego światła: po skoku w inne miejsce są gotowe po około 0,25 s zamiast 4,5 s.
+
+## D82. Poprawki tkania w ruchu
+- Kolejność rysowanych punktów idzie za przesunięciem obrazu, a punkty zza krawędzi okna liczą się jako nieznane. Wcześniej
+  przy równym locie zostawały smugi i siatka.
+- Światło gruntu i rzeczy przelicza się także podczas ruchu, a nie dopiero po zatrzymaniu.
+- Ziemia pod cienką chmurą tka się jak każda inna, a ludzie pod zasłoną dymu mieszają się z tym, co dym przepuszcza.
+- Obrazki drzew pochylają się tak jak ich najbliższe gałęzie. Ośnieżone choinki nie wyglądają już jak papierowe piramidy.
+
+## D83. Fala zmian tylko w całości
+Uzupełnienie D70. Przy powodzi z bliska fala miała 150–325 obrazów i po sekundzie pokazywała się „tak, jak jest”, czyli znów
+kwadratami. Powód: każda zmiana wysokości wody oznaczała całe pole 16×16 jako zmienione. Teraz porównywane są wartości przed
+i po, pole po polu, i maluje się tylko to, co się naprawdę zmieniło (o połowę mniej obrazów). Fala czeka, aż będzie gotowa,
+a jej budżet rośnie z wielkością. Przy powodzi z odległości 30 fale trwają średnio 0,6 s i żadna nie pokazała się niepełna.

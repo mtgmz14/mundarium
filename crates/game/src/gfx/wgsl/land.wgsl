@@ -92,7 +92,10 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
     let cp = p * vec2(3.1, 3.9) + (vec2(mid.g, mid.a) - 0.5) * 1.2; let cr = floor(cp.y); let cu = cp.x + hash(vec2(cr, 3.7)) * 4.0;
     let cc = vec2(floor(cu), cr); let cd = abs(vec2(fract(cu), fract(cp.y)) - 0.5) * 2.0; let joint = sm(0.98, 0.72, max(cd.x, cd.y));
     let near = sm(0.075, 0.022, g.low.w);
-    let sett = g.pal[12].rgb * mix(0.86, (0.72 + 0.42 * hash(cc)) * (0.42 + 0.58 * joint), near) * (0.96 + grain * 0.22) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
+    // Setts would slide down a steep slope. Steps are cut there instead, each at one height.
+    let stairs = sm(0.85, 0.72, n0.y); let tread = y * 4.6 + (mid.g - 0.5) * 0.7;
+    let stone = mix((0.72 + 0.42 * hash(cc)) * (0.42 + 0.58 * joint), (0.80 + 0.26 * hash(vec2(floor(tread), 5.3))) * (0.40 + 0.60 * sm(0.0, 0.30, fract(tread))), stairs);
+    let sett = g.pal[12].rgb * mix(0.86, stone, near) * (0.96 + grain * 0.22) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
     let kerb = 1.0 - 0.28 * sm(0.62, 0.42, rd.r) * rd.g;
     col = mix(col, mix(dirt, sett * kerb, sm(0.35, 0.65, rd.g)), way);
   }
@@ -153,6 +156,20 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   return vec4(haze(c, in.pos), 1.0);
 }
 
+/// Foam drawn out along the current and carried down with it. The pattern lies along the nearest two of four directions: if
+/// it turned with every point, it would be torn wherever the river bends.
+fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
+  let l = max(dot(v, v), 1e-6);
+  var sum = 0.0; var all = 1e-4;
+  for (var i = 0; i < 4; i++) {
+    let a = f32(i) * 0.7853982; let d = vec2(cos(a), sin(a));
+    let along = dot(v, d);
+    let w = max(along * along / l - 0.5, 0.0);
+    let k = textureSample(t_noise, s_rep, vec2((dot(p, d) - sign(along) * t * 1.1) * 0.42, dot(p, vec2(-d.y, d.x)) * 2.3) / 13.0 + vec2(0.23, 0.37) * f32(i));
+    sum += w * (k.g * 0.6 + k.a * 0.4); all += w;
+  }
+  return sum / all;
+}
 @fragment fn water_fs(in: LandV) -> @location(0) vec4<f32> {
   let p = in.pos.xz;
   let w = textureSample(t_wet, s_lin, fine_uv(p));
@@ -200,10 +217,12 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let still = sm(0.02, 0.15, run);
   var foam = line * sm(0.30, 0.62, lace.b + lace.a * 0.45 - 0.15) * (1.0 - still);
   foam = max(foam, sm(0.13, 0.02, d + (lace.r - 0.5) * 0.14) * mix(0.80, 0.22, still));
-  // White water: thin threads carried by the current, dense only where the river falls steeply.
+  // White water: thin threads carried by the current, long streaks where the river falls steeply.
   let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
   let thread = mix(w0, w1, mixer);
-  foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.55 * sm(0.14, 0.04, g.low.w));
+  foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.55 * sm(0.14, 0.04, g.low.w) * sm(1.0, 0.6, run));
+  let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.84 - 0.30 * rush;
+  foam = max(foam, sm(top - 0.13, top + 0.17, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
   foam = max(foam, sm(0.86, 0.99, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.24 * sm(2.0, 4.0, d) * sm(0.02, 0.10, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
   var big = 0.0; for (var i = 0; i < 4; i++) { big = max(big, textureSampleLevel(t_wet, s_lin, fine_uv(p + array<vec2<f32>, 4>(vec2(1.4, 0.0), vec2(-1.4, 0.0), vec2(0.0, 1.4), vec2(0.0, -1.4))[i]), 0.0).g); }
   foam *= sm(0.12, 0.55, big);

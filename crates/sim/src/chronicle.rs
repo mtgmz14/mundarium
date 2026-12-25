@@ -1,5 +1,6 @@
 //! What happened, stored as facts rather than sentences, so that the game can tell it in any language.
 use crate::culture::{Culture, Rule, Tech};
+use crate::model::Kind;
 use crate::util::Id;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -9,10 +10,14 @@ use serde::{Deserialize, Serialize};
 pub enum Cause { Border, Raid, Forest, Hunger, Conquest, Betrayal, Liberation, Revenge, Ore, Discord, Slain, Alliance }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, Plague, Famine, Bomb, Atom, Beam, Gas, Radiation, Frost, War }
+pub enum Peril { Fire, Flood, Tsunami, Storm, Tornado, Quake, Volcano, Meteor, Plague, Famine, Bomb, Atom, Beam, Gas, Radiation, Frost, War, Drought }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Fate { Age, Hunger, Illness, Battle, Wound, Peril(Peril), Beast, Birth, /** Of a short illness or an accident, long before old age. */ Sudden }
+
+/// An age of the climate that lasts for a generation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Clime { Cold, Warm, Dry, Wet }
 
 /// Saves hold the number of a fact, so new ones go to the end.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +65,26 @@ pub enum Fact {
     Havoc { peril: Peril, near: String, dead: u32, ruins: u32 },
     /// A river has to look for another way, or rises behind what blocks it.
     RiverTurned { near: String, lake: bool },
+    /// The swing of the climate can be felt in every barn, or is over.
+    ClimeBegan { clime: Clime },
+    ClimeEnded { clime: Clime, years: u16 },
+    /// No rain over a region for months, and how it ended.
+    DroughtBegan { near: String },
+    DroughtEnded { near: String, dead: u32, rain: bool },
+    FamineEnded { town: String, dead: u32 },
+    /// Seen for the first time in this world.
+    First { kind: Kind, town: String },
+    FirstChild { name: String, female: bool, town: String },
+    FirstHarvest { town: String },
+    /// No town, and no world, had so many people before.
+    Grown { town: String, people: u32 },
+    Crowd { people: u32 },
+    /// The world has lost a great part of its people.
+    Waned { from: u32, to: u32 },
+    /// The great work of a people: begun, finished, lost.
+    WonderBegun { town: String, culture: Culture },
+    WonderDone { town: String, culture: Culture, years: u16 },
+    WonderLost { town: String, culture: Culture, peril: Option<Peril> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

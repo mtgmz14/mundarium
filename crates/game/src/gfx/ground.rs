@@ -34,9 +34,9 @@ pub struct Ground {
     pub road: Vec<[u8; 2]>,
     /// Changes whenever anything that can be seen in a chunk has changed.
     pub stamp: Vec<u32>,
-    /// Chunks that look different since this list was last emptied, and which of their cells (x and z, first and last + 1).
+    /// Chunks that look different since this list was last emptied, and which of their cells.
     pub stale: Vec<u32>,
-    pub area: Vec<[u8; 4]>,
+    marks: Vec<Cells>,
     /// How they have changed, see [`HASTE`] and [`MOVED`].
     pub news: Vec<u8>,
     lava: Vec<(u32, u8)>,
@@ -47,6 +47,13 @@ pub struct Ground {
     todo: Vec<u8>,
     cells: Vec<u32>,
 }
+
+/// Cells of a chunk: a row of bits along x for every z.
+pub type Cells = [u16; CHUNK];
+/// The one bit of a cell given by its place in the chunk.
+fn cell(x: usize, y: usize) -> Cells { let mut c = [0; CHUNK]; c[y] = 1 << x; c }
+/// The cell on which a fine point of a chunk lies; those on the far border count for the last one.
+fn mark(m: &mut Cells, i: usize, j: usize) { m[(j / FINE).min(CHUNK - 1)] |= 1 << (i / FINE).min(CHUNK - 1); }
 
 /// How far a value may drift before the picture follows, in the order of `Chunk::bytes`. Slow values (moisture, grass,
 /// growth, wear, scorch) change everywhere all the time; differences this small cannot be seen, and painting them would
@@ -96,7 +103,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], area: vec![[0; 4]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -139,13 +146,14 @@ impl Ground {
             let (x, y) = (c as usize % w, c as usize / w);
             if self.todo[c as usize] & MIX != 0 && self.derive(x, y) { self.todo[c as usize] |= SEEN; }
         }
-        for i in 0..shape.len() { if shape[i] & 1 != 0 { self.raise(i % cols * CHUNK, i / cols * CHUNK); } }
-        for i in 0..shape.len() { if shape[i] != 0 { self.slopes(i % cols * CHUNK, i / cols * CHUNK); self.touch(i, [0, 0, CHUNK as u8, CHUNK as u8], HASTE | MOVED); } }
+        // One cell that has changed is felt far around, but mostly by less than an eye can see.
+        for i in 0..shape.len() { if shape[i] & 1 != 0 { let m = self.raise(i % cols * CHUNK, i / cols * CHUNK); self.touch(i, m, HASTE | MOVED); } }
+        for i in 0..shape.len() { if shape[i] != 0 { let m = self.slopes(i % cols * CHUNK, i / cols * CHUNK); self.touch(i, m, HASTE | MOVED); } }
         for &c in &cells {
             let (x, y) = (c as usize % w, c as usize / w);
             let what = std::mem::take(&mut self.todo[c as usize]);
             let paved = what & LAY != 0 && self.pave(x, y);
-            if paved || what & SEEN != 0 { self.touch(y / CHUNK * cols + x / CHUNK, [(x % CHUNK) as u8, (y % CHUNK) as u8, (x % CHUNK) as u8 + 1, (y % CHUNK) as u8 + 1], what & HASTE); }
+            if paved || what & SEEN != 0 { self.touch(y / CHUNK * cols + x / CHUNK, cell(x % CHUNK, y % CHUNK), what & HASTE); }
         }
         self.cells = cells;
         self.cells.clear();
@@ -160,16 +168,18 @@ impl Ground {
             self.todo[c] |= what;
         } }
     }
-    fn touch(&mut self, i: usize, r: [u8; 4], how: u8) {
+    fn touch(&mut self, i: usize, cells: Cells, how: u8) {
+        if cells == [0; CHUNK] { return; }
         self.news[i] |= how;
-        let a = &mut self.area[i];
-        if a[2] == 0 { self.stale.push(i as u32); *a = r; } else { *a = [a[0].min(r[0]), a[1].min(r[1]), a[2].max(r[2]), a[3].max(r[3])]; }
+        let m = &mut self.marks[i];
+        if *m == [0; CHUNK] { self.stale.push(i as u32); }
+        for (a, b) in m.iter_mut().zip(cells) { *a |= b; }
         self.stamp[i] = self.clock;
     }
     /// Everything has to be drawn again.
-    pub fn renew(&mut self) { for i in 0..self.area.len() { self.touch(i, [0, 0, CHUNK as u8, CHUNK as u8], HASTE | MOVED); } }
+    pub fn renew(&mut self) { for i in 0..self.marks.len() { self.touch(i, [u16::MAX; CHUNK], HASTE | MOVED); } }
     /// Hands over the list of what looks different and starts a new one.
-    pub fn fresh(&mut self) -> Vec<(usize, [u8; 4], u8)> { let (area, news) = (&mut self.area, &mut self.news); self.stale.drain(..).map(|i| (i as usize, std::mem::take(&mut area[i as usize]), std::mem::take(&mut news[i as usize]))).collect() }
+    pub fn fresh(&mut self) -> Vec<(usize, Cells, u8)> { let (marks, news) = (&mut self.marks, &mut self.news); self.stale.drain(..).map(|i| (i as usize, std::mem::take(&mut marks[i as usize]), std::mem::take(&mut news[i as usize]))).collect() }
 
     /// Takes over one cell. Tells what is different enough to be seen.
     #[inline]
@@ -224,8 +234,9 @@ impl Ground {
         new
     }
 
-    /// Smooth surface and water over one chunk.
-    fn raise(&mut self, cx: usize, cy: usize) {
+    /// Smooth surface and water over one chunk. Returns the cells that look different now.
+    fn raise(&mut self, cx: usize, cy: usize) -> Cells {
+        let mut seen = [0; CHUNK];
         let (w, h) = (self.map.w as i32, self.map.h as i32);
         let idx = |x: i32, y: i32| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
         for j in cy * FINE..=((cy + CHUNK) * FINE).min(self.fh - 1) { for i in cx * FINE..=((cx + CHUNK) * FINE).min(self.fw - 1) {
@@ -253,16 +264,21 @@ impl Ground {
             // A stream one cell wide would drown in the smoothed land: it keeps a bed of its own.
             if run > 0.22 { s = lerp(s, s.min(ls / ln - 0.20), smooth(0.22, 0.46, run)); }
             let o = j * self.fw + i;
-            self.fine[o] = s;
-            self.wet[o] = if ln > 0.02 {
+            let wet = if ln > 0.02 {
                 // Behind the crest of a bank the land may lie lower than the lake. No water gets there.
                 let l = if pool < 0.02 { (ls / ln).min(s - 0.05) } else { ls / ln };
                 let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0;
                 [l, (l - s).max(DRY), fx * speed, fy * speed]
             } else { [s - 4.0, DRY, 0.0, 0.0] };
+            let old = self.wet[o];
+            if (s - self.fine[o]).abs() > 0.004 || (wet[1].max(-0.6) - old[1].max(-0.6)).abs() > 0.006 || (wet[2] - old[2]).abs() + (wet[3] - old[3]).abs() > 0.03 { mark(&mut seen, i - cx * FINE, j - cy * FINE); }
+            (self.fine[o], self.wet[o]) = (s, wet);
         } }
+        seen
     }
-    fn slopes(&mut self, cx: usize, cy: usize) {
+    /// Which way every fine point of a chunk faces, and how open it is. Returns the cells that look different now.
+    fn slopes(&mut self, cx: usize, cy: usize) -> Cells {
+        let mut seen = [0; CHUNK];
         let (fw, fh) = (self.fw as i32, self.fh as i32);
         let f = &self.fine;
         let at = |x: i32, y: i32| f[(y.clamp(0, fh - 1) * fw + x.clamp(0, fw - 1)) as usize];
@@ -273,8 +289,14 @@ impl Ground {
             for (dx, dy) in [(5, 0), (-5, 0), (0, 5), (0, -5), (12, 0), (-12, 0), (0, 12), (0, -12)] { wide += at(i + dx, j + dy).max(-0.5); }
             let near = (at(i + 2, j) + at(i - 2, j) + at(i, j + 2) + at(i, j - 2)) * 0.25 - h;
             let open = (1.0 - (wide / 8.0 - h.max(-0.5)).max(-0.8) * 0.16 - near * 0.55).clamp(0.40, 1.0);
-            self.norm[(j * fw + i) as usize] = [((n.x * 0.5 + 0.5) * 255.0) as u8, ((n.z * 0.5 + 0.5) * 255.0) as u8, (open * 255.0) as u8, 0];
+            let o = (j * fw + i) as usize;
+            let new = [((n.x * 0.5 + 0.5) * 255.0) as u8, ((n.z * 0.5 + 0.5) * 255.0) as u8, (open * 255.0) as u8, 0];
+            // What has only just been touched keeps its old value, so that small steps add up until they count.
+            if new.iter().zip(self.norm[o]).all(|(a, b)| a.abs_diff(b) < 3) { continue; }
+            mark(&mut seen, i as usize - cx * FINE, j as usize - cy * FINE);
+            self.norm[o] = new;
         } }
+        seen
     }
 
     /// Paints the roads of one cell as smooth bands instead of squares. Returns true if they look different now.
@@ -339,7 +361,7 @@ impl Ground {
         let cols = self.cols();
         let change = |g: &mut Ground, c: u32, v: u8| {
             let k = &mut g.cell[c as usize][3];
-            if *k != v { *k = v; let (x, y) = (c as usize % g.map.w, c as usize / g.map.w); let (a, b) = ((x % CHUNK) as u8, (y % CHUNK) as u8); let (i, t) = (y / CHUNK * cols + x / CHUNK, g.stamp[y / CHUNK * cols + x / CHUNK]); g.touch(i, [a, b, a + 1, b + 1], HASTE); g.stamp[i] = t; }
+            if *k != v { *k = v; let (x, y) = (c as usize % g.map.w, c as usize / g.map.w); let (i, t) = (y / CHUNK * cols + x / CHUNK, g.stamp[y / CHUNK * cols + x / CHUNK]); g.touch(i, cell(x % CHUNK, y % CHUNK), HASTE); g.stamp[i] = t; }
         };
         let old = std::mem::take(&mut self.lava);
         for &(c, _) in &old { if now.binary_search_by_key(&c, |n| n.0).is_err() { change(self, c, 0); } }

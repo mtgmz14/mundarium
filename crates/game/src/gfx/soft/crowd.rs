@@ -1,7 +1,7 @@
 //! People and animals seen from afar: small pictures of the true models, painted once for every direction and posture and
 //! put wherever somebody stands. Clothes and banners have a channel of their own, so one picture serves all colours.
 use super::super::mesh::{Mesh, bone, mat};
-use super::super::scene::Library;
+use super::super::scene::{Library, SWIM};
 use super::art::*;
 use super::raster::{Cutout, P, spans};
 use super::things::pose;
@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 const SIZES: [f32; 7] = [8.0, 11.0, 15.0, 20.0, 27.0, 38.0, 53.0];
 /// Directions, counted from the right-hand side of the picture.
 const TURNS: usize = 8;
-/// Standing, a step with either leg, tool up, tool down (animals: grazing), lying.
-const POSES: usize = 6;
+/// Standing, a step with either leg, tool up, tool down (animals: grazing), lying, swimming.
+const POSES: usize = 7;
 /// The light in which the pictures are painted, and what cloth shows of it at its brightest.
 pub const WHITE: f32 = 2.0;
 const FINE: usize = 4;
@@ -41,6 +41,7 @@ impl Crowd {
             _ if beast => if act == Act::Graze as u8 { 3 } else { 0 },
             4..=7 | 11 => if s > 0.0 { 3 } else { 4 },
             14 | 16 => 5,
+            SWIM => 6,
             _ => 0,
         };
         let size = SIZES.partition_point(|s| *s < px * 0.94).min(SIZES.len() - 1);
@@ -81,6 +82,7 @@ impl Sketch {
         let (step, k) = (k % POSES, k / POSES);
         let (turn, slot) = (k % TURNS, k / TURNS);
         let beast = slot >= Library::PERSONS;
+        if step == 6 && !beast { let a = turn as f32 / TURNS as f32 * std::f32::consts::TAU; self.picture = Some(paint(&lib.meshes[lib.folk_mesh(slot)], art, self.pitch, a, SWIM, 0.9, 0, if slot % 6 > 0 { mat::BANNER } else { mat::CLOTH }, SIZES[size], self.at)); return; }
         let (act, phase) = match (step, beast) { (1, _) => (Act::Run, 1.2), (2, _) => (Act::Run, -1.2), (3, true) => (Act::Graze, 0.0), (3, _) => (Act::Hammer, 1.4), (4, _) => (Act::Hammer, -1.4), (5, false) => (Act::Fall, 0.0), _ => (Act::Stand, 0.0) };
         let kind = slot % 6;
         // Those who fight carry the arms of their age, everybody else a tool when at work.

@@ -115,6 +115,8 @@ pub struct World {
     pub land_stale: bool,
     pub routes: BTreeMap<(u32, u32, bool), (u64, Vec<u32>)>,
     pub scars: Vec<(Vec2, f32, u64)>,
+    /// Always the last of the stored fields, see [`crate::save`].
+    pub lore: crate::lore::Lore,
     #[serde(skip)]
     pub pather: Pather,
     #[serde(skip)]
@@ -161,7 +163,7 @@ impl World {
             rng: Rng::new(cfg.map.seed ^ 0x005e_ed0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
-            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![],
+            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![], lore: Default::default(),
             pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, shaped: 0, map, cfg,
         };
         w.land = label_land(&w.map);
@@ -238,6 +240,8 @@ impl World {
         self.years.push(s);
         if self.years.len() > 2400 { let mut k = 0; self.years.retain(|_| { k += 1; k % 2 == 0 || k > 2000 }); }
         self.scars.retain(|s| s.2 > self.tick);
+        self.clime_step();
+        self.count_heads();
         if self.cfg.newcomers { self.newcomers(); }
     }
 
@@ -306,6 +310,10 @@ impl World {
         self.tally.deaths += 1;
         match fate { Fate::Age | Fate::Birth => self.tally.by_age += 1, Fate::Hunger => self.tally.by_hunger += 1, Fate::Illness | Fate::Sudden => self.tally.by_illness += 1, Fate::Battle | Fate::Wound => self.tally.by_battle += 1, Fate::Peril(_) => self.tally.by_peril += 1, Fate::Beast => self.tally.by_beast += 1 }
         if fate == Fate::Illness && let Some(p) = &mut self.plague { p.dead += 1; }
+        if fate == Fate::Hunger { self.starved(town); }
+        // Where no rain falls, the drought is to blame.
+        if fate == Fate::Hunger && let Some(Hazard::Drought { dead, .. }) = self.hazards.iter_mut().find(|h| matches!(h, Hazard::Drought { pos: c, r, .. } if c.distance(pos) < r + 5.0)) { dead.add(1, 0); }
+        if let Fate::Peril(p) = fate && self.peril.is_none() { self.lose(p, pos, 1, 0); }
         if let Some(t) = self.towns.get_mut(town) {
             if let Some(i) = t.people.iter().position(|&x| x == id) { t.people.swap_remove(i); }
             t.stats_dead += 1;
@@ -316,6 +324,7 @@ impl World {
                 self.note(pos, weight, state, Fact::LeaderDied { name, female, state: st, age: age as u16, fate });
             }
         }
+        self.mourn(town, fate);
         if !matches!(fate, Fate::Age | Fate::Sudden) { self.fx.push(Fx::Death(pos)); }
         if fate == Fate::Beast { self.mauled(pos, town); }
         self.people.remove(id);
@@ -527,25 +536,29 @@ impl World {
     pub fn damage(&mut self, id: Id, amount: f32) {
         let Some(b) = self.buildings.get_mut(id) else { return };
         b.hp -= amount;
-        if b.hp <= 0.0 {
-            let (pos, size, whole) = (b.pos, b.kind.half(), b.ruin == 0);
-            let burnt = b.fire > 0.0 || matches!(self.peril, Some(Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam));
-            let leaves = whole && b.done > 0.6 && b.hp > -2.5;
-            self.fx.push(Fx::Crash(pos, size));
-            self.razed += whole as u32;
-            for c in self.map.disc(pos, size + 0.6) { let s = &mut self.map.scorch[c.0]; *s = (*s).max(70); self.map.mark(c.0, DIRTY_GROUND); }
-            // The roof comes down on whoever is inside.
-            let inside: Vec<Id> = self.people.iter().filter(|(_, p)| p.inside && (p.home == id || p.goal == id)).map(|(i, _)| i).collect();
-            if leaves {
-                self.vacate(id);
-                let b = &mut self.buildings[id];
-                (b.ruin, b.town, b.tenants, b.fire, b.done) = (1, Id::NONE, 0, 0.0, 1.0);
-                // Of all its life it remembers only how black it has become.
-                b.hp = if burnt { 0.08 } else { 0.62 };
-            } else { self.remove_building(id); }
-            let fate = Fate::Peril(self.peril.unwrap_or(Peril::Fire));
-            for p in inside { let d = self.rng.range(10.0, 135.0); self.hurt(p, d, fate); }
-        }
+        if b.hp > 0.0 { return; }
+        let (pos, size, whole, kind, town, culture) = (b.pos, b.kind.half(), b.ruin == 0, b.kind, b.town, b.culture);
+        let c = self.map.cell(pos);
+        // The calamity at work brought it down, or else what burns or stands around it.
+        let why = self.peril.unwrap_or(if b.fire > 0.0 { Peril::Fire } else if self.map.lava[c] > 0.0 { Peril::Volcano } else if self.map.flood[c] > 0.0 || self.map.is_water(c) { Peril::Flood } else { Peril::Quake });
+        let burnt = b.fire > 0.0 || matches!(why, Peril::Volcano | Peril::Meteor | Peril::Bomb | Peril::Atom | Peril::Beam);
+        let leaves = whole && b.done > 0.6 && b.hp > -2.5;
+        let stood = whole && b.done > 0.3;
+        self.fx.push(Fx::Crash(pos, size));
+        self.razed += whole as u32;
+        if stood && self.peril.is_none() { self.lose(why, pos, 0, 1); }
+        for c in self.map.disc(pos, size + 0.6) { let s = &mut self.map.scorch[c.0]; *s = (*s).max(70); self.map.mark(c.0, DIRTY_GROUND); }
+        // The roof comes down on whoever is inside.
+        let inside: Vec<Id> = self.people.iter().filter(|(_, p)| p.inside && (p.home == id || p.goal == id)).map(|(i, _)| i).collect();
+        if leaves {
+            self.vacate(id);
+            let b = &mut self.buildings[id];
+            (b.ruin, b.town, b.tenants, b.fire, b.done) = (1, Id::NONE, 0, 0.0, 1.0);
+            // Of all its life it remembers only how black it has become.
+            b.hp = if burnt { 0.08 } else { 0.62 };
+        } else { self.remove_building(id); }
+        for p in inside { let d = self.rng.range(10.0, 135.0); self.hurt(p, d, Fate::Peril(why)); }
+        if kind == Kind::Wonder && stood { self.wonder_lost(pos, town, culture, Some(why)); }
     }
     pub fn break_building_at(&mut self, c: usize) {
         let s = self.map.occ[c] as usize;
@@ -563,11 +576,14 @@ impl World {
         let all: Vec<Id> = self.fields.iter().map(|x| x.0).collect();
         for f in all { if lose(&mut self.fields, f) { return; } }
     }
-    /// Spot in front of the entrance.
+    /// Spot in front of the entrance. Where a neighbour or the water has come too close, people go in at the side.
     pub fn door(&self, id: Id) -> Option<Vec2> {
+        use std::f32::consts::{FRAC_PI_2, PI};
         let b = self.buildings.get(id)?;
-        let p = b.pos + vec2(m::cos(b.angle), m::sin(b.angle)) * (b.kind.half() + 0.75);
-        Some(if self.map.inside(p) { p } else { b.pos })
+        // A landing stage faces the water; its builders and porters come from behind.
+        let (far, front) = (b.kind.half() + 0.75, if b.kind == Kind::Dock { b.angle + PI } else { b.angle });
+        let free = |p: &Vec2| self.map.inside(*p) && { let c = self.map.cell(*p); (self.map.occ[c] == 0 || self.map.occ[c] == id.slot() as u32) && self.map.depth(c) < 0.3 };
+        Some([0.0, FRAC_PI_2, -FRAC_PI_2, PI].into_iter().map(|a| b.pos + vec2(m::cos(front + a), m::sin(front + a)) * far).find(free).unwrap_or(b.pos))
     }
 
     /// Fingerprint of everything that matters for the future.

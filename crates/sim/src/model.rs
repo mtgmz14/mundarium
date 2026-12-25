@@ -139,17 +139,17 @@ pub struct Animal {
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub enum Kind { Hall, House, Granary, Smithy, Craft, Market, Barracks, Shrine, School, Dock, Mine, Mill, Tower, Wall, Gate, Factory, Monument }
+pub enum Kind { Hall, House, Granary, Smithy, Craft, Market, Barracks, Shrine, School, Dock, Mine, Mill, Tower, Wall, Gate, Factory, Monument, /** The great work of a people. There is one of each in the world at most. */ Wonder }
 impl Kind {
-    pub const ALL: [Kind; 17] = [Kind::Hall, Kind::House, Kind::Granary, Kind::Smithy, Kind::Craft, Kind::Market, Kind::Barracks, Kind::Shrine, Kind::School,
-        Kind::Dock, Kind::Mine, Kind::Mill, Kind::Tower, Kind::Wall, Kind::Gate, Kind::Factory, Kind::Monument];
+    pub const ALL: [Kind; 18] = [Kind::Hall, Kind::House, Kind::Granary, Kind::Smithy, Kind::Craft, Kind::Market, Kind::Barracks, Kind::Shrine, Kind::School,
+        Kind::Dock, Kind::Mine, Kind::Mill, Kind::Tower, Kind::Wall, Kind::Gate, Kind::Factory, Kind::Monument, Kind::Wonder];
     /// Half of the ground side, in cells.
     pub fn half(self) -> f32 {
         match self { Kind::Hall => 1.5, Kind::House => 0.95, Kind::Granary | Kind::Smithy | Kind::Craft | Kind::Shrine | Kind::Mill | Kind::Mine | Kind::Dock => 1.05, Kind::Market | Kind::Barracks | Kind::School => 1.4,
-            Kind::Factory => 1.6, Kind::Tower => 0.6, Kind::Wall | Kind::Gate => 0.5, Kind::Monument => 0.9 }
+            Kind::Factory => 1.6, Kind::Tower => 0.6, Kind::Wall | Kind::Gate => 0.5, Kind::Monument => 0.9, Kind::Wonder => 2.4 }
     }
     /// Years a ruin of it can still be seen.
-    pub fn lasts(self, epoch: u8) -> u8 { [9, 16, 34, 40, 44][epoch as usize & 7] + if self == Kind::Monument { 60 } else { 0 } }
+    pub fn lasts(self, epoch: u8) -> u8 { [9, 16, 34, 40, 44][epoch as usize & 7] + match self { Kind::Monument => 60, Kind::Wonder => 160, _ => 0 } }
     /// Wood, stone and labour (ticks) needed.
     pub fn cost(self, epoch: u8) -> (f32, f32, f32) {
         let e = epoch as f32;
@@ -157,7 +157,7 @@ impl Kind {
             Kind::Hall => (18.0, 8.0, 420.0), Kind::House => (8.0, 1.5, 200.0), Kind::Granary => (11.0, 4.0, 240.0), Kind::Smithy => (8.0, 9.0, 260.0), Kind::Craft => (11.0, 3.0, 250.0),
             Kind::Market => (12.0, 6.0, 280.0), Kind::Barracks => (13.0, 9.0, 320.0), Kind::Shrine => (7.0, 11.0, 320.0), Kind::School => (11.0, 11.0, 360.0), Kind::Dock => (15.0, 2.0, 240.0),
             Kind::Mine => (9.0, 2.0, 220.0), Kind::Mill => (13.0, 6.0, 280.0), Kind::Tower => (3.0, 10.0, 220.0), Kind::Wall => (0.5, 3.0, 60.0), Kind::Gate => (3.0, 5.0, 110.0),
-            Kind::Factory => (14.0, 24.0, 460.0), Kind::Monument => (2.0, 18.0, 520.0),
+            Kind::Factory => (14.0, 24.0, 460.0), Kind::Monument => (2.0, 18.0, 520.0), Kind::Wonder => (60.0, 70.0, 17000.0),
         };
         // Brick, iron and concrete take over from timber.
         (w * [1.0, 1.1, 1.0, 0.7, 0.5][epoch.min(4) as usize], s * (0.35 + e * 0.45), l * (1.0 + e * 0.12))
@@ -358,13 +358,15 @@ pub enum Hazard {
     Wave { pos: Vec2, front: f32, reach: f32, power: f32, dead: Toll },
     Beam { pos: Vec2, to: Vec2, age: u32, dead: Toll },
     Fallout { pos: Vec2, vel: Vec2, r: f32, age: u32, power: f32 },
+    /// A region without rain. `left` runs out by itself, and faster when it does rain.
+    Drought { pos: Vec2, r: f32, age: u32, left: f32, /** How much of it was taken away by rain. */ rained: f32, dead: Toll },
 }
 impl Hazard {
     /// Where it is, or where it strikes.
     pub fn pos(&self) -> Vec2 {
         match self {
             Hazard::Beam { to, .. } => *to,
-            Hazard::Tornado { pos, .. } | Hazard::Quake { pos, .. } | Hazard::Volcano { pos, .. } | Hazard::Meteor { pos, .. } | Hazard::Bomb { pos, .. } | Hazard::Blast { pos, .. } | Hazard::Wave { pos, .. } | Hazard::Fallout { pos, .. } => *pos,
+            Hazard::Tornado { pos, .. } | Hazard::Quake { pos, .. } | Hazard::Volcano { pos, .. } | Hazard::Meteor { pos, .. } | Hazard::Bomb { pos, .. } | Hazard::Blast { pos, .. } | Hazard::Wave { pos, .. } | Hazard::Fallout { pos, .. } | Hazard::Drought { pos, .. } => *pos,
         }
     }
 }

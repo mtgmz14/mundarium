@@ -17,6 +17,8 @@ pub enum Power {
     Discord, Barren, Plague,
     Rain, Storm, Lightning, Fire, Flood, Tornado, Quake, Volcano, Meteor,
     Bomb, Atom, Lance, Mist,
+    // Saves and tests know the numbers, so newer powers go to the end.
+    Drought,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group { Land, Life, Favour, Curse, Element, Weapon }
@@ -26,13 +28,13 @@ pub enum Group { Land, Life, Favour, Curse, Element, Weapon }
 pub enum Refusal { Water, NeedsLand, Crowded, Nobody, NoWay, Enough }
 
 impl Power {
-    pub const ALL: [Power; 32] = [
+    pub const ALL: [Power; 33] = [
         Power::Raise, Power::Lower, Power::Smooth, Power::Spring, Power::Halmar, Power::Tazgar, Power::Yrven, Power::Skarn, Power::Forest, Power::Herd, Power::Pack,
-        Power::Heal, Power::Harvest, Power::Inspire, Power::Reconcile, Power::Cleanse, Power::Discord, Power::Barren, Power::Plague,
+        Power::Heal, Power::Harvest, Power::Inspire, Power::Reconcile, Power::Cleanse, Power::Discord, Power::Barren, Power::Plague, Power::Drought,
         Power::Rain, Power::Storm, Power::Lightning, Power::Fire, Power::Flood, Power::Tornado, Power::Quake, Power::Volcano, Power::Meteor, Power::Bomb, Power::Atom, Power::Lance, Power::Mist,
     ];
     pub fn group(self) -> Group {
-        match self as u8 { 0..=3 => Group::Land, 4..=10 => Group::Life, 11..=15 => Group::Favour, 16..=18 => Group::Curse, 19..=27 => Group::Element, _ => Group::Weapon }
+        match self as u8 { 0..=3 => Group::Land, 4..=10 => Group::Life, 11..=15 => Group::Favour, 16..=18 | 32 => Group::Curse, 19..=27 => Group::Element, _ => Group::Weapon }
     }
     /// Keeps working while the button is held.
     pub fn brush(self) -> bool { matches!(self, Power::Raise | Power::Lower | Power::Smooth | Power::Forest | Power::Cleanse | Power::Barren | Power::Fire | Power::Flood | Power::Mist) }
@@ -48,6 +50,7 @@ impl Power {
             Power::Herd | Power::Pack => [2.0, 2.8, 3.6],
             Power::Heal | Power::Harvest | Power::Inspire | Power::Reconcile | Power::Discord | Power::Plague => [6.0, 12.0, 24.0],
             Power::Rain | Power::Storm => [11.0, 18.0, 28.0],
+            Power::Drought => [13.0, 19.0, 27.0],
             Power::Lightning => [1.2, 1.2, 1.2],
             Power::Fire => [1.2, 2.4, 4.2],
             Power::Flood => [3.0, 5.5, 9.0],
@@ -180,6 +183,27 @@ impl World {
                 self.start_plague(pos, true);
                 for id in folk { if self.rng.chance(0.35 + 0.2 * k) { self.people[id].immune_until = 0; self.infect(id); } }
                 self.fx.push(Fx::Curse(pos, r, 2));
+            }
+            Power::Drought => {
+                if self.map.is_water(c) { return Err(Refusal::NeedsLand); }
+                // Where the sky is closed already it stays closed for longer.
+                let there = self.hazards.iter_mut().find_map(|h| match h { Hazard::Drought { pos: p, r: q, left, rained, .. } if p.distance(pos) < *q * 0.75 => Some((left, rained)), _ => None });
+                if let Some((left, rained)) = there {
+                    if *left > YEAR as f32 * 3.0 { return Err(Refusal::Enough); }
+                    *left += YEAR as f32; *rained = 0.0;
+                } else {
+                    if self.hazards.iter().filter(|h| matches!(h, Hazard::Drought { .. })).count() >= 6 { return Err(Refusal::Enough); }
+                    self.start_drought(pos, r, YEAR as f32 * (1.3 + 0.9 * k));
+                }
+                // The clouds go at once and the grass begins to turn before anybody looks away.
+                for q in &mut self.clouds { if q.kind != Sky::Ash && q.pos.distance(pos) < r + q.r * 0.5 { q.life = q.life.min(q.age + 45); } }
+                for (c, d) in self.map.disc(pos, r) {
+                    if self.map.is_water(c) { continue; }
+                    let g = self.map.grass[c];
+                    self.map.grass[c] = (g as f32 * (1.0 - 0.55 * smooth(r, r * 0.6, d))) as u8;
+                    if g > 26 { self.map.mark(c, DIRTY_GROUND); }
+                }
+                self.fx.push(Fx::Curse(pos, r, 3));
             }
             Power::Rain | Power::Storm => {
                 if self.clouds.iter().filter(|c| c.divine).count() > 24 { return Err(Refusal::Enough); }

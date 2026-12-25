@@ -16,7 +16,7 @@ pub const LOOKS: usize = 6;
 const SNOWS: usize = 3;
 const KINDS: usize = 10;
 
-pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, /** What is left of the colours when no sun falls on the tree. */ pub shade: Vec3, made: Made }
+pub struct Image { pub w: usize, pub h: usize, /** Foot of the tree in pixels from the left and from the top. */ pub foot: (f32, f32), /** How much nearer to the eye than its foot the tree is: at the height of the foot in the picture, and for every unit above it. */ pub lean: (f32, f32), pub ppu: f32, pub tex: Vec<u32>, /** Ends of the visible part of every row. */ pub rim: Vec<(u16, u16)>, /** What is left of the colours when no sun falls on the tree. */ pub shade: Vec3, made: Made }
 #[derive(Clone, Copy)]
 struct Made { sun: Vec3, pub light: Vec3, autumn: f32, bare: f32, fwd: Vec3, at: u64 }
 
@@ -98,7 +98,7 @@ fn lin(c: u8) -> f32 { (c as f32 / 255.0).powf(2.2) }
 /// One tree in full quality: every sample is lit on its own, leaves have ragged edges and shade each other.
 #[allow(clippy::too_many_arguments)]
 fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, seed: f32, two: f32, made: Made) -> Image {
-    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made }; }
+    if m.index.is_empty() { return Image { w: 1, h: 1, foot: (0.0, 1.0), lean: (0.0, 0.0), ppu, tex: vec![0], rim: vec![(u16::MAX, 0)], shade: Vec3::ONE, made }; }
     let ss = if ppu > 100.0 { 1 } else { 2 };
     let k = ppu * ss as f32;
     let (s, c) = yaw.sin_cos();
@@ -207,6 +207,18 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             col[o] = art.show(Vec3::from(out));
         });
     }
+    // Seen from above, the lower branches come to lie below the foot. They must not be hidden by the ground in front of it, so
+    // the picture leans as its nearest parts do: a line through them, where broad rows count for more.
+    let mut sums = [0.0f32; 5];
+    for (y, row) in dep.chunks_exact(sw).enumerate() {
+        let (n, near) = row.iter().filter(|d| **d > -1e8).fold((0.0f32, -1e9f32), |a, d| (a.0 + 1.0, a.1.max(*d)));
+        if n == 0.0 { continue; }
+        let t = (-oy - y as f32 - 0.5) / k;
+        for (s, v) in sums.iter_mut().zip([1.0, t, near, t * t, t * near]) { *s += n * v; }
+    }
+    let [n, t, d, tt, td] = sums;
+    let slope = (n * td - t * d) / (n * tt - t * t).max(1e-6);
+    let lean = (((d - slope * t) / n.max(1.0)).max(0.04), slope);
     let (mut full, mut less) = (Vec3::splat(1.0), Vec3::splat(1.0));
     for y in (0..sh).step_by(2) { for x in (0..sw).step_by(2) {
         if dep[y * sw + x] > -1e8 { let v = |c: [u8; 3]| vec3(c[0] as f32, c[1] as f32, c[2] as f32); full += v(col[y * sw + x]); less += v(dull[y / 2 * sw.div_ceil(2) + x / 2]); }
@@ -217,5 +229,5 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         for j in 0..ss { for i in 0..ss { let o = (y * ss + j) * sw + x * ss + i; if dep[o] > -1e8 { n += 1; for c in 0..3 { s[c] += col[o][c] as u32; } } } }
         if n > 0 { tex[y * w + x] = (n * 255 / (ss * ss) as u32) << 24 | (s[0] / n) << 16 | (s[1] / n) << 8 | s[2] / n; }
     } }
-    Image { w, h, foot: (-ox / sf, -oy / sf), ppu, rim: super::raster::rims(&tex, w), tex, shade: less / full, made }
+    Image { w, h, foot: (-ox / sf, -oy / sf), lean, ppu, rim: super::raster::rims(&tex, w), tex, shade: less / full, made }
 }

@@ -30,7 +30,7 @@ const STALE: f32 = 8.0;
 const URGENT: f32 = -10.0;
 
 #[derive(Default)]
-struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, next: Vec<u32>, next_id: u32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
+struct Pic { lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
 
 /// A square of land to draw with a picture that covers it. Place and size in cells, `n` squares along each side.
 #[derive(Clone, Copy, Debug)]
@@ -40,9 +40,11 @@ pub struct Item { slot: u16, x: usize, z: usize, size: usize, n: usize, first: u
 struct Moment { light: Light, ready: bool, /** Another map lies over the land: nothing lit before may be shown any more. */ recast: bool }
 
 /// Work on the ground that may go on while a frame is being put together.
-pub struct Desk { slot: usize, lv: usize, tx: usize, tz: usize, job: Job, paint: Paint, lit: Vec<u32>, next: Vec<u32>, rect: [usize; 4], both: bool, /** The light of the next moment is laid along with that of this one. */ twin: bool, pub ms: f32 }
+pub struct Desk { slot: usize, lv: usize, tx: usize, tz: usize, job: Job, paint: Paint, lit: Vec<u32>, next: Vec<u32>, rect: [usize; 4], both: bool, /** The light of the next moment is laid along with that of this one. */ twin: bool, table: Option<Shade>, pub ms: f32 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Job { /** Something new or changed on the land. */ Paint, /** Light of the next moment. */ Relight, /** Shadows over the whole map. */ Wide, /** Sharp shadows around the eye. */ Near }
+enum Job { /** Something new or changed on the land. */ Paint, /** Light of the next moment. */ Relight, /** Shadows over the whole map. */ Wide, /** Sharp shadows around the eye. */ Near, /** The same for the light of now, when the eye has moved on. */ Side }
+/// Where sharp shadows are needed: corner and size of the table, samples to a cell, and the part that must not be missing.
+struct Stead { at: Vec2, size: Vec2, res: f32, core: [Vec2; 2] }
 /// All that the workers need.
 pub struct Shop<'a> { pub g: &'a Ground, pub art: &'a Art, pub pal: [[f32; 4]; PALETTE], pub casters: &'a (dyn Fn(&mut Shade) + Sync), next: Option<Moment> }
 
@@ -59,7 +61,7 @@ pub struct Land {
     /// Coarse pictures that have to be shown and still have the light of another season.
     tardy: Vec<u16>,
     /// Pictures that change together, and since when they are being painted.
-    wave: Vec<u16>, risen: Instant,
+    wave: Vec<u16>, risen: Instant, /** When the last picture of the wave was finished. */ pushed: Instant,
     /// Room for light, left over from pictures that have changed.
     spare: Vec<Vec<u32>>,
     frame: u64,
@@ -70,9 +72,11 @@ pub struct Land {
     next_id: u32,
     /// The moment gone by, kept for its large tables.
     past: Option<Moment>,
-    /// When the light last changed, and where the eye was when its shadows were laid.
+    /// Sharp shadows of the present moment for a new place, while they are being laid, chunks that have moved since they were
+    /// begun, and room for the next ones.
+    side: Option<Shade>, astir: Vec<u32>, idle: Shade,
+    /// When the light last changed.
     turned: Instant, /** Seconds from one change of the light to the next, as it has been lately. */ stay: f32,
-    eye: (Vec2, f32),
     /// The land has moved since the last shadows were begun. They fall far beyond the place that moved.
     shifted: bool,
     /// Number of the first moment with the map that lies over the land now. Pictures lit before it must not be shown.
@@ -166,7 +170,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, eye: (Vec2::ZERO, 1.0), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea { ripple: vec![0; RIPPLE * RIPPLE + 1], code: [0; 256], white: [255; 3] }, mist: Vec3::ZERO, haze: [0.0, -1.0], seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -174,7 +178,7 @@ impl Land {
         self.wave.clear();
         // Places of the old world may not exist in the new one.
         (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
-        (self.now, self.next, self.past, self.over) = (None, None, None, None);
+        (self.now, self.next, self.past, self.over, self.side) = (None, None, None, None, None);
         (self.asked, self.hasty, self.heaved, self.stirred, self.shifted, self.recast) = (false, false, false, false, false, false);
         self.press = 0.0;
     }
@@ -208,7 +212,7 @@ impl Land {
             g.renew();
         }
         let mut jumps = 0;
-        for (i, area, how) in g.fresh() {
+        for (i, cells, how) in g.fresh() {
             let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else { PATIENCE };
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
             let was = self.bounds[i];
@@ -219,17 +223,29 @@ impl Land {
                 // Shadows laid before the land moved would leave it in the dark.
                 for m in [&mut self.now, &mut self.next].into_iter().flatten() { m.light.mend(g, cx, cz); }
                 self.moved.push(i as u32);
+                if self.side.is_some() { self.astir.push(i as u32); }
                 (self.shifted, self.stirred) = (true, true);
             }
+            // Smallest box around the changed cells among those inside a frame, and two more cells on every side: what a cell is
+            // made of shows a little beyond it, too.
+            let around = |x0: i32, z0: i32, x1: i32, z1: i32| -> Option<[f32; 4]> {
+                let c = |v: i32| v.clamp(0, CHUNK as i32) as usize;
+                let row = ((1u32 << c(x1)) - (1u32 << c(x0)).min(1u32 << c(x1))) as u16;
+                let (mut first, mut last, mut all) = (CHUNK, 0, 0u16);
+                for (v, bits) in cells.iter().enumerate().take(c(z1)).skip(c(z0)) { let b = bits & row; if b != 0 { first = first.min(v); last = v + 1; all |= b; } }
+                (all != 0).then(|| [(cx + all.trailing_zeros() as usize) as f32 - 2.0, (cz + first) as f32 - 2.0, (cx + CHUNK - all.leading_zeros() as usize) as f32 + 2.0, (cz + last) as f32 + 2.0])
+            };
+            let Some([x0, z0, x1, z1]) = around(0, 0, CHUNK as i32, CHUNK as i32) else { continue };
             for lv in 0..LEVELS {
                 let (s, t) = (span(lv), texels(lv));
-                let (x0, z0, x1, z1) = ((cx + area[0] as usize) as f32 - 2.0, (cz + area[1] as usize) as f32 - 2.0, (cx + area[2] as usize) as f32 + 2.0, (cz + area[3] as usize) as f32 + 2.0);
                 let cols = Self::cols(g, lv);
                 let lim = |v: f32, n: usize| ((v / s as f32).floor().max(0.0) as usize).min(n - 1);
                 for tz in lim(z0, g.map.h.div_ceil(s))..=lim(z1, g.map.h.div_ceil(s)) { for tx in lim(x0, cols)..=lim(x1, cols) {
                     let k = self.index[lv][tz * cols + tx];
                     if k == NONE { continue; }
                     let (ox, oz) = ((tx * s) as f32, (tz * s) as f32);
+                    let (px, pz) = ((tx * s) as i32 - cx as i32, (tz * s) as i32 - cz as i32);
+                    let Some([x0, z0, x1, z1]) = around(px - 2, pz - 2, px + s as i32 + 2, pz + s as i32 + 2) else { continue };
                     let q = |v: f32| (v * t).clamp(0.0, LAND as f32) as usize;
                     let r = [q(x0 - ox), q(z0 - oz), (q(x1 - ox) + 1).min(LAND), (q(z1 - oz) + 1).min(LAND)];
                     let s = &mut self.slots[k as usize];
@@ -386,9 +402,10 @@ impl Land {
         let new = have.is_none_or(|h| h.1 != lv);
         // Light of another hour beside that of this one makes an ugly seam, and it is soon laid: that comes before everything.
         let stale = !new && self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize].lit_id != id;
-        if new || stale || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.clock } {
+        let dull = !new && !stale && self.now.as_ref().is_some_and(|m| Self::dull(&m.light, g, lv, tx, tz, self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize].fine));
+        if new || stale || dull || { let s = &self.slots[self.index[lv][tz * Self::cols(g, lv) + tx] as usize]; s.dirty.is_some() && s.due <= self.clock } {
             let c = vec2(mid.x, mid.z).distance(self.seen.0) / (self.seen.1 + 1.0);
-            self.wanted.push((if stale { URGENT + c.min(4.0) } else if new { c } else { c + 0.6 }, lv, tx, tz, new));
+            self.wanted.push((if stale { URGENT + c.min(4.0) } else if dull { c * 0.1 - 2.5 } else if new { c } else { c + 0.6 }, lv, tx, tz, new));
             // Where there is nothing but the coarsest, one of middling sharpness comes first: it covers sixteen of these.
             if new && have.map_or(0, |h| h.1) + 2 < lv { self.wanted.push((c - 2.0, lv - 2, tx / 4, tz / 4, false)); }
         }
@@ -505,16 +522,21 @@ impl Land {
         for (k, s) in self.slots.iter_mut().enumerate() { if s.full && s.shown == frame && s.dirty.is_some() && s.due <= clock { s.wave = true; self.wave.push(k as u16); } }
         if self.wave.is_empty() { return; }
         self.risen = Instant::now();
+        self.pushed = self.risen;
         let (jump, stir) = (std::mem::take(&mut self.heaved), std::mem::take(&mut self.stirred));
-        self.press = if jump { 60.0 } else if stir { 20.0 } else { 0.0 };
+        // Water should seem to flow, not to step: a wave of any size is meant to be ready in half a second. Whatever else has
+        // changed may take a little longer.
+        let load = (self.cost[0] + self.cost[1]) * self.wave.len() as f32;
+        self.press = if jump { 60.0 } else if stir { (load / 24.0).clamp(12.0, 34.0) } else { (load / 60.0 - 3.0).clamp(0.0, 14.0) };
     }
     /// Whether a wave is being painted. The land should not change again before it is shown.
     pub fn busy(&self) -> bool { !self.wave.is_empty() }
-    /// Shows a wave that is painted. One that takes too long, or that something greater overtakes, is shown as far as it is.
+    /// Shows a wave that is painted. One that does not get on, or that something greater overtakes, is shown as far as it is.
     fn reveal(&mut self, now: bool) {
         let frame = self.frame;
         let open = |s: &Pic| s.wave && !s.held && s.shown + 2 > frame;
-        if self.wave.is_empty() || !now && self.risen.elapsed().as_secs_f32() < 1.0 && self.wave.iter().any(|&k| open(&self.slots[k as usize])) { return; }
+        let (since, still) = (self.risen.elapsed().as_secs_f32(), self.pushed.elapsed().as_secs_f32());
+        if self.wave.is_empty() || !now && since < 4.0 && still < 0.6 && self.wave.iter().any(|&k| open(&self.slots[k as usize])) { return; }
         self.waves[0] += 1;
         self.waves[1] += self.risen.elapsed().as_millis() as usize;
         self.waves[2] += self.wave.iter().any(|&k| open(&self.slots[k as usize])) as usize;
@@ -530,13 +552,11 @@ impl Land {
     // ---- work in the background --------------------------------------------------------------------------------
 
     /// Whether the light is worth laying anew. Colours follow the hour on their own; this is about where shadows fall.
-    fn due(&self, env: &Env, focus: Vec2, dist: f32, over: f32) -> bool {
+    fn due(&self, env: &Env, over: f32) -> bool {
         let Some(now) = &self.now else { return true };
         let (l, since) = (&now.light, self.turned.elapsed().as_secs_f32());
         if self.asked || (l.over - over).abs() > 0.01 { return true; }
         if self.shifted && since > 0.25 { return true; }
-        let (at, was) = self.eye;
-        if at.distance(focus) > was * 0.22 + 2.0 || !(0.75..1.33).contains(&(dist / was.max(0.1))) { return since > 0.2; }
         let e = &l.env;
         let pale = ((e.sun_col - env.sun_col).length() + (e.sky - env.sky).length()) / (e.sun_col.length() + e.sky.length() + 0.1);
         if e.sun.dot(env.sun) < 0.99994 || pale > 0.02 { return since > 0.35; }
@@ -546,10 +566,21 @@ impl Land {
         e.time != env.time && since > 3.0
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn moment(&mut self, old: Option<Moment>, g: &Ground, scene: &Scene, env: &Env, view: &View, focus: Vec2, dist: f32, over: f32) -> Moment {
+    /// Where sharp shadows are needed for what the eye sees, with room for a moving camera and for shadows from outside.
+    /// Nothing for a view so wide that the table of the whole map will do.
+    fn stead(g: &Ground, view: &View, focus: Vec2, dist: f32) -> Option<Stead> {
+        let half = (dist * 0.62).clamp(14.0, 128.0);
+        let c = focus + vec2(view.fwd.x, view.fwd.z) * dist * 0.12;
+        let (a, b) = ((c - half).max(Vec2::ZERO).floor(), (c + half).min(vec2(g.map.w as f32, g.map.h as f32)).ceil());
+        let core = [(c - half * 0.72).max(a), (c + half * 0.72).min(b)];
+        (half < 127.0 && b.x > a.x + 4.0 && b.y > a.y + 4.0).then_some(Stead { at: a, size: b - a, res: (512.0 / half).clamp(4.0, 24.0), core })
+    }
+    /// Whether the light has sharp shadows for all that has to have them.
+    fn serves(l: &Light, s: &Stead) -> bool { l.near.iter().any(|t| t.holds(s.core[0], s.core[1]) && t.res > s.res * 0.7) }
+    /// Whether a picture with shadows of `fine` samples to a cell could have sharper ones by now.
+    fn dull(l: &Light, g: &Ground, lv: usize, tx: usize, tz: usize, fine: f32) -> bool { lv >= 2 && fine < texels(lv) * 0.7 && l.grain(g, lv, tx, tz) > fine * 1.5 }
+    fn moment(&mut self, old: Option<Moment>, g: &Ground, scene: &Scene, env: &Env, stead: Option<&Stead>, over: f32) -> Moment {
         self.next_id += 1;
-        self.eye = (focus, dist);
         self.asked = false;
         self.shifted = false;
         self.moved.clear();
@@ -560,15 +591,10 @@ impl Land {
         hills.land(g, 0, hills.h);
         while !hills.sweep(64, None) {}
         let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
-        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, hills, map: self.over.clone(), over };
+        let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, last: 0, hills, map: self.over.clone(), over };
         light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
-        // The sharp table covers what the eye sees, with room for a moving camera and for shadows from outside.
-        let half = (dist * 0.62).clamp(14.0, 128.0);
-        let res = (512.0 / half).clamp(4.0, 24.0);
-        let c = focus + vec2(view.fwd.x, view.fwd.z) * dist * 0.12;
-        let a = (c - half).max(Vec2::ZERO).floor();
-        let b = (c + half).min(vec2(g.map.w as f32, g.map.h as f32)).ceil();
-        if half < 127.0 && b.x > a.x + 4.0 && b.y > a.y + 4.0 { light.near.begin(a, b - a, res, env.sun); } else { light.near.w = 0; }
+        for t in &mut light.near { t.w = 0; }
+        if let Some(s) = stead { light.near[0].begin(s.at, s.size, s.res, env.sun); }
         Moment { light, ready: false, recast }
     }
     /// Decides what the workers should do besides drawing. `spare` is processor time in milliseconds, `longest` the most
@@ -578,14 +604,15 @@ impl Land {
         let t0 = Instant::now();
         (self.stats.painted, self.stats.lit, self.stats.turned) = (0, 0, false);
         let mut desks = vec![];
-        let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], both: false, twin: false, ms: 0.0 };
+        let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], both: false, twin: false, table: None, ms: 0.0 };
         if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
         if self.now.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.hasty = true; }
-        if self.next.is_none() && self.due(env, focus, dist, over) {
+        let stead = Self::stead(g, view, focus, dist);
+        if self.next.is_none() && self.due(env, over) {
             let old = self.past.take();
             // It will be shown when it is ready, and until the next one is: that is the hour and the season it is made for.
             let then = env.later(self.stay * 1.5);
-            let m = self.moment(old, g, scene, &then, view, focus, dist, over);
+            let m = self.moment(old, g, scene, &then, stead.as_ref(), over);
             self.next = Some(m);
         }
         if self.next.as_ref().is_some_and(|n| n.ready) && !self.moved.is_empty() {
@@ -594,13 +621,37 @@ impl Land {
             self.moved.dedup();
             for i in std::mem::take(&mut self.moved) { let (x, z) = (i as usize % g.cols() * CHUNK, i as usize / g.cols() * CHUNK); n.light.mend(g, x, z); }
         }
+        // The eye has moved on, and sharp shadows follow it, those of now as well as those of the next light.
+        if self.side.as_ref().is_some_and(Shade::done) && let (Some(mut t), Some(n)) = (self.side.take(), &mut self.now) {
+            self.astir.sort_unstable();
+            self.astir.dedup();
+            for i in self.astir.drain(..) { t.mend(g, i as usize % g.cols() * CHUNK, i as usize / g.cols() * CHUNK, CHUNK); }
+            n.light.last = 1 - n.light.last;
+            std::mem::swap(&mut n.light.near[n.light.last], &mut t);
+            self.idle = t;
+        }
+        if let Some(s) = &stead {
+            if let Some(n) = self.next.as_mut().filter(|n| n.ready && !Self::serves(&n.light, s)) {
+                n.light.last = 1 - n.light.last;
+                let sun = n.light.env.sun;
+                n.light.near[n.light.last].begin(s.at, s.size, s.res, sun);
+                n.ready = false;
+            }
+            if self.side.is_none() && let Some(n) = self.now.as_ref().filter(|n| !Self::serves(&n.light, s)) {
+                let mut t = std::mem::take(&mut self.idle);
+                t.begin(s.at, s.size, s.res, n.light.env.sun);
+                self.astir.clear();
+                self.side = Some(t);
+            }
+        }
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
         if let Some((id, all, was)) = self.next.as_ref().filter(|n| n.ready).map(|n| (n.light.id, n.recast, Shine::of(&n.light.env))) {
             if (self.wave.is_empty() || all) && !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) {
                 self.reveal(true);
                 if all { self.since = id; }
-                for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.was = was; s.next_id = 0; } }
+                for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.was = was; s.fine = s.next_fine; s.next_id = 0; } }
+                if let Some(t) = self.side.take() { self.idle = t; }
                 self.past = std::mem::replace(&mut self.now, self.next.take());
                 self.stay += (self.turned.elapsed().as_secs_f32().min(4.0) - self.stay) * 0.4;
                 self.turned = Instant::now();
@@ -610,7 +661,8 @@ impl Land {
         }
         self.shine = self.now.as_ref().map_or_else(Shine::default, |n| Shine::of(&n.light.env));
         let (ready, id, all) = self.next.as_ref().map_or((false, 0, false), |n| (n.ready, n.light.id, n.recast));
-        if let Some(next) = self.next.as_ref().filter(|n| !n.ready && spare > 0.0) { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.w > 1 && !next.light.near.done() { desks.push(desk(0, Job::Near)); } }
+        if let Some(next) = self.next.as_ref().filter(|n| !n.ready && spare > 0.0) { if !next.light.wide.done() { desks.push(desk(0, Job::Wide)); } else if next.light.near.iter().any(|t| t.w > 1 && !t.done()) { desks.push(desk(0, Job::Near)); } }
+        if spare > 0.0 && let Some(t) = self.side.take() { desks.push(Desk { table: Some(t), ..desk(0, Job::Side) }); }
         let mut time = spare - if desks.is_empty() { 0.0 } else { 3.0 };
         // Most urgent pictures first; what is already on the screen can wait a little.
         let mut want = self.wanted.clone();
@@ -638,7 +690,7 @@ impl Land {
             let s = &mut self.slots[k as usize];
             s.used = frame;
             if s.busy { continue; }
-            let whole = !s.full || self.now.as_ref().is_some_and(|m| m.light.id != s.lit_id);
+            let whole = !s.full || self.now.as_ref().is_some_and(|m| m.light.id != s.lit_id || Self::dull(&m.light, g, lv, tx, tz, s.fine));
             if !whole && (s.dirty.is_none() || s.held || s.shown == frame && !s.wave) { continue; }
             let part = |r: Option<[usize; 4]>| r.map_or(0.0, |d| 0.1 + 0.9 * ((d[2] - d[0]) * (d[3] - d[1])) as f32 / (LAND * LAND) as f32);
             let soiled = if s.full { part(s.dirty) } else { 1.0 };
@@ -684,7 +736,8 @@ impl Land {
         match d.job {
             // The sharp table needs the finished wide one, so they are never worked on at the same time.
             Job::Wide => unsafe { next.at(0).0.light.wide.advance(shop.g, shop.casters, None, most) },
-            Job::Near => { let l = unsafe { &mut next.at(0).0.light }; l.near.advance(shop.g, shop.casters, Some(&l.wide), most) }
+            Job::Near => { let l = unsafe { &mut next.at(0).0.light }; for t in l.near.iter_mut().filter(|t| t.w > 1) { t.advance(shop.g, shop.casters, Some(&l.wide), most); } }
+            Job::Side => { let now = &self.now.as_ref().unwrap().light; d.table.as_mut().unwrap().advance(shop.g, shop.casters, Some(&now.wide), most) }
             Job::Paint => {
                 let now = &self.now.as_ref().unwrap().light;
                 let painter = Painter { g: shop.g, art: shop.art, pal: &shop.pal };
@@ -698,26 +751,32 @@ impl Land {
         d.ms = t.elapsed().as_secs_f32() * 1000.0;
     }
     /// Takes finished work back.
-    pub fn collect(&mut self, next: Option<Moment_>, desks: Vec<Desk>) {
+    pub fn collect(&mut self, g: &Ground, next: Option<Moment_>, desks: Vec<Desk>) {
         self.next = next.map(|n| n.0);
         let id = self.next.as_ref().map_or(0, |n| n.light.id);
         for d in desks {
             match d.job {
                 Job::Wide | Job::Near => {}
+                Job::Side => self.side = d.table,
                 Job::Paint => {
                     let s = &mut self.slots[d.slot];
                     s.paint = d.paint; s.busy = false; s.full = true;
-                    if d.both && s.wave { s.hold = d.lit; s.held = true; } else { keep(&mut self.spare, std::mem::replace(&mut s.lit, d.lit)); (s.wave, s.held) = (false, false); }
+                    if d.both && s.wave { s.hold = d.lit; s.held = true; self.pushed = Instant::now(); } else { keep(&mut self.spare, std::mem::replace(&mut s.lit, d.lit)); (s.wave, s.held) = (false, false); }
                     s.lit_id = self.now.as_ref().map_or(0, |n| n.light.id);
-                    if let Some(n) = &self.now { s.was = Shine::of(&n.light.env); }
-                    if !d.next.is_empty() { s.next = d.next; s.next_id = id; }
+                    if let Some(n) = &self.now { s.was = Shine::of(&n.light.env); if !d.both { s.fine = n.light.grain(g, d.lv, d.tx, d.tz); } }
+                    if !d.next.is_empty() { s.next = d.next; s.next_id = id; if d.twin && let Some(n) = &self.next { s.next_fine = n.light.grain(g, d.lv, d.tx, d.tz); } }
                     if d.rect[2] - d.rect[0] == LAND { self.cost[0] += (d.ms - self.cost[1] * if d.twin { 2.0 } else { 1.0 } - self.cost[0]).max(-self.cost[0] * 0.5) * 0.1; }
                 }
-                Job::Relight => { let s = &mut self.slots[d.slot]; s.paint = d.paint; s.next = d.next; s.next_id = id; s.busy = false; self.cost[1] += (d.ms - self.cost[1]) * 0.1; }
+                Job::Relight => { let s = &mut self.slots[d.slot]; s.paint = d.paint; s.next = d.next; s.next_id = id; s.next_fine = self.next.as_ref().map_or(0.0, |n| n.light.grain(g, d.lv, d.tx, d.tz)); s.busy = false; self.cost[1] += (d.ms - self.cost[1]) * 0.1; }
             }
         }
         self.reveal(false);
-        if let Some(n) = &mut self.next { if !n.ready && n.light.wide.done() && (n.light.near.w < 2 || n.light.near.done()) { n.ready = true; if self.now.is_none() { self.now = self.next.take(); } } }
+        if let Some(n) = &mut self.next && !n.ready && n.light.wide.done() && n.light.near.iter().all(|t| t.w < 2 || t.done()) {
+            n.ready = true;
+            // Pictures that already have the next light, but not its sharp shadows, get it once more.
+            for s in &mut self.slots { if s.next_id == id && Self::dull(&n.light, g, s.lv, s.tx, s.tz, s.next_fine) { s.next_id = 0; } }
+            if self.now.is_none() { self.now = self.next.take(); }
+        }
     }
     /// Finds room for a picture, throwing away the one not used for the longest time. Nothing if all are needed right now.
     fn take(&mut self, g: &Ground, lv: usize, tx: usize, tz: usize) -> Option<u16> {
@@ -725,11 +784,14 @@ impl Land {
         let s = &mut self.slots[k];
         if s.full || s.used > 0 { let old = s.tz * Self::cols(g, s.lv) + s.tx; if let Some(e) = self.index[s.lv].get_mut(old) { if *e == k as u16 { *e = NONE; } } }
         (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.shown, s.dirty, s.wave, s.held) = (lv, tx, tz, false, 0, 0, 0, None, false, false);
+        (s.fine, s.next_fine) = (0.0, 0.0);
         Some(k as u16)
     }
 
     /// How much of the sun reaches a point.
-    pub fn sun(&self, p: Vec3) -> f32 { self.now.as_ref().map_or(1.0, |m| m.light.near.sun(p).or_else(|| m.light.wide.sun(p)).unwrap_or(1.0)) }
+    pub fn sun(&self, p: Vec3) -> f32 { self.now.as_ref().map_or(1.0, |m| m.light.sun(p)) }
+    /// Whether shadows are sharp there. Those of the whole map are wider than what throws them.
+    pub fn crisp(&self, p: Vec3) -> bool { let p = vec2(p.x, p.z); self.now.as_ref().is_some_and(|m| m.light.near.iter().any(|t| t.holds(p, p))) }
     /// Colours for which the pictures in use were lit.
     pub fn lit_for(&self) -> Option<&Env> { self.now.as_ref().map(|m| &m.light.env) }
 

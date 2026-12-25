@@ -3,6 +3,7 @@
 pub mod calamity;
 pub mod chronicle;
 pub mod culture;
+pub mod lore;
 pub mod map;
 pub mod model;
 pub mod nature;

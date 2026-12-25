@@ -18,6 +18,10 @@ pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id)
 #[derive(Clone, Debug)]
 pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Colours and sign of the state. */ pub arms: Option<(u8, u16)>, pub place: Vec2 }
 
+/// Points at the person or at the party that the line under the picture speaks about.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark { pub at: Vec2, /** Seconds since the camera came to rest here. */ pub age: f32, pub party: Option<Id> }
+
 #[derive(Clone, Debug)]
 struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof }
 
@@ -31,7 +35,7 @@ impl Proof {
             Proof::Nothing => true,
             Proof::Fire(p) => flames(s, f, p) >= 3,
             Proof::Fight(id) => f.parties.iter().any(|p| p.id == id && p.fighting),
-            Proof::Party(id) => f.parties.iter().any(|p| p.id == id),
+            Proof::Party(id) => f.parties.iter().any(|p| p.id == id && gathered(p)),
             Proof::Peril(p) => f.hazards.iter().any(|h| h.pos().distance(p) < 40.0) || flames(s, f, p) >= 3 || !lonely(s, f, p),
             Proof::Out(id) => f.people.iter().find(|p| p.id == id).is_some_and(up),
             Proof::Wild(id) => f.beasts.iter().find(|b| b.id == id).is_some_and(|b| in_the_wild(f, b.pos)),
@@ -42,6 +46,8 @@ impl Proof {
 fn flames(s: &Stage, f: &Frame, p: Vec2) -> usize { let w = s.ground.map.w; f.fires.iter().filter(|c| { let c = c.0 as usize; vec2((c % w) as f32, (c / w) as f32).distance_squared(p) < 6.5 * 6.5 }).count() }
 /// The open sea far from any town, where nothing is left to be seen a moment later.
 fn lonely(s: &Stage, f: &Frame, p: Vec2) -> bool { let m = &s.ground.map; m.depth(m.cell(p)) > 0.8 && f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 24.0) }
+/// Enough of them walk together for a picture of a journey.
+fn gathered(p: &PartyView) -> bool { p.close > 0 && p.close as u32 * 5 >= p.n.min(20) as u32 * 2 }
 /// Neither asleep nor behind a wall: a roof with somebody under it is no picture of a person.
 fn up(p: &PersonView) -> bool { p.flags & pf::INSIDE == 0 && p.plan != Plan::Sleep && !matches!(p.act, Act::Lie | Act::Fall) }
 /// How many times faster or slower than the player asked (`chosen`) time should run. What is worth a close look would be over
@@ -65,18 +71,28 @@ pub struct Director {
     /// Speed of time wanted by the observer.
     pub tempo: f32,
     /// The camera has arrived, and the line under the picture speaks about what is in it.
-    there: bool,
+    there: bool, since: f32,
 }
 
 fn key(a: u64, b: u64) -> u64 { a << 40 ^ b.wrapping_mul(0x9e37_79b9) }
 fn place_key(p: Vec2) -> u64 { key(1, (p.x / 14.0) as u64 * 1000 + (p.y / 14.0) as u64) }
 
 impl Director {
-    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false } }
+    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, since: 0.0 } }
     /// Starts from the present view when the player hands the camera over.
     pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; }
     /// Nothing while the camera is on its way: a line about one place under a picture of another would be a lie.
     pub fn caption(&self) -> Option<&Caption> { self.shot.as_ref().filter(|_| self.there).map(|s| &s.caption) }
+    /// Who is meant by the line under the picture, as long as anybody is there to be pointed at.
+    pub fn mark(&self, s: &Stage) -> Option<Mark> {
+        let (k, f) = (self.shot.as_ref().filter(|_| self.there)?, s.frame()?);
+        let party = match k.subject {
+            Subject::Person(i) => { if !f.people.iter().any(|p| p.id == i && p.flags & pf::INSIDE == 0) { return None; } None }
+            Subject::Party(i) => Some(f.parties.iter().find(|p| p.id == i && p.close > 0)?.id),
+            _ => return None,
+        };
+        Some(Mark { at: k.at, age: self.since, party })
+    }
     pub fn age(&self) -> f32 { self.shot.as_ref().map_or(0.0, |s| s.age) }
     pub fn left(&self) -> f32 { self.shot.as_ref().map_or(0.0, |s| s.time - s.age) }
     /// Whose details the simulation should send along.
@@ -92,18 +108,25 @@ impl Director {
         for e in &s.news[self.news..] { if e.weight >= 2 && moving && s.just_now(e) { self.fresh.push(Fresh { entry: e.clone(), born: self.clock, shown: false }); } }
         self.news = s.news.len();
         let now = self.clock;
-        self.fresh.retain(|f| now - f.born < 40.0 && !f.shown);
+        // When time runs fast, news grows old in seconds. Great things may still be shown after a year or two.
+        let year = s.frame().map_or(0, |f| f.tick);
+        self.fresh.retain(|f| now - f.born < 40.0 && !f.shown && year.saturating_sub(f.entry.tick) < YEAR * if f.entry.weight >= 4 { 2 } else { 1 });
         self.recent.retain(|r| now - r.when < 420.0);
 
         self.lead(s, dt);
         self.there |= s.flight.as_ref().is_none_or(|f| f.left() < 0.10);
+        self.since = if self.there { self.since + dt } else { 0.0 };
         if let Some(k) = &mut self.shot && !k.proof.holds(s) {
             // Too late: whatever was to be seen there is over. Still on the way, the camera turns to something else at once.
             if self.there { k.time = k.time.min(k.age + 3.0); } else { k.time = 0.0; k.weight = 0.0; self.think = 0.0; }
             k.proof = Proof::Nothing;
         }
         // Trees make room for a figure or a small scene, not for a view over a town.
-        let of = self.shot.as_ref().filter(|k| k.dist < 34.0 && !matches!(k.subject, Subject::Town(_) | Subject::World)).map(|k| k.at);
+        let of = self.shot.as_ref().filter(|k| k.dist < 34.0 && !matches!(k.subject, Subject::Town(_) | Subject::World)).map(|k| {
+            // Many need more room than one.
+            let crowd = match k.subject { Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map_or(0, |p| p.close), _ => 1 };
+            (k.at, ((crowd as f32).sqrt() * 0.62 - 0.62).clamp(0.0, 5.0))
+        });
         s.clear_view(of, dt);
         let want = haste(chosen.max(1.0), self.shot.as_ref().is_some_and(|k| k.slow));
         self.tempo += (want - self.tempo) * (1.0 - (-dt * 1.6).exp());
@@ -150,16 +173,23 @@ impl Director {
             Subject::Town(i) => s.town(i).map(|t| t.pos.lerp(k.at, 0.5)),
             Subject::Person(i) => s.place(Focus::Person(i)),
             Subject::Beast(i) => s.place(Focus::Beast(i)),
-            Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.pos),
+            Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.heart),
             Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
         };
-        match at { Some(p) => k.at = p, None => k.time = k.time.min(k.age + 2.5) }
+        match at {
+            // People join a party and leave it, and its middle jumps a little every time.
+            Some(p) if matches!(k.subject, Subject::Party(_)) && p.distance(k.at) < 6.0 => k.at = k.at.lerp(p, 1.0 - (-dt * 5.0).exp()),
+            Some(p) => k.at = p,
+            None => k.time = k.time.min(k.age + 2.5),
+        }
         // The line about a person follows what the person does.
         if let (Subject::Person(i), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if d.id == i { k.caption = portrait(d, k.at); } }
         if let Some(f) = &mut s.flight { f.follow(k.at); return; }
         let ease = smooth(0.0, 2.5, k.age);
         let w = &mut s.want;
-        w.at = w.at.lerp(k.at, 1.0 - (-dt * 1.2).exp());
+        // Whoever walks through the picture should stay in the middle of it.
+        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Tornado) { 2.8 } else { 1.2 };
+        w.at = w.at.lerp(k.at, 1.0 - (-dt * keen).exp());
         w.yaw += k.turn * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
         w.tilt += (k.tilt - w.tilt) * (dt * 0.5).min(1.0);
@@ -191,15 +221,23 @@ impl Director {
                 Fact::Revolt { .. } | Fact::TownFreed { .. } | Fact::Coup { .. } => (21.0, 8.0, true),
                 Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
                 Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } => (32.0, 4.0, false),
+                Fact::WonderDone { .. } => (19.0, 12.0, true),
+                Fact::WonderBegun { .. } | Fact::WonderLost { .. } => (21.0, 4.0, false),
+                Fact::First { .. } | Fact::FirstHarvest { .. } => (19.0, 4.0, false),
+                Fact::FirstChild { .. } => (15.0, 4.0, false),
+                Fact::FamineEnded { .. } => (28.0, 0.0, false),
+                Fact::DroughtBegan { .. } | Fact::DroughtEnded { .. } => (50.0, 4.0, false),
+                // Something that touches everybody is shown from above.
+                Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::Crowd { .. } | Fact::Waned { .. } => (150.0, 0.0, false),
                 _ => (44.0, 0.0, false),
             };
-            let mut w = [0.0, 8.0, 24.0, 46.0, 72.0, 100.0][e.0.weight.min(5) as usize] + extra - e.1 * if slow { 2.2 } else { 1.0 };
+            let mut w = [0.0, 8.0, 24.0, 46.0, 72.0, 100.0][e.0.weight.min(5) as usize] + extra - e.1 * if slow { 2.2 } else { 1.0 } - f.tick.saturating_sub(e.0.tick) as f32 / YEAR as f32 * 12.0;
             // A battle that is over is told through those who fought it. An empty field says nothing.
-            let men = if matches!(e.0.fact, Fact::Battle { .. }) { f.parties.iter().filter(|p| p.pos.distance(e.0.pos) < 16.0).max_by_key(|p| p.n) } else { None };
+            let men = if matches!(e.0.fact, Fact::Battle { .. }) { f.parties.iter().filter(|p| p.heart.distance(e.0.pos) < 16.0 && gathered(p)).max_by_key(|p| p.close) } else { None };
             if matches!(e.0.fact, Fact::Battle { .. }) && men.is_none() { w -= 60.0; }
             if matches!(e.0.fact, Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. }) && lonely(s, f, e.0.pos) { w -= 60.0; }
             let (subject, dist) = men.map_or((Subject::Spot(e.0.pos), dist), |p| (Subject::Party(p.id), 21.0));
-            all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.pos), dist, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
+            all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.heart), dist, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
         }
         // What is going on
         let near = |p: Vec2| s.town_at(p, 60.0).map(|t| { let n = &t.name; say!("Najbliżej: {n}", "Near {n}") }).unwrap_or_default();
@@ -210,14 +248,16 @@ impl Director {
                 Hazard::Blast { pos, atom: true, r, .. } => (*pos, Icon::Atom, t("Wybuch atomowy", "Atomic blast"), 60.0 + r * 2.2, 130.0),
                 Hazard::Meteor { pos, r, .. } => (*pos, Icon::Meteor, t("Nadlatuje meteoryt", "A meteorite is coming"), 46.0 + r * 2.0, 125.0),
                 Hazard::Wave { pos, .. } => (*pos, Icon::Flood, t("Fala nadciąga na brzeg", "A wave heads for the shore"), 90.0, 90.0),
+                // Lasts for a year or two: worth a look now and then, seen from its nearest town.
+                Hazard::Drought { pos, r, age, .. } if *age > 200 => (f.towns.iter().map(|t| t.pos).filter(|p| p.distance(*pos) < *r).min_by(|a, b| a.distance_squared(*pos).total_cmp(&b.distance_squared(*pos))).unwrap_or(*pos), Icon::Drought, t("Susza", "Drought"), 38.0, 27.0),
                 Hazard::Quake { pos, .. } => (*pos, Icon::Quake, t("Ziemia drży", "The earth shakes"), 60.0, 88.0),
                 _ => continue,
             };
             let subject = if matches!(h, Hazard::Tornado { .. }) { Subject::Tornado } else { Subject::Spot(p) };
             let w = if lonely(s, f, p) { w * 0.4 } else { w };
-            all.push(Shot { subject, proof: Proof::Peril(p), key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: true, wide: 1, ..still.clone() });
+            all.push(Shot { subject, proof: Proof::Peril(p), key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: !matches!(h, Hazard::Drought { .. }), wide: 1, ..still.clone() });
         }
-        for p in &f.parties {
+        for p in f.parties.iter().filter(|p| gathered(p)) {
             let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();
             let n = folk(p.n as u64);
             let (icon, title, w) = match p.errand {
@@ -230,7 +270,7 @@ impl Director {
                 Errand::Move if p.ready => (Icon::Tazgar, t("Obóz wędruje na nowe pastwiska", "The camp moves to new pastures"), 30.0),
                 _ => continue,
             };
-            all.push(Shot { subject: Subject::Party(p.id), key: key(3, p.id.0 as u64), at: p.pos, dist: if p.fighting { 15.0 + (p.n as f32).min(60.0) * 0.14 } else { 22.0 }, turn: swing(r, 0.035), time: 14.0, weight: w - if p.fighting { 0.0 } else { f.night * 9.0 }, proof: if p.fighting { Proof::Fight(p.id) } else { Proof::Party(p.id) }, pace: 1.0, caption: Caption { icon, title: title.into(), text: if name.is_empty() { n } else { format!("{name} · {n}") }, arms: arms(p.state), place: p.pos }, slow: p.fighting, wide: 0, ..still.clone() });
+            all.push(Shot { subject: Subject::Party(p.id), key: key(3, p.id.0 as u64), at: p.heart, dist: if p.fighting { 15.0 + (p.n as f32).min(60.0) * 0.14 } else { 22.0 }, turn: swing(r, 0.035), time: 14.0, weight: w - if p.fighting { 0.0 } else { f.night * 9.0 }, proof: if p.fighting { Proof::Fight(p.id) } else { Proof::Party(p.id) }, pace: 1.0, caption: Caption { icon, title: title.into(), text: if name.is_empty() { n } else { format!("{name} · {n}") }, arms: arms(p.state), place: p.heart }, slow: true, wide: 0, ..still.clone() });
         }
         // Fires that reach houses.
         if f.fires.len() > 5 {
@@ -258,6 +298,13 @@ impl Director {
             all.push(Shot { subject: Subject::Town(tw.id), key: key(5, tw.id.0 as u64), at: tw.pos, dist: (tw.radius * 3.6 + 16.0).clamp(24.0, 72.0), turn: swing(r, 0.020), grow: swing(r, 0.006), time: 15.0, weight: 9.0 + size + glow + trouble + if tw.capital { 3.0 } else { 0.0 } + r.f() * 9.0, caption: caption.clone(), wide: 1, ..still.clone() });
             if tw.people > 14 { let a = r.f() * std::f32::consts::TAU; let at = tw.pos + vec2(a.cos(), a.sin()) * tw.radius * 0.35 * r.f(); all.push(Shot { subject: Subject::Spot(at), key: key(6, tw.id.0 as u64), at, dist: 13.0 + r.f() * 5.0, turn: swing(r, 0.028), grow: 0.01, time: 14.0, weight: 8.0 + size + trouble + r.f() * 9.0 - f.night * 3.0, caption, wide: 0, ..still.clone() }); }
         }
+        // Great works, standing or growing.
+        for b in f.buildings.iter().filter(|b| b.kind == Kind::Wonder && b.ruin == 0) {
+            let town = s.town_at(b.pos, 40.0);
+            let p = (b.done * 100.0).round();
+            let text = match (b.done < 1.0, town) { (true, Some(t)) => { let n = &t.name; say!("{n} · w budowie, {p}%", "{n} · under construction, {p}%") } (false, Some(t)) => t.name.clone(), (true, None) => say!("w budowie, {p}%", "under construction, {p}%"), _ => String::new() };
+            all.push(Shot { subject: Subject::Spot(b.pos), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.0 + 4.0 * r.f(), turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
+        }
         // A few people taken at random, those with something to do first.
         if !f.people.is_empty() {
             for _ in 0..14 {
@@ -273,8 +320,10 @@ impl Director {
                 if b.owned || !in_the_wild(f, b.pos) { continue; }
                 let hunter = matches!(b.kind, Beast::Wolf | Beast::Bear);
                 let n = f.beasts.iter().filter(|o| o.kind == b.kind && o.pos.distance(b.pos) < 12.0).count();
-                let place = story::biome(s.ground.map.biome(s.ground.map.cell(b.pos)));
-                all.push(Shot { subject: Subject::Beast(b.id), key: key(8, place_key(b.pos)), at: b.pos, dist: 15.0 + n as f32 * 0.5, turn: swing(r, 0.03), time: 12.0, weight: 9.0 + (n as f32).min(12.0) * 0.6 + if hunter { 4.0 } else { 0.0 } + if b.act == Act::Run { 5.0 } else { 0.0 } + r.f() * 9.0 - f.night * 12.0, proof: Proof::Wild(b.id), caption: Caption { icon: Icon::Herd, title: if n > 2 { herd(b.kind, n) } else { story::beast(b.kind).into() }, text: place.into(), arms: None, place: b.pos }, wide: 0, ..still.clone() });
+                // A herd at the shore belongs to the land behind it, not to the sea.
+                let m = &s.ground.map;
+                let place = f.beasts.iter().filter(|o| o.kind == b.kind && o.pos.distance(b.pos) < 12.0).map(|o| m.cell(o.pos)).find(|c| m.depth(*c) < 0.05).map_or(t("Przeprawa przez wodę", "Crossing the water"), |c| story::biome(m.biome(c)));
+                all.push(Shot { subject: Subject::Beast(b.id), key: key(8, place_key(b.pos)), at: b.pos, dist: 15.0 + n as f32 * 0.5, turn: swing(r, 0.03), time: 12.0, weight: 9.0 + (n as f32).min(12.0) * 0.6 + if hunter { 4.0 } else { 0.0 } + if b.act == Act::Run { 5.0 } else { 0.0 } + r.f() * 9.0 - f.night * 12.0, proof: Proof::Wild(b.id), caption: Caption { icon: Icon::Herd, title: if n > 2 { herd(b.kind, n) } else { story::beast(b.kind).into() }, text: place.into(), arms: None, place: b.pos }, slow: true, wide: 0, ..still.clone() });
             }
         }
         // From time to time a step back to see the whole.

@@ -1,5 +1,5 @@
 //! Everything that lies over the world during play: plaque, tray of powers, cards, chronicle, labels.
-use crate::director::Caption;
+use crate::director::{Caption, Mark};
 use crate::gfx::scene::hue;
 use crate::keys::Action;
 use crate::stage::{Layer, Stage, ore_colour, ramp};
@@ -26,7 +26,7 @@ pub enum Wish { Speed(usize), Pause, Observer(bool), Skip, Menu, Mini, Window, S
 pub enum Page { #[default] None, Chronicle, Realms, Charts }
 
 /// What the interface has to know about the game.
-pub struct Now<'a> { pub set: &'a mut Settings, pub speed: usize, pub paused: bool, pub observer: Option<&'a Caption>, /** The observer leads the camera. */ pub watching: bool, pub left: f32, pub mini: bool, /** Seconds since the last touch of the mouse. */ pub quiet: f32, pub following: bool }
+pub struct Now<'a> { pub set: &'a mut Settings, pub speed: usize, pub paused: bool, pub observer: Option<&'a Caption>, /** Whom it speaks about. */ pub mark: Option<Mark>, /** The observer leads the camera. */ pub watching: bool, pub left: f32, pub mini: bool, /** Seconds since the last touch of the mouse. */ pub quiet: f32, pub following: bool }
 
 struct Toast { entry: Entry, age: f32 }
 struct Row { index: usize, icon: Icon, col: Col, year: u32, lines: Vec<String>, h: f32 }
@@ -95,6 +95,7 @@ impl Hud {
         // The interface steps back while the observer leads and nobody touches the mouse.
         let awake = u.ease(id("awake", 0), if watching && n.quiet > 3.5 { 0.0 } else { 1.0 }, 6.0);
         self.labels(u, s, n);
+        if let Some(m) = n.mark { point(u, s, m); }
         if !watching { self.cursor(u, s); }
         if let Some(c) = n.observer { caption(u, c, 1.0, n.left); }
         if awake > 0.0 {
@@ -116,39 +117,51 @@ impl Hud {
         // Armies, so that a war can be read from afar.
         let far = smooth(42.0, 70.0, d);
         if far > 0.0 {
-            for p in &f.parties {
-                let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => continue };
-                if !p.ready { continue; }
-                let Some((q, _)) = s.view.project(vec3(p.pos.x, s.ground.surface(p.pos) + 1.2, p.pos.y)) else { continue };
-                let r = 9.5 * k;
-                let c = if p.hue == 255 { [150, 140, 120] } else { hue(p.hue) };
-                let beat = if p.fighting { 1.0 + 0.12 * (u.time * 7.0).sin() } else { 1.0 };
-                u.p.disc(q + vec2(0.0, k), r * beat + 1.5 * k, [0, 0, 0, (110.0 * far) as u8]);
-                u.p.disc(q, r * beat, alpha([c[0], c[1], c[2], 255], far));
-                u.p.icon(icon, rect(q.x - r * 0.68, q.y - r * 0.68, r * 1.36, r * 1.36), alpha(rgb(0xfff8e8), far), alpha(rgb(0xfff8e8), far));
-            }
+            for p in f.parties.iter().filter(|p| p.ready) { sign(u, s, p, p.pos, far); }
         }
         if !n.set.names { return; }
         let mut taken: Vec<Rect> = vec![];
         if s.layer == Layer::Realms {
             for x in &f.states {
-                let mut mid = (Vec2::ZERO, 0.0);
-                for t in f.towns.iter().filter(|t| t.state == x.id) { mid.0 += t.pos * t.people as f32; mid.1 += t.people as f32; }
-                if mid.1 < 1.0 { continue; }
-                let p = mid.0 / mid.1;
-                let Some((q, _)) = s.view.project(vec3(p.x, s.ground.surface(p) + 1.0, p.y)) else { continue };
-                let size = (11.0 + (x.people as f32).sqrt() * 0.42).min(26.0);
-                let name = x.name.to_uppercase();
-                let w = u.p.width(Face::Bold, size * k, 0.22, &name);
-                let r = rect(q.x - w * 0.5, q.y - size * k, w, size * k * 1.6);
-                if taken.iter().any(|o| o.cut(r).w > 0.0 && o.cut(r).h > 0.0) { continue; }
-                taken.push(r);
-                u.write_tracked(r.moved(0.0, k), Face::Bold, size, 0.22, [0, 0, 0, 190], Align::Left, &name);
-                u.write_tracked(r, Face::Bold, size, 0.22, rgb(0xfff6e2), Align::Left, &name);
+                // Every stretch of land of its own bears the name, the one with the most people first and in the largest letters.
+                let mut left: Vec<&TownView> = f.towns.iter().filter(|t| t.state == x.id && t.people > 0).collect();
+                let mut parts: Vec<Vec<&TownView>> = vec![];
+                while let Some(first) = left.pop() {
+                    let (mut part, mut i) = (vec![first], 0);
+                    while i < part.len() {
+                        let a = part[i];
+                        let (near, far) = left.into_iter().partition(|b| a.pos.distance(b.pos) < a.radius + b.radius + 12.0);
+                        part.extend::<Vec<_>>(near);
+                        left = far;
+                        i += 1;
+                    }
+                    parts.push(part);
+                }
+                let heads = |p: &[&TownView]| p.iter().map(|t| t.people).sum::<u32>();
+                parts.sort_by_key(|p| std::cmp::Reverse(heads(p)));
+                for own in &parts {
+                    // It stands where most of the people live close together, and never on the land of somebody else.
+                    let pull = |a: &TownView| own.iter().map(|b| b.people as f32 / (12.0 + a.pos.distance(b.pos))).sum::<f32>();
+                    let Some(heart) = own.iter().max_by(|a, b| pull(a).total_cmp(&pull(b))) else { continue };
+                    let (sum, n) = own.iter().filter(|t| t.pos.distance(heart.pos) < 55.0).fold((Vec2::ZERO, 0.0), |s, t| (s.0 + t.pos * t.people as f32, s.1 + t.people as f32));
+                    let mid = sum / n;
+                    let g = &s.ground.map;
+                    let at = g.owner[g.cell(mid)];
+                    let p = if at != 0 && own.iter().any(|t| t.id.slot() == at as usize) || own.iter().all(|t| f.towns.iter().all(|o| o.state == x.id || o.pos.distance(mid) > t.pos.distance(mid))) { mid } else { heart.pos };
+                    let Some((q, _)) = s.view.project(vec3(p.x, s.ground.surface(p) + 1.0, p.y)) else { continue };
+                    let size = (11.0 + (heads(own) as f32).sqrt() * 0.42).min(26.0);
+                    let name = x.name.to_uppercase();
+                    let w = u.p.width(Face::Bold, size * k, 0.22, &name);
+                    let r = rect(q.x - w * 0.5, q.y - size * k, w, size * k * 1.6);
+                    if taken.iter().any(|o| o.cut(r).w > 0.0 && o.cut(r).h > 0.0) { continue; }
+                    taken.push(r);
+                    u.write_tracked(r.moved(0.0, k), Face::Bold, size, 0.22, [0, 0, 0, 190], Align::Left, &name);
+                    u.write_tracked(r, Face::Bold, size, 0.22, rgb(0xfff6e2), Align::Left, &name);
+                }
             }
             return;
         }
-        let near = smooth(17.0, 27.0, d);
+        let near = smooth(23.0, 26.0, d);
         if near <= 0.0 { return; }
         let mut order: Vec<&TownView> = f.towns.iter().collect();
         order.sort_by_key(|t| std::cmp::Reverse((t.capital, t.people)));
@@ -644,7 +657,8 @@ impl Hud {
         let show = u.appear(id("lesson", i as u64), 1.0, 5.0);
         let th = u.para_height(w - u.u(110.0), Face::Text, 14.0, text);
         let h = (th + u.u(24.0)).max(u.u(52.0));
-        let up = u.u(14.0 + 50.0 + 14.0) + if self.group.is_some() { u.u(58.0) } else { 0.0 } + if self.power.is_some() { u.u(40.0) } else { 0.0 };
+        // Room is left for the notes that explain the powers of an open group.
+        let up = u.u(14.0 + 50.0 + 14.0) + if self.group.is_some() { u.u(58.0 + 94.0) } else { 0.0 };
         let up = u.ease(id("lesson up", 0), up, 12.0);
         let r = rect((u.size.x - w) * 0.5, u.size.y - up - h + (1.0 - show) * u.u(10.0), w, h);
         let was = u.p.fade;
@@ -713,6 +727,28 @@ impl Hud {
 }
 
 /// The observer's line at the bottom of the picture.
+/// Sign of a party over its people.
+fn sign(u: &mut Ui, s: &Stage, p: &PartyView, at: Vec2, show: f32) {
+    let k = u.k;
+    let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => return };
+    let Some((q, _)) = s.view.project(vec3(at.x, s.ground.surface(at) + 1.3, at.y)) else { return };
+    let r = 10.5 * k;
+    let c = if p.hue == 255 { [150, 140, 120] } else { hue(p.hue) };
+    let beat = if p.fighting { 1.0 + 0.12 * (u.time * 7.0).sin() } else { 1.0 };
+    u.p.disc(q + vec2(0.0, k), r * beat + 1.5 * k, [0, 0, 0, (110.0 * show) as u8]);
+    u.p.disc(q, r * beat, alpha([c[0], c[1], c[2], 255], show));
+    u.p.icon(icon, rect(q.x - r * 0.68, q.y - r * 0.68, r * 1.36, r * 1.36), alpha(rgb(0xfff8e8), show), alpha(rgb(0xfff8e8), show));
+}
+/// Shows whom the observer speaks about: clearly at first, then only faintly.
+fn point(u: &mut Ui, s: &Stage, m: Mark) {
+    let show = smooth(0.0, 0.7, m.age) * (0.35 + 0.65 * smooth(9.0, 5.0, m.age));
+    if let Some(p) = m.party.and_then(|i| s.frame()?.parties.iter().find(|p| p.id == i)) { return sign(u, s, p, m.at, show); }
+    let Some((q, _)) = s.view.project(vec3(m.at.x, s.ground.surface(m.at) + 0.62, m.at.y)) else { return };
+    let q = q - vec2(0.0, u.u(5.0) + u.u(1.5) * (u.time * 2.2).sin());
+    let (a, b) = (vec2(q.x - u.u(7.0), q.y - u.u(6.5)), vec2(q.x + u.u(7.0), q.y - u.u(6.5)));
+    let d = vec2(0.0, u.u(1.0));
+    for (c, w, d) in [(alpha([0, 0, 0, 170], show), 5.0, d), (alpha(rgb(0xf2cf7c), show), 2.8, Vec2::ZERO)] { u.p.line2(a + d, q + d, u.u(w), c, c); u.p.line2(q + d, b + d, u.u(w), c, c); }
+}
 fn caption(u: &mut Ui, c: &Caption, show: f32, left: f32) {
     let h = u.u(150.0);
     let mark = id(&c.title, 77);
@@ -827,7 +863,7 @@ fn person_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &PersonDetail, n: &Now, w
     c.bar(u, Icon::Moon, t("Siły", "Energy"), 1.0 - d.tired, true, "");
     c.y += u.u(4.0);
     if let Some((i, name)) = &d.town { c.link(u, Icon::Town, name, "", Focus::Town(*i), None); }
-    if let Some((i, name, h, e)) = &d.state { c.link(u, Icon::Banner, &realm(d.culture, name), "", Focus::State(*i), Some((*h, *e))); }
+    if let Some((i, name, h, e, cu)) = &d.state { c.link(u, Icon::Banner, &realm(*cu, name), "", Focus::State(*i), Some((*h, *e))); }
     if d.spouse.is_some() || !d.parents.is_empty() || !d.kids.is_empty() {
         c.head(u, t("Rodzina", "Family"));
         if let Some(k) = &d.spouse { c.link(u, Icon::Heart, &k.name, if d.female { t("mąż", "husband") } else { t("żona", "wife") }, Focus::Person(k.id), None); }
@@ -864,7 +900,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
     if d.walled { l.push((t("mury", "walls").into(), SEA)); }
     if d.dread > 0.4 { l.push((t("trwoga", "dread").into(), VIOLET)); } else if d.awe > 0.4 { l.push((t("wiara w cuda", "faith in miracles").into(), GOLD)); }
     c.chips(u, &l);
-    if d.state.some() { c.link(u, Icon::Banner, &realm(d.culture, &d.state_name), "", Focus::State(d.state), Some((d.hue, d.emblem))); }
+    if d.state.some() { c.link(u, Icon::Banner, &realm(d.state_culture, &d.state_name), "", Focus::State(d.state), Some((d.hue, d.emblem))); }
     c.line(u, Icon::People, t("Mieszkańcy", "People"), &number(d.people as u64));
     c.line(u, Icon::Person, t("W tym dzieci", "Children"), &number(d.children as u64));
     let others = d.people.saturating_sub(d.mix[d.culture as usize]);
@@ -943,7 +979,7 @@ fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
         // Collapsed in a disaster, or left to the weather.
         if d.hp < 0.7 { say!("W gruzach od {pl}", "In rubble for {y}") } else { say!("W ruinie od {pl}", "In ruins for {y}") }
     } else if d.done < 1.0 { let p = round(d.done * 100.0); say!("W budowie, {p}%", "Under construction, {p}%") } else { let y = d.since + 1; say!("Od roku {y}", "Since year {y}") };
-    c.title(u, story::building(d.kind, d.culture), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
+    c.title(u, story::building(d.kind, d.culture), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Wonder => Icon::Wonder, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
     if let Some((i, name)) = &d.town { c.link(u, Icon::Town, name, "", Focus::Town(*i), None); }
     if d.ruin == 0 { c.bar(u, Icon::Wall, t("Stan", "Condition"), d.hp, true, ""); }
     if !d.tenants.is_empty() { c.head(u, t("Mieszkają tu", "Living here")); for k in d.tenants.iter().take(8) { c.link(u, Icon::Person, &k.name, "", Focus::Person(k.id), None); } }

@@ -57,7 +57,9 @@ impl Menu {
     }
     pub fn top(&self) -> Option<Screen> { self.stack.last().copied() }
     pub fn open(&mut self, s: Screen, store: &Store) {
-        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; self.thumbs = false; self.anew = true; }
+        if s == Screen::Load { self.saves = store.saves(); self.picked = 0; self.doomed = None; self.thumbs = false; }
+        // Lists and long pages start at their top again.
+        self.anew = true;
         if s == Screen::New && self.seed.is_empty() { self.roll(true); }
         if s == Screen::New { self.shown = false; self.wanted += 1; self.stir = 0.0; }
         self.stack.push(s);
@@ -149,6 +151,11 @@ impl Menu {
         let mut q = self.page(u, 1000.0, 690.0, t("Nowy świat", "New world"));
         let mut right = q.far(u.u(420.0).min(q.w * 0.48));
         q.far(u.u(28.0));
+        // In a small window the choices are longer than the page; the bar goes into the gap beside them.
+        let list = id("new world", 0);
+        if std::mem::take(&mut self.anew) { u.forget(list); }
+        let seen = rect(q.x - u.u(3.0), q.y, q.w + u.u(17.0), q.h);
+        q = rect(q.x, u.begin_scroll(list, seen), q.w, 1e5);
         let before = self.cfg.clone();
         let label = |u: &mut Ui, r: Rect, s: &str| { u.write(r, Face::Text, 13.5, rgb(0xd0c7b3), Align::Left, s); };
         let mut line = |u: &mut Ui, h: f32| -> (Rect, Rect) { let mut r = q.top(u.u(h)); q.top(u.u(8.0)); let a = r.left(u.u(118.0)); (a, r) };
@@ -214,6 +221,7 @@ impl Menu {
         let r = q.top(u.u(26.0));
         label(u, r, t("Wymarłe ludy mogą kiedyś przypłynąć zza morza", "Lost peoples may one day return from over the sea"));
         u.switch(id("newcomers", 0), r, &mut self.cfg.newcomers);
+        u.end_scroll(list, seen, r.bottom());
         if (&before.map, before.map.seed) != (&self.cfg.map, self.cfg.map.seed) { self.wanted += 1; self.stir = 0.0; }
 
         // The map

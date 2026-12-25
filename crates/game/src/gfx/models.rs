@@ -7,7 +7,7 @@ use mundarium_sim::map::Tree;
 use mundarium_sim::model::{Beast, Kind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-pub(super) const WOOD: u32 = 0x7a5a3a; pub(super) const DARKWOOD: u32 = 0x4f3823; pub(super) const PALEWOOD: u32 = 0xa07d52; pub(super) const STONE: u32 = 0x99917f; pub(super) const DARKSTONE: u32 = 0x5f5d5e; pub(super) const IRON: u32 = 0x4c5056; pub(super) const GLASS: u32 = 0x31414f; const DOOR: u32 = 0x4a3222; const FLAME: u32 = 0xff9a3c; const BANNER: u32 = 0xe8e8e8;
+pub(super) const WOOD: u32 = 0x7a5a3a; pub(super) const DARKWOOD: u32 = 0x4f3823; pub(super) const PALEWOOD: u32 = 0xa07d52; pub(super) const STONE: u32 = 0x99917f; pub(super) const DARKSTONE: u32 = 0x5f5d5e; pub(super) const IRON: u32 = 0x4c5056; pub(super) const GLASS: u32 = 0x31414f; pub(super) const DOOR: u32 = 0x4a3222; pub(super) const FLAME: u32 = 0xff9a3c; pub(super) const BANNER: u32 = 0xe8e8e8;
 
 /// Materials a people builds with in a given age.
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ pub(super) fn kit(c: Culture, e: u8) -> Kit {
     }
 }
 
-fn window(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
+pub(super) fn window(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
     b.col(frame).pane(c + vec3(yaw.cos(), 0.0, yaw.sin()) * 0.012 - Vec3::Y * 0.02, yaw, w + 0.06, h + 0.05);
     b.col(GLASS).mat(mat::WINDOW).pane(c + vec3(yaw.cos(), 0.0, yaw.sin()) * 0.022, yaw, w, h);
 }
@@ -50,7 +50,7 @@ fn door(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
     b.col(DOOR).pane(c + d * 0.024, yaw, w, h);
 }
 fn chimney(b: &mut Builder, c: Vec3, h: f32, w: f32, col: impl Paint) { b.col(col).boxy(c, vec3(w, h, w)).col(DARKSTONE).boxy(c + Vec3::Y * h, vec3(w * 1.25, 0.05, w * 1.25)); }
-fn banner(b: &mut Builder, c: Vec3, h: f32, long: f32) {
+pub(super) fn banner(b: &mut Builder, c: Vec3, h: f32, long: f32) {
     b.col(DARKWOOD).beam(c, c + Vec3::Y * h, 0.045);
     b.col(BANNER).mat(mat::BANNER);
     let (y1, y0) = (h - 0.04, h - 0.04 - long);
@@ -217,7 +217,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
         }
     }
 }
-fn arch(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
+pub(super) fn arch(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
     let d = vec3(yaw.cos(), 0.0, yaw.sin());
     for (g, off, m, col) in [(0.035, 0.012, mat::PLAIN, frame.paint().0), (0.0, 0.024, mat::WINDOW, GLASS)] {
         b.col(col).mat(m).at(c + d * off, yaw, |s| {
@@ -230,6 +230,7 @@ fn arch(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
 }
 
 pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
+    if kind == Kind::Wonder { return super::wonders::wonder(c, super::wonders::Look::Whole); }
     let k = kit(c, e);
     mesh(|b| {
         b.seed(v * 977 + kind as u32 * 131 + 7);
@@ -365,17 +366,20 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
                     Culture::Halmar => { b.col(0xd8cfb8).lathe(Vec3::Y * 0.3, 4, &[(0.26, 0.0), (0.17, 1.55), (0.0, 1.80)], false).col(0xd9b557).mat(mat::METAL).lathe(Vec3::Y * 1.86, 4, &[(0.17, 0.0), (0.0, 0.27)], false); } }
                 b.col(FLAME).mat(mat::GLOW).blob(vec3(0.62, 0.16, 0.0), vec3(0.05, 0.09, 0.05), 3, 5, 0.3);
             }
+            Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
     })
 }
 
 /// Far-away stand-in: a few boxes in the right colours.
 pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
+    if kind == Kind::Wonder { return super::wonders::wonder(c, super::wonders::Look::Far); }
     let k = kit(c, e);
     let near = building(kind, c, e, 0);
     let (r, h) = (near.radius.min(kind.half() * 1.15), near.height);
     mesh(|b| match kind {
-        Kind::Wall => { b.col(k.wall).boxy(Vec3::ZERO, vec3(1.08, 0.95, 0.5)); }
+        // From above mostly the walk along the top is seen, and it has another colour than the sides.
+        Kind::Wall => { b.col(k.wall).boxy(Vec3::ZERO, vec3(1.08, 0.86, 0.5)).col(k.wall2).boxy(Vec3::Y * 0.86, vec3(1.08, 0.10, 0.5)); }
         Kind::Tower | Kind::Gate => { b.col(k.wall).boxy(Vec3::ZERO, vec3(0.95, h * 0.85, 0.8)).col(k.roof).hip(Vec3::Y * h * 0.85, 0.95, 0.8, h * 0.2, 0.1); }
         Kind::Market => {
             b.col(0x9a8a68).cyl(Vec3::ZERO, 1.15, 1.10, 0.05, 10);
@@ -402,6 +406,23 @@ pub fn scaffold() -> Mesh {
         for (x, z) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.)] { b.col(0x9b7748).beam(vec3(x, 0.0, z), vec3(x, 1.0, z), 0.045); }
         for y in [0.42f32, 0.86] { for s in [1.0f32, -1.0] { b.col(0xb08a57).boxy(vec3(s, y, 0.0), vec3(0.16, 0.03, 2.0)).boxy(vec3(0.0, y, s), vec3(2.0, 0.03, 0.16)); } }
         b.col(0x9b7748).beam(vec3(1.02, 0.0, -0.9), vec3(1.02, 0.86, 0.2), 0.03);
+    })
+}
+
+/// One storey of the scaffold around a great work: poles, boards, braces and a ladder.
+pub fn scaffolding() -> Mesh {
+    const TALL: f32 = 2.2;
+    mesh(|b| {
+        let r = 2.42;
+        for side in 0..4 {
+            b.at(Vec3::ZERO, side as f32 * FRAC_PI_2, |b| {
+                for i in 0..5 { let z = -r + i as f32 * r * 0.5; if i < 4 { b.col(0xa98350).beam(vec3(r, 0.0, z), vec3(r, TALL, z), 0.055); } b.col(0x9b7748).beam(vec3(r - 0.30, 0.0, z * 0.88), vec3(r - 0.30, TALL, z * 0.88), 0.045); }
+                for y in [0.72f32, 1.45, 2.17] { b.col(0xc09a63).boxy(vec3(r - 0.15, y, 0.0), vec3(0.34, 0.03, r * 2.0)).col(0xa98350).beam(vec3(r + 0.02, y + 0.26, -r), vec3(r + 0.02, y + 0.26, r), 0.030); }
+                for (z0, z1) in [(-r, -r * 0.5), (r * 0.5, 0.0)] { b.col(0x93703f).beam(vec3(r + 0.03, 0.0, z0), vec3(r + 0.03, 1.45, z1), 0.035); }
+                // The ladder is on one side only, two rails and their rungs.
+                if side == 0 { for s in [0.0f32, 0.18] { b.col(0xc7a470).beam(vec3(r + 0.36, 0.0, 0.62 + s), vec3(r + 0.05, TALL, 0.62 + s), 0.030); } for i in 1..8 { let t = i as f32 / 8.0; let x = r + 0.36 - 0.31 * t; b.beam(vec3(x, TALL * t, 0.62), vec3(x, TALL * t, 0.80), 0.024); } }
+            });
+        }
     })
 }
 

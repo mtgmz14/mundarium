@@ -7,7 +7,7 @@ struct ThingV {
   @location(4) tint: vec4<f32>, @location(5) @interpolate(flat) kind: vec4<u32>, @location(6) extra: vec4<f32>,
 };
 const STAND = 0u; const WALK = 1u; const RUN = 2u; const CARRY = 3u; const CHOP = 4u; const DIG = 5u; const HAMMER = 6u; const HOE = 7u; const FISH = 8u;
-const TALK = 9u; const PRAY = 10u; const FIGHT = 11u; const SHOOT = 12u; const SAIL = 13u; const FALL = 14u; const GRAZE = 15u; const LIE = 16u;
+const TALK = 9u; const PRAY = 10u; const FIGHT = 11u; const SHOOT = 12u; const SAIL = 13u; const FALL = 14u; const GRAZE = 15u; const LIE = 16u; const SWIM = 17u;
 
 /// Angle of an arm; `side` is 1 for the left one.
 fn arm(act: u32, ph: f32, side: f32) -> f32 {
@@ -26,6 +26,7 @@ fn arm(act: u32, ph: f32, side: f32) -> f32 {
     case 11u: { return select(1.45 + 1.05 * s, 1.15, side > 0.0); }
     case 12u: { return 1.50; }
     case 13u: { return 0.85 + 0.45 * s; }
+    case 17u: { return -ph + select(3.14159, 0.0, side > 0.0); }
     default: { return 0.05 * s * side; }
   }
 }
@@ -56,7 +57,7 @@ fn pose(v: Thing) -> Posed {
   if (bone == 0u) { if (act == WALK || act == RUN || act == CARRY) { o.p.y += abs(cos(ph)) * 0.012; } }
   else if (bone == 1u) { o.p = j + turn(v.pos - j, -0.06 + 0.05 * sin(ph * 0.5)); }
   else if (bone <= 3u) { let a = arm(act, ph, select(-1.0, 1.0, bone == 2u)); o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
-  else if (bone <= 5u) { let side = select(-1.0, 1.0, bone == 4u); var a = 0.0; if (act == WALK || act == CARRY) { a = 0.52 * s * side; } else if (act == RUN) { a = 0.92 * s * side; } else if (act == FIGHT || act == CHOP || act == HOE || act == DIG) { a = 0.28 * side; } else if (act == SAIL) { a = 1.2; } o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
+  else if (bone <= 5u) { let side = select(-1.0, 1.0, bone == 4u); var a = 0.0; if (act == WALK || act == CARRY) { a = 0.52 * s * side; } else if (act == RUN) { a = 0.92 * s * side; } else if (act == FIGHT || act == CHOP || act == HOE || act == DIG) { a = 0.28 * side; } else if (act == SAIL) { a = 1.2; } else if (act == SWIM) { a = 0.24 * sin(ph * 2.0) * side; } o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
   else if (bone <= 14u) {
     o.seen = bone == v.anim.y;
     if (bone != 13u) {
@@ -70,6 +71,8 @@ fn pose(v: Thing) -> Posed {
   else if (bone == 21u) { var a = 0.06 * sin(ph * 0.6); if (act == GRAZE) { a = -1.15 + 0.07 * s; } else if (act == RUN) { a = -0.18 + 0.08 * s; } o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
   // The dead and the sleeping lie on their backs.
   if (act == FALL || act == LIE) { o.p = vec3(-o.p.y + 0.2, o.p.x + 0.07, o.p.z); o.n = vec3(-o.n.y, o.n.x, o.n.z); }
+  // A swimmer lies on the chest, with the head out of the water and the legs a little lower.
+  if (act == SWIM) { let s = sin(1.22); let c = cos(1.22); o.p = vec3(o.p.x * c + o.p.y * s - 0.20, o.p.y * c - o.p.x * s - 0.07, o.p.z); o.n = vec3(o.n.x * c + o.n.y * s, o.n.y * c - o.n.x * s, o.n.z); }
   return o;
 }
 fn thing(v: Thing) -> ThingV {

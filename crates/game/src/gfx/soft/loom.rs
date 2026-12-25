@@ -8,7 +8,7 @@ use super::super::cam::View;
 use crate::pool::{Pool, Split};
 use crate::ui::soft::BAND;
 use super::finish::corner;
-use glam::Mat4;
+use glam::{Mat4, Vec2, vec2};
 
 /// Side of a square of the window that moves as one piece when the camera does.
 const PIECE: usize = 8;
@@ -30,11 +30,12 @@ const CELLS: usize = 3;
 const UNIT: f32 = 8192.0;
 const SLOW: f32 = 131072.0;
 
-/// The order in which the points of a square take turns. Points drawn one after the other lie far apart.
+/// The order in which the points of a square take turns. Points drawn one after the other lie far apart, and few are left out
+/// for long even where the picture glides by a whole point or two every time.
 fn turn(n: usize, i: usize) -> (usize, usize) {
     const TWO: [(u8, u8); 4] = [(0, 0), (1, 1), (1, 0), (0, 1)];
-    const THREE: [(u8, u8); 9] = [(0, 0), (1, 1), (2, 2), (1, 0), (2, 1), (0, 2), (2, 0), (0, 1), (1, 2)];
-    const FOUR: [(u8, u8); 16] = [(0, 0), (2, 2), (2, 0), (0, 2), (1, 1), (3, 3), (3, 1), (1, 3), (1, 0), (3, 2), (3, 0), (1, 2), (0, 1), (2, 3), (2, 1), (0, 3)];
+    const THREE: [(u8, u8); 9] = [(0, 0), (1, 1), (2, 2), (1, 0), (2, 1), (0, 2), (2, 0), (1, 2), (0, 1)];
+    const FOUR: [(u8, u8); 16] = [(0, 0), (2, 2), (2, 0), (0, 2), (1, 1), (3, 3), (3, 1), (1, 3), (1, 0), (3, 2), (1, 2), (3, 0), (0, 1), (2, 1), (2, 3), (0, 3)];
     let k = match n { 2 => TWO[i % 4], 3 => THREE[i % 9], 4 => FOUR[i % 16], _ => (0, 0) };
     (k.0 as usize, k.1 as usize)
 }
@@ -186,6 +187,10 @@ pub struct Loom {
     tones: Vec<Tone>,
     /// How the last picture was looked at; nothing if there is none that fits.
     view: Option<View>,
+    /// How far what lies in the middle of the window has glided so far, in points, and its inverse distance.
+    slip: Vec2, far: f32,
+    /// Rounds in which the camera moved.
+    hop: usize,
     /// Processor time of the last picture in milliseconds: moving the old one, looking for changes, joining, handing over, living things and interface.
     pub spent: [f32; 5],
 }
@@ -204,8 +209,24 @@ impl Reach {
 }
 
 impl Loom {
-    /// Points to be drawn next.
-    pub fn grain(&self, n: usize) -> Grain { if n < 2 { Grain::ALL } else { Grain { n, at: turn(n, self.count) } } }
+    /// Points to be drawn next for a view of the window.
+    pub fn grain(&self, n: usize, view: &View) -> Grain {
+        if n < 2 { return Grain::ALL; }
+        // Every point of the land should have its turn. If the picture glides by one point every time, a fixed order in the
+        // window meets the same columns of the land again and again, and the others stay behind as stripes. So the order goes
+        // along with the picture. Things nearer or farther than the middle glide at another pace; for them it starts from
+        // another point in every round.
+        let (s, m) = (self.slip + self.stride(view), n as i32);
+        let ((x, y), (a, b)) = (turn(n, self.count), turn(n, self.hop));
+        let at = |k: usize, by: f32| (k as i32 + by.round() as i32).rem_euclid(m) as usize;
+        Grain { n, at: (at(x + a, s.x), at(y + b, s.y)) }
+    }
+    /// How far the middle of the picture glides from the last view to this one.
+    fn stride(&self, view: &View) -> Vec2 {
+        let Some(was) = self.view.as_ref().filter(|v| v.vp != view.vp && v.size == view.size && self.far > 1e-5) else { return Vec2::ZERO };
+        let q = was.vp * (view.eye + view.fwd / self.far).extend(1.0);
+        if q.w <= 1e-4 { Vec2::ZERO } else { (vec2(-q.x, q.y) / q.w * view.size * 0.5).clamp_length_max(1e4) }
+    }
     /// Forgets everything: another world, another window.
     pub fn forget(&mut self) { self.view = None; }
     /// Pictures that it takes until everything standing still is as sharp as it gets.
@@ -231,7 +252,8 @@ impl Loom {
         let (w, h) = self.size;
         let n = self.n;
         let (lw, lh) = (w.div_ceil(n), h.div_ceil(n));
-        let grain = self.grain(n);
+        let grain = self.grain(n, view);
+        let slip = self.slip + self.stride(view);
         let at = grain.at;
         let drift = Drift::new(self.view.as_ref(), view, (w, h));
         let bands = h.div_ceil(BAND);
@@ -297,7 +319,7 @@ impl Loom {
                 match q.seam(y, n, at.1) {
                     Some(k) if still => stir::<true>(rows, &seam[(b * 4 + k) * lw..][..(w - at.0).div_ceil(n)], 1, 0, &mut to),
                     _ if still => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
-                    _ => { stir::<false>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to); smoke(rows[0], None, to.stir); continue; }
+                    _ => stir::<true>(rows, &old[(t - base) * w..][..w], n, at.0, &mut to),
                 }
                 smoke(rows[0], Some(&*to.gain), to.stir);
                 // And beside it as at its edges.
@@ -319,7 +341,6 @@ impl Loom {
                     let d = &doubt[EDGE - 1 + g * GROUP..][..GROUP + 1];
                     *b = u64::from_ne_bytes(d[..8].try_into().unwrap()) != 0 || d[8] != 0;
                 }
-                if !still { continue; }
                 let near = [y.max(1) - 1, y, y + 1].map(|v| v.clamp(a, z - 1) - a);
                 let loud = near.map(|v| &r.loud[v * (cols + 2)..][..cols + 2]);
                 let lit = &mut r.lit[(y - first) * (groups + 1)..][..groups + 1];
@@ -349,10 +370,10 @@ impl Loom {
                 let (busy, more) = (&r.busy[(ta - first) * groups..][..groups], &r.busy[(tb - first) * groups..][..groups]);
                 let upper = (&low[ta * lw..][..lw], &r.doubt[(ta - first) * lp..][..lp]);
                 let lower = (&low[tb * lw..][..lw], &r.doubt[(tb - first) * lp..][..lp]);
-                // First everything seen before gets the shadows of now. While the camera moves, nobody would notice.
+                // First everything seen before gets the shadows of now.
                 let (lit, also) = (&r.lit[(ta - first) * (groups + 1)..][..groups], &r.lit[(tb - first) * (groups + 1)..][..groups]);
                 let (qa, qb) = (&r.lift[(ta - first) * lp..][..lp], &r.lift[(tb - first) * lp..][..lp]);
-                for g in 0..if still { groups } else { 0 } {
+                for g in 0..groups {
                     if !(lit[g] || f > 0 && also[g]) { continue; }
                     let from = (g * GROUP) as i32 * n as i32 + at.0 as i32 - n as i32;
                     let (i0, i1) = ((-from).max(0) as usize, (w as i32 - from).min((GROUP * n) as i32) as usize);
@@ -417,6 +438,10 @@ impl Loom {
         if !still { std::mem::swap(&mut self.last, &mut self.next); }
         self.view = Some(*view);
         self.count += 1;
+        // Twelve is a multiple of every grain.
+        self.slip = slip.rem_euclid(Vec2::splat(12.0));
+        self.far = self.deep[lh / 2 * lw + lw / 2];
+        if !still && self.count.is_multiple_of(n * n) { self.hop += 1; }
     }
     /// The woven picture without anything laid over it.
     pub fn picture(&self) -> &[u32] { &self.last }
@@ -578,6 +603,14 @@ fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (
         let r = |i: usize| &part[(y + i) * cols..(y + i + 1) * cols];
         cubic([r(0), r(1), r(2), r(3)], TAPS[ky], share, o);
     }
+    // What came from beyond the edge is a guess, good only until something is seen there. Taken for known, it would be drawn
+    // out into streaks while the camera glides on.
+    let beyond = |s: i32, k: usize, size: usize| move |i: usize| { let p = (s + i as i32) * FINE + k as i32; p < -FINE / 2 || p > (size as i32 - 1) * FINE + FINE / 2 };
+    let (off_x, off_y) = (beyond(sx, kx, w), beyond(sy, ky, h));
+    for y in 0..rows {
+        let all = off_y(y);
+        for (x, o) in to[y * step..y * step + cols].iter_mut().enumerate() { if all || off_x(x) { *o |= BLANK; } }
+    }
 }
 /// The same for a rectangle that lies well inside, four points wide at a time and from the top down: sideways and
 /// downwards in one go, so that pairs of neighbours put together once serve twice. `from` starts one point above and to the left.
@@ -657,10 +690,11 @@ fn stir<const LIGHT: bool>(rows: [&[u32]; 3], seen: &[u32], n: usize, at: usize,
     stir_plain(rows, seen, n, at, out, from, w);
 }
 /// Drifting smoke changes all the time and a little everywhere, so that points of now would stand out from those before in a
-/// regular pattern. It is soft by itself: where it is thick, the coarse picture is all there is to see. `gain` tells
-/// where it stands still, if that is known.
+/// regular pattern. It is soft by itself: where it is thick, the coarse picture is all there is to see. Where most of the
+/// ground shines through, the light is spread to all points as anywhere else, and the ground stays sharp. `gain` tells where
+/// the smoke stands still, if that is known.
 fn smoke(now: &[u32], gain: Option<&[i16]>, stir: &mut [u8]) {
-    const THIN: u8 = 26;
+    const THIN: u8 = 150;
     let w = now.len().min(stir.len());
     let mut x = 0;
     #[cfg(target_arch = "x86_64")]
@@ -1116,13 +1150,13 @@ mod tests {
     use super::*;
     use super::super::super::cam::Camera;
     use super::super::super::ground::Ground;
-    use glam::{Vec2, Vec3, vec2};
+    use glam::Vec3;
     use mundarium_sim::util::Rng;
 
     /// Draws the points of a coarse picture whose colour and inverse distance `f` tells for a point of the window.
-    fn draw(l: &mut Loom, (w, h): (usize, usize), n: usize, f: impl Fn(f32, f32) -> ([f32; 3], f32)) -> Grain {
+    fn draw(l: &mut Loom, v: &View, (w, h): (usize, usize), n: usize, f: impl Fn(f32, f32) -> ([f32; 3], f32)) -> Grain {
         l.set((w as u32, h as u32), n);
-        let g = l.grain(n);
+        let g = l.grain(n, v);
         let lw = w.div_ceil(n);
         for (i, (c, z)) in l.low.iter_mut().zip(&mut l.deep).enumerate() {
             let (v, far) = f((i % lw * n + g.at.0) as f32 + 0.5, (i / lw * n + g.at.1) as f32 + 0.5);
@@ -1149,7 +1183,7 @@ mod tests {
         for n in 2..=4 {
             let v = view(size, vec2(128.0, 128.0), 60.0);
             let (mut l, mut out) = (Loom::default(), vec![0u32; size.0 * size.1]);
-            for _ in 0..Loom::whole(n) { draw(&mut l, size, n, |x, y| (stones(x, y), 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
+            for _ in 0..Loom::whole(n) { draw(&mut l, &v, size, n, |x, y| (stones(x, y), 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
             let bad = out.iter().enumerate().filter(|(i, c)| off(**c, pack(stones((i % size.0) as f32 + 0.5, (i / size.0) as f32 + 0.5))) > 3).count();
             assert!(bad == 0, "{bad} points are wrong with one of {n}");
         }
@@ -1165,7 +1199,7 @@ mod tests {
             let mut g = Grain::ALL;
             // The fastest dusk takes 140 steps within ten seconds, in the middle of it a third of a step a picture.
             let at = |t: i32, x: f32| 180.0 - 0.4 * t as f32 + x * 0.05;
-            for t in 0..240 { g = draw(&mut l, size, n, |x, _| ([at(t, x), at(t, x) * 0.8, at(t, x) * 0.5], 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
+            for t in 0..240 { g = draw(&mut l, &v, size, n, |x, _| ([at(t, x), at(t, x) * 0.8, at(t, x) * 0.5], 0.02)); l.weave(&v, &mut out, &pool, &|_, _, _, _| {}); }
             let (mut fresh, mut other) = ((0.0, 0.0), (0.0, 0.0));
             for y in 0..size.1 { for x in 0..size.0 {
                 let e = (out[y * size.0 + x] & 255) as f32 - at(239, x as f32 + 0.5);
@@ -1193,7 +1227,7 @@ mod tests {
             let mut err = (0.0f64, 0.0f64);
             for t in 0..60 {
                 let v = view(size, vec2(100.0 + t as f32 * 0.11, 120.0 - t as f32 * 0.05), 40.0);
-                draw(&mut l, size, n, |x, y| land(&v, x, y));
+                draw(&mut l, &v, size, n, |x, y| land(&v, x, y));
                 l.weave(&v, &mut out, &pool, &|_, _, _, _| {});
                 if t < 40 { continue; }
                 let g = Grain { n, at: turn(n, t) };
@@ -1222,7 +1256,7 @@ mod tests {
             let (mut far, mut sum) = (0, 0i64);
             for t in 0..50 {
                 let v = view(size, vec2(100.0 + t as f32 * 0.4, 120.0 - t as f32 * 0.2), 40.0);
-                draw(&mut l, size, n, |x, y| land(&v, x, y));
+                draw(&mut l, &v, size, n, |x, y| land(&v, x, y));
                 l.weave(&v, &mut out, &pool, &|_, _, _, _| {});
                 if t < 40 { continue; }
                 for y in 0..size.1 { for x in 0..size.0 { let e = off(out[y * size.0 + x], pack(land(&v, x as f32 + 0.5, y as f32 + 0.5).0)); far += (e > 5) as usize; sum += e as i64; } }

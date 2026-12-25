@@ -144,7 +144,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
         fx.step(1.0 / 60.0, frame.wind);
         r.sync(ground, None);
         r.loom.set(size, grain);
-        let g = r.loom.grain(grain);
+        let g = r.loom.grain(grain, &cloth);
         let drawn = cloth.every(g.n, vec2(g.at.0 as f32, g.at.1 as f32));
         let mut low = std::mem::take(&mut r.loom.low);
         let before = std::time::Instant::now();
@@ -198,14 +198,24 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
     let env = Env::new(100.0, num("--day", 0.45), num("--season", 0.35), 0.0, 0.0, 0.0, vec2(0.02, 0.01), Vec2::ZERO, 0.0);
     let mut cam = Camera::new(vec2(96.0, 64.0));
     cam.at = vec2(48.0, 33.0); cam.dist = 74.0; cam.tilt = -0.02;
-    if let Some(c) = row { cam.dist = 34.0; cam.at = vec2(48.0, 11.0 + c * 14.0); cam.tilt = 0.0; }
+    if let (Some(c), true) = (row, page == 5.0) { cam.dist = 25.0; cam.at = vec2(48.0, 8.6 + c * 14.0); cam.tilt = -0.02; }
+    else if let Some(c) = row { cam.dist = 34.0; cam.at = vec2(48.0, 11.0 + c * 14.0); cam.tilt = 0.0; }
     else if page > 0.0 && page < 3.0 { cam.dist = if page > 1.0 { 6.5 } else { 15.0 }; cam.at = vec2(48.0, 32.0); }
     for _ in 0..60 { cam.settle(&g, 0.2); }
     let view = cam.view(vec2(size.0 as f32, size.1 as f32));
     let mut s = Scene::default();
     s.clear(lib);
     let mut put = |id: usize, x: f32, z: f32, yaw: f32, scale: f32, act: Act, tool: u8, k: [u8; 3]| { let h = g.height(vec2(x, z)); s.lists[id].push(Inst { pos: [x, h, z], scale, rot: [yaw.cos(), yaw.sin()], cut: 1e6, phase: x * 0.7 + z, tint: [k[0], k[1], k[2], 0], anim: [act as u8, tool, (x * 37.0) as u8, 1], extra: [0, (z * 53.0 + x * 11.0) as u8, 0, 0] }); };
-    if page >= 3.0 {
+    if page == 5.0 {
+        // Great works: whole, seen from afar, half built and fallen.
+        use crate::gfx::shells::Way;
+        for c in Culture::ALL {
+            let k = mundarium_sim::model::Kind::Wonder;
+            for (i, id) in [lib.building(k, c, 2, 0), lib.building_far(k, c, 2), lib.shell(k, c, 2, 0, Way::Up), lib.shell(k, c, 2, 0, Way::Down)].into_iter().enumerate() {
+                put(id, 38.5 + i as f32 * 6.4, 11.0 + c as u8 as f32 * 14.0, 0.95, 1.0, Act::Stand, 0, hue(c as u8 * 3));
+            }
+        }
+    } else if page >= 3.0 {
         // Buildings that are not whole: 3 rising, 4 fallen.
         use crate::gfx::shells::Way;
         for c in Culture::ALL { for (i, k) in Kind::ALL.iter().enumerate() {

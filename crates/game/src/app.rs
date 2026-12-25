@@ -456,10 +456,10 @@ impl App {
         // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
         if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0, SPEEDS[self.speed]); }
-        else { let of = if self.following { self.stage.place(self.hud.focus) } else { None }; self.stage.clear_view(of, dt); }
+        else { let of = if self.following { self.stage.place(self.hud.focus).map(|p| (p, 0.0)) } else { None }; self.stage.clear_view(of, dt); }
         if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
-        if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); }
+        if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); if !leads && focus != Focus::None { self.learn(1); } }
         self.steer(dt);
         self.stage.move_camera(dt);
         if self.playing && !in_menu && !stop { self.since_auto += dt; if self.set.autosave > 0 && self.since_auto > self.set.autosave as f32 * 60.0 && self.keep.is_none() { self.keep = Some(Keep::Auto); self.since_auto = 0.0; } }
@@ -487,14 +487,14 @@ impl App {
         };
         let craft = self.craft();
         if let Some(c) = &mut self.canvas { c.set(craft); }
-        let (half, grain) = self.canvas.as_ref().map(|c| (c.half(), c.grain())).unwrap();
-        self.stage.look(vec2(w, h), half, grain, self.set.shake);
+        let canvas = self.canvas.as_ref().unwrap();
+        self.stage.look(vec2(w, h), canvas.half(), &|v| canvas.grain(v), self.set.shake);
         self.ui.start(vec2(w, h), k, dt);
         let world = self.stage.parcel.is_some();
         if self.playing && world && (!self.hud.hidden || self.observer) {
-            let caption = if self.observer { self.director.caption().cloned() } else { None };
+            let (caption, mark) = if self.observer { (self.director.caption().cloned(), self.director.mark(&self.stage)) } else { (None, None) };
             self.hud.layer_now = self.stage.layer;
-            let mut n = Now { set: &mut self.set, speed: self.speed, paused: self.paused, observer: caption.as_ref(), watching: self.observer, left: self.director.left(), mini: self.mode == Mode::Mini, quiet: self.quiet, following: self.following };
+            let mut n = Now { set: &mut self.set, speed: self.speed, paused: self.paused, observer: caption.as_ref(), mark, watching: self.observer, left: self.director.left(), mini: self.mode == Mode::Mini, quiet: self.quiet, following: self.following };
             let wishes = self.hud.draw(&mut self.ui, &self.stage, &mut n);
             if let Some(l) = self.hud.want_layer.take() { self.stage.layer = l; }
             for w in wishes { self.wish(w); }
@@ -708,7 +708,9 @@ impl App {
             "town" => if let Some(x) = towns.get(num(1).unwrap_or(0.0) as usize) { self.watch(false); let cam = Camera { at: x.1, dist: num(2).unwrap_or(45.0), yaw: num(3).unwrap_or(0.0), tilt: 0.0, ..self.stage.cam }; self.stage.flight = None; self.stage.cam = cam; self.stage.want = cam; self.hud.select(Focus::Town(x.2)); },
             "state" => { let f = self.stage.frame().and_then(|f| { let mut v: Vec<_> = f.states.iter().collect(); v.sort_by_key(|s| std::cmp::Reverse(s.people)); v.get(num(1).unwrap_or(0.0) as usize).map(|s| s.id) }); if let Some(i) = f { self.hud.select(Focus::State(i)); } }
             "person" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.people.iter().min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| p.id)); if let Some(i) = f { self.hud.select(Focus::Person(i)); } }
-            "building" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.buildings.iter().filter(|b| word(1).is_empty() || format!("{:?}", b.kind).eq_ignore_ascii_case(word(1))).min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| p.id)); if let Some(i) = f { self.hud.select(Focus::Building(i)); } }
+            "building" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.buildings.iter().filter(|b| word(1).is_empty() || format!("{:?}", b.kind).eq_ignore_ascii_case(word(1))).min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| (p.id, p.pos)));
+                // With a distance the camera goes there instead of asking about it.
+                match (f, num(2)) { (Some((_, p)), Some(d)) => { self.watch(false); let cam = Camera { at: p, dist: d, yaw: num(3).unwrap_or(0.0), tilt: 0.0, ..self.stage.cam }; self.stage.flight = None; self.stage.cam = cam; self.stage.want = cam; } (Some((i, _)), None) => self.hud.select(Focus::Building(i)), _ => {} } }
             "cast" => if let (Some(p), Some(at)) = (power(word(1)), xy(2)) { let to = xy(5).unwrap_or(at); self.link.send(Cmd::Cast { power: p, pos: at, to, size: num(4).unwrap_or(1.0) as u8 }); },
             "casttown" => if let (Some(p), Some(x)) = (power(word(1)), towns.get(num(2).unwrap_or(0.0) as usize)) { self.link.send(Cmd::Cast { power: p, pos: x.1, to: x.1 + Vec2::X * 9.0, size: num(3).unwrap_or(1.0) as u8 }); },
             "observe" => self.watch(word(1) != "off"),

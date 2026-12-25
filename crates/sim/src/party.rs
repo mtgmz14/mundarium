@@ -100,6 +100,17 @@ impl World {
         if !self.states.has(me.state) && me.errand != Errand::Settle { self.disband(id); return; }
 
         if !me.mustered {
+            // Where they were to meet nobody can stay any longer. Warriors have other worries now, the others meet elsewhere.
+            if me.errand != Errand::Defend && (now + id.slot() as u64).is_multiple_of(8) && !self.bearable(me.pos) {
+                let at = if armed(me.errand) || !self.towns.has(me.from) { me.pos } else { self.square(me.from) };
+                let way = if self.bearable(at) { self.route(at, me.cell as usize, false, true).or_else(|| if self.knows(me.state, Tech::Sailing) { self.route(at, me.cell as usize, true, true) } else { None }) } else { None };
+                let Some(path) = way else { self.disband(id); return };
+                let p = &mut self.parties[id];
+                (p.pos, p.path, p.since) = (at, path, now);
+                let c = self.map.cell(at);
+                for &m in &me.men { self.go(m, c, Plan::Join, 0); }
+                return;
+            }
             let mut ready = 0;
             for &m in &me.men { if let Some(q) = self.people.get_mut(m) { if q.plan != Plan::Party && q.pos.distance(me.pos) < 4.5 { q.plan = Plan::Party; q.path.clear(); q.inside = false; } ready += (q.plan == Plan::Party) as usize; } }
             let late = now - me.since > if me.errand == Errand::Defend { 90 } else { 400 };
@@ -150,6 +161,10 @@ impl World {
         let deep = self.map.depth(here) > FORD && !self.map.on_road(me.pos);
         let culture = self.states.get(me.state).map_or(Culture::Halmar, |s| s.culture);
         let v = if deep { 0.20 } else { 0.112 * culture.traits().walk * match self.map.road[here] { 0 => if self.map.tree[here] != 0 { 0.85 } else { 0.95 }, 1 => 1.1, 2 => 1.25, _ => 1.5 } * if armed(me.errand) || me.errand == Errand::Home { 1.12 } else { 0.95 } };
+        // The head waits for those who lag behind, so that a column does not come apart on its way.
+        let (n, side) = (me.men.len(), vec2(-me.dir.y, me.dir.x));
+        let late = me.men.iter().enumerate().filter(|(i, m)| { let o = place(me.errand, *i, n); self.people.get(**m).is_some_and(|q| q.pos.distance_squared(me.pos + me.dir * o.x + side * o.y) > 25.0) }).count();
+        let v = v * (1.0 - 0.8 * late as f32 / n.max(1) as f32);
         let aim = self.map.center(next);
         let d = aim - me.pos;
         let l = d.length();
@@ -365,7 +380,8 @@ impl World {
                         self.tally.raids += 1;
                         let pos = self.towns[p.town].pos;
                         self.note(pos, if food > 180 { 2 } else { 1 }, p.state, Fact::Raid { by, town, food });
-                        self.towns[p.town].dread = (self.towns[p.town].dread + 0.12).min(1.0);
+                        self.fear(p.town, crate::chronicle::Peril::War, 0.12);
+                        self.lore.looted.insert(p.town, self.tick);
                         self.go_home(id);
                     }
                 } else if there { self.follow(id, p.town); }
@@ -476,18 +492,20 @@ impl World {
         let (from, pos, name, culture, pop) = (t.state, t.pos, t.name.clone(), t.culture, t.people.len());
         let by = p.state;
         let (mine, lead) = { let s = &self.states[by]; (s.culture, self.people.get(s.leader).map_or(0, |p| p.traits)) };
+        // Riders burn and leave; others stay and rule. Whoever came only for loot turns back at barns that were emptied this year.
+        let leave = mine == Culture::Tazgar && culture != Culture::Tazgar && self.rng.chance(0.62) || self.states[by].towns.len() as f32 > mine.traits().reach * 1.9;
+        self.towns[town].held = 0;
+        if leave && self.lore.looted.get(&town).is_some_and(|&x| self.tick - x < YEAR) { self.go_home(party); return; }
         let (nb, nf) = (self.state_name(by), self.state_name(from));
         let was_capital = self.states.get(from).is_some_and(|s| s.capital == town);
         self.score(by, from, 18.0 + pop as f32 * 0.12 + if was_capital { 16.0 } else { 0.0 });
         self.remember(from, by, Cause::Conquest, -30.0);
-        self.towns[town].held = 0;
-        self.towns[town].dread = (self.towns[town].dread + 0.25).min(1.0);
+        self.fear(town, crate::chronicle::Peril::War, 0.25);
+        self.lore.looted.insert(town, self.tick);
         let food = self.towns[town].stock[0] * 0.45;
         self.towns[town].stock[0] -= food;
         self.parties[party].loot += food;
         self.fx.push(Fx::Cheer(pos));
-        // Riders burn and leave; others stay and rule.
-        let leave = mine == Culture::Tazgar && culture != Culture::Tazgar && self.rng.chance(0.62) || self.states[by].towns.len() as f32 > mine.traits().reach * 1.9;
         let cruel = lead & tr::CRUEL != 0;
         if leave || cruel {
             for _ in 0..3 + pop / 16 { self.torch(town); }

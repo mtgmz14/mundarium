@@ -1,7 +1,7 @@
 //! Everything the game says, in Polish and English. The simulation keeps facts; here they become sentences.
 //! Polish sentences are built so that names never need another ending.
 use crate::ui::{Col, Icon, rgb};
-use mundarium_sim::chronicle::{Cause, Entry, Fact, Fate, Peril};
+use mundarium_sim::chronicle::{Cause, Clime, Entry, Fact, Fate, Peril};
 use mundarium_sim::culture::{Culture, Rule, Tech};
 use mundarium_sim::map::{Biome, Ore, Shape, Tree};
 use mundarium_sim::model::*;
@@ -123,6 +123,19 @@ pub fn building(k: Kind, c: Culture) -> &'static str {
         Kind::House => match c { Culture::Tazgar => t("Jurta", "Yurt"), _ => t("Dom", "House") },
         Kind::Granary => t("Spichlerz", "Granary"), Kind::Smithy => t("Kuźnia", "Smithy"), Kind::Craft => t("Warsztat", "Workshop"), Kind::Market => t("Targ", "Market"), Kind::Barracks => t("Koszary", "Barracks"), Kind::Shrine => t("Świątynia", "Shrine"), Kind::School => t("Szkoła", "School"), Kind::Dock => t("Przystań", "Dock"), Kind::Mine => t("Kopalnia", "Mine"), Kind::Mill => t("Młyn", "Mill"),
         Kind::Tower => t("Wieża", "Tower"), Kind::Wall => t("Mur", "Wall"), Kind::Gate => t("Brama", "Gate"), Kind::Factory => t("Fabryka", "Factory"), Kind::Monument => t("Pomnik ofiar", "Memorial"),
+        Kind::Wonder => wonder(c),
+    }
+}
+/// The great work of a people.
+pub fn wonder(c: Culture) -> &'static str {
+    match c { Culture::Halmar => t("Katedra Żniw", "Harvest Cathedral"), Culture::Tazgar => t("Spiżowy Rumak", "Bronze Steed"), Culture::Yrven => t("Drzewo Przodków", "Tree of the Ancestors"), Culture::Skarn => t("Kamienny Strażnik", "Stone Guardian") }
+}
+/// The first building of its kind, as something that a town puts up.
+fn novelty(k: Kind) -> &'static str {
+    match k {
+        Kind::Granary => t("pierwszy spichlerz", "the first granary"), Kind::Smithy => t("pierwszą kuźnię", "the first smithy"), Kind::Market => t("pierwszy targ", "the first market"), Kind::Shrine => t("pierwszą świątynię", "the first shrine"),
+        Kind::School => t("pierwszą szkołę", "the first school"), Kind::Dock => t("pierwszą przystań", "the first landing stage"), Kind::Mill => t("pierwszy młyn", "the first mill"), Kind::Gate => t("pierwszy mur obronny", "the first town wall"),
+        Kind::Factory => t("pierwszą fabrykę", "the first factory"), _ => t("coś nowego", "something new"),
     }
 }
 pub fn beast(b: Beast) -> &'static str { match b { Beast::Deer => t("Jeleń", "Deer"), Beast::Bison => t("Bizon", "Bison"), Beast::Goat => t("Koza górska", "Mountain goat"), Beast::Boar => t("Dzik", "Boar"), Beast::Wolf => t("Wilk", "Wolf"), Beast::Bear => t("Niedźwiedź", "Bear"), Beast::Sheep => t("Owca", "Sheep"), Beast::Cattle => t("Bydło", "Cattle"), Beast::Horse => t("Koń", "Horse") } }
@@ -144,7 +157,7 @@ pub fn peril(p: Peril) -> (&'static str, Icon) {
     match p {
         Peril::Fire => (t("pożar", "fire"), Icon::Fire), Peril::Flood => (t("powódź", "flood"), Icon::Flood), Peril::Tsunami => (t("fala tsunami", "tsunami"), Icon::Flood), Peril::Storm => (t("burza", "storm"), Icon::Storm), Peril::Tornado => (t("tornado", "tornado"), Icon::Tornado), Peril::Quake => (t("trzęsienie ziemi", "earthquake"), Icon::Quake),
         Peril::Volcano => (t("wybuch wulkanu", "volcanic eruption"), Icon::Volcano), Peril::Meteor => (t("upadek meteorytu", "meteorite impact"), Icon::Meteor), Peril::Plague => (t("zaraza", "plague"), Icon::Plague), Peril::Famine => (t("głód", "famine"), Icon::Food), Peril::Bomb => (t("bombardowanie", "bombing"), Icon::Bomb), Peril::Atom => (t("wybuch atomowy", "atomic blast"), Icon::Atom),
-        Peril::Beam => (t("słoneczna lanca", "sun lance"), Icon::Lance), Peril::Gas => (t("czarna mgła", "black mist"), Icon::Mist), Peril::Radiation => (t("skażenie", "radiation"), Icon::Radiation), Peril::Frost => (t("mróz", "frost"), Icon::Snow), Peril::War => (t("wojna", "war"), Icon::Swords),
+        Peril::Beam => (t("słoneczna lanca", "sun lance"), Icon::Lance), Peril::Gas => (t("czarna mgła", "black mist"), Icon::Mist), Peril::Radiation => (t("skażenie", "radiation"), Icon::Radiation), Peril::Frost => (t("mróz", "frost"), Icon::Snow), Peril::War => (t("wojna", "war"), Icon::Swords), Peril::Drought => (t("susza", "drought"), Icon::Drought),
     }
 }
 pub fn cause(c: Cause) -> &'static str { match c { Cause::Border => t("spór o ziemię", "disputed land"), Cause::Raid => t("najazdy", "raids"), Cause::Forest => t("wycięty święty las", "a felled sacred grove"), Cause::Hunger => t("głód", "hunger"), Cause::Conquest => t("dawny podbój", "an old conquest"), Cause::Betrayal => t("zdrada", "betrayal"), Cause::Liberation => t("rodacy pod obcą władzą", "kin under foreign rule"), Cause::Revenge => t("zemsta", "revenge"), Cause::Ore => t("złoża rudy", "ore deposits"), Cause::Discord => t("zasiana niezgoda", "sown discord"), Cause::Slain => t("zabici rodacy", "slain kin"), Cause::Alliance => t("obrona sojusznika", "defence of an ally") } }
@@ -204,6 +217,31 @@ pub fn tell(e: &Entry) -> (Icon, String) {
         Fact::Mauled { town, bear } => if *bear { (Icon::Pack, say!("Niedźwiedź zabija kogoś z osady {town}.", "A bear kills someone from {town}.")) } else { (Icon::Pack, say!("Wilki zabijają kogoś z osady {town}.", "Wolves kill someone from {town}.")) },
         Fact::RiverTurned { near: n, lake } => { let n = near(n); (Icon::Spring, if *lake { say!("Rzeka spiętrza się w jezioro i szuka nowego koryta. Najbliższa osada: {n}.", "A river backs up into a lake and seeks a new bed near {n}.") } else { say!("Rzeka zmienia koryto. Najbliższa osada: {n}.", "A river changes its course near {n}.") }) }
         Fact::Havoc { peril: p, near: n, dead, ruins } => { let (name, i) = peril(*p); let (name, n, r) = (upper(name), near(n), count(*ruins as u64, ["budynek", "budynki", "budynków"], ["building", "buildings"])); (i, say!("{name}. Najbliższa osada: {n}. W gruzach: {r}.", "{name} near {n}. In ruins: {r}.") + &toll(*dead)) }
+        Fact::ClimeBegan { clime } => match clime {
+            Clime::Cold => (Icon::Snow, t("Nadchodzą chłodne lata. Zima trwa dłużej, a pola dają mniej.", "Cold years set in. Winters last longer and fields yield less.").into()),
+            Clime::Warm => (Icon::Sun, t("Nadchodzą ciepłe lata. Zboże dojrzewa wcześniej.", "Warm years set in. Grain ripens sooner.").into()),
+            Clime::Dry => (Icon::Drought, t("Nadchodzą suche lata. Pola dają mniej, a lasy łatwo się palą.", "Dry years set in. Fields yield less and forests burn easily.").into()),
+            Clime::Wet => (Icon::Rain, t("Nadchodzą mokre lata. Rzeki częściej wylewają.", "Wet years set in. Rivers flood more often.").into()),
+        },
+        Fact::ClimeEnded { clime, years: y } => {
+            let y = years((*y).max(1) as u64);
+            match clime {
+                Clime::Cold => (Icon::Snow, say!("Chłodne lata mijają. Trwały {y}.", "The cold years are over. They lasted {y}.")), Clime::Warm => (Icon::Sun, say!("Ciepłe lata mijają. Trwały {y}.", "The warm years are over. They lasted {y}.")),
+                Clime::Dry => (Icon::Drought, say!("Suche lata mijają. Trwały {y}.", "The dry years are over. They lasted {y}.")), Clime::Wet => (Icon::Rain, say!("Mokre lata mijają. Trwały {y}.", "The wet years are over. They lasted {y}.")),
+            }
+        }
+        Fact::DroughtBegan { near: n } => (Icon::Drought, { let n = near(n); say!("Susza. Najbliższa osada: {n}. Trawa żółknie, zboże usycha.", "Drought near {n}. The grass turns yellow and the grain withers.") }),
+        Fact::DroughtEnded { near: n, dead, rain } => (Icon::Rain, { let n = near(n); let s = if *rain { say!("Deszcz przerywa suszę. Najbliższa osada: {n}.", "Rain breaks the drought near {n}.") } else { say!("Susza się kończy. Najbliższa osada: {n}.", "The drought near {n} is over.") }; if *dead > 0 { s + &toll(*dead) } else { s } }),
+        Fact::FamineEnded { town, dead } => (Icon::Food, say!("Głód w osadzie {town} mija.", "The famine in {town} is over.") + &toll(*dead)),
+        Fact::First { kind, town } => (Icon::Star, { let k = novelty(*kind); say!("Osada {town} stawia {k} na świecie.", "{town} builds {k} in the world.") }),
+        Fact::FirstChild { name, town, .. } => (Icon::Heart, say!("Rodzi się pierwsze dziecko tego świata: {name}. Osada: {town}.", "The first child of this world is born in {town}: {name}.")),
+        Fact::FirstHarvest { town } => (Icon::Harvest, say!("Osada {town} zbiera pierwsze plony na świecie.", "{town} brings in the first harvest in the world.")),
+        Fact::Grown { town, people } => (Icon::Town, { let n = folk(*people as u64); say!("{town} jako pierwsza osada na świecie liczy {n}.", "{town} is the first town in the world to have {n}.") }),
+        Fact::Crowd { people } => (Icon::People, { let n = folk(*people as u64); say!("Świat zamieszkuje już {n}.", "The world is now home to {n}.") }),
+        Fact::Waned { from, to } => (Icon::Skull, { let (from, to) = (folk(*from as u64), number(*to as u64)); say!("Świat się wyludnia. Zamieszkiwało go {from}, zostało {to}.", "The world empties. It was home to {from}, now {to} are left.") }),
+        Fact::WonderBegun { town, culture: c } => (Icon::Wonder, { let w = wonder(*c); say!("Osada {town} zaczyna wielkie dzieło. Powstaje {w}.", "{town} begins a great work: the {w}.") }),
+        Fact::WonderDone { town, culture: c, years: y } => (Icon::Wonder, { let (w, y) = (wonder(*c), years((*y).max(1) as u64)); say!("{w}: gotowe wielkie dzieło osady {town}. Budowa trwała {y}.", "{town} completes a great work, the {w}. It took {y}.") }),
+        Fact::WonderLost { town, culture: c, peril: p } => (Icon::Ruin, { let w = wonder(*c); let mut s = say!("{w} leży w gruzach. Osada: {town}.", "The {w} of {town} lies in ruins."); if let Some(p) = p { let p = peril(*p).0; s += &say!(" Przyczyna: {p}.", " Cause: {p}."); } s }),
     }
 }
 /// Colour of the entry in lists.
@@ -211,10 +249,11 @@ pub fn mood(f: &Fact) -> Col {
     use crate::ui::{BRASS, MOSS, RUST, SEA, VIOLET};
     match f {
         Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } | Fact::Contact { friendly: false, .. } => RUST,
-        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. } => rgb(0xe08a4a),
-        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } => SEA,
-        Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } => MOSS,
-        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } => BRASS,
+        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. }
+        | Fact::ClimeBegan { clime: Clime::Cold | Clime::Dry } | Fact::DroughtBegan { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } => rgb(0xe08a4a),
+        Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtEnded { .. } => SEA,
+        Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } | Fact::FirstChild { .. } | Fact::FirstHarvest { .. } | Fact::Grown { .. } | Fact::Crowd { .. } => MOSS,
+        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
     }
 }
@@ -222,7 +261,8 @@ pub fn mood(f: &Fact) -> Col {
 pub fn shelf(f: &Fact) -> u8 {
     match f {
         Fact::War { .. } | Fact::Peace { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::TownFreed { .. } => 0,
-        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } | Fact::RiverTurned { .. } => 1,
+        Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } | Fact::RiverTurned { .. }
+        | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtBegan { .. } | Fact::DroughtEnded { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } => 1,
         _ => 2,
     }
 }
@@ -237,7 +277,7 @@ pub fn life(l: Life, female: bool) -> String {
 
 pub fn power_icon(p: Power) -> Icon {
     [Icon::Raise, Icon::Lower, Icon::Smooth, Icon::Spring, Icon::Halmar, Icon::Tazgar, Icon::Yrven, Icon::Skarn, Icon::Forest, Icon::Herd, Icon::Pack, Icon::Heal, Icon::Harvest, Icon::Inspire, Icon::Reconcile, Icon::Cleanse, Icon::Discord, Icon::Barren, Icon::Plague,
-        Icon::Rain, Icon::Storm, Icon::Lightning, Icon::Fire, Icon::Flood, Icon::Tornado, Icon::Quake, Icon::Volcano, Icon::Meteor, Icon::Bomb, Icon::Atom, Icon::Lance, Icon::Mist][p as usize]
+        Icon::Rain, Icon::Storm, Icon::Lightning, Icon::Fire, Icon::Flood, Icon::Tornado, Icon::Quake, Icon::Volcano, Icon::Meteor, Icon::Bomb, Icon::Atom, Icon::Lance, Icon::Mist, Icon::Drought][p as usize]
 }
 pub fn power(p: Power) -> (&'static str, &'static str) {
     match p {
@@ -257,6 +297,7 @@ pub fn power(p: Power) -> (&'static str, &'static str) {
         Power::Discord => (t("Niezgoda", "Discord"), t("Sieje niepokój i urazy między sąsiadami. Państwo może pęknąć.", "Sows unrest and grudges between neighbours. A state may break.")),
         Power::Barren => (t("Jałowa ziemia", "Barren soil"), t("Wysysa z gleby życie. Pola przestają rodzić. Przytrzymaj.", "Drains the life from the soil. Fields stop bearing. Hold.")),
         Power::Plague => (t("Zaraza", "Plague"), t("Przenosi się z człowieka na człowieka, także z kupcami.", "Passes from person to person, and travels with traders.")),
+        Power::Drought => (t("Susza", "Drought"), t("Chmury omijają okolicę, trawa żółknie, zboże usycha. Przerwie ją zesłany deszcz.", "Clouds stay away, grass turns to straw and grain withers. Rain that you send breaks it.")),
         Power::Rain => (t("Deszcz", "Rain"), t("Nawadnia pola i gasi ogień. W mrozie pada śnieg.", "Waters the fields and puts out fires. Falls as snow in the cold.")),
         Power::Storm => (t("Burza", "Storm"), t("Ulewa, wiatr i pioruny, które potrafią podpalić las.", "Downpour, wind and lightning that can set a forest alight.")),
         Power::Lightning => (t("Piorun", "Lightning"), t("Jedno uderzenie dokładnie we wskazane miejsce.", "One strike, exactly where you point.")),

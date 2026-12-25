@@ -1,5 +1,5 @@
 //! Where pictures end up: a window drawn by the graphics card, a window drawn by the processor, or memory.
-use crate::gfx::{gpu::{Gpu, Quality}, soft::{Soft, finish::double, loom::Grain}};
+use crate::gfx::{cam::View, gpu::{Gpu, Quality}, soft::{Soft, finish::double, loom::Grain}};
 use crate::stage::Stage;
 use crate::store::Renderer;
 use crate::ui::paint::Paint;
@@ -54,10 +54,12 @@ impl Canvas {
     pub fn resize(&mut self, w: u32, h: u32) { self.size = (w.max(1), h.max(1)); if let Back::Card(g) = &mut self.back { g.resize(w, h); } }
     /// Whether the world is put together with half of the rows and columns of the window.
     pub fn half(&self) -> bool { self.craft.half && !self.card() }
-    /// Which points come next.
-    pub fn grain(&self) -> Grain { match &self.back { Back::Mill { soft, .. } if self.size.0 >= 128 && self.size.1 >= 128 => soft.loom.grain(self.craft.grain()), _ => Grain::ALL } }
+    /// Which points come next for a view of the window.
+    pub fn grain(&self, view: &View) -> Grain { match &self.back { Back::Mill { soft, .. } if self.step() > 1 => soft.loom.grain(self.step(), view), _ => Grain::ALL } }
+    /// One point out of so many in every row and column is drawn for a picture.
+    fn step(&self) -> usize { if matches!(self.back, Back::Mill { .. }) && self.size.0 >= 128 && self.size.1 >= 128 { self.craft.grain() } else { 1 } }
     /// Pictures that a view at rest needs until it is as sharp as it can be.
-    pub fn whole(&self) -> usize { crate::gfx::soft::loom::Loom::whole(self.grain().n) }
+    pub fn whole(&self) -> usize { crate::gfx::soft::loom::Loom::whole(self.step()) }
     /// Forgets the pictures of the old world.
     pub fn reset(&mut self) { if let Back::Mill { soft, .. } = &mut self.back { soft.reset(); } }
     /// How many pictures of the ground the view still lacks; a card needs none.

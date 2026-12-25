@@ -79,7 +79,7 @@ pub struct Stage {
     /// Light and season that the ground shows, if it does not follow the time at once.
     pub laid: Option<Env>,
     /// Somebody the picture is about, and how far the trees around have stepped aside for them, `0..1`.
-    pub glade: Option<(Vec2, f32)>,
+    pub glade: Option<(Vec2, f32, f32)>,
     /// The camera of the last picture and its movement: across, along, nearer (as a logarithm) and round, all per second.
     trail: Camera, motion: [f32; 4],
 }
@@ -256,13 +256,15 @@ impl Stage {
     pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
 
     /// Light, air and the final position of the camera for this picture.
-    /// With `half` the world is put together with half as many rows and columns as the window has.
-    pub fn look(&mut self, size: Vec2, half: bool, grain: Grain, shake: bool) {
+    /// With `half` the world is put together with half as many rows and columns as the window has. `grain` tells which points of
+    /// it are drawn.
+    pub fn look(&mut self, size: Vec2, half: bool, grain: &dyn Fn(&View) -> Grain, shake: bool) {
         let mut cam = self.cam;
         if shake { cam.at += self.fx.shake(cam.at, cam.dist); }
         self.view = cam.view(size);
         // Every point stands for the middle of four.
         self.cloth = if half { View { fine: 1.0, land: 1.0, ..self.view.every(2, Vec2::splat(0.5)) } } else { self.view };
+        let grain = grain(&self.cloth);
         self.drawn = if grain.n > 1 { self.cloth.every(grain.n, vec2(grain.at.0 as f32, grain.at.1 as f32)) } else { self.cloth };
         let (inner, fine) = (self.drawn.size, self.drawn.fine);
         // Nobody sees the grain of the ground while it rushes past. Until it stops, there is less of it to paint.
@@ -287,13 +289,13 @@ impl Stage {
         self.env = Env { pace: self.pace, ..Env::new(self.clock, day, f.season, f.heat, f.warm, gloom, f.wind, self.fx.drift, self.fx.flash) };
     }
     /// Trees slowly make room for whoever the picture is about, and close the gap again when nobody is.
-    pub fn clear_view(&mut self, of: Option<Vec2>, dt: f32) {
+    pub fn clear_view(&mut self, of: Option<(Vec2, f32)>, dt: f32) {
         let k = 1.0 - (-dt * 2.2).exp();
         self.glade = match (self.glade, of) {
-            (Some((p, a)), Some(q)) if p.distance(q) < 3.0 => Some((q, a + (1.0 - a) * k)),
+            (Some((p, a, r)), Some((q, wide))) if p.distance(q) < 3.0 => Some((q, a + (1.0 - a) * k, r + (wide - r) * k)),
             // The old gap closes before another one opens.
-            (Some((p, a)), _) if a > 0.03 => Some((p, a * (1.0 - k * 1.6).max(0.0))),
-            (_, Some(q)) => Some((q, 0.0)),
+            (Some((p, a, r)), _) if a > 0.03 => Some((p, a * (1.0 - k * 1.6).max(0.0), r)),
+            (_, Some((q, wide))) => Some((q, 0.0, wide)),
             _ => None,
         };
     }

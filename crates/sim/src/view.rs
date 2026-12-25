@@ -21,7 +21,7 @@ pub struct TownView { pub id: Id, pub name: String, pub pos: Vec2, pub state: Id
 #[derive(Clone, Debug)]
 pub struct StateView { pub id: Id, pub name: String, pub culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub people: u32, pub towns: u16, pub capital: Id, pub leader: String, pub founded: u32, pub wars: u8 }
 #[derive(Clone, Debug)]
-pub struct PartyView { pub id: Id, pub errand: Errand, pub pos: Vec2, pub dir: Vec2, pub n: u16, pub state: Id, pub hue: u8, pub emblem: u16, pub culture: Culture, pub epoch: u8, pub afloat: bool, pub fighting: bool, pub ready: bool, pub loot: bool }
+pub struct PartyView { pub id: Id, pub errand: Errand, /** Head of the column. */ pub pos: Vec2, pub dir: Vec2, pub n: u16, /** Middle of those who are with it, and how many they are. */ pub heart: Vec2, pub close: u16, pub state: Id, pub hue: u8, pub emblem: u16, pub culture: Culture, pub epoch: u8, pub afloat: bool, pub fighting: bool, pub ready: bool, pub loot: bool }
 
 /// Copy of one 16x16 piece of the map.
 #[derive(Clone)]
@@ -36,12 +36,12 @@ pub struct Kin { pub id: Id, pub name: String, pub alive: bool }
 pub struct PersonDetail {
     pub id: Id, pub name: String, pub family: String, pub female: bool, pub culture: Culture, pub age: f32, pub job: Job, pub plan: Plan, pub act: Act,
     /// What the work is while `plan` is `Work`: 0 field, 1 gathering, 2 hunt, 3 fishing, 4 herd, 5 wood, 6 rock, 7 building site, 8 workshop, 9 guard.
-    pub task: u8, pub town: Option<(Id, String)>, pub state: Option<(Id, String, u8, u16)>, pub traits: u16, pub hp: f32,
+    pub task: u8, pub town: Option<(Id, String)>, /** With the colours, the emblem and the people that rules it. */ pub state: Option<(Id, String, u8, u16, Culture)>, pub traits: u16, pub hp: f32,
     pub hunger: f32, pub mood: f32, pub tired: f32, pub sick: bool, pub dose: f32, pub spouse: Option<Kin>, pub parents: Vec<Kin>, pub kids: Vec<Kin>, pub born_kids: u8, pub story: Vec<(u32, Life)>, pub kills: u16, pub renown: u16, pub leader: bool, pub favourite: bool, pub load: Option<(Good, f32)>, pub errand: Option<Errand>, pub seed: u32,
 }
 #[derive(Clone, Debug)]
 pub struct TownDetail {
-    pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
+    pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, /** The people that rules here; its own may be another. */ pub state_culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
     pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, pub buildings: Vec<(Kind, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool,
 }
 #[derive(Clone, Debug)]
@@ -119,7 +119,15 @@ impl World {
         out.states.clear();
         out.states.extend(self.states.iter().map(|(id, s)| StateView { id, name: s.name.clone(), culture: s.culture, hue: s.hue, emblem: s.emblem, epoch: s.epoch, people: s.people, towns: s.towns.len() as u16, capital: s.capital, leader: self.people.get(s.leader).map(|p| p.name()).unwrap_or_default(), founded: (s.founded / YEAR) as u32, wars: self.wars.iter().filter(|w| w.a == id || w.b == id).count() as u8 }));
         out.parties.clear();
-        out.parties.extend(self.parties.iter().map(|(id, p)| { let s = self.states.get(p.state); PartyView { id, errand: p.errand, pos: p.pos, dir: p.dir, n: p.men.len() as u16, state: p.state, hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), culture: s.map_or(Culture::Halmar, |s| s.culture), epoch: s.map_or(0, |s| s.epoch), afloat: p.afloat, fighting: p.fighting > 0, ready: p.mustered, loot: p.loot > 1.0 } }));
+        out.parties.extend(self.parties.iter().map(|(id, p)| {
+            // Where most of them walk side by side; stragglers do not count.
+            let men: Vec<Vec2> = p.men.iter().filter_map(|m| self.people.get(*m)).filter(|q| !q.inside && q.pos.distance_squared(p.pos) < 144.0).map(|q| q.pos).collect();
+            let around = |c: Vec2| men.iter().filter(|q| q.distance_squared(c) < 16.0).fold((Vec2::ZERO, 0u16), |a, q| (a.0 + *q, a.1 + 1));
+            let (sum, near) = men.iter().step_by(men.len() / 12 + 1).map(|q| around(*q)).max_by_key(|a| a.1).unwrap_or((p.pos, 1));
+            let heart = sum / near as f32;
+            let close = men.iter().filter(|q| q.distance_squared(heart) < 64.0).count() as u16;
+            let s = self.states.get(p.state);
+            PartyView { id, errand: p.errand, pos: p.pos, dir: p.dir, n: p.men.len() as u16, heart, close, state: p.state, hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), culture: s.map_or(Culture::Halmar, |s| s.culture), epoch: s.map_or(0, |s| s.epoch), afloat: p.afloat, fighting: p.fighting > 0, ready: p.mustered, loot: p.loot > 1.0 } }));
         out.clouds.clone_from(&self.clouds);
         out.hazards.clone_from(&self.hazards);
         out.fx.append(&mut self.fx);
@@ -151,7 +159,7 @@ impl World {
                 let t = self.towns.get(p.town);
                 let s = t.and_then(|t| self.states.get(t.state).map(|s| (t.state, s)));
                 Detail::Person(Box::new(PersonDetail {
-                    id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, task: p.stage & 0x3f, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
+                    id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, task: p.stage & 0x3f, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem, s.culture)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
                     tired: p.tired, sick: p.sick > 0, dose: p.dose, spouse: self.kin(p.spouse), parents: [p.mother, p.father].into_iter().filter_map(|k| self.kin(k)).collect(), kids: p.kids.iter().filter_map(|&k| self.kin(k)).collect(), born_kids: p.born_kids, story: p.story.clone(), kills: p.kills, renown: p.renown, leader: s.is_some_and(|(_, s)| s.leader == id),
                     favourite: p.favourite, load: p.load, errand: self.parties.get(p.party).map(|q| q.errand), seed: p.seed,
                 }))
@@ -162,10 +170,10 @@ impl World {
                 let mut mix = [0; 4];
                 let mut children = 0;
                 for p in t.people.iter().filter_map(|&p| self.people.get(p)) { mix[p.culture as usize] += 1; children += (p.age(now) < 14.0) as u32; }
-                let mut kinds = [0u16; 17];
+                let mut kinds = [0u16; Kind::ALL.len()];
                 for b in t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.ready()) { kinds[b.kind as usize] += 1; }
                 Detail::Town(Box::new(TownDetail {
-                    id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
+                    id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), state_culture: s.map_or(t.culture, |s| s.culture), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
                     years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds[Kind::House as usize] as u32, rooms: self.free_rooms(id),
                     buildings: Kind::ALL.iter().filter(|&&k| kinds[k as usize] > 0).map(|&k| (k, kinds[k as usize])).collect(), blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine,
                 }))

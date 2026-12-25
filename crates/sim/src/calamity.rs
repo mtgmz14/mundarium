@@ -12,6 +12,7 @@ const SHAKY: [f32; 5] = [0.7, 1.25, 1.1, 1.0, 0.8];
 impl World {
     pub(crate) fn hazard_step(&mut self) {
         if self.cfg.disasters > 0 && self.tick % 100 == 50 { self.nature_strikes(); }
+        if self.tick % 20 == 9 { self.reckon(); }
         if self.hazards.is_empty() { return; }
         let list = std::mem::take(&mut self.hazards);
         for mut h in list {
@@ -22,10 +23,11 @@ impl World {
                 Hazard::Volcano { pos, age, r, peak, erupt, next, base, dead } => { self.peril = Some(Peril::Volcano); self.volcano(*pos, age, *r, *peak, erupt, next, *base, dead) }
                 Hazard::Meteor { pos, r, fuse } => { self.peril = Some(Peril::Meteor); *fuse = fuse.saturating_sub(1); if *fuse == 0 { self.impact(*pos, *r); false } else { true } }
                 Hazard::Bomb { pos, fuse, atom, r } => { self.peril = Some(if *atom { Peril::Atom } else { Peril::Bomb }); *fuse = fuse.saturating_sub(1); if *fuse == 0 { self.explode(*pos, *r, *atom); false } else { true } }
-                Hazard::Blast { pos, r, front, atom, .. } => { let p = if *atom { Peril::Atom } else { self.peril.filter(|p| matches!(p, Peril::Meteor | Peril::Bomb)).unwrap_or(Peril::Bomb) }; self.peril = Some(p); self.blast(*pos, *r, front, *atom, p) }
+                Hazard::Blast { pos, r, front, atom, .. } => { let p = self.shock_of(*pos, *atom); self.peril = Some(p); self.blast(*pos, *r, front, *atom, p) }
                 Hazard::Wave { pos, front, reach, power, .. } => { self.peril = Some(Peril::Tsunami); self.wave(*pos, front, *reach, *power) }
                 Hazard::Beam { pos, to, age, .. } => { self.peril = Some(Peril::Beam); self.beam(*pos, *to, age) }
                 Hazard::Fallout { pos, vel, r, age, power } => { self.fallout(pos, vel, r, age, *power) }
+                Hazard::Drought { pos, r, age, left, rained, .. } => { self.peril = None; self.drought(*pos, *r, age, left, rained) }
             };
             let lost = (self.tally.deaths - before.0, self.razed - before.1);
             if let Hazard::Tornado { dead, .. } | Hazard::Quake { dead, .. } | Hazard::Volcano { dead, .. } | Hazard::Blast { dead, .. } | Hazard::Wave { dead, .. } | Hazard::Beam { dead, .. } = &mut h { dead.add(lost.0, lost.1); }
@@ -45,18 +47,19 @@ impl World {
         let told = Hazard::Tornado { pos: at, vel: Vec2::ZERO, r: *r, age: 0, life: 0, fire: 0.0, dead: std::mem::take(dead) };
         self.epilogue(&told);
     }
+    /// A meteorite and a bomb share the shock wave; the crater tells them apart.
+    fn shock_of(&self, pos: Vec2, atom: bool) -> Peril { if atom { Peril::Atom } else if self.scars.iter().any(|s| s.0 == pos && s.1 < 0.0) { Peril::Meteor } else { Peril::Bomb } }
     /// Writes the outcome into the chronicle once a calamity has passed.
     fn epilogue(&mut self, h: &Hazard) {
+        if let Hazard::Drought { pos, r, rained, dead, .. } = h { self.drought_ends(*pos, *r, *rained, dead.dead()); return; }
         let (pos, peril, dead, r) = match h {
             Hazard::Tornado { pos, dead, .. } => (*pos, Peril::Tornado, *dead, 22.0),
             Hazard::Quake { pos, power, dead, .. } => (*pos, Peril::Quake, *dead, 18.0 + 22.0 * power),
-            Hazard::Blast { pos, dead, atom, r, .. } => (*pos, if *atom { Peril::Atom } else { Peril::Bomb }, *dead, *r),
+            Hazard::Blast { pos, dead, atom, r, .. } => (*pos, self.shock_of(*pos, *atom), *dead, *r),
             Hazard::Wave { pos, dead, reach, .. } => (*pos, Peril::Tsunami, *dead, *reach),
             Hazard::Beam { to, dead, .. } => (*to, Peril::Beam, *dead, 14.0),
             _ => return,
         };
-        // A meteorite and a bomb share the shock wave; the crater tells them apart.
-        let peril = if peril == Peril::Bomb && self.scars.last().is_some_and(|s| s.0 == pos && s.1 < 0.0) { Peril::Meteor } else { peril };
         let (dead, ruins) = (dead.dead(), dead.ruins());
         if dead + ruins == 0 && !matches!(peril, Peril::Atom | Peril::Meteor | Peril::Tsunami) && self.nearest_town(pos, 40.0).is_none() { return; }
         // What little a whirlwind did after its toll was told is not worth another line.
@@ -68,18 +71,29 @@ impl World {
         self.frighten(pos, r, peril, 0.20 + ((dead as f32 + ruins as f32 * 0.7) / 60.0).min(0.6));
     }
     /// How much a calamity with this toll means to the world.
-    fn gravity(dead: u32, ruins: u32) -> u8 { (match dead { 0..=2 => 1u8, 3..=14 => 2, 15..=69 => 3, 70..=249 => 4, _ => 5 }).max(match ruins { 0..=2 => 1, 3..=11 => 2, 12..=44 => 3, _ => 4 }) }
-    fn outcome(peril: Peril, near: String, dead: u32, ruins: u32) -> Fact { if ruins > 0 { Fact::Havoc { peril, near, dead, ruins } } else { Fact::Disaster { peril, near, dead } } }
+    pub(crate) fn gravity(dead: u32, ruins: u32) -> u8 { (match dead { 0..=2 => 1u8, 3..=14 => 2, 15..=69 => 3, 70..=249 => 4, _ => 5 }).max(match ruins { 0..=2 => 1, 3..=11 => 2, 12..=44 => 3, _ => 4 }) }
+    pub(crate) fn outcome(peril: Peril, near: String, dead: u32, ruins: u32) -> Fact { if ruins > 0 { Fact::Havoc { peril, near, dead, ruins } } else { Fact::Disaster { peril, near, dead } } }
     /// Towns within reach will remember this for years: they build shrines, raise memorials or leave.
     pub fn frighten(&mut self, pos: Vec2, r: f32, peril: Peril, amount: f32) {
-        for t in 1..self.towns.slots() { if let Some(t) = self.towns.at_mut(t) { let d = t.pos.distance(pos); if d < r + 14.0 { t.dread = (t.dread + amount * smooth(r + 14.0, r * 0.4, d)).min(1.0); t.scar = Some(peril); } } }
+        let near: Vec<(Id, f32)> = self.towns.iter().map(|(i, t)| (i, t.pos.distance(pos))).filter(|x| x.1 < r + 14.0).collect();
+        for (t, d) in near { self.fear(t, peril, amount * smooth(r + 14.0, r * 0.4, d)); }
     }
 
     /// The world is not always gentle by itself.
     fn nature_strikes(&mut self) {
         // Six chances a year. The first settlers get a few quiet years; a handful of huts would not survive a volcano.
-        let k = if self.cfg.disasters > 1 { 2.6 } else { 1.0 } / 6.0 * (self.map.len() as f32 / 147_000.0).clamp(0.4, 1.6) * smooth(6.0, 24.0, self.tick as f32 / YEAR as f32);
-        let spot = |w: &mut World| { let c = w.rng.below(w.map.len()); (c, w.map.center(c)) };
+        let often = self.cfg.disasters > 1;
+        let k = if often { 3.2 } else { 1.0 } / 6.0 * (self.map.len() as f32 / 147_000.0).clamp(0.65, 1.6) * smooth(6.0, 24.0, self.tick as f32 / YEAR as f32);
+        // Whatever strikes empty country is seen by nobody. Those who want calamities often want them where people live.
+        let spot = |w: &mut World| {
+            let mut c = w.rng.below(w.map.len());
+            if w.towns.len() > 0 && w.rng.chance(if often { 0.55 } else { 0.25 }) {
+                let all: Vec<Vec2> = w.towns.iter().map(|x| x.1.pos).collect();
+                let p = all[w.rng.below(all.len())] + w.in_disc(26.0);
+                if w.map.inside(p) { c = w.map.cell(p); }
+            }
+            (c, w.map.center(c))
+        };
         if self.season() < 0.55 && self.rng.chance(0.050 * k) {
             let (c, p) = spot(self);
             if matches!(self.map.biome(c), Biome::Steppe | Biome::Meadow | Biome::Savanna | Biome::Beach) { let dir = self.wind.normalize_or(Vec2::X); self.start_tornado(p, dir, 0.6); }
@@ -88,6 +102,13 @@ impl World {
         // A thing seen once in a hundred years should not be lost in the middle of the sea.
         if self.rng.chance(0.0030 * k) { let (mut c, mut p) = spot(self); for _ in 0..5 { if self.map.is_water(c) { (c, p) = spot(self); } } let r = self.rng.range(2.4, 4.6); self.hazards.push(Hazard::Meteor { pos: p, r, fuse: 40 }); }
         if self.rng.chance(0.0034 * k) { let (c, p) = spot(self); if self.map.height[c] > 6.0 || (self.map.biome(c).water() && self.map.height[c] > -5.0) { self.start_volcano(p, 0.75); } }
+        // The sky closes in spring, and mostly in a dry age.
+        if self.season() < 0.30 && self.wet < 0.4 && self.towns.len() > 0 && !self.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. })) && self.rng.chance(0.075 * k * (1.0 + 2.4 * smooth(0.0, 0.8, -self.wet))) {
+            let all: Vec<Vec2> = self.towns.iter().map(|x| x.1.pos).collect();
+            let p = all[self.rng.below(all.len())] + self.in_disc(10.0);
+            let (r, left) = (self.rng.range(17.0, 29.0), self.rng.range(0.7, 1.9) * YEAR as f32);
+            self.start_drought(p, r, left);
+        }
         if self.wet > 0.35 && self.rng.chance(0.06 * k) {
             // Days of rain over a river valley.
             if let Some(i) = (!self.map.rivers.is_empty()).then(|| self.rng.below(self.map.rivers.len())) {
@@ -97,6 +118,51 @@ impl World {
                 self.clouds.push(Cloud { kind: Sky::Rain, pos: p, vel, r: 20.0, power: 1.2, age: 0, life: 900, divine: true });
             }
         }
+    }
+
+    // ---- drought -----------------------------------------------------------------------------------------
+
+    pub fn start_drought(&mut self, pos: Vec2, r: f32, left: f32) {
+        let near = self.near_name(pos);
+        let state = self.host(pos, 40.0).and_then(|t| self.towns.get(t)).map_or(Id::NONE, |t| t.state);
+        self.hazards.push(Hazard::Drought { pos, r, age: 0, left, rained: 0.0, dead: Toll::default() });
+        self.note(pos, 2, state, Fact::DroughtBegan { near });
+    }
+    /// Clouds dissolve before they reach the region, grass turns to straw and grain withers. Rain sent from above breaks it.
+    fn drought(&mut self, pos: Vec2, r: f32, age: &mut u32, left: &mut f32, rained: &mut f32) -> bool {
+        const EVERY: u32 = 20;
+        *age += 1;
+        *left -= 1.0;
+        if *left <= 0.0 { return false; }
+        if *age % EVERY != 0 { return true; }
+        let mut wet = 0.0;
+        for c in &mut self.clouds {
+            if c.kind == Sky::Ash { continue; }
+            let d = c.pos.distance(pos);
+            if c.divine { wet += (c.r / r).powi(2) * smooth(r + c.r, r * 0.6, d) * c.power * smooth(20.0, 90.0, c.age as f32); }
+            else if d < r + c.r * 0.6 { c.power *= 0.86; if c.power < 0.1 { c.life = c.life.min(c.age + 30); } }
+        }
+        let fell = wet * 13.0 * EVERY as f32;
+        *left -= fell; *rained += fell;
+        if wet > 0.05 { return true; }
+        for _ in 0..(r * r * 0.9) as usize {
+            let q = pos + self.in_disc(r);
+            if !self.map.inside(q) { continue; }
+            let c = self.map.cell(q);
+            if self.map.is_water(c) { continue; }
+            let g = self.map.grass[c];
+            if g > 26 { self.map.grass[c] = g - 12; self.map.mark(c, DIRTY_GROUND); }
+        }
+        if *age % YEAR as u32 == YEAR as u32 / 2 { self.frighten(pos, r * 0.7, Peril::Drought, 0.12); }
+        true
+    }
+    fn drought_ends(&mut self, pos: Vec2, r: f32, rained: f32, dead: u32) {
+        let near = self.near_name(pos);
+        let state = self.host(pos, 40.0).and_then(|t| self.towns.get(t)).map_or(Id::NONE, |t| t.state);
+        // Rain that comes when everybody prays for it is not forgotten.
+        let rain = rained > 90.0;
+        if rain { let thankful: Vec<Id> = self.towns.iter().filter(|(_, t)| t.pos.distance(pos) < r + 4.0).map(|x| x.0).collect(); for t in thankful { let t = &mut self.towns[t]; t.awe = (t.awe + 0.35).min(1.0); } }
+        self.note(pos, if rain { 2 } else { 1 }.max(Self::gravity(dead, 0)), state, Fact::DroughtEnded { near, dead, rain });
     }
 
     // ---- wind --------------------------------------------------------------------------------------------
@@ -237,6 +303,8 @@ impl World {
                     self.set_height(c, to);
                     moved.push(c);
                     if self.map.occ[c] != 0 && *age > 12 { self.break_building_at(c); }
+                    if self.map.crop[c] != 0 { self.unplough(c); }
+                    self.map.road[c] = 0; self.map.wear[c] = 0;
                     if *age == 40 { self.map.tree[c] = 0; self.map.grass[c] /= 3; self.map.scorch[c] = self.map.scorch[c].max(140); }
                 }
             }
@@ -341,7 +409,8 @@ impl World {
         self.gloom = (self.gloom + 0.10).min(0.7);
         // Those who saw the cloud lose the wish to fight for a generation.
         for s in 1..self.states.slots() { if let Some(s) = self.states.at_mut(s) { s.horror = 1.0; } }
-        for t in 1..self.towns.slots() { if let Some(t) = self.towns.at_mut(t) { let d = t.pos.distance(pos); t.dread = (t.dread + if d < r * 3.0 { 0.75 } else { 0.18 }).min(1.0); if d < r * 3.0 || t.scar.is_none() { t.scar = Some(Peril::Atom); } } }
+        let all: Vec<(Id, f32)> = self.towns.iter().map(|(i, t)| (i, t.pos.distance(pos))).collect();
+        for (t, d) in all { self.fear(t, Peril::Atom, if d < r * 3.0 { 0.75 } else { 0.18 }); }
         self.scare(pos, r * 2.6, 200);
     }
     fn blast(&mut self, pos: Vec2, r: f32, front: &mut f32, atom: bool, peril: Peril) -> bool {

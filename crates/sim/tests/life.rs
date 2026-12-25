@@ -9,7 +9,7 @@ fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.cl
 fn generations_of_ordinary_life() {
     let mut w = world(2, 256, [2; 4]);
     let start = w.people.len();
-    let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; 17], std::collections::BTreeSet::new());
+    let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; Kind::ALL.len()], std::collections::BTreeSet::new());
     let mut traders = 0;
     for _ in 0..140 {
         run(&mut w, 1);
@@ -185,4 +185,25 @@ fn grain_is_sown_and_brought_in() {
     let tilled: std::collections::BTreeSet<u32> = w.fields.iter().flat_map(|(_, f)| f.cells.iter().copied()).collect();
     let furrows = w.map.crop.iter().filter(|&&c| c != 0).count();
     assert!(furrows <= tilled.len(), "{furrows} cells look like fields, only {} are", tilled.len());
+}
+
+/// Roads wind up a mountain instead of climbing its walls, and a harbour stands where its builders can walk to.
+#[test]
+fn roads_and_harbours_are_within_reach() {
+    let (mut paved, mut steep, mut stages, mut waiting) = (0, 0, 0, 0);
+    for (seed, shape) in [(31, Shape::Highlands), (33, Shape::Archipelago), (35, Shape::Twins), (36, Shape::Twins)] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, ..Default::default() });
+        run(&mut w, 90);
+        for c in 0..w.map.len() { if w.map.road[c] != 0 && w.map.depth(c) <= 0.0 { paved += 1; steep += (w.map.pitch(c) > 1.9) as u32; } }
+        let docks: Vec<Building> = w.buildings.iter().filter(|(_, b)| b.kind == Kind::Dock && b.town.some()).map(|x| x.1.clone()).collect();
+        for b in docks {
+            stages += 1;
+            waiting += (b.done < 1.0 && w.tick > b.since + YEAR * 5) as u32;
+            let (home, c) = (w.towns[b.town].pos, w.map.cell(b.pos));
+            assert!(w.route(home, c, false, true).is_some(), "nobody can walk to the landing stage at {}", b.pos);
+        }
+    }
+    println!("{steep} of {paved} road cells are steep, {waiting} of {stages} landing stages were never finished");
+    assert!(paved > 1500 && steep * 100 < paved, "{steep} of {paved} road cells are steep");
+    assert!(stages > 5 && waiting == 0, "{waiting} of {stages}");
 }

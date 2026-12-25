@@ -814,7 +814,9 @@ fn dress<F: Floor, const FREE: bool>(col: &mut [u32], dep: &mut [f32], veil: Opt
             let (a, b) = (_mm_loadu_si128(a.add(k) as *const _), _mm_loadu_si128(b.add(k) as *const _));
             let (l, r) = (_mm_maddubs_epi16(_mm_unpacklo_epi8(a, b), down), _mm_maddubs_epi16(_mm_unpackhi_epi8(a, b), down));
             let mut s = _mm_add_epi16(_mm_slli_epi16::<3>(l), _mm_mullo_epi16(_mm_sub_epi16(r, l), _mm_loadu_si128(EIGHTHS[(q >> 13 & 7) as usize].as_ptr() as *const _)));
-            if !FREE && let Some(v) = veil { s = _mm_mulhi_epu16(s, _mm_set1_epi16(((255 - v[i]) as u16 * 257) as i16)); }
+            // The colour here has the veil in it already, and mixing takes a part of that away: under a bright cloud people would
+            // look like soot. With the square of what the veil lets through they stand out as much as they should.
+            if !FREE && let Some(v) = veil { let t = 256 - v[i] as u32; s = _mm_mulhi_epu16(s, _mm_set1_epi16((t * t - 1) as u16 as i16)); }
             let cover = _mm_shufflelo_epi16::<0xff>(s);
             let keep = _mm_sub_epi16(all, _mm_add_epi16(cover, _mm_srli_epi16::<8>(cover)));
             let old = _mm_mulhi_epu16(_mm_slli_epi16::<2>(_mm_cvtepu8_epi16(_mm_cvtsi32_si128(*c as i32))), keep);
@@ -835,7 +837,7 @@ fn dress<F: Floor, const FREE: bool>(col: &mut [u32], dep: &mut [f32], veil: Opt
         u += du;
         if !FREE && z <= dep[i] { continue; }
         let (k, f, g) = ((q >> 16).clamp(0, last) as usize, (q >> 13 & 7) as u32, down as u32);
-        let thin = veil.map_or(256, |v| 256 - v[i] as u32);
+        let thin = veil.map_or(256, |v| { let t = 256 - v[i] as u32; t * t >> 8 });
         let side = |k: usize, j: usize| rows[0][k][j] as u32 * (8 - g) + rows[1][k][j] as u32 * g;
         let s: [u32; 5] = std::array::from_fn(|j| (side(k, j) * (8 - f) + side(k + 1, j) * f) * thin >> 8);
         let keep = 16384 - (s[3] + (s[3] >> 8));

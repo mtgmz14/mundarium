@@ -524,6 +524,8 @@ impl World {
             for &t in &self.states[f].towns {
                 let Some(u) = self.towns.get(t) else { continue };
                 if u.moving { continue; }
+                // Where everything has just been carried off there is nothing to fetch.
+                if self.lore.looted.get(&t).is_some_and(|&x| self.tick - x < YEAR * if self.states[id].culture == Culture::Tazgar { 4 } else { 1 }) { continue; }
                 for &m in &self.states[id].towns {
                     let v = &self.towns[m];
                     if v.people.len() < 24 || v.hunger > 0.5 || v.moving { continue; }
@@ -573,7 +575,7 @@ impl World {
         let v = &self.towns[from];
         if v.people.len() < 20 || v.moving || self.parties.iter().any(|(_, p)| p.from == from) { return; }
         let (pos, here) = (v.pos, self.land[self.map.cell(v.pos)]);
-        let target = self.towns.iter().filter(|(_, t)| t.state != id && t.stock[0] > 50.0 && !t.moving && self.land[self.map.cell(t.pos)] == here && !matches!(self.pact(id, t.state), Pact::Ally | Pact::Trade | Pact::Truce) && self.opinion(id, t.state) < 12.0)
+        let target = self.towns.iter().filter(|(i, t)| t.state != id && t.stock[0] > 50.0 && !t.moving && self.lore.looted.get(i).is_none_or(|&x| self.tick - x > YEAR * 2) && self.land[self.map.cell(t.pos)] == here && !matches!(self.pact(id, t.state), Pact::Ally | Pact::Trade | Pact::Truce) && self.opinion(id, t.state) < 12.0)
             .map(|(i, t)| (i, t.pos.distance(pos) + if t.walled { 30.0 } else { 0.0 } - (t.stock[0] * 0.02).min(20.0) + if t.culture == Culture::Tazgar { 20.0 } else { 0.0 })).filter(|x| x.1 < 95.0).min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((target, _)) = target else { return };
         let men = self.levy(from, 0.24, 18);
@@ -593,7 +595,9 @@ impl World {
             let quiet = (self.tick - w.calm) as f32 / YEAR as f32;
             let tired = a.weariness.min(b.weariness) + a.weariness.max(b.weariness) * 0.4 + (a.horror + b.horror) * 0.7;
             let ruin = (a.people as f32).min(b.people as f32) < 30.0;
-            let p = 0.004 + if tired > 0.45 { 0.10 * (tired - 0.30) } else { 0.0 } + smooth(3.0, 9.0, quiet) * 0.09 + smooth(8.0, 26.0, years) * 0.05 + if w.score.abs() > 45.0 { 0.03 } else { 0.0 } + if ruin { 0.02 } else { 0.0 };
+            // Whoever has what the war was about sees no reason to go on.
+            let won = w.cause != Cause::Alliance && self.towns.get(w.over).is_some_and(|t| t.state == w.a);
+            let p = 0.004 + if tired > 0.45 { 0.10 * (tired - 0.30) } else { 0.0 } + smooth(3.0, 9.0, quiet) * 0.09 + smooth(8.0, 26.0, years) * 0.05 + if w.score.abs() > 45.0 { 0.03 } else { 0.0 } + if ruin { 0.02 } else { 0.0 } + if won { 0.06 } else { 0.0 };
             if years > 1.5 && self.rng.chance(p) { self.wars.remove(i); self.make_peace(&w); continue; }
             i += 1;
         }
@@ -633,7 +637,12 @@ impl World {
         let pop = t.people.len() as f32;
         let guard = (t.jobs[Job::Soldier as usize] as f32 / pop * 2.5).min(0.14);
         let rule = if lead & tr::CRUEL != 0 { 0.10 } else { 0.0 } - if lead & tr::KIND != 0 { 0.07 } else { 0.0 } - if lead & tr::CHARMING != 0 { 0.06 } else { 0.0 } + if s.culture == Culture::Skarn && t.wealth < 0.0 { 0.07 } else { 0.0 };
-        let want = 0.60 * (1.0 - t.mood) + 0.18 * (0.6 - mood) + t.hunger * 0.28 + if cap { 0.0 } else { far + over + alien } + weary * 0.14 + rule - guard - if s.known.has(Tech::Law) { 0.05 } else { 0.0 } + if t.discord > self.tick { 0.55 } else { 0.0 } - 0.06;
+        // Large realms grow old: after a few generations nobody in the provinces remembers why they belong together.
+        let age = self.tick.saturating_sub(s.broken) as f32 / YEAR as f32;
+        let old = if s.towns.len() >= 4 { smooth(70.0, 190.0, age) * 0.12 } else { 0.0 };
+        // After a disaster people cling to their own, but blame a stranger.
+        let kin = if t.culture == s.culture { t.dread * 0.07 } else { 0.0 };
+        let want = 0.60 * (1.0 - t.mood) + 0.18 * (0.6 - mood) + t.hunger * 0.28 - kin + if cap { 0.0 } else { far + over + alien + old } + weary * 0.14 + rule - guard - if s.known.has(Tech::Law) { 0.05 } else { 0.0 } + if t.discord > self.tick { 0.55 } else { 0.0 } - 0.06;
         let (state, culture, pos, mine, founded) = (t.state, t.culture, t.pos, s.culture, t.founded);
         let u = lerp(t.unrest, want.clamp(0.0, 1.2), 0.035);
         self.towns[id].unrest = u;

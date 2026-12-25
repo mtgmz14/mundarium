@@ -13,15 +13,15 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub enum Way { Up, Down }
 use Way::*;
 
-const CHAR: u32 = 0x2f2823; const ASH: u32 = 0x4a4137; const HOLE: u32 = 0x2a231c;
+pub(super) const CHAR: u32 = 0x2f2823; pub(super) const ASH: u32 = 0x4a4137; pub(super) const HOLE: u32 = 0x2a231c;
 const FLOOR: (u32, u8) = (0x94785a, mat::PLANK);
 
-fn dim((hex, m): (u32, u8), k: f32) -> (u32, u8) { let f = |s: u32| (((hex >> s & 255) as f32 * k) as u32).min(255) << s; (f(16) | f(8) | f(0), m) }
+pub(super) fn dim((hex, m): (u32, u8), k: f32) -> (u32, u8) { let f = |s: u32| (((hex >> s & 255) as f32 * k) as u32).min(255) << s; (f(16) | f(8) | f(0), m) }
 
 /// Part of a wall: where it begins and ends along the wall, and how high it is there.
-type Piece = (f32, f32, f32, f32);
+pub(super) type Piece = (f32, f32, f32, f32);
 /// Pieces of a wall from `a` towards `c`; seen from outside they run from right to left.
-fn wall(b: &mut Builder, a: Vec3, c: Vec3, thick: f32, pieces: &[Piece], out: (u32, u8), inn: (u32, u8)) {
+pub(super) fn wall(b: &mut Builder, a: Vec3, c: Vec3, thick: f32, pieces: &[Piece], out: (u32, u8), inn: (u32, u8)) {
     let d = (c - a).normalize_or(Vec3::Z);
     let inward = vec3(-d.z, 0.0, d.x) * thick;
     for &(t0, t1, h0, h1) in pieces {
@@ -36,7 +36,7 @@ fn wall(b: &mut Builder, a: Vec3, c: Vec3, thick: f32, pieces: &[Piece], out: (u
     }
 }
 /// A broken wall `l` long between corners `h0` and `h1` high, in `n` pieces: it sags in the middle and has steps.
-fn broken(b: &mut Builder, l: f32, n: usize, h0: f32, h1: f32, sag: f32) -> Vec<Piece> {
+pub(super) fn broken(b: &mut Builder, l: f32, n: usize, h0: f32, h1: f32, sag: f32) -> Vec<Piece> {
     let mut out: Vec<Piece> = vec![];
     let mut last = h0;
     for i in 0..n {
@@ -50,19 +50,19 @@ fn broken(b: &mut Builder, l: f32, n: usize, h0: f32, h1: f32, sag: f32) -> Vec<
     out
 }
 /// Corners of a house, the front wall first.
-fn corners(at: Vec3, w: f32, l: f32) -> [Vec3; 4] { let (x, z) = (w * 0.5, l * 0.5); [vec3(x, 0., -z), vec3(x, 0., z), vec3(-x, 0., z), vec3(-x, 0., -z)].map(|p| at + p) }
-fn round(at: Vec3, r: f32, n: usize) -> Vec<Vec3> { (0..n).map(|i| { let a = (i as f32 - 0.5) / n as f32 * TAU; at + vec3(a.cos(), 0.0, a.sin()) * r }).collect() }
+pub(super) fn corners(at: Vec3, w: f32, l: f32) -> [Vec3; 4] { let (x, z) = (w * 0.5, l * 0.5); [vec3(x, 0., -z), vec3(x, 0., z), vec3(-x, 0., z), vec3(-x, 0., -z)].map(|p| at + p) }
+pub(super) fn round(at: Vec3, r: f32, n: usize) -> Vec<Vec3> { (0..n).map(|i| { let a = (i as f32 - 0.5) / n as f32 * TAU; at + vec3(a.cos(), 0.0, a.sin()) * r }).collect() }
 
 /// Stones, tiles and splinters on the floor.
-fn rubble(b: &mut Builder, at: Vec3, w: f32, l: f32, n: usize, cols: [(u32, u8); 2]) {
+pub(super) fn rubble(b: &mut Builder, at: Vec3, w: f32, l: f32, n: usize, cols: [(u32, u8); 2]) {
     for i in 0..n {
         let (x, z, s, yaw, flat) = ((b.rnd() - 0.5) * w, (b.rnd() - 0.5) * l, 0.07 + 0.10 * b.rnd(), b.rnd() * PI, 0.45 + 0.5 * b.rnd());
         b.col(cols[i % 2]).at(at + vec3(x, 0.0, z), yaw, |q| { q.block(Vec3::ZERO, vec3(s * 1.5, s * flat, s), vec2(0.82, 0.74)); });
     }
 }
-fn heap(b: &mut Builder, at: Vec3, r: Vec3, col: (u32, u8)) { b.col(col).blob(at, r, 3, 7, 0.5); }
+pub(super) fn heap(b: &mut Builder, at: Vec3, r: Vec3, col: (u32, u8)) { b.col(col).blob(at, r, 3, 7, 0.5); }
 /// Slab of a roof that has come down in one piece, leaning from `a` to `c`.
-fn slab(b: &mut Builder, a: Vec3, c: Vec3, wide: f32, col: (u32, u8)) {
+pub(super) fn slab(b: &mut Builder, a: Vec3, c: Vec3, wide: f32, col: (u32, u8)) {
     let d = c - a;
     let l = d.length();
     let flat = vec3(-d.z, 0.0, d.x).normalize_or(Vec3::Z);
@@ -269,6 +269,7 @@ fn shaft(b: &mut Builder, at: Vec3, r0: f32, r1: f32, h: f32, n: usize, thick: f
 
 /// A building of this kind before it is finished, or after its end.
 pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
+    if kind == Kind::Wonder { return super::wonders::wonder(c, if way == Up { super::wonders::Look::Rising } else { super::wonders::Look::Fallen }); }
     let k = kit(c, e);
     let stone = !matches!((c, e), (Culture::Yrven, _) | (Culture::Tazgar | Culture::Halmar, 0 | 1));
     mesh(|b| {
@@ -418,6 +419,7 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
                 if way == Up { b.boxy(Vec3::Y * 0.3, vec3(0.36, 1.2, 0.36)); }
                 else { b.boxy(Vec3::Y * 0.3, vec3(0.34, 0.46, 0.34)).boxy(vec3(0.06, 0.76, 0.03), vec3(0.18, 0.12, 0.22)).beam(vec3(0.42, 0.10, -0.55), vec3(0.74, 0.10, 0.28), 0.27); rubble(b, Vec3::ZERO, 1.9, 1.9, 6, [(STONE, 0), (0xc9c0aa, 0)]); }
             }
+            Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
     })
 }

@@ -91,50 +91,57 @@ fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_to
 }
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
-    let (mut w, id, p) = settled(7, 14);
-    let n = w.towns[id].buildings.len();
-    let before = w.map.height.clone();
-    w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
-    run(&mut w, 200);
-    let left = w.towns.get(id).map_or(0, |t| t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count());
-    assert!(left < n, "all {n} buildings stand");
-    let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
-    assert!(moved > 20, "only {moved} cells moved");
-    assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Havoc { peril: Peril::Quake, ruins, .. } if ruins as usize >= n - left)), "and is written down with the houses it took");
-    // The rubble stays for a while, but not where people live.
-    let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
-    let fresh = rubble(&w);
-    run(&mut w, YEAR * 8);
-    println!("{fresh} ruins, {} eight years later, {} people", rubble(&w), w.towns.get(id).map_or(0, |t| t.people.len()));
-    assert!(fresh >= 3 && rubble(&w) * 3 <= fresh, "{fresh} ruins, {} eight years later", rubble(&w));
+    // How many houses give way depends on where they happen to stand, so three towns are shaken.
+    let (mut fresh, mut later) = (0, 0);
+    for seed in [7, 9, 16] {
+        let (mut w, id, p) = settled(seed, 14);
+        let n = w.towns[id].buildings.len();
+        let before = w.map.height.clone();
+        w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
+        run(&mut w, 200);
+        let left = w.towns.get(id).map_or(0, |t| t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count());
+        assert!(left < n, "all {n} buildings stand");
+        let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
+        assert!(moved > 20, "only {moved} cells moved");
+        assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::Havoc { peril: Peril::Quake, ruins, .. } if ruins as usize >= n - left)), "and is written down with the houses it took");
+        // The rubble stays for a while, but not where people live.
+        let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
+        fresh += rubble(&w);
+        run(&mut w, YEAR * 8);
+        later += rubble(&w);
+        println!("{} of {n} buildings gone, {fresh} ruins so far, {later} of them eight years later, {} people", n - left, w.towns.get(id).map_or(0, |t| t.people.len()));
+    }
+    assert!(fresh >= 9 && later * 3 <= fresh, "{fresh} ruins, {later} eight years later");
 }
 /// What a bomb has brought down lies there as rubble, black from the fire. Survivors stay away from the poisoned middle of
 /// their town.
 #[test]
 fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
-    let (mut w, id, p) = settled(16, 70);
-    let houses = w.towns[id].buildings.len();
-    let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
-    let before = near(&w, 15.0);
-    w.cast(Power::Atom, p, p, 0).unwrap();
-    run(&mut w, 200);
-    let ruins = near(&w, 15.0) - before;
-    println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
-    assert!(ruins >= 8, "{ruins} ruins of {houses} buildings");
-    assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
-    // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.
-    for (i, b) in w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 15.0) {
-        assert!(b.town.none() && !b.ready());
-        assert!(w.towns.iter().all(|(_, t)| !t.buildings.contains(&i)));
-    }
-    assert_eq!(near(&w, 2.5), 0, "a house in the crater");
-    // Nobody meets friends or gathers for a journey in the crater.
     let (mut idle, mut all) = (0, 0);
-    for _ in 0..60 {
-        run(&mut w, 30);
-        for (_, q) in w.people.iter() { if q.town == id { all += 1; idle += (q.pos.distance(p) < 4.0 && matches!(q.plan, Plan::Meet | Plan::Stroll | Plan::Party)) as u32; } }
+    for seed in [16, 21, 9] {
+        let (mut w, id, p) = settled(seed, 70);
+        let houses = w.towns[id].buildings.len();
+        let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
+        let before = near(&w, 15.0);
+        w.cast(Power::Atom, p, p, 0).unwrap();
+        run(&mut w, 200);
+        let ruins = near(&w, 15.0) - before;
+        println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
+        assert!(ruins * 5 >= houses && ruins >= 8, "{ruins} ruins of {houses} buildings");
+        assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
+        // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.
+        for (i, b) in w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 15.0) {
+            assert!(b.town.none() && !b.ready());
+            assert!(w.towns.iter().all(|(_, t)| !t.buildings.contains(&i)));
+        }
+        assert_eq!(near(&w, 2.5), 0, "a house in the crater");
+        // Nobody meets friends or gathers for a journey in the crater.
+        for _ in 0..60 {
+            run(&mut w, 30);
+            for (_, q) in w.people.iter() { if q.town == id { all += 1; idle += (q.pos.distance(p) < 4.0 && matches!(q.plan, Plan::Meet | Plan::Stroll | Plan::Party)) as u32; } }
+        }
+        println!("{idle} of {all} idle in the crater so far");
     }
-    println!("{idle} of {all} idle in the crater");
     assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }
 #[test]
@@ -269,4 +276,33 @@ fn radiation_can_be_cleansed() {
     assert!(n > 5000);
     for _ in 0..30 { w.cast(Power::Cleanse, p, p, 2).unwrap(); }
     assert!(dirt(&w) * 5 < n);
+}
+/// A closed sky is a slow curse: the grass goes first, then the harvest, and only rain sent from above ends it early.
+#[test]
+fn a_drought_withers_the_land_until_rain_is_sent() {
+    let (mut w, town, p) = settled(16, 40);
+    let r = Power::Drought.radius(1);
+    let grass = |w: &World| { let v: Vec<f32> = w.map.disc(p, r * 0.6).iter().filter(|x| !w.map.is_water(x.0)).map(|x| w.map.grass[x.0] as f32).collect(); v.iter().sum::<f32>() / v.len() as f32 };
+    let droughts = |w: &World| w.hazards.iter().filter(|h| matches!(h, Hazard::Drought { .. })).count();
+    let before = grass(&w);
+    w.cast(Power::Drought, p, p, 1).unwrap();
+    assert_eq!(droughts(&w), 1);
+    assert!(w.parched(p) > 0.9, "the town lies in the middle of it");
+    run(&mut w, YEAR / 2);
+    let after = grass(&w);
+    assert!(after < before * 0.6, "the grass was {before} and is {after}");
+    // The same curse over the same place makes it longer, and there is an end to that.
+    w.cast(Power::Drought, p, p, 1).unwrap();
+    assert_eq!(droughts(&w), 1);
+    let mut refused = false;
+    for _ in 0..6 { refused |= w.cast(Power::Drought, p, p, 1) == Err(Refusal::Enough); }
+    assert!(refused, "it can be made longer without end");
+    let mut sent = 0;
+    while droughts(&w) > 0 && sent < 8 { w.cast(Power::Rain, p, p, 2).unwrap(); sent += 1; run(&mut w, 400); }
+    assert!(droughts(&w) == 0 && sent <= 5, "{sent} rains did not end it");
+    assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::DroughtEnded { rain: true, .. })), "nobody noticed who sent the rain");
+    assert!(w.towns.get(town).is_some_and(|t| t.awe > 0.2), "no gratitude for the rain");
+    // The sea does not dry up.
+    let sea = place(&w, 3.0, |w, c| w.map.water[c] == 0.0 && w.map.height[c] < -0.4);
+    assert_eq!(w.cast(Power::Drought, sea, sea, 1), Err(Refusal::NeedsLand));
 }

@@ -9,4 +9,5 @@ pub mod models;
 pub mod noise;
 pub mod scene;
 pub mod shells;
+pub mod wonders;
 pub mod soft;

@@ -29,11 +29,22 @@ pub struct Paint {
 }
 
 /// Everything the light depends on at one moment.
-pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, pub near: Shade, /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
+pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, /** Sharp shadows around the eye, and around the place where it was before or will be soon. */ pub near: [Shade; 2], /** Which of the two came last. */ pub last: usize, /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
 
 impl Light {
     /// The land of a chunk has moved.
-    pub fn mend(&mut self, g: &Ground, x: usize, z: usize) { for s in [&mut self.wide, &mut self.near, &mut self.hills] { s.mend(g, x, z, CHUNK); } }
+    pub fn mend(&mut self, g: &Ground, x: usize, z: usize) { let [a, b] = &mut self.near; for s in [&mut self.wide, a, b, &mut self.hills] { s.mend(g, x, z, CHUNK); } }
+    /// The sharp tables, the finer one first.
+    #[inline(always)]
+    fn sharp(&self) -> [&Shade; 2] { let [a, b] = &self.near; if b.w > 1 && b.res > a.res || a.w < 2 { [b, a] } else { [a, b] } }
+    /// Samples to a cell of the best sharp table that covers a whole picture, 0 if there is none.
+    pub fn grain(&self, g: &Ground, lv: usize, tx: usize, tz: usize) -> f32 {
+        let a = glam::vec2((tx * span(lv)) as f32, (tz * span(lv)) as f32);
+        let b = (a + (LAND - 1) as f32 / texels(lv)).min(glam::vec2(g.map.w as f32, g.map.h as f32));
+        self.sharp().into_iter().find(|t| t.holds(a, b)).map_or(0.0, |t| t.res)
+    }
+    /// How much of the sun reaches a point.
+    pub fn sun(&self, p: glam::Vec3) -> f32 { let [a, b] = self.sharp(); a.sun(p).or_else(|| b.sun(p)).or_else(|| self.wide.sun(p)).unwrap_or(1.0) }
 }
 type C3 = [F4; 3];
 #[inline(always)] fn c3(v: [f32; 4]) -> C3 { [F4::all(v[0]), F4::all(v[1]), F4::all(v[2])] }
@@ -41,6 +52,23 @@ type C3 = [F4; 3];
 #[inline(always)] fn mul3(a: C3, k: F4) -> C3 { [a[0] * k, a[1] * k, a[2] * k] }
 /// A soft wave between 0 and 1 with a period of one.
 #[inline(always)] fn sway(x: F4) -> F4 { let t = (x - x.floor() - 0.5).abs() * 2.0; t * t * (F4::all(3.0) - t * 2.0) }
+
+/// Foam drawn out along the current. The pattern lies along the nearest two of four directions: if it turned with every
+/// point, it would be torn wherever the river bends.
+fn threads(t: (&Tiled, f32), x: f32, z: f32, vx: f32, vz: f32) -> f32 {
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const AXES: [(f32, f32); 4] = [(1.0, 0.0), (D, D), (0.0, 1.0), (-D, D)];
+    let l = (vx * vx + vz * vz).max(1e-6);
+    let (mut sum, mut all) = (0.0, 0.0);
+    for (i, (c, s)) in AXES.into_iter().enumerate() {
+        let a = vx * c + vz * s;
+        let w = a * a / l - 0.5;
+        if w <= 0.0 { continue; }
+        let k = t.0.at((x * c + z * s) * 0.42 * t.1 + i as f32 * 31.0, (z * c - x * s) * 2.3 * t.1 + i as f32 * 17.0);
+        sum += w * ((k >> 8 & 255) as f32 * 0.6 + (k >> 24) as f32 * 0.4); all += w;
+    }
+    sum / (all * 255.0)
+}
 
 /// Picture without repetition; samples stop at its edge.
 struct Still<'a> { px: &'a [[u8; 4]], w: usize, mx: i32, my: i32 }
@@ -63,10 +91,10 @@ fn four(t: (&Tiled, f32), x: [f32; 4], z: f32, off: f32) -> [F4; 4] {
 }
 
 pub const ROW: usize = LAND + 2;
-/// Smooth values along one row of texels: elevation, depth of water, speed of the current, normal x and z, openness.
-pub struct Row { pub y: [f32; ROW], pub depth: [f32; ROW], pub run: [f32; ROW], pub nx: [f32; ROW], pub nz: [f32; ROW], pub open: [f32; ROW] }
+/// Smooth values along one row of texels: elevation, depth of water, current x and z, normal x and z, openness.
+pub struct Row { pub y: [f32; ROW], pub depth: [f32; ROW], pub vx: [f32; ROW], pub vz: [f32; ROW], pub nx: [f32; ROW], pub nz: [f32; ROW], pub open: [f32; ROW] }
 impl Row {
-    pub fn new() -> Row { Row { y: [0.0; ROW], depth: [0.0; ROW], run: [0.0; ROW], nx: [0.0; ROW], nz: [0.0; ROW], open: [0.0; ROW] } }
+    pub fn new() -> Row { Row { y: [0.0; ROW], depth: [0.0; ROW], vx: [0.0; ROW], vz: [0.0; ROW], nx: [0.0; ROW], nz: [0.0; ROW], open: [0.0; ROW] } }
     pub fn fill(&mut self, g: &Ground, x: f32, z: f32, step: f32, all: bool) {
         let v = (z * FINE as f32).clamp(0.0, g.fh as f32 - 1.001);
         let (iz, fz) = (v as usize, v.fract());
@@ -79,19 +107,19 @@ impl Row {
         let (n0, n1) = (&g.norm[o0..o0 + g.fw], &g.norm[o1..o1 + g.fw]);
         // Values change only where a new fine square begins.
         let mut at = usize::MAX;
-        let (mut a, mut b) = ([0.0f32; 6], [0.0f32; 6]);
+        let (mut a, mut b) = ([0.0f32; 7], [0.0f32; 7]);
         for i in 0..ROW {
             let u = (u0 + k * i as f32).clamp(0.0, top);
             let ix = u as usize;
             let f = u - ix as f32;
             if ix != at {
-                let col = |q: usize| -> [f32; 6] {
+                let col = |q: usize| -> [f32; 7] {
                     let m = |a: f32, b: f32| a + (b - a) * fz;
                     let y = m(f0[q], f1[q]);
                     let d = m(w0[q][1], w1[q][1]);
-                    if !all { return [y, d, 0.0, 0.0, 0.0, 0.0]; }
+                    if !all { return [y, d, 0.0, 0.0, 0.0, 0.0, 0.0]; }
                     let c = |i: usize| m(n0[q][i] as f32, n1[q][i] as f32) * (1.0 / 255.0);
-                    [y, d, m(w0[q][2], w1[q][2]).hypot(m(w0[q][3], w1[q][3])), c(0) * 2.0 - 1.0, c(1) * 2.0 - 1.0, c(2)]
+                    [y, d, m(w0[q][2], w1[q][2]), m(w0[q][3], w1[q][3]), c(0) * 2.0 - 1.0, c(1) * 2.0 - 1.0, c(2)]
                 };
                 a = if at.wrapping_add(1) == ix && at != usize::MAX { b } else { col(ix) };
                 b = col(ix + 1);
@@ -99,7 +127,7 @@ impl Row {
             }
             let m = |q: usize| a[q] + (b[q] - a[q]) * f;
             self.y[i] = m(0); self.depth[i] = m(1);
-            if all { self.run[i] = m(2); self.nx[i] = m(3); self.nz[i] = m(4); self.open[i] = m(5); }
+            if all { self.vx[i] = m(2); self.vz[i] = m(3); self.nx[i] = m(4); self.nz[i] = m(5); self.open[i] = m(6); }
         }
     }
 }
@@ -264,6 +292,7 @@ impl Painter<'_> {
                 let mut way = F4::all(0.0);
                 if roads {
                     let (fa, fb, gr, cl, mg, ma_) = (f[1].arr(), f[3].arr(), grain.arr(), clump.arr(), m[1].arr(), m[3].arr());
+                    let (up, tall) = (ny.arr(), y.arr());
                     let mut c = [[0.0f32; 4]; 3];
                     let mut on = [0.0f32; 4];
                     for q in 0..4 {
@@ -282,8 +311,16 @@ impl Painter<'_> {
                             let cc = cu.floor();
                             let d = ((cu - cc - 0.5).abs() * 2.0).max((cv - cr - 0.5).abs() * 2.0);
                             let near = if lv == 3 { 0.35 } else { 1.0 };
-                            sett += ((0.72 + 0.42 * hash2(cc, cr)) * (0.42 + 0.58 * smf(0.98, 0.72, d)) - 0.86) * near;
-                            warm = hash2(cc + 7.0, cr + 7.0);
+                            let mut stone = (0.72 + 0.42 * hash2(cc, cr)) * (0.42 + 0.58 * smf(0.98, 0.72, d));
+                            // Setts would slide down a steep slope. Steps are cut there instead, each at one height.
+                            let steep = smf(0.85, 0.72, up[q]);
+                            if steep > 0.0 {
+                                let s = tall[q] * 4.6 + (mg[q] - 0.5) * 0.7;
+                                let k = s.floor();
+                                stone += ((0.80 + 0.26 * hash2(k, 5.3)) * (0.40 + 0.60 * smf(0.0, 0.30, s - k)) - stone) * steep;
+                            }
+                            sett += (stone - 0.86) * near;
+                            warm = hash2(cc + 7.0, cr + 7.0) * (1.0 - steep);
                         }
                         sett *= (0.96 + gr[q] * 0.22) * (1.0 - 0.28 * smf(0.62, 0.42, rr) * rg);
                         let k = smf(0.35, 0.65, rg);
@@ -322,7 +359,8 @@ impl Painter<'_> {
                 let under = F4::all(0.0).lt(d);
                 let mut code = (F4::all(127.0) + d * 50.0).max(F4::all(1.0)).min(F4::all(127.0));
                 if under.bits() != 0 {
-                    let run = F4::read(&row.run[i..]);
+                    let (vx, vz) = (F4::read(&row.vx[i..]), F4::read(&row.vz[i..]));
+                    let run = (vx * vx + vz * vz).sqrt();
                     let deep = sm(0.15, 5.5, d + (m[1] - 0.5) * 0.9).sqrt();
                     let body = mix3(pal(17), pal(18), deep);
                     // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
@@ -336,7 +374,14 @@ impl Painter<'_> {
                     // Whatever grew there has long since turned to dark silt.
                     let silt = lush + faded + woods;
                     let floor: C3 = std::array::from_fn(|s| (col[s] + silt * [0.082, 0.098, 0.060][s]) * 0.80);
-                    let wet = mix3(floor, body, thick);
+                    let mut wet = mix3(floor, body, thick);
+                    // White water where a river falls.
+                    let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d);
+                    if F4::all(0.01).lt(rush).bits() != 0 {
+                        let (r, vx, vz) = (rush.arr(), vx.arr(), vz.arr());
+                        let s: [f32; 4] = std::array::from_fn(|q| if r[q] <= 0.01 { 0.0 } else if lv < 3 { r[q] * 0.42 } else { let top = 0.80 - 0.32 * r[q]; smf(top - 0.13, top + 0.17, threads(midt, xs[q], z, vx[q], vz[q])) * r[q].sqrt() });
+                        wet = mix3(wet, pal(19), F4::read(&s) * 0.80);
+                    }
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
                     let z0 = F4::all(0.0);
                     lush = F4::pick(under, z0, lush); faded = F4::pick(under, z0, faded); woods = F4::pick(under, z0, woods);
@@ -344,10 +389,14 @@ impl Painter<'_> {
                     // Ice grows from the banks and leaves the current open until the frost is hard; see `light`.
                     temp = F4::pick(under, warmth + floe[3] * 2.6 + f[3] * 0.9 + d.max(F4::all(0.0)).min(F4::all(2.0)) * 2.4 + run * 9.0 + sm(2.0, 7.0, d) * 5.0 + 1.45, temp);
                     lie = F4::pick(under, F4::all(0.92) - sm(0.80, 0.97, m[2]) * 0.30 + (f[1] - 0.5) * 0.12, lie);
-                    // Rivers keep out of the range where surf rolls.
-                    let surf = (d * 50.0).min(F4::all(127.0)).max(sm(0.03, 0.12, run) * 80.0);
                     // Between land and a river lie the numbers of deep water, which is smooth, and not those of the foam at a beach.
-                    code = F4::pick(under, F4::all(255.0) - surf, code);
+                    // On a flat beach one number is as wide as a hand. A little sand strewn in keeps the foam from lying in steps.
+                    let sand = f[0] * 37.0 + f[1] * 91.0 + f[2] * 53.0;
+                    let sand = sand - sand.floor() - 0.5;
+                    // Rivers keep out of the range where surf rolls. They leave it at once: a slow change would run through all
+                    // of its numbers and draw a white thread across the water.
+                    let surf = (d * 50.0).min(F4::all(127.0)).max(F4::pick(F4::all(0.07).lt(run + sand * 0.02), F4::all(80.0), F4::all(0.0)));
+                    code = F4::pick(under, (F4::all(255.0) - surf + sand).max(F4::all(128.0)).min(F4::all(255.0)), code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();
                 let byte = |v: F4, k: f32| (v.max(F4::all(0.0)) * k + 0.5).min(F4::all(255.0)).ints();
@@ -441,7 +490,8 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
     let tint = l.map.as_deref().filter(|_| l.over > 0.0).map(|o| Still::new(o, w, h));
     let veil = one(glam::Vec3::splat(0.25) + e.sky * 0.9 + e.sun_col * 0.22);
     let mut row = Row::new();
-    let mut shade = [0.0f32; ROW];
+    let mut shade = [[0.0f32; ROW]; 2];
+    let tables = l.sharp();
     let k_tone = TONE as f32 / TONE_TOP;
     let soft = if lv >= 3 { 0.22 } else { 0.50 };
     let rim = [1.9, 1.3, 0.7, 0.4][lv.min(3)] * if lv > 3 { 0.6 } else { 1.0 };
@@ -449,9 +499,11 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
         let z = oz + j as f32 * step;
         row.fill(g, ox, z, step, false);
         // Shadows from the sharp table around the viewer, otherwise from the one of the whole map.
-        let mut have = lv >= 2 && l.near.line(ox, z, step, &mut shade[..LAND]);
-        if !have { have = l.wide.line(ox, z.min(h as f32), step, &mut shade[..LAND.min(((w as f32 - ox) / step) as usize + 1)]); }
-        if !have { shade.fill(-1e6); }
+        // Pictures at the edge of the map know nothing beyond it.
+        let (n, inside) = (LAND.min(((w as f32 - ox) / step) as usize + 1), z.min(h as f32));
+        let mut from = |t: &Shade| { let [dark, lit] = &mut shade; t.line(ox, inside, step, [&mut dark[..n], &mut lit[..n]]) };
+        let have = lv >= 2 && tables.iter().any(|t| from(t)) || from(&l.wide);
+        for s in &mut shade { if have { let end = s[n - 1]; s[n..].fill(end); } else { s.fill(-1e6); } }
         let mut i = r[0] & !3;
         while i < r[2].min(LAND) {
             let at = |v: &[[u8; 4]]| -> [u32; 4] { std::array::from_fn(|k| v.get(j * LAND + i + k).map_or(0, |b| u32::from_le_bytes(*b))) };
@@ -464,7 +516,10 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             let lift = F4::new((rest[0] >> 24 & 1) as f32, (rest[1] >> 24 & 1) as f32, (rest[2] >> 24 & 1) as f32, (rest[3] >> 24 & 1) as f32) * CROWN;
             let depth = F4::read(&row.depth[i..]);
             let y = F4::read(&row.y[i..]) + depth.max(F4::all(0.0));
-            let vis = F4::all(1.0) - sm(0.05, 0.05 + soft, F4::read(&shade[i..]) - y - lift);
+            // The sun goes down behind something between two heights that lie the wider apart the farther away it is.
+            let (dark, lit) = (F4::read(&shade[0][i..]), F4::read(&shade[1][i..]));
+            let t = sat((lit - y - lift - 0.05) / (lit - dark + soft));
+            let vis = F4::all(1.0) - t * t * (F4::all(3.0) - t * 2.0);
             let water = F4::all(0.5).lt(a[3]);
             let degrees = c[0] * 80.0 - 40.0 + e.heat;
             // Snow comes gently, ice has a rim. From afar the rim is finer than a texel, which shows as much of it as falls there.
@@ -537,11 +592,11 @@ mod tests {
         for (name, day, dark) in [("noon", 0.5, false), ("night", 0.0, true)] {
             let env = Env::new(0.0, day, 0.95, -8.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
             let lamps = vec![[if dark { 0.3 } else { 0.0 }; 3]; g.map.w * g.map.h];
-            let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, wide: Shade::default(), near: Shade::default(), hills: Shade::default(), map: None, over: 0.0 };
+            let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, wide: Shade::default(), near: Default::default(), last: 0, hills: Shade::default(), map: None, over: 0.0 };
             let size = vec2(g.map.w as f32, g.map.h as f32);
             let none = |_: &mut Shade| {};
             let wide = best(Box::new(|| { l.wide.begin(Vec2::ZERO, size, 2.0, env.sun); l.wide.advance(&g, &none, None, 1e6); }));
-            let near = best(Box::new(|| { l.near.begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun); l.near.advance(&g, &none, Some(&l.wide), 1e6); }));
+            let near = best(Box::new(|| { l.near[0].begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun); l.near[0].advance(&g, &none, Some(&l.wide), 1e6); }));
             println!("{name}: shadows of the whole map {wide:.1} ms, sharp ones {near:.1} ms");
             for lv in [0, 1, 3, 5] {
                 let (tx, tz) = ((at.x / span(lv) as f32) as usize, (at.y / span(lv) as f32) as usize);
@@ -554,8 +609,8 @@ mod tests {
                 let step = 1.0 / texels(lv);
                 let (ox, oz) = ((tx * span(lv)) as f32, (tz * span(lv)) as f32);
                 let c = best(Box::new(|| for j in 0..LAND { row.fill(&g, ox, oz + j as f32 * step, step, false); std::hint::black_box(&row.y); }));
-                let mut shade = [0.0f32; ROW];
-                let d = best(Box::new(|| for j in 0..LAND { std::hint::black_box(l.wide.line(ox, (oz + j as f32 * step).min(size.y), step, &mut shade[..LAND])); std::hint::black_box(&shade); }));
+                let mut shade = [[0.0f32; ROW]; 2];
+                let d = best(Box::new(|| for j in 0..LAND { let [dark, lit] = &mut shade; std::hint::black_box(l.wide.line(ox, (oz + j as f32 * step).min(size.y), step, [&mut dark[..LAND], &mut lit[..LAND]])); std::hint::black_box(&shade); }));
                 println!("  level {lv}: painting {a:.2} ms, lighting {b:.2} ms, of which elevation {c:.2} and shadows {d:.2}");
             }
         }

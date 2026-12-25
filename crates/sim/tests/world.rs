@@ -73,7 +73,11 @@ fn worlds_of_the_first_format_still_open() {
     assert_eq!((head.year, head.size, head.seed), (70, 128, 5));
     assert_eq!((w.people.len(), w.towns.len(), w.states.len()), (head.people as usize, head.towns as usize, head.states as usize));
     assert_eq!(format!("{:016x}", essence(&w)), include_str!("data/format-1.txt").trim());
+    // It comes from a time before worlds had a memory: what it must have seen is filled in, and not told again.
+    assert!(w.lore.firsts != 0 && w.lore.crowd as usize == w.people.len() && w.lore.town > 0);
+    let told = w.chronicle.count;
     run(&mut w, 1200);
+    assert!(!w.chronicle.entries.iter().rev().take((w.chronicle.count - told) as usize).any(|e| matches!(e.fact, mundarium_sim::chronicle::Fact::FirstChild { .. } | mundarium_sim::chronicle::Fact::FirstHarvest { .. })), "an old world has no first child");
     assert!(!w.people.is_empty());
 }
 
@@ -87,9 +91,10 @@ fn stored_names_keep_their_numbers() {
         (0..100).map_while(one).map(|v| { let s = format!("{v:?}"); s[..s.find([' ', '(']).unwrap_or(s.len())].to_string() }).collect::<Vec<_>>().join(" ")
     }
     let list = [
-        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned"),
+        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned ClimeBegan ClimeEnded DroughtBegan DroughtEnded FamineEnded First FirstChild FirstHarvest Grown Crowd Waned WonderBegun WonderDone WonderLost"),
         ("cause", names::<Cause>(), "Border Raid Forest Hunger Conquest Betrayal Liberation Revenge Ore Discord Slain Alliance"),
-        ("peril", names::<Peril>(), "Fire Flood Tsunami Storm Tornado Quake Volcano Meteor Plague Famine Bomb Atom Beam Gas Radiation Frost War"),
+        ("peril", names::<Peril>(), "Fire Flood Tsunami Storm Tornado Quake Volcano Meteor Plague Famine Bomb Atom Beam Gas Radiation Frost War Drought"),
+        ("clime", names::<Clime>(), "Cold Warm Dry Wet"),
         ("fate", names::<Fate>(), "Age Hunger Illness Battle Wound Peril Beast Birth Sudden"),
         ("culture", names::<Culture>(), "Halmar Tazgar Yrven Skarn"),
         ("rule", names::<Rule>(), "Dynasty Horde Council Guild"),
@@ -104,11 +109,11 @@ fn stored_names_keep_their_numbers() {
         ("plan", names::<Plan>(), "None Stroll Sleep Work Haul Fight Flee Party Join Trade Meet Pray Douse"),
         ("life", names::<Life>(), "Born Married Child Moved Founded Crowned Fought Slew Survived Widowed Genius Healed"),
         ("beast", names::<Beast>(), "Deer Bison Goat Boar Wolf Bear Sheep Cattle Horse"),
-        ("kind", names::<Kind>(), "Hall House Granary Smithy Craft Market Barracks Shrine School Dock Mine Mill Tower Wall Gate Factory Monument"),
+        ("kind", names::<Kind>(), "Hall House Granary Smithy Craft Market Barracks Shrine School Dock Mine Mill Tower Wall Gate Factory Monument Wonder"),
         ("pact", names::<Pact>(), "None Truce Trade Ally"),
         ("errand", names::<Errand>(), "Conquer Raid Defend Settle Move Refuge Home Scout"),
         ("sky", names::<Sky>(), "Rain Storm Snow Ash"),
-        ("hazard", names::<Hazard>(), "Tornado Quake Volcano Meteor Bomb Blast Wave Beam Fallout"),
+        ("hazard", names::<Hazard>(), "Tornado Quake Volcano Meteor Bomb Blast Wave Beam Fallout Drought"),
     ];
     for (what, now, before) in list { assert!(now.starts_with(before), "{what}: {now}"); }
 }

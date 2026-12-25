@@ -1,7 +1,8 @@
 //! Long runs without graphics: a table of one history, or statistics over many.
 use crate::{arg, num, preview, save_png};
-use mundarium_sim::{culture::Culture, map::*, model::*, util::{Id, Rng}, world::*};
+use mundarium_sim::{chronicle::Fact, culture::Culture, map::*, model::*, util::{Id, Rng}, world::*};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 fn cfg(seed: u64) -> WorldCfg {
@@ -110,12 +111,12 @@ pub fn one() {
 /// What one long history was like, as numbers that can be compared between worlds. Kept in small files, so that worlds
 /// may be simulated on many computers and put together later.
 #[derive(Serialize, Deserialize)]
-struct Tale { seed: u64, shape: String, size: u16, years: Vec<YearStat>, /** News worth telling in every year. */ told: Vec<u16>, tally: Tally, /** Fingerprint of the world at the end. */ digest: u64, ms: f32, worst: f32 }
+struct Tale { seed: u64, shape: String, size: u16, years: Vec<YearStat>, /** News worth telling in every year. */ told: Vec<u16>, /** How often each kind of news was told. */ facts: BTreeMap<String, u32>, tally: Tally, /** Fingerprint of the world at the end. */ digest: u64, ms: f32, worst: f32 }
 impl Tale {
     fn live(seed: u64, years: u64) -> Tale {
         let t = Instant::now();
         let mut w = World::new(cfg(seed));
-        let (mut worst, mut seen, mut told) = (0.0f32, w.chronicle.count, vec![]);
+        let (mut worst, mut seen, mut told, mut facts) = (0.0f32, w.chronicle.count, vec![], BTreeMap::<String, u32>::new());
         for _ in 0..years {
             let t = Instant::now();
             for _ in 0..YEAR { w.tick(); w.fx.clear(); }
@@ -123,9 +124,10 @@ impl Tale {
             let fresh = (w.chronicle.count - seen) as usize;
             seen = w.chronicle.count;
             told.push(w.chronicle.entries.iter().rev().take(fresh).filter(|e| e.weight >= 2).count() as u16);
+            for e in w.chronicle.entries.iter().rev().take(fresh) { *facts.entry(word(&e.fact)).or_default() += 1; }
         }
         if let Some(dir) = arg("--shots") { save_png(&format!("{dir}/end-{seed}.png"), w.map.w, w.map.h, &picture(&w)); }
-        Tale { seed, shape: format!("{:?}", w.cfg.map.shape), size: w.cfg.map.size, years: w.years.clone(), told, tally: w.tally.clone(), digest: w.digest(), ms: t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst }
+        Tale { seed, shape: format!("{:?}", w.cfg.map.shape), size: w.cfg.map.size, years: w.years.clone(), told, facts, tally: w.tally.clone(), digest: w.digest(), ms: t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst }
     }
     fn end(&self) -> &YearStat { self.years.last().unwrap() }
     /// Kind of land, in the language of the documents.
@@ -139,6 +141,10 @@ impl Tale {
     fn epoch(&self, e: u8) -> Option<u32> { self.years.iter().find(|y| y.epoch >= e).map(|y| y.year) }
     /// Longest stretch of years without any news worth telling.
     fn dull(&self) -> u32 { let (mut now, mut most) = (0, 0); for &n in &self.told { now = if n == 0 { now + 1 } else { 0 }; most = most.max(now); } most }
+    /// The same after the first two centuries, when an old world may fall asleep.
+    fn dull_late(&self) -> u32 { let (mut now, mut most) = (0, 0); for &n in self.told.iter().skip(200) { now = if n == 0 { now + 1 } else { 0 }; most = most.max(now); } most }
+    /// How far the number of people swings once the world is grown up: the highest against the lowest.
+    fn swing(&self) -> f32 { let l: Vec<f32> = self.years[self.years.len() / 2..].iter().map(|y| y.people.iter().sum::<u32>() as f32).collect(); l.iter().copied().fold(0.0, f32::max) / l.iter().copied().fold(f32::MAX, f32::min).max(1.0) }
     fn news(&self) -> f32 { self.told.iter().map(|&n| n as f32).sum::<f32>() / self.told.len() as f32 }
     fn line(&self) -> String {
         let (y, a, n) = (self.end(), &self.tally, self.years.len());
@@ -202,6 +208,10 @@ fn report(r: &[Tale]) {
     for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?} per 100 years: wars begun {}, towns taken {}, towns lost {}, fallen in battle {}", per(&|a| a.began[k]), per(&|a| a.took[k]), per(&|a| a.gave[k]), per(&|a| a.slain[k]))); }
     out.push(format!("deaths: age {:.0}%, hunger {:.0}%, illness {:.0}%, battle {:.0}%, disasters {:.0}%, beasts {:.0}%", part(r, |a| a.by_age), part(r, |a| a.by_hunger), part(r, |a| a.by_illness), part(r, |a| a.by_battle), part(r, |a| a.by_peril), part(r, |a| a.by_beast)));
     out.push(format!("states {}, years with a war {:.0}%, news per year {}, longest silence {} years", span(&|t| t.late(|y| y.states as f32)), avg(&|t| t.late(|y| (y.wars > 0) as u8 as f32)) * 100.0, span(&|t| t.news()), span(&|t| t.dull() as f32)));
+    out.push(format!("longest silence after year 200 {} years, people at the height against the low point {}", span(&|t| t.dull_late() as f32), span(&|t| t.swing())));
+    let mut all = BTreeMap::<&str, u32>::new();
+    for t in r { for (k, v) in &t.facts { *all.entry(k).or_default() += v; } }
+    out.push(format!("news per 100 years: {}", all.iter().map(|(k, v)| format!("{k} {:.1}", *v as f32 * 100.0 / years / n)).collect::<Vec<_>>().join(", ")));
     out.push(format!("ms per tick {}, slowest year {}", span(&|t| t.ms), span(&|t| t.worst)));
     for l in &out[r.len()..] { println!("{l}"); }
     if let Some(p) = arg("--save") { std::fs::write(p, out.join("\n") + "\n").unwrap(); }
@@ -214,6 +224,12 @@ fn report(r: &[Tale]) {
         std::fs::write(p, rows.join("\n") + "\n").unwrap();
     }
     if let Some(p) = arg("--chart") { std::fs::write(p, chart(r)).unwrap(); }
+}
+/// Name of a piece of news, with the detail that tells two kinds of it apart.
+fn word(f: &Fact) -> String {
+    let s = format!("{f:?}");
+    let name = s[..s.find([' ', '(']).unwrap_or(s.len())].to_string();
+    match f { Fact::ClimeBegan { clime, .. } => format!("{name}-{clime:?}"), Fact::Disaster { peril, .. } | Fact::Havoc { peril, .. } | Fact::Exodus { peril, .. } => format!("{name}-{peril:?}"), _ => name }
 }
 fn part(r: &[Tale], f: impl Fn(&Tally) -> u32) -> f32 { r.iter().map(|t| f(&t.tally) as f32).sum::<f32>() * 100.0 / r.iter().map(|t| t.tally.deaths as f32).sum::<f32>().max(1.0) }
 

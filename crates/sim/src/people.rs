@@ -46,8 +46,11 @@ impl World {
         // Food comes from the common store; whoever is far away lives off the land.
         let need = RATION * dt * if age < 14.0 { 0.6 } else { 1.0 } * if self.people[id].plan == Plan::Sleep { 0.8 } else { 1.0 };
         let mut fed = false;
-        if let Some(t) = self.towns.get_mut(town) && t.stock[0] >= need { t.stock[0] -= need; t.food_out[0] += need; fed = true; }
-        else if self.map.grass[c] > 60 && self.rng.chance(0.22) { self.map.grass[c] -= 20; fed = true; }
+        // When the barn is nearly empty some come away with nothing, and it is always the same ones.
+        let last = (self.people[id].seed >> 9 & 0xff) as f32 / 255.0;
+        if let Some(t) = self.towns.get_mut(town) && t.stock[0] >= need + t.people.len() as f32 * RATION * 0.03 * last { t.stock[0] -= need; t.food_out[0] += need; fed = true; }
+        // Travellers know where to look. In a hungry town everybody digs for roots, and soon there are none left.
+        else if self.map.grass[c] > 60 && { let road = self.people[id].party.some(); self.rng.chance(if road { 0.62 } else { 0.30 }) } { self.map.grass[c] -= 20; fed = true; }
 
         let rad = self.map.rad[c] as f32 / 255.0;
         let house = self.people[id].home.some();
@@ -56,17 +59,23 @@ impl World {
         let known = self.towns.get(town).map(|t| t.state).and_then(|s| self.states.get(s)).map_or(Known::default(), |s| s.known);
         let (tm, tblessed) = self.towns.get(town).map_or((0.5, false), |t| (t.mood, t.blessed > now));
         let p = &mut self.people[id];
-        p.hunger = (p.hunger + if fed { -0.12 } else { 0.034 }).clamp(0.0, 1.0);
+        // Half a ration means half hungry, not a slow slide into starvation, so that a lean year weakens a town and only an
+        // empty one kills it.
+        p.hunger = if fed { p.hunger * 0.90 } else { p.hunger + (1.0 - p.hunger) * 0.075 };
+        if p.hunger < 0.01 { p.hunger = 0.0; }
         if p.plan != Plan::Sleep { p.tired = (p.tired + 0.052 * (1.0 + night * 0.8)).min(1.4); }
         p.dose = (p.dose * 0.9985 + rad * 0.040).min(3.0);
         let mut loss = 0.0;
         let mut fate = Fate::Hunger;
-        if p.hunger > 0.92 { loss += 4.5; }
+        // The very young and the old give way first.
+        if p.hunger > 0.55 { loss += (p.hunger - 0.55) * 17.0 * if (6.0..=55.0).contains(&age) { 1.0 } else { 1.9 }; }
         if cold > 0.0 && !house && !p.inside { loss += cold * 0.05; if loss < 1.0 { fate = Fate::Peril(Peril::Frost); } }
         if p.dose > 0.55 { loss += (p.dose - 0.5) * 9.0; fate = Fate::Peril(Peril::Radiation); }
         if loss == 0.0 && p.hp < 100.0 { p.hp = (p.hp + if p.sick > 0 { 0.0 } else if tblessed { 6.0 } else { 2.2 }).min(100.0); }
         let want = 0.30 + 0.32 * tm + if house { 0.12 } else { -0.05 } - p.hunger * 0.5 + if p.spouse.some() { 0.08 } else { 0.0 } + if p.is(tr::CALM) { 0.05 } else { 0.0 } - p.dose * 0.3 - if p.sick > 0 { 0.25 } else { 0.0 };
-        p.mood = lerp(p.mood, want.clamp(0.0, 1.0), 0.06);
+        // Joy grows slowly, grief comes at once.
+        let want = want.clamp(0.0, 1.0);
+        p.mood = lerp(p.mood, want, if want < p.mood { 0.12 } else { 0.05 });
         let (sick, plan, spouse) = (p.sick, p.plan, p.spouse);
         if loss > 0.0 && self.hurt(id, loss, fate) { return; }
 
@@ -177,6 +186,7 @@ impl World {
         let kid = self.people.add(k);
         self.towns[town].people.push(kid);
         self.tally.births += 1;
+        self.first_child(kid, town);
         let year = self.year();
         for q in [id, father] { if let Some(q) = self.people.get_mut(q) { q.born_kids += 1; q.kids.push(kid); q.story.push((year, Life::Child)); } }
         self.fx.push(Fx::Birth(pos));
@@ -343,8 +353,8 @@ impl World {
         let lazy = if p.is(tr::LAZY) { 0.30 } else if p.is(tr::DILIGENT) { 0.05 } else { 0.14 };
         if self.rng.chance(lazy) {
             if self.people[id].is(tr::DEVOUT) || self.rng.chance(0.25) {
-                let shrine = self.towns[town].buildings.iter().copied().find(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && matches!(b.kind, Kind::Shrine | Kind::Monument)));
-                if let Some(b) = shrine { self.go_to_building(id, b, Plan::Pray, 0); return; }
+                let holy: Vec<Id> = self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && matches!(b.kind, Kind::Shrine | Kind::Monument | Kind::Wonder))).collect();
+                if !holy.is_empty() { let b = holy[self.rng.below(holy.len())]; self.go_to_building(id, b, Plan::Pray, 0); return; }
             }
             let q = heart + self.in_disc(4.0);
             let c = self.dry(q, heart);
@@ -362,14 +372,20 @@ impl World {
         if roofs.is_empty() { None } else { Some(roofs[who.slot() % roofs.len()]) }
     }
     fn in_disc_of(&self, id: Id, r: f32) -> Vec2 { let a = (id.0 % 628) as f32 * 0.01; vec2(m::cos(a), m::sin(a)) * r }
+    /// Whether one can stay at a place for a while: it is neither poisoned nor burning nor under water.
+    pub(crate) fn bearable(&self, p: Vec2) -> bool { let c = self.map.cell(p); self.map.rad[c] < POISONED && self.map.lava[c] <= 0.0 && self.map.fire[c] == 0 && self.map.depth(c) < 0.4 }
     /// Where a town comes together: in its middle, or, while that is poisoned, burning or under water, by the nearest house
-    /// where one can stand in safety.
+    /// where one can stand in safety, or, if there is no such house left, on the nearest good ground outside.
     pub fn square(&self, town: Id) -> Vec2 {
         let t = &self.towns[town];
-        let safe = |p: Vec2| { let c = self.map.cell(p); self.map.rad[c] < POISONED && self.map.lava[c] <= 0.0 && self.map.fire[c] == 0 && self.map.depth(c) < 0.4 };
+        let safe = |p: Vec2| self.bearable(p);
         if safe(t.pos) { return t.pos; }
         let homely = |b: &&Building| b.ready() && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) && safe(b.pos);
-        t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(homely).map(|b| b.pos).min_by(|a, b| a.distance_squared(t.pos).total_cmp(&b.distance_squared(t.pos))).unwrap_or(t.pos)
+        let house = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(homely).map(|b| b.pos).min_by(|a, b| a.distance_squared(t.pos).total_cmp(&b.distance_squared(t.pos)));
+        let land = self.land[self.map.cell(t.pos)];
+        let outside = || (2..24).flat_map(|k| (0..12).map(move |i| (k as f32 * 2.0, (i as f32 + 0.5 * (k % 2) as f32) * std::f32::consts::TAU / 12.0))).map(|(d, a)| t.pos + vec2(m::cos(a), m::sin(a)) * d)
+            .find(|&p| self.map.inside(p) && safe(p) && { let c = self.map.cell(p); self.land[c] == land && self.map.occ[c] == 0 && self.map.depth(c) < 0.08 });
+        house.or_else(outside).unwrap_or(t.pos)
     }
     /// Something has happened that brings people out into the streets, and out of their beds: they come to the square.
     pub(crate) fn rally(&mut self, town: Id) {
@@ -477,8 +493,16 @@ impl World {
             }
             Job::Builder => {
                 let t = &self.towns[town];
-                let site = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 || b.hp < 0.8)).min_by(|&a, &b| self.buildings[a].pos.distance_squared(pos).total_cmp(&self.buildings[b].pos.distance_squared(pos)));
-                match site { Some(b) => self.go_to_building(id, b, Plan::Work, 7), None => { let j = if self.rng.chance(0.5) { Job::Woodcutter } else { Job::Forager }; self.find_work(id, j, pos, town, tpos, radius) } }
+                // Every other builder has the great work for a trade; the rest see to whatever is nearest, but no site waits for ever.
+                let great = if id.slot().is_multiple_of(2) { t.buildings.iter().copied().find(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Wonder && b.done < 1.0)) } else { None };
+                let mut sites: Vec<(f32, Id)> = t.buildings.iter().filter_map(|&b| self.buildings.get(b).map(|x| (b, x))).filter(|(_, b)| b.done < 1.0 || b.hp < 0.8)
+                    .map(|(i, b)| (if great == Some(i) { f32::MIN } else { b.pos.distance(pos) - (self.tick - b.since.min(self.tick)) as f32 / YEAR as f32 * if b.done < 1.0 { 4.0 } else { 0.0 } }, i)).collect();
+                sites.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                // A site cut off by water or fire must not keep everybody from the others.
+                for &(_, b) in sites.iter().take(3) { if self.go_to_building(id, b, Plan::Work, 7) { return true; } }
+                if !sites.is_empty() { return false; }
+                let j = if self.rng.chance(0.5) { Job::Woodcutter } else { Job::Forager };
+                self.find_work(id, j, pos, town, tpos, radius)
             }
             Job::Smith | Job::Artisan | Job::Scholar | Job::Healer => {
                 let ok = |k: Kind| match job { Job::Smith => matches!(k, Kind::Smithy | Kind::Factory), Job::Artisan => matches!(k, Kind::Craft | Kind::Factory), Job::Scholar => k == Kind::School, _ => k == Kind::Shrine };
@@ -560,6 +584,8 @@ impl World {
                 let season = self.season();
                 let better = known.farm() + tools * 0.30 + match culture { Culture::Halmar => 0.20, Culture::Skarn => 0.20, _ => 0.0 };
                 let rest = if known.has(Tech::Rotation) { 1 } else { 2 };
+                let year = self.yield_of_the_year();
+                let mut first = false;
                 if let Some(f) = self.fields.get_mut(goal) {
                     f.worked = self.tick + 30;
                     if !f.sown && !(0.44..0.55).contains(&season) { f.sown = true; f.grown = 0.04; }
@@ -568,12 +594,14 @@ impl World {
                         // Whoever lives among rocks carries soil up to the terraces by the basket.
                         let least = if culture == Culture::Skarn { 0.46 } else { 0.0 };
                         for &c in &f.cells { let c = c as usize; sum += 0.35 + (self.map.fert[c] as f32 / 255.0).max(least) * 0.95; self.map.fert[c] = self.map.fert[c].saturating_sub(rest); }
-                        load = Some((Good::Food, sum * 4.5 * f.grown.min(1.05) * better));
+                        load = Some((Good::Food, sum * 4.5 * f.grown.min(1.05) * better * year));
+                        first = true;
                         // The same hands put the winter seed into the ground; it sleeps under the snow until spring.
                         f.sown = season > 0.5; f.grown = if f.sown { 0.04 } else { 0.0 }; f.idle = 0;
                     }
                 }
                 self.paint_field(goal);
+                if first { self.first_harvest(pos, town, state); }
             }
             1 => {
                 // Nobody knows the forest like those who never cut it.
@@ -636,7 +664,7 @@ impl World {
                     if b.done < 1.0 {
                         let labour = b.kind.cost(b.epoch).2;
                         b.done = (b.done + 54.0 * k / labour).min(1.0);
-                        if b.done >= 1.0 { b.since = self.tick; self.fx.push(Fx::Built(p, half)); }
+                        if b.done >= 1.0 { let begun = std::mem::replace(&mut b.since, self.tick); self.fx.push(Fx::Built(p, half)); self.completed(goal, begun); }
                     } else { b.hp = (b.hp + 0.2).min(1.0); }
                 }
             }

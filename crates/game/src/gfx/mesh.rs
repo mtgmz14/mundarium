@@ -96,6 +96,19 @@ impl Builder {
         self.tris.retain(|t| { i += 1; i <= from || t.iter().any(|v| back.transform_point3(Vec3::from_array(v.pos)).y < y) });
         self
     }
+    /// Shows what is made by `f` from the inside as well, darker by `shade`: for walls that are still open at the top.
+    pub fn lined(&mut self, shade: f32, f: impl FnOnce(&mut Self)) -> &mut Self {
+        let from = self.tris.len();
+        f(self);
+        for i in from..self.tris.len() {
+            let back = |v: Vertex| Vertex { normal: [-v.normal[0], -v.normal[1], -v.normal[2], v.normal[3]], color: [0, 1, 2, 3].map(|k| if k < 3 { (v.color[k] as f32 * shade) as u8 } else { v.color[k] }), ..v };
+            let [a, b, c] = self.tris[i];
+            // Glass and fire have no other side.
+            if matches!(a.color[3], mat::WINDOW | mat::GLOW) { continue; }
+            self.tris.push([back(a), back(c), back(b)]);
+        }
+        self
+    }
     /// Beam between two points.
     pub fn beam(&mut self, a: Vec3, b: Vec3, w: f32) -> &mut Self {
         let d = b - a;

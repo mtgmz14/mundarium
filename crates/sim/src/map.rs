@@ -154,6 +154,8 @@ impl Map {
         lerp(lerp(self.height[c], self.height[c + 1], u), lerp(self.height[c + self.w], self.height[c + self.w + 1], u), v)
     }
     #[inline] pub fn is_water(&self, c: usize) -> bool { self.water[c] > self.height[c] }
+    /// How many of the eight cells around lie under water.
+    pub fn shores(&self, c: usize) -> usize { self.neighbors8(c).filter(|&n| self.depth(n) > 0.02).count() }
     /// Whether a place is on a road, or on the way across the corner between two cells of a road that touch only there:
     /// bridges run from corner to corner as well.
     pub fn on_road(&self, p: Vec2) -> bool {
@@ -175,6 +177,8 @@ impl Map {
         let h = self.height[c];
         [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter_map(|&(a, b)| self.idx(x + a, y + b)).map(|n| (self.height[n] - h).abs()).fold(0.0, f32::max)
     }
+    /// How steep the way over a cell is for feet and wheels: the bed of a river does not count, its water does.
+    pub fn pitch(&self, c: usize) -> f32 { let h = self.surface(c); self.neighbors4(c).map(|n| (self.surface(n) - h).abs()).fold(0.0, f32::max) }
     #[inline] pub fn celsius(&self, c: usize) -> f32 { self.temp[c] as f32 * 0.25 - 22.0 }
     #[inline] pub fn biome(&self, c: usize) -> Biome { Biome::from_u8(self.biome[c]) }
     /// Visits cells whose centres lie within `r` of `p`, in row order. The closure gets the index and the distance.

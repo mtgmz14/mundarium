@@ -142,8 +142,8 @@ impl Sound {
                 }
                 Fx::Curse(p, _, k) => {
                     let mut also = |snd, loud, rate, wait, rest| self.from(ear, p, 150.0, snd, loud, rate, wait, rest);
-                    also(Snd::Curse, 0.36, [1.0, 0.84, 1.12][k.min(2) as usize], 0.0, 1.3);
-                    match k { 0 => { also(Snd::Crow, 0.34, 1.0, 0.4, 0.0); also(Snd::Crow, 0.24, 0.9, 1.7, 2.5); } 1 => also(Snd::Crash, 0.24, 0.62, 0.05, 0.5), _ => also(Snd::Flies, 0.36, 1.0, 0.3, 2.5) }
+                    also(Snd::Curse, 0.36, [1.0, 0.84, 1.12, 0.94][k.min(3) as usize], 0.0, 1.3);
+                    match k { 0 => { also(Snd::Crow, 0.34, 1.0, 0.4, 0.0); also(Snd::Crow, 0.24, 0.9, 1.7, 2.5); } 1 => also(Snd::Crash, 0.24, 0.62, 0.05, 0.5), 3 => { also(Snd::Steam, 0.40, 0.62, 0.05, 1.0); also(Snd::Gust, 0.24, 0.62, 0.8, 2.5); } _ => also(Snd::Flies, 0.36, 1.0, 0.3, 2.5) }
                 }
                 Fx::Cheer(p) => self.from(ear, p, 40.0, Snd::Cheer, 0.26, 1.0, next(), 1.2),
                 Fx::LavaBomb(p, _) => self.from(ear, p, 150.0, Snd::Boom, 0.32, 0.8, next(), 0.22),

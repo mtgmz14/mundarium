@@ -1,6 +1,7 @@
 //! Weather, fire, water, lava, gas, plants and animals.
 use crate::chronicle::{Fate, Peril};
 use crate::map::*;
+use crate::path::PITCH;
 use crate::model::*;
 use crate::util::*;
 use crate::world::World;
@@ -26,7 +27,7 @@ impl World {
                 let p = vec2(self.rng.f() * self.map.w as f32, self.rng.f() * self.map.h as f32);
                 let c = self.map.cell(p);
                 // Dry country sees less rain.
-                if self.rng.f() < 0.25 + self.map.moist[c] as f32 / 255.0 * 0.9 {
+                if self.rng.f() < 0.25 + self.map.moist[c] as f32 / 255.0 * 0.9 && self.parched(p) < 0.2 {
                     let t = self.celsius_now(c);
                     let kind = if t < 0.5 { Sky::Snow } else if t > 11.0 && self.rng.chance(0.24) { Sky::Storm } else { Sky::Rain };
                     let (r, power, life) = (self.rng.range(13.0, 27.0), self.rng.range(0.35, 0.7), self.rng.int(700, 2100) as u32);
@@ -118,7 +119,7 @@ impl World {
     pub fn dryness(&self, c: usize) -> f32 {
         let t = self.celsius_now(c);
         if t < -1.0 { return 0.10; }
-        (1.02 - self.map.moist[c] as f32 / 255.0 * 0.92 + (t - 15.0) * 0.014 - self.wet * 0.14).clamp(0.05, 1.3)
+        (1.02 - self.map.moist[c] as f32 / 255.0 * 0.92 + (t - 15.0) * 0.014 - self.wet * 0.14 + self.parched(self.map.center(c)) * 0.34).clamp(0.05, 1.35)
     }
     pub fn ignite(&mut self, c: usize, heat: f32) -> bool {
         if self.map.fire[c] != 0 || self.map.scorch[c] > 190 || self.burning.len() > 9000 { return false; }
@@ -394,6 +395,7 @@ impl World {
         const PARTS: usize = 150;
         let n = self.map.len();
         let i = self.tick as usize % PARTS;
+        let thirst = self.hazards.iter().any(|h| matches!(h, Hazard::Drought { .. }));
         for c in i * n / PARTS..(i + 1) * n / PARTS {
             let mut dirty = 0u8;
             if self.map.rad[c] > 0 {
@@ -413,12 +415,14 @@ impl World {
                 let k = self.rng.round(0.6 + wear as f32 * 0.045) as u8;
                 self.map.wear[c] = wear.saturating_sub(k);
                 // Paths are lines, not fields of mud: a cell with paths all around it stays trodden grass.
-                if wear > 105 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).count() < 4 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
+                if wear > 105 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.pitch(c) < PITCH && self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).count() < 4 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
                 if self.map.road[c] == 1 && self.map.wear[c] < 18 && self.rng.chance(0.20) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
                 if (wear / 16) != (self.map.wear[c] / 16) { dirty |= DIRTY_GROUND; }
             }
             // Paved roads that nobody uses any more fall apart as well, only slower. Bridges stand.
             else if self.map.road[c] != 0 && self.rng.chance(if self.map.road[c] == 1 { 0.10 } else { 0.012 }) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
+            // Slabs do not stay on a rock face.
+            if self.map.road[c] != 0 && self.map.depth(c) <= 0.0 && self.map.pitch(c) > PITCH + 0.5 && self.rng.chance(0.25) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
             if self.map.scorch[c] > 0 {
                 let k = if self.map.biome[c] == Biome::Ash as u8 { 1 } else { 5 };
                 self.map.scorch[c] = self.map.scorch[c].saturating_sub(k);
@@ -427,11 +431,13 @@ impl World {
             if self.map.biome[c] == Biome::Ash as u8 {
                 if self.map.lava[c] <= 0.0 { self.map.fert[c] = self.map.fert[c].saturating_add(2); if self.map.fert[c] >= 60 { self.map.classify(c); dirty |= DIRTY_GROUND; } }
             } else if self.map.crop[c] == 0 && self.map.fert[c] < self.map.soil[c] { self.map.fert[c] += 1; }
+            // A river that has moved leaves strips of old fields between its arms. Nobody goes there to plough.
+            if self.map.crop[c] != 0 && self.map.shores(c) >= 5 { self.unplough(c); }
             else if self.map.fert[c] > self.map.soil[c] && self.rng.chance(0.3) { self.map.fert[c] -= 1; }
             let t = self.celsius_now(c);
             let blight = self.map.scorch[c] as f32 * 0.8 + self.map.rad[c] as f32;
             if t > 3.0 && self.map.crop[c] == 0 && self.map.occ[c] == 0 {
-                let want = (self.map.natural_grass(c) as f32 * (1.0 - blight / 255.0).max(0.0) * (1.0 - self.map.wear[c] as f32 / 300.0)) as i32;
+                let want = (self.map.natural_grass(c) as f32 * (1.0 - blight / 255.0).max(0.0) * (1.0 - self.map.wear[c] as f32 / 300.0) * if thirst { 1.0 - 0.72 * self.parched(self.map.center(c)) } else { 1.0 }) as i32;
                 let g = self.map.grass[c] as i32;
                 let v = g + ((want - g) as f32 * 0.22) as i32 + (want > g) as i32;
                 if (v - g).abs() > 5 { dirty |= DIRTY_GROUND; }

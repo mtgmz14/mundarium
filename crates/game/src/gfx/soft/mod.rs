@@ -126,7 +126,7 @@ impl Soft {
             let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, view, &self.art, focus, k, veil, 1e6, 1e6);
             let mut next = shop.moment();
             { let (land, shop, d, n) = (&self.land, &shop, Split::new(&mut desks), Split::new(&mut next)); self.pool.run(d.len(), |_, i| unsafe { land.work(d.at(i), shop, &n, 1e6) }); }
-            self.land.collect(next.pop(), desks);
+            self.land.collect(g, next.pop(), desks);
         }
         assert!(!cfg!(test) || !self.land.blank(g), "the ground does not get ready");
         self.land.prepare(g, scene, env, view, ahead, &self.art, &self.pool, focus, k, fog);
@@ -229,18 +229,20 @@ impl Soft {
                         let wind = env.wind.length();
                         let ph = env.time * (1.1 + wind * 3.0) + at.x * 0.55 + at.z * 0.35;
                         let bend = (0.012 + wind * 0.22) * (ph.sin() * 0.7 + (ph * 2.3).sin() * 0.3) * tall * 1.6;
-                        let slope = (-view.fwd.y / (1.0 - view.fwd.y * view.fwd.y).sqrt().max(0.05)) * iw / view.scale;
-                        let put = Put { x0, y0, x1: x0 + im.w as f32 * f, y1: y0 + im.h as f32 * f, z: iw - (im.h as f32 - im.foot.1) * f * slope, up: slope, bend, tint };
+                        let slope = im.lean.1 * iw / view.scale;
+                        let put = Put { x0, y0, x1: x0 + im.w as f32 * f, y1: y0 + im.h as f32 * f, z: iw + iw * iw * im.lean.0 * k.scale - (im.h as f32 - im.foot.1) * f * slope, up: slope, bend, tint };
                         let n = out.late.len() as u32;
                         out.late.push(Late::Stamp { put, image: i as u32 });
                         let bins = &mut out.late_bins;
                         grid.touch(put.x0 - bend.abs(), put.y0, put.x1 + bend.abs(), put.y1, |b| bins[b].push((iw, n)));
                     }
                     s => {
-                        let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else { 0.0 };
+                        // What encloses a place must not be measured in its own shade.
+                        let round = mesh == lib.misc(Misc::Scaffold) || mesh == lib.misc(Misc::Scaffolding);
+                        let own = if matches!(s, Sort::House | Sort::HouseFar) { model.radius * 0.75 } else if round { model.radius * k.scale } else { 0.0 };
                         // Things at rest keep their colours for a while and rarely ask how bright it is.
                         let spot = || {
-                            let vis = if own > 0.0 { [land.sun(real + aside * (own + 0.2) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
+                            let vis = if own > 0.0 { [land.sun(real + aside * (own + if land.crisp(real) { 0.2 } else { 1.1 }) + Vec3::Y * (model.height * 0.30)), land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))] } else { [land.sun(real + Vec3::Y * 0.30); 2] };
                             Spot { sun: vis, lamps: lamp(at.x, at.z), shade: cloud(at.x, at.z) }
                         };
                         // What moves by itself is drawn point by point, the rest is woven.
@@ -322,7 +324,7 @@ impl Soft {
         });
         self.times.parts = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
         self.owed = (self.owed - self.times.parts[5]).max(-20.0);
-        self.land.collect(next.pop(), desks);
+        self.land.collect(g, next.pop(), desks);
         self.grove.collect(seedlings);
         self.crowd.collect(sketches);
         self.times.raster = ms(t);
@@ -406,7 +408,7 @@ impl Soft {
                 self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); });
             }
             drop(shop);
-            self.land.collect(next.pop(), desks);
+            self.land.collect(g, next.pop(), desks);
             self.grove.collect(seedlings);
             let ms = t.elapsed().as_secs_f32() * 1000.0;
             self.times.rest += ms;

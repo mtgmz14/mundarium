@@ -56,7 +56,7 @@ impl Fx {
             let life = match e {
                 Event::Hit(_) => 0.35, Event::Arrow(..) => 0.45, Event::Shot(..) => 0.9, Event::Cannon(..) => 2.4, Event::Built(..) => 1.1, Event::Fell(..) => 1.0, Event::Splash(..) => 0.9,
                 Event::Lightning(_) => 0.70, Event::Ignite(_) => 0.7, Event::Steam(_) => 1.7, Event::Crash(..) => 1.8, Event::Impact(..) => 12.0, Event::Flash(..) => 8.5, Event::Atom(..) => 36.0,
-                Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 2.6][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6][*k as usize % 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
+                Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 2.6][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6, 5.2][*k as usize & 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
                 Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Whirl(_) => continue,
             };
             match e {
@@ -514,6 +514,21 @@ fn fires(b: &mut Brush, s: &Shot) {
         if px > 20.0 && e < 0.4 { let f = (b.t * 0.55 + e * 7.0).fract(); let q = at + vec3((b.t * 2.0 + e * 60.0).sin() * 0.2 + b.wind.x * f, 0.4 + 2.6 * f, (b.t * 1.7 + e * 40.0).cos() * 0.2 + b.wind.y * f); b.glow(q, 0.05, vec3(6.0, 2.2, 0.4), (1.0 - f) / b.halo.max(0.3)); }
     }
 }
+/// Fires that are never allowed to go out in front of a great work.
+fn braziers(b: &mut Brush, s: &Shot, k: &mundarium_sim::view::BuildingView) {
+    let at = vec3(k.pos.x, s.ground.height(k.pos), k.pos.y);
+    let px = b.view.wide_px(at);
+    if px < 5.0 || !b.view.sees(at, 4.0) { return; }
+    let (x, y, z) = match k.culture { Culture::Tazgar => (2.02, 0.56, 0.55), Culture::Skarn => (1.72, 0.98, 1.30), _ => return };
+    let front = vec2(k.angle.cos(), k.angle.sin());
+    for side in [1.0f32, -1.0] {
+        let q = front * x + vec2(-front.y, front.x) * z * side;
+        let p = at + vec3(q.x, y, q.y);
+        flames(b, p, 0.26, 1.0, if px > 26.0 { 4 } else { 2 }, (k.id.0 as i32).wrapping_mul(2) + side as i32, 0.62);
+        b.glow(p + Vec3::Y * 0.12, 0.75, vec3(2.6, 1.05, 0.25), 0.30 * (0.85 + 0.15 * (b.t * 9.0 + side).sin()));
+    }
+    b.lamp(k.pos + front * x, 4.5, vec3(1.0, 0.52, 0.18) * 0.7);
+}
 /// Burning houses and the smoke of hearths and factories.
 fn chimneys(b: &mut Brush, s: &Shot) {
     let cold = smooth(12.0, -6.0, s.frame.heat + s.frame.warm + 8.0);
@@ -523,6 +538,7 @@ fn chimneys(b: &mut Brush, s: &Shot) {
     let hearth = (0.22 + 0.5 * cold + 0.6 * meals).min(1.0);
     for k in &s.frame.buildings {
         let hot = k.burning;
+        if k.kind == Kind::Wonder && k.done >= 1.0 && k.ruin == 0 && !hot { braziers(b, s, k); }
         let works = k.kind == Kind::Factory && k.lit;
         if !hot && !k.lit { continue; }
         if k.ruin > 0 && !hot { continue; }
@@ -618,7 +634,9 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
     let al = s.alpha;
     match z {
         Hazard::Tornado { pos, vel, r, age, life, fire, .. } => tornado(b, s.env.sun, *pos - *vel * (1.0 - al), *r * smooth(0.0, 50.0, *age as f32) * smooth(*life as f32, *life as f32 - 60.0, *age as f32), *fire),
+        // An earthquake shakes the whole picture; a drought is told by yellow fields and dust, see `parched`.
         Hazard::Quake { .. } => {}
+        Hazard::Drought { pos, r, age, left, rained, .. } => parched(b, *pos, *r, smooth(0.0, 60.0, *age as f32) * smooth(0.0, 40.0, *left as f32) * (1.0 - *rained / 120.0).clamp(0.0, 1.0)),
         Hazard::Volcano { pos, age, r, peak, erupt, .. } => volcano(b, s, *pos, *age, *r, *peak, *erupt),
         Hazard::Meteor { pos, r, fuse } => {
             let left = (*fuse as f32 - al).max(0.0) * 0.1;
@@ -665,6 +683,47 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
             let px = b.view.wide_px(mid);
             if px > 9.0 && b.view.sees(mid, *r) { for i in 0..90 { let f = (b.t * 0.12 + h(i, 4, 614)).fract(); let a = h(i, 5, 615) * TAU; let q = c + vec2(a.cos(), a.sin()) * r * h(i, 6, 616).sqrt() + b.wind * f; if !b.g.map.inside(q) { continue; } let at = vec3(q.x, b.g.surface(q) + 6.0 * (1.0 - f), q.y); let sz = 0.04f32.max(0.9 / b.view.wide_px(at)); b.put(Sprite::new(at, sz, vec3(0.75, 0.78, 0.55) * b.amb, 0.7 * k, Pic::Dust).spin(i as f32)); } }
         }
+    }
+}
+/// Land without rain: a pale haze from afar, whirls of dust wandering over the fields and large birds that wait above.
+fn parched(b: &mut Brush, pos: Vec2, r: f32, k: f32) {
+    let mid = b.land(pos);
+    if k < 0.03 || !b.view.sees(mid, r) { return; }
+    let px = b.view.wide_px(mid);
+    let dust = vec3(0.86, 0.73, 0.50);
+    let haze = 0.13 * k * smooth(20.0, 9.0, px);
+    if haze > 0.005 { for i in 0..12 {
+        let a = i as f32 * 2.399 + b.t * 0.012;
+        let q = pos + vec2(a.cos(), a.sin()) * r * ((i as f32 + 0.5) / 12.0).sqrt() * 0.86;
+        if !b.g.map.inside(q) || b.wet(q) { continue; }
+        b.puff(vec3(q.x, b.g.surface(q) + 0.8, q.y), r * (0.24 + 0.10 * h(i, 1, 621)), dust, haze, i, b.t * 0.02);
+    } }
+    if px < 7.0 { return; }
+    let near = k * smooth(7.0, 11.0, px);
+    let wind = b.wind.normalize_or(Vec2::X);
+    for i in 0..7 {
+        let turn = b.t / 15.0 + h(i, 2, 622);
+        let (n, f) = (turn.floor() as i32, turn.fract());
+        let a = h(i, n, 623) * TAU;
+        let q = pos + vec2(a.cos(), a.sin()) * r * 0.85 * h(i, n, 624).sqrt() + wind * (f - 0.5) * 7.0 + vec2((b.t * 0.5 + i as f32).sin(), (b.t * 0.4 + i as f32 * 2.0).cos()) * 0.7;
+        if !b.g.map.inside(q) || b.wet(q) { continue; }
+        let foot = b.land(q);
+        if !b.view.sees(foot, 2.5) { continue; }
+        let (tall, grown) = (1.1 + 1.5 * h(i, n, 625), (f * TAU * 0.5).sin());
+        for j in 0..9 {
+            let y = j as f32 / 8.0;
+            let w = b.t * 6.0 - y * 5.0 + i as f32;
+            let lean = wind * y * y * 0.6;
+            b.puff(foot + vec3(w.cos() * 0.10 * (0.6 + y) + lean.x, 0.06 + y * tall, w.sin() * 0.10 * (0.6 + y) + lean.y), 0.11 + 0.26 * y * y + if j == 0 { 0.14 } else { 0.0 }, dust, 0.34 * near * grown * (1.0 - 0.62 * y), j + i, w);
+        }
+    }
+    for i in 0..6 {
+        let a = b.t * (0.24 + 0.03 * i as f32) + i as f32 * 1.7;
+        let (turn, wide) = (vec2(a.cos(), a.sin()), 2.0 + 0.8 * (i % 3) as f32);
+        let q = pos + vec2(if i < 3 { -0.32 } else { 0.38 }, if i < 3 { 0.22 } else { -0.18 }) * r + turn * wide;
+        if !b.g.map.inside(q) { continue; }
+        let at = vec3(q.x, b.g.surface(q) + 4.6 + 0.9 * h(i, 3, 626), q.y);
+        if b.view.sees(at, 1.0) { let beat = 0.16 + 0.10 * (b.t * 0.9 + i as f32).sin() + 0.5 * smooth(0.86, 1.0, (b.t * 0.21 + h(i, 4, 627) * 9.0).sin()) * (b.t * 13.0).sin(); b.bird(at, vec2(-turn.y, turn.x), beat, 0.62, vec3(0.085, 0.070, 0.060) * (0.4 + 0.6 * b.amb), near); }
     }
 }
 /// A stone from the stars with its tail.
@@ -1101,7 +1160,7 @@ fn curse(b: &mut Brush, s: &Shot, p: Vec2, r: f32, kind: u8, t: f32, life: f32, 
     let fade = smooth(0.0, 0.10, f) * smooth(1.0, 0.65, f);
     let on = |b: &Brush, q: Vec2, y: f32| vec3(q.x, b.g.surface(q) + y, q.y);
     let spot = |i: i32, n: i32| { let a = i as f32 * 2.399 + seed as f32; p + vec2(a.cos(), a.sin()) * r * 0.95 * ((i as f32 + 0.5) / n as f32).sqrt() };
-    let folk: Vec<Vec2> = if kind == 1 { Vec::new() } else { s.frame.people.iter().map(|q| q.prev.lerp(q.pos, s.alpha)).filter(|q| q.distance(p) < r).take(90).collect() };
+    let folk: Vec<Vec2> = if kind == 1 || kind == 3 { Vec::new() } else { s.frame.people.iter().map(|q| q.prev.lerp(q.pos, s.alpha)).filter(|q| q.distance(p) < r).take(90).collect() };
     match kind {
         // Crows gather over the roofs, and sparks fly between neighbours.
         0 => {
@@ -1182,6 +1241,36 @@ fn curse(b: &mut Brush, s: &Shot, p: Vec2, r: f32, kind: u8, t: f32, life: f32, 
                 if u <= 0.0 || u >= 1.0 || !b.g.map.inside(q) { continue; }
                 b.put(Sprite::new(on(b, q, 0.05 + 1.4 * u), 0.065f32.max(1.0 / px), vec3(0.60, 0.44, 0.16).lerp(vec3(0.34, 0.24, 0.12), h(seed, i, 727)) * b.amb, 0.95 * smooth(0.0, 0.1, u) * smooth(1.0, 0.6, u), Pic::Leaf).spin(t * 6.0 + e * 9.0));
             }
+        }
+        // Water leaves the land: drops rise where rain should fall, and the heat runs outwards over the grass.
+        3 => {
+            let n = (70.0 + r * 15.0).min(420.0) as i32;
+            for i in 0..n {
+                let e = h(seed, i, 741);
+                let u = (t - 2.8 * e) / (1.2 + 0.8 * h(seed, i, 742));
+                if u <= 0.0 || u >= 1.0 { continue; }
+                let q = spot(i * 7 % n, n);
+                if !b.g.map.inside(q) { continue; }
+                let foot = on(b, q, 0.08 + (0.45 * u + 0.55 * u * u) * 10.0);
+                if !b.view.sees(foot, 1.5) { continue; }
+                let k = smooth(0.0, 0.10, u) * smooth(1.0, 0.60, u);
+                let wide = (0.050 + 0.03 * e).max(1.7 / px);
+                b.streak(foot, foot + Vec3::Y * (0.35 + 1.5 * u), wide, vec3(0.62, 0.86, 1.0) * (0.40 + 0.85 * b.amb), 0.95 * k, false);
+                if u < 0.45 { b.puff(on(b, q, 0.10 + 1.6 * u), 0.30 + 1.3 * u, vec3(0.93, 0.95, 0.95) * (0.3 + 0.7 * b.amb), 0.50 * smooth(0.0, 0.08, u) * smooth(0.45, 0.12, u), i, u); }
+            }
+            // The front of the heat: a thin glowing edge that pushes dust before it.
+            let g = 1.0 - (1.0 - sat(t / 2.7)).powi(2);
+            if g > 0.02 && g < 1.0 {
+                let k = smooth(1.0, 0.72, g);
+                b.ring(p, r * g, 0.24f32.max(2.0 / px), 0.07, vec3(2.4, 1.15, 0.30), 0.50 * k, true);
+                let m = (r * g * 3.0).clamp(12.0, 90.0) as i32;
+                for i in 0..m {
+                    let a = (i as f32 + h(seed, i, 743)) / m as f32 * TAU;
+                    let q = p + vec2(a.cos(), a.sin()) * r * (g - 0.06 * h(seed, i, 744));
+                    if b.g.map.inside(q) && !b.wet(q) { b.puff(on(b, q, 0.22), 0.45 + 0.045 * r, vec3(0.93, 0.72, 0.42) * (0.3 + 0.7 * b.amb), 0.34 * k, i, t * (h(seed, i, 745) - 0.5)); }
+                }
+            }
+            b.lamp(p, r * 1.2, vec3(1.3, 0.72, 0.22) * fade);
         }
         // A foul mist creeps between the houses, low over the ground, and flies come with it.
         _ => {

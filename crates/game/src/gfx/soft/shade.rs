@@ -5,6 +5,10 @@ use super::raster::{P, spans};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::util::{hash01, smooth};
 
+/// Half of the width of the sun in the sky, as the tangent of an angle. A little more than the true one: the edge of a shadow
+/// should look soft already at the foot of a mountain that is as high as twenty houses.
+const DISC: f32 = 0.016;
+
 /// Blotches of foliage, 0..1.
 fn leafy(x: f32, y: f32) -> f32 {
     let (ix, iy) = (x.floor(), y.floor());
@@ -23,7 +27,10 @@ pub struct Shade {
     swap: bool,
     sun: Vec3,
     top: Vec<f32>,
+    /// Up to this height nothing of the sun is seen, and from the other one on all of it. Close to what throws a shadow they
+    /// are the same, far from it they part.
     s: Vec<f32>,
+    lit: Vec<f32>,
     row: usize,
     /// Rows of bare land, then things, then the sweep.
     stage: u8,
@@ -38,9 +45,17 @@ impl Shade {
         (self.w, self.h) = ((size.x * res) as usize + 1, (size.y * res) as usize + 1);
         self.top.resize(self.w * self.h, 0.0);
         self.s.resize(self.w * self.h, 0.0);
+        self.lit.resize(self.w * self.h, 0.0);
         (self.row, self.stage) = (0, 0);
     }
     pub fn done(&self) -> bool { self.stage > 2 }
+    /// Whether the finished table knows the shade everywhere in a rectangle of the map.
+    pub fn holds(&self, a: Vec2, b: Vec2) -> bool {
+        if self.w < 2 || self.h < 2 || !self.done() { return false; }
+        let (a, b) = if self.swap { (vec2(a.y, a.x), vec2(b.y, b.x)) } else { (a, b) };
+        let (p, q) = ((a - self.at) * self.res, (b - self.at) * self.res);
+        p.x > -0.01 && p.y > -0.01 && q.x <= self.w as f32 - 0.99 && q.y <= self.h as f32 - 0.99
+    }
     /// Works on the table for some milliseconds. `outer` is a finished table that knows what stands beyond the edge of this one.
     pub fn advance(&mut self, g: &Ground, casters: &(dyn Fn(&mut Shade) + Sync), outer: Option<&Shade>, most: f32) {
         let t = std::time::Instant::now();
@@ -86,7 +101,7 @@ impl Shade {
             let (a, b) = (self.at.x + i as f32 / self.res, self.at.y + j as f32 / self.res);
             let y = g.height(if self.swap { vec2(b, a) } else { vec2(a, b) });
             if self.s[o] > self.top[o] + 0.02 && (y - self.top[o]).abs() < 0.25 { continue; }
-            (self.s[o], self.top[o]) = (y, y);
+            (self.s[o], self.lit[o], self.top[o]) = (y, y, y);
         } }
     }
     fn to(&self, p: Vec3) -> P { let (u, v) = if self.swap { (p.z, p.x) } else { (p.x, p.z) }; P { x: (u - self.at.x) * self.res + 0.5, y: (v - self.at.y) * self.res + 0.5, z: p.y } }
@@ -119,14 +134,13 @@ impl Shade {
             if d < 1.0 { let k = (1.0 - d).sqrt(); let f = k + ((1.0 - d.sqrt()) - k) * sharp; let o = &mut self.top[y * self.w + x]; *o = o.max(p.y + tall * (0.30 + 0.70 * f)); }
         } }
     }
-    /// Height of the shade over a point given in the order of the table.
-    fn over(&self, u: f32, v: f32) -> f32 {
+    /// Heights of the shade over a point given in the order of the table.
+    fn over(&self, u: f32, v: f32) -> [f32; 2] {
         let (x, y) = (((u - self.at.x) * self.res).clamp(0.0, self.w as f32 - 1.001), ((v - self.at.y) * self.res).clamp(0.0, self.h as f32 - 1.001));
         let (ix, iy) = (x as usize, y as usize);
         let (fx, fy) = (x - ix as f32, y - iy as f32);
         let o = iy * self.w + ix;
-        let (l, r) = (self.s[o] + (self.s[o + 1] - self.s[o]) * fx, self.s[o + self.w] + (self.s[o + self.w + 1] - self.s[o + self.w]) * fx);
-        l + (r - l) * fy
+        [&self.s, &self.lit].map(|s| { let (l, r) = (s[o] + (s[o + 1] - s[o]) * fx, s[o + self.w] + (s[o + self.w + 1] - s[o + self.w]) * fx); l + (r - l) * fy })
     }
     /// Carries the shade on by some rows. Returns true when the table is complete.
     pub fn sweep(&mut self, rows: usize, outer: Option<&Shade>) -> bool {
@@ -135,41 +149,46 @@ impl Shade {
         let w = self.w;
         let step = 1.0 / sz.abs().max(1e-4);
         let dx = sx * step;
-        // Fall of a ray over one row.
-        let drop = self.sun.y * step / self.res;
-        let _ = flat;
+        // Fall of a ray over one row: one from the upper rim of the sun and one from the lower.
+        let long = flat * step / self.res;
+        let drop = (self.sun.y / flat + DISC) * long;
+        let less = (self.sun.y / flat - DISC).max(0.004) * long;
         let k = dx.floor();
         let f = dx - k;
         let k = k as isize;
         // A mountain outside throws its shadow into the table over the edge that faces the sun.
         let (at, res) = (self.at, self.res);
-        let edge = |y: usize, i: usize, top: f32| outer.map_or(top, |t| top.max(t.over(at.x + i as f32 / res, at.y + y as f32 / res)));
+        let edge = |y: usize, i: usize, top: f32| outer.map_or([top; 2], |t| t.over(at.x + i as f32 / res, at.y + y as f32 / res).map(|v| top.max(v)));
         for _ in 0..rows {
             if self.row >= self.h { break; }
             // Work away from the sun.
             let (y, up) = if sz > 0.0 { let y = self.h - 1 - self.row; (y, y + 1) } else { (self.row, self.row.wrapping_sub(1)) };
             let top = &self.top[y * w..(y + 1) * w];
-            if self.row == 0 { for i in 0..w { self.s[y * w + i] = edge(y, i, top[i]); } self.row += 1; continue; }
-            let (a, b) = self.s.split_at_mut(y.max(up) * w);
-            let (line, prev): (&mut [f32], &[f32]) = if up > y { (&mut a[y * w..(y + 1) * w], &b[..w]) } else { (&mut b[..w], &a[up * w..(up + 1) * w]) };
+            if self.row == 0 { for i in 0..w { [self.s[y * w + i], self.lit[y * w + i]] = edge(y, i, top[i]); } self.row += 1; continue; }
+            let rows = |s: &'_ mut Vec<f32>| -> (*mut f32, *const f32) { let s = s.as_mut_ptr(); unsafe { (s.add(y * w), s.add(up * w)) } };
+            // Safety: two different rows of the same table.
+            let of = |(a, b): (*mut f32, *const f32)| unsafe { (std::slice::from_raw_parts_mut(a, w), std::slice::from_raw_parts(b, w)) };
+            let ((line, prev), (bright, before)) = (of(rows(&mut self.s)), of(rows(&mut self.lit)));
             let lo = (-k).max(0) as usize;
             let hi = (w as isize - 1 - k.max(0)).clamp(0, w as isize) as usize;
             let hi = hi.min((w as isize - 1 - k).max(0) as usize).min(w);
-            for i in 0..lo.min(w) { line[i] = edge(y, i, top[i]); }
+            for i in 0..lo.min(w) { [line[i], bright[i]] = edge(y, i, top[i]); }
             if lo < hi {
                 let n = hi - lo;
                 let p = (lo as isize + k) as usize;
-                let (o, t, p0, p1) = (&mut line[lo..hi], &top[lo..hi], &prev[p..p + n], &prev[p + 1..p + n + 1]);
-                for i in 0..n { o[i] = t[i].max(p0[i] + (p1[i] - p0[i]) * f - drop); }
+                for (line, prev, drop) in [(&mut *line, prev, drop), (&mut *bright, before, less)] {
+                    let (o, t, p0, p1) = (&mut line[lo..hi], &top[lo..hi], &prev[p..p + n], &prev[p + 1..p + n + 1]);
+                    for i in 0..n { o[i] = t[i].max(p0[i] + (p1[i] - p0[i]) * f - drop); }
+                }
             }
-            for i in hi.max(lo).min(w)..w { line[i] = edge(y, i, top[i]); }
+            for i in hi.max(lo).min(w)..w { [line[i], bright[i]] = edge(y, i, top[i]); }
             self.row += 1;
         }
         self.row >= self.h
     }
-    /// Shade height along a row of ground texels. Returns false if the row leaves the table.
-    pub fn line(&self, x: f32, z: f32, step: f32, out: &mut [f32]) -> bool {
-        let n = out.len();
+    /// Both heights of the shade along a row of ground texels. Returns false if the row leaves the table.
+    pub fn line(&self, x: f32, z: f32, step: f32, out: [&mut [f32]; 2]) -> bool {
+        let n = out[0].len();
         if self.w < 2 || self.h < 2 { return false; }
         let (fx, fz) = ((x - if self.swap { self.at.y } else { self.at.x }) * self.res, (z - if self.swap { self.at.x } else { self.at.y }) * self.res);
         let k = step * self.res;
@@ -178,8 +197,10 @@ impl Shade {
         let fz = fz.clamp(0.0, wz as f32 - 1.001);
         let (iz, dz) = (fz as usize, fz.fract());
         let top = wx as f32 - 1.001;
-        if self.swap { for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let q = ix * self.w + iz; let (a, b, c, d) = (self.s[q], self.s[q + 1], self.s[q + self.w], self.s[q + self.w + 1]); let (l, r) = (a + (b - a) * dz, c + (d - c) * dz); *o = l + (r - l) * f; } }
-        else { let (r0, r1) = (&self.s[iz * self.w..(iz + 1) * self.w], &self.s[(iz + 1) * self.w..(iz + 2) * self.w]); for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let (l, r) = (r0[ix] + (r1[ix] - r0[ix]) * dz, r0[ix + 1] + (r1[ix + 1] - r0[ix + 1]) * dz); *o = l + (r - l) * f; } }
+        for (s, out) in [&self.s, &self.lit].into_iter().zip(out) {
+            if self.swap { for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let q = ix * self.w + iz; let (a, b, c, d) = (s[q], s[q + 1], s[q + self.w], s[q + self.w + 1]); let (l, r) = (a + (b - a) * dz, c + (d - c) * dz); *o = l + (r - l) * f; } }
+            else { let (r0, r1) = (&s[iz * self.w..(iz + 1) * self.w], &s[(iz + 1) * self.w..(iz + 2) * self.w]); for (i, o) in out.iter_mut().enumerate() { let u = (fx + k * i as f32).clamp(0.0, top); let ix = u as usize; let f = u - ix as f32; let (l, r) = (r0[ix] + (r1[ix] - r0[ix]) * dz, r0[ix + 1] + (r1[ix + 1] - r0[ix + 1]) * dz); *o = l + (r - l) * f; } }
+        }
         true
     }
     /// How much of the sun reaches a point, `None` outside the table.
@@ -190,9 +211,8 @@ impl Shade {
         let (ix, iy) = (x as usize, y as usize);
         let (fx, fy) = (x - ix as f32, y - iy as f32);
         let o = iy * self.w + ix;
-        let (a, b, c, d) = (self.s[o], self.s[o + 1], self.s[o + self.w], self.s[o + self.w + 1]);
-        let (l, r) = (a + (b - a) * fx, c + (d - c) * fx);
-        Some(1.0 - smooth(0.05, 0.40, l + (r - l) * fy - p.y))
+        let [dark, lit] = [&self.s, &self.lit].map(|s| { let (l, r) = (s[o] + (s[o + 1] - s[o]) * fx, s[o + self.w] + (s[o + self.w + 1] - s[o + self.w]) * fx); l + (r - l) * fy });
+        Some(1.0 - smooth(0.05, 0.40 + lit - dark, lit - p.y))
     }
 }
 
@@ -216,11 +236,30 @@ mod tests {
             assert!(lit(len * 0.6) < 0.1, "{sun} {}", lit(len * 0.6));
             assert!(lit(len + 4.0) > 0.95, "{sun}");
             assert!(lit(-4.0) > 0.95, "{sun}");
-            let mut row = [0.0; 9];
-            assert!(s.line(20.0, 32.0, 1.0, &mut row));
-            let one = s.sun(vec3(24.0, row[4] - 0.05, 32.0)).unwrap();
-            assert!(one > 0.9, "{sun} {one}");
+            let mut row = [[0.0; 9]; 2];
+            let [dark, lit] = &mut row;
+            assert!(s.line(20.0, 32.0, 1.0, [dark, lit]));
+            let one = |y: f32| s.sun(vec3(24.0, y, 32.0)).unwrap();
+            assert!(one(row[1][4] - 0.05) > 0.9, "{sun} {}", one(row[1][4] - 0.05));
+            assert!(one(row[0][4] - 0.40) < 0.1, "{sun} {}", one(row[0][4] - 0.40));
         }
+    }
+    /// The shadow of a tall thing has a sharp edge at its foot and a wide one far away.
+    #[test]
+    fn far_shadows_are_soft() {
+        let g = Ground::new(256, 64);
+        let sun = vec3(-1.0, 0.25, 0.0).normalize();
+        let mut s = Shade::default();
+        s.begin(Vec2::ZERO, vec2(256.0, 64.0), 2.0, sun);
+        s.land(&g, 0, s.h);
+        // Two walls, one twenty times as high as the other.
+        let mut wall = |x: f32, tall: f32| { let q = [vec3(x, tall, 20.0), vec3(x + 1.0, tall, 20.0), vec3(x + 1.0, tall, 44.0), vec3(x, tall, 44.0)]; s.solid([q[0], q[1], q[2]]); s.solid([q[0], q[2], q[3]]); };
+        wall(20.0, 1.5);
+        wall(60.0, 30.0);
+        while !s.sweep(50, None) {}
+        let edge = |from: f32, to: f32| { let n = 800; (0..n).filter(|i| { let v = s.sun(vec3(from + (to - from) * *i as f32 / n as f32, 0.0, 32.0)).unwrap(); v > 0.05 && v < 0.95 }).count() as f32 * (to - from) / n as f32 };
+        let (near, far) = (edge(21.5, 40.0), edge(61.5, 250.0));
+        assert!(near < 2.2 && far > near * 4.0, "near {near}, far {far}");
     }
     /// A small table knows about a tower that stands outside of it.
     #[test]

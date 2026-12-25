@@ -8,6 +8,8 @@ const BLOCKED: f32 = f32::INFINITY;
 pub const FORD: f32 = 0.6;
 /// A road through deeper water than this needs a bridge: further up than the knee nobody wades every day.
 pub const SHALLOW: f32 = 0.15;
+/// Nobody lays a road up anything steeper, in height per cell.
+pub const PITCH: f32 = 1.25;
 
 /// What a search knows about a cell; small enough that a neighbour costs one look into memory.
 #[derive(Clone, Copy, Default)]
@@ -101,8 +103,10 @@ impl Pather {
                 if to.cost == BLOCKED { continue; }
                 if k < 4 { open |= 1 << k; }
                 let rise = to.level - here.level;
-                if rise.abs() > 2.3 && map.road[i] == 0 { continue; }
-                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + rise.abs() * 0.4) * if k < 4 { 1.0 } else { 1.414 };
+                let steep = rise.abs();
+                if steep > if way == Way::Build { PITCH } else { 2.3 } && map.road[i] == 0 { continue; }
+                // A rock face can be climbed, but whoever knows of a way round takes it.
+                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep - 1.0).max(0.0) * 6.0) * if k < 4 { 1.0 } else { 1.414 };
                 if g < to.g - 1e-4 {
                     self.node[i].g = g;
                     self.node[i].mark = tag | k as u32;
