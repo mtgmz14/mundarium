@@ -147,6 +147,32 @@ Sam krok świata bez rysowania obok, średnio / najdłużej z 2000 kroków:
 
 Przy prędkości 10× na krok jest 10 ms, więc każdy z tych światów nadąża.
 
+### Przeloty kamery
+Czternaście zapisanych przelotów nad kontynentem (5,5–5,9 tys. mieszkańców), po dwie albo trzy rundy na wersję, 1920×1080,
+ustawienia nowego gracza. „Spóźnione” to klatki, na które praca trwała ponad 16,7 ms.
+
+| Wersja | w locie | spóźnione | praca | w spoczynku | spóźnione |
+|---|---|---|---|---|---|
+| przed zmianami | 55,9–56,6 kl./s | 37–39 % | 15,8–16,1 ms | 59,2–59,4 kl./s | 8–10 % |
+| w locie czeka to, czego nie widać | 56,6–56,7 | 33–36 % | 15,4–15,5 ms | 59,8 | 5 % |
+| szybsze malowanie gruntu | 57,5 | 28 % | 14,9 ms | 59,5 | 6 % |
+| szybsze składanie obrazu z klatek | 58,9 | 18 % | 13,3 ms | 59,6 | 6,5 % |
+| światło lamp liczone kawałkami | **58,4** | 20 % | 13,5 ms | **59,7** | 5 % |
+
+Rundy różnią się między sobą o około 0,5 kl./s, więc dwa ostatnie wiersze są w locie równe. Światło lamp przeszkadzało głównie
+w nocy: co siódma część sekundy zajmowało jeden wątek na 4,5 ms, a przy błyskach 2,5–3 ms w każdej klatce. Teraz najdłuższy
+taki krok trwa 1–2 ms.
+
+Same części, mierzone osobno: malowanie obrazka gruntu 1,81 → 1,63 ms, składanie obrazu przy szybkości przelotu
+4,72 → 3,88 ms.
+
+Obserwator przez trzy minuty, te same warunki:
+
+| Świat | przed zmianami | po zmianach | najgorsze 10 s po zmianach |
+|---|---|---|---|
+| kontynent, 5,5–5,9 tys. mieszkańców | 58,1–58,6 kl./s | **59,2–59,4** | 57,4–58,3 |
+| bliźniaki, 10 tys. mieszkańców | – | 57,2–57,6 | 50,0–55,2 |
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 

@@ -192,7 +192,11 @@ fn dye(seed: f32) -> vec3<f32> {
   // Soot, and moss on what has been left to itself.
   col = mix(col, vec3(0.022, 0.019, 0.017), in.extra.x * (0.55 + 0.45 * grain.g));
   if ((flags & 2u) != 0u) { col = mix(col, vec3(0.085, 0.115, 0.035), sm(0.25, 0.8, n.y + grain.a * 0.7 - 0.25) * 0.75); }
-  if (mat != 2u && mat != 4u) { col = mix(col, vec3(0.86, 0.90, 0.95), snow * sm(0.30, 0.72, n.y + grain.r * 0.25 - 0.1)); }
+  // A spruce holds as much snow near as far away, where fewer and steeper cones stand for its branches, and stays green
+  // between it. Twigs without leaves hold little.
+  let hold = select(0.0, mix(-0.15, -0.05, in.extra.w), mat == 8u);
+  let bare = select(1.0, 1.0 - 0.7 * g.sun_col.w, mat == 3u);
+  if (mat != 2u && mat != 4u) { col = mix(col, vec3(0.86, 0.90, 0.95), snow * bare * sm(0.30, 0.72, n.y + grain.r * 0.25 - 0.1 + hold)); }
   var c = lit(col, n, in.pos, ao, 1.0 - 0.72 * sm(0.05, 0.75, n.y), snow);
   let v = normalize(g.eye.xyz - in.pos);
   if (mat == 5u) { let h = normalize(v + g.sun.xyz); c += (g.sun_col.rgb * pow(max(dot(n, h), 0.0), 34.0) * 0.9 + g.sky.rgb * 0.25 * pw(1.0 - dot(n, v), 2.0)) * (0.5 + col); }

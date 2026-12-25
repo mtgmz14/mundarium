@@ -623,3 +623,41 @@ graficzna rysuje każdy obraz w całości i dalej oświetla nim świat.
 
 Sprawdziłem też rysowanie w połowie rozdzielczości podczas ruchu kamery, bo krytyk uznał przeloty za nieostre. Średni błąd
 wobec pełnego obrazu był większy (7,2–17,4 zamiast 6,5–8,9 na 255), a obraz wyraźnie mniej ostry, więc zostaje tkanie.
+
+## D98. Obraz podczas przelotu kamery
+Bez karty graficznej w spoczynku jest 60 kl./s, ale w locie co trzecia klatka się spóźniała. Zmieniłem trzy rzeczy:
+- **W locie czeka to, czego i tak nie widać**: nowe światło gruntu, zmiany na ziemi, dokładny kąt drzew i zbędna ostrość przy
+  szybkim zbliżaniu. Po przylocie wszystko nadrabia się w kilka sekund.
+- **Malowanie gruntu** liczy cztery miejsca naraz, a pól i dróg szuka tylko tam, gdzie są. Obraz jest identyczny co do bitu.
+- **Składanie obrazu z klatek** dostaje ciągi sąsiednich pasów, więc wątek korzysta z tego, co sam przed chwilą policzył.
+  Obraz nie zależy od liczby wątków.
+
+Sprawdzone i odrzucone: przesuwanie starego obrazu w osobnym kroku i przeplatanie go z wykańczaniem (dane krążą między
+rdzeniami i zjadają zysk) oraz łączenie sąsiednich kawałków w wiersze (1 % zysku). Pomiary są w `PERFORMANCE.md`.
+
+## D99. Światło lamp liczone kawałkami
+Światło wszystkich lamp i pożarów świata liczyło się od nowa siedem razy na sekundę, a przy błyskach w każdej klatce, chociaż w
+kadrze jest zwykle parę procent mapy. Teraz każdy kawałek 16×16 pól ma swoją kolej: blisko kamery co 0,14 s, dalej w kadrze co
+0,45 s, poza nim co 2 s, a ziemia bez lampy nie kosztuje nic. Błyski kładą się na wierzch i w następnej klatce są zdejmowane.
+Karta graficzna dostaje tylko zmienione wiersze. Test porównuje wynik ze zwykłą sumą wszystkich świateł.
+
+## D100. Pamięć podręczna, która zapomina
+Obrazki drzew, ludzi z daleka i barw rzeczy zostawały w pamięci na zawsze. Obserwator przez wiele godzin odwiedza cały świat,
+więc pamięć powoli rosła, choć nic nie wyciekało. Teraz znika to, czego nikt nie potrzebował przez 10 000 klatek (około trzech
+minut). Dziennik (`--log`) podaje w polu `kept_mb`, ile waży każda z pamięci.
+
+## D101. Płomień dodaje światło, a nie barwę
+Procesor trzyma obraz w barwach ekranu, więc rzadki płomień był bladożółtą mgiełką, a na karcie, która liczy w skali światła,
+czerwoną smugą. Krzywa filmu daje się dobrze przybliżyć wzorem 1,08·l/(l+0,47), a ten można odwrócić. Program odtwarza więc
+światło punktu, dokłada do niego światło cząstki i jednym dzieleniem wraca do barwy ekranu. Tak samo mieszają się dym, deszcz i
+chmury: osobny, prostszy sposób dla nich oszczędzał najwyżej 0,7 ms pracy procesora na klatkę, a stygnący dym zmieniałby się
+skokiem w chwili przejścia. Poświaty lamp, rysowane dotąd na procesorze dwa razy mocniej dla wyrównania, mają teraz prawie tę
+samą siłę co na karcie. Błysk pioruna rozjaśnia na procesorze gotowy obraz, razem z samym piorunem, więc jasne cząstki są
+wcześniej przygaszane o tyle, ile błysk im doda.
+
+## D102. Zimowy las jest ciemny
+Świerk z daleka to na karcie dwa strome stożki, a z bliska cztery płaskie, więc z bliska znikał pod śniegiem, a z daleka zieleniał.
+Procesor rysował zawsze ten bliższy i zimowe lasy wyglądały jak białe cętki. Teraz na igłach w obu sposobach i z każdej
+odległości leży podobna ilość śniegu, a między nim widać zieleń; na gołych gałęziach śniegu jest niewiele. Odcień, którym różnią
+się drzewa, nie barwi już śniegu, a wzór dachówek niknie pod grubą warstwą. Święte drzewo Yrvenów jest zielone cały rok: na karcie
+gubiło liście, na procesorze nie.

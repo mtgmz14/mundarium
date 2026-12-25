@@ -139,7 +139,8 @@ pub const FINEST: [f32; PATTERNS] = [5.9307, 6.1293, 6.0875, 5.8480, 5.8074, 6.1
 
 pub struct Art {
     pub noise: Vec<Tiled>,
-    /// Pattern pictures with half, quarter and eighth sizes; 128 leaves the colour as it is.
+    /// Pattern pictures with half, quarter and eighth sizes; 128 leaves the colour as it is. All of them come three times:
+    /// bare, under thin snow and under thick snow, where little of them shows.
     pub cloth: Vec<Vec<Vec<u8>>>,
     /// Small waves in three sizes, `CHOP` points wide. Every row stands there twice, so that it can be read from any place on.
     pub chop: [Vec<i8>; 3],
@@ -187,7 +188,8 @@ impl Art {
                     5 => 0.52 + 0.86 * raw(x * 2, y * 2, 0) * (0.55 + 0.75 * raw(x * 2 + 31, y * 2 + 77, 3)),
                     6 => { let a = n(2, 2, 0); let b = raw(x * 2, y * 4, 2); 0.74 + 0.36 * a + 0.22 * smooth(0.6, 0.9, b) }
                     7 => { let ring = raw(x * 2, y * 2, 1); let fibre = raw(x / 4 * 2, y * 6, 0); 0.55 + 0.55 * ring + 0.35 * fibre }
-                    8 => { let b = raw(x * 4, y * 2, 0); 0.58 + 0.78 * b }
+                    // Tufts of needles, wider than single points of the noise.
+                    8 => { let soft = (0..9).map(|i| raw(x * 2 + i % 3, y * 2 + i / 3, 0)).sum::<f32>() / 9.0; 0.98 + 0.90 * (soft - 0.5) }
                     // The other renderer smooths between the points of its noise, so it needs less here.
                     _ => 0.62 + 0.45 * n(2, 2, 0) + 0.33 * (raw(x * 6 + 40, y * 4 + 90, 0) + raw(x * 6 + 41, y * 4 + 91, 0)) * 0.5,
                 })
@@ -197,6 +199,7 @@ impl Art {
             while s > 16 { let p = set.last().unwrap(); let m = s / 2; set.push((0..m * m).map(|i| { let (x, y) = (i % m * 2, i / m * 2); ((p[y * s + x] as u32 + p[y * s + x + 1] as u32 + p[(y + 1) * s + x] as u32 + p[(y + 1) * s + x + 1] as u32 + 2) / 4) as u8 }).collect()); s = m; }
             cloth.push(set);
         }
+        for shows in [0.45f32, 0.12] { for k in 0..PATTERNS { let set = cloth[k].iter().map(|p| p.iter().map(|v| (128.0 + (*v as f32 - 128.0) * shows + 0.5) as u8).collect()).collect(); cloth.push(set); } }
         let chop = [(7, 4, 301, 26.0), (6, 3, 311, 22.0), (5, 3, 331, 13.0)];
         let chop = std::array::from_fn(|k| {
             let (n, (base, oct, seed, size)) = (CHOP[k], chop[k]);

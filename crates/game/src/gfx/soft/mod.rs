@@ -239,8 +239,10 @@ impl Soft {
                         let here = env.sun_col * (0.62 * vis * cloud(at.x, at.z)) + env.sky * 0.85 + Vec3::from(lm);
                         // The picture shows the tree in the sun; how much darker it is without was measured when it was painted.
                         let lit = |i: usize| { let (r, r0) = (curve(here[i]) / open[i], dusk[i]); if r0 > 0.97 { r } else { im.shade[i] + (r - r0) / (1.0 - r0) * (1.0 - im.shade[i]) } };
-                        let own = (0.90 + 0.22 * (k.extra[1] as f32 / 255.0)) * (1.0 - k.extra[0] as f32 / 255.0 * 0.8);
-                        let warm = (k.anim[2] as f32 / 255.0 - 0.5) * 0.14;
+                        // Every tree is a little different, but the snow on all of them is white.
+                        let vary = 1.0 - 0.85 * k.tint[3] as f32 / 255.0;
+                        let own = (1.0 + (k.extra[1] as f32 / 255.0 * 0.22 - 0.10) * vary) * (1.0 - k.extra[0] as f32 / 255.0 * 0.8);
+                        let warm = (k.anim[2] as f32 / 255.0 - 0.5) * 0.14 * vary;
                         let m = (1.0 - sun.mist_at(c.w, at.y) * 0.6) * sun.corner(sx, sy);
                         let tint = std::array::from_fn(|i| (lit(i).max(0.0) * open[i] / curve(was[i]).max(0.004) * own * m * (1.0 + warm * [1.0, 0.0, -1.0][i]) * 256.0).clamp(0.0, 2040.0) as u16);
                         let wind = env.wind.length();

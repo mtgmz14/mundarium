@@ -208,7 +208,12 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
                 let g = grain.at((l.x + l.y * 0.7) * gk, (l.z + l.y * 0.4) * gk) & 255;
                 c *= 0.88 + 0.24 * g as f32 / 255.0;
             }
-            if snow > 0.0 { let g = grain.at((l.x + l.y * 0.7) * gk + 9.0, (l.z + l.y * 0.4) * gk) & 255; c = mixv(c, vec3a(0.86, 0.90, 0.95), snow * smooth(0.30, 0.72, n.y + g as f32 / 255.0 * 0.25 - 0.1)); }
+            if snow > 0.0 {
+                let g = grain.at((l.x + l.y * 0.7) * gk + 9.0, (l.z + l.y * 0.4) * gk) & 255;
+                // A spruce stays green between the snow, and twigs without leaves hold little.
+                let (hold, bare) = (if mt == mat::NEEDLE { -0.15 } else { 0.0 }, if leafy { 1.0 - 0.7 * made.bare } else { 1.0 });
+                c = mixv(c, vec3a(0.86, 0.90, 0.95), snow * bare * smooth(0.30, 0.72, n.y + g as f32 / 255.0 * 0.25 - 0.1 + hold));
+            }
             dep[o] = z;
             let wp = ws[0] * b0 + ws[1] * b1 + ws[2] * b2;
             let sp = to_sun(wp);

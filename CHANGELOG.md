@@ -35,6 +35,15 @@
   picture, and Escape takes the map away before it opens the menu. / Sąsiednie państwa mają wyraźnie różne barwy, komunikaty nie
   zasłaniają menu map, każdy zapis na liście ma miniaturę, a Escape najpierw zdejmuje mapę, a dopiero potem otwiera menu.
 - In the small window the observer comes closer to the people. / W małym oknie obserwator podchodzi bliżej ludzi.
+- On the processor alone the camera flies more smoothly and nights no longer make the picture stutter. / Na samym procesorze
+  kamera leci płynniej, a noc nie zacina już obrazu.
+- Without a graphics card flames and explosions glow as they should: red where they are thin, yellow at the heart. / Bez
+  karty graficznej płomienie i wybuchy żarzą się jak trzeba: czerwono tam, gdzie są rzadkie, i żółto w środku.
+- Winter forests stay dark green under their snow, near and from high above. / Zimowe lasy są ciemnozielone pod śniegiem, z
+  bliska i z wysoka.
+- Memory no longer grows while the camera wanders for hours. / Pamięć nie rośnie już, gdy kamera godzinami krąży po świecie.
+- Rain falls in fine threads, the side of the sea darkens with depth, and rivers glitter less. / Deszcz pada cienkimi
+  nitkami, bok morza ciemnieje z głębokością, a rzeki mniej błyszczą.
 - Should the game ever crash, it saves the world first. / Gdyby gra miała awarię, najpierw zapisze świat.
 
 ## 0.9.0-beta.3

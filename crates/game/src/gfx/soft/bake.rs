@@ -502,8 +502,10 @@ impl Painter<'_> {
                 let o = v * LAND + u;
                 if out.a[o][3] > 127 { continue; }
                 let bright = tone * (1.42 - 0.50 * d) * (0.75 + 0.25 * far);
-                if needle { out.a[o] = std::array::from_fn(|i| if i < 3 { ((fixed[i] * bright * 1.15).sqrt() * 255.0).min(255.0) as u8 } else { out.a[o][3] }); out.b[o] = [0, 0, 0, out.b[o][3] / 2]; }
-                else { out.a[o] = [0, 0, 0, out.a[o][3]]; out.b[o] = [0, 0, (bright * 175.0).min(255.0) as u8, out.b[o][3] / 2]; }
+                // Snow falls through twigs, and spruces stay green under it: a winter forest is dark.
+                let snow = (out.b[o][3] as f32 * if needle { 0.16 + 0.14 * d } else { 0.30 }) as u8;
+                if needle { out.a[o] = std::array::from_fn(|i| if i < 3 { ((fixed[i] * bright * 1.15).sqrt() * 255.0).min(255.0) as u8 } else { out.a[o][3] }); out.b[o] = [0, 0, 0, snow]; }
+                else { out.a[o] = [0, 0, 0, out.a[o][3]]; out.b[o] = [0, 0, (bright * 175.0).min(255.0) as u8, snow]; }
                 let n = |q: f32, old: u8| ((q * 0.62 * 127.5 + old as f32).clamp(0.0, 255.0)) as u8;
                 out.c[o] = [out.c[o][0], n(dx, out.c[o][1]), n(dz, out.c[o][2]), (255.0 * (1.0 - 0.35 * d)) as u8 | 1];
             } }

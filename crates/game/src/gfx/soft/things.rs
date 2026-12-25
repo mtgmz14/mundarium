@@ -67,7 +67,7 @@ impl Model {
         for i in order {
             let t = &m.index[i * 3..i * 3 + 3];
             let mut tri = [0u16; 3];
-            let leaves = m.verts[t[0] as usize].color[3] == mat::LEAF;
+            let leaves = matches!(m.verts[t[0] as usize].color[3], mat::LEAF | mat::NEEDLE);
             let side = if leaves { let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).abs(); if n.y >= n.x && n.y >= n.z { 0 } else if n.x > n.z { 1 } else { 2 } } else { 0 };
             for (k, &v) in t.iter().enumerate() {
                 if place[v as usize][side] == u16::MAX {
@@ -371,7 +371,7 @@ impl Sun<'_> {
         // What the colours are made of. Mostly they are known from the pictures before, and nobody asks.
         let mut dyes: Option<(Dyes, Spot)> = None;
         let (seed, two) = (k.anim[2] as f32 / 255.0, k.extra[1] as f32 / 255.0);
-        let flags = k.anim[3];
+        let (flags, k_snow) = (k.anim[3], k.tint[3]);
         let colour = |i: usize, d: &Dyes, spot: &Spot| -> u32 {
             let b = &bones[m.joint[i] as usize];
             let p = m.pos[i];
@@ -414,7 +414,9 @@ impl Sun<'_> {
                     if l > 3 { (255, 0, [[0.0; 2]; 3]) } else {
                         let d = DENSITY[w as usize];
                         let s = [1.0, 0.5, 0.25, 0.125][l];
-                        (w as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + shift[0]) * s, (q[1] * d[1] + shift[1]) * s] }))
+                        // Snow lies over tiles and thatch.
+                        let deep = if k_snow == 0 { 0 } else { let i = t[0] as usize; ((k_snow as f32 / 255.0 * smooth(0.25, 0.70, m.nrm[i].dot(bones[m.joint[i] as usize].up)) * 3.0) as usize).min(2) };
+                        ((w as usize + deep * PATTERNS) as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + shift[0]) * s, (q[1] * d[1] + shift[1]) * s] }))
                     }
                 }
                 None => (255, 0, [[0.0; 2]; 3]),
