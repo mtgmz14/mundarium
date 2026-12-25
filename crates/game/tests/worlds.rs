@@ -226,3 +226,21 @@ fn a_lost_card_is_noticed_and_opened_again() {
         t.stage.ground.renew();
     }
 }
+/// When the game breaks down, the world is saved first, and the next start finds it.
+#[test]
+fn a_crash_saves_the_world() {
+    let dir = std::env::temp_dir().join(format!("mundarium-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("script.txt");
+    std::fs::write(&script, "wait 1\nnew 5 128\nwait 1\nspeed 4\nuntil 1\ncrash\nwait 60\nquit\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mundarium")).args(["--blind", "--cpu", "--mute", "--play", "--size", "480x270", "--threads", "2", "--data"]).arg(&dir).arg("--script").arg(&script).output().unwrap();
+    assert!(!out.status.success(), "it goes on as if nothing had happened");
+    let told = std::fs::read_to_string(dir.join("crash.txt")).unwrap();
+    assert!(told.contains("on purpose"), "{told}");
+    let saves: Vec<_> = std::fs::read_dir(dir.join("saves")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(saves.len(), 1, "{saves:?}");
+    let world = mundarium_sim::save::read(&mut &std::fs::read(&saves[0]).unwrap()[..]).unwrap_or_else(|_| panic!("the save is damaged")).1;
+    assert_eq!((world.cfg.map.seed, world.year() >= 1), (5, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -35,7 +35,7 @@ fn main() {
     match std::panic::catch_unwind(|| mundarium::app::run(o)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => { tell(&e, alone); std::process::exit(1); }
-        Err(_) => { tell(mundarium::story::t("Gra zatrzymała się z powodu błędu. Szczegóły zapisano w pliku crash.txt w folderze z zapisami.", "The game stopped because of an error. The details are in the file crash.txt in the folder with your saves."), alone); std::process::exit(3); }
+        Err(_) => { tell(mundarium::story::t("Gra zatrzymała się z powodu błędu. Świat został zapisany, jeśli to było możliwe. Szczegóły są w pliku crash.txt w folderze z zapisami.", "The game stopped because of an error. The world has been saved if that was possible. The details are in the file crash.txt in the folder with your saves."), alone); std::process::exit(3); }
     }
 }
 

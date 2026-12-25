@@ -27,7 +27,7 @@ pub fn world() -> World {
 
 pub fn run() {
     if std::env::args().any(|a| a == "--help") {
-        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--pan SPEED] [--frames N]]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
+        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--pan SPEED] [--frames N]] [--from DAY]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
         return;
     }
     if std::env::args().any(|a| a == "--icons") { return icons(); }
@@ -89,6 +89,13 @@ pub fn run() {
             // Pictures of the ground arrive bit by bit; wait for the last one.
             let mut n = 0;
             let mut px = vec![0u32; (sw * sh) as usize];
+            // --from 0.7 shows the ground as it was lit at that time of the day, before it is lit anew.
+            if let Some(d) = arg("--from").and_then(|d| d.parse().ok()) {
+                let then = Env::new(time, d, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
+                for _ in 0..12 { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &then, &view, None, None, cam.zoom(), 0.0, 0.0); }
+                r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, None, cam.zoom(), 16.6, 0.0);
+                save_png(&format!("{out}/{i:02}-from.png"), sw, sh, &px.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect::<Vec<u8>>());
+            }
             loop { r.sync(&mut ground, None); r.draw(&mut px, (sw, sh), &ground, &scene, &lib, &env, &view, None, None, cam.zoom(), 0.0, 0.0); n += 1; if (r.land.stats.missing == 0 && n > 8) || n > 200 { break; } }
             println!("{n} frames, {:?} {:?}", r.times, r.land.stats);
             // --weave 4 lets the camera glide and the world run, and compares the woven picture with a whole one.

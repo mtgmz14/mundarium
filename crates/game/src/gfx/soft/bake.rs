@@ -6,7 +6,7 @@ use super::art::*;
 use super::raster::LAND;
 use super::shade::Shade;
 use super::simd::*;
-use glam::{Vec2, vec2};
+use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::*;
 use mundarium_sim::util::{hash01, smooth};
 use std::sync::Arc;
@@ -560,6 +560,13 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             i += 4;
         }
     }
+}
+/// Colour of water as a whole, without its patches: what the painter above makes of a depth, a current and the ice of a winter.
+pub fn water_tone(depth: f32, run: f32, shallow: Vec3, deep: Vec3, degrees: f32) -> Vec3 {
+    let body = shallow.lerp(deep, smf(0.15, 5.5, depth).sqrt()).lerp(vec3(0.0012, 0.0145, 0.052), smf(4.6, 12.5, depth) * 0.82).lerp(vec3(0.040, 0.115, 0.120), smf(0.02, 0.10, run) * 0.60);
+    let q = (depth + smf(0.02, 0.10, run) * smf(0.05, 0.40, depth) * 1.6) * 1.35 * 0.25 + 1.0;
+    let ice = smf(1.0, -1.0, degrees + 3.2 + depth.min(2.0) * 2.4 + run * 9.0 + smf(2.0, 7.0, depth) * 5.0) * 0.85;
+    vec3(0.30, 0.24, 0.15).lerp(body, ((1.0 - 1.0 / (q * q * q * q)) * 1.12).min(1.0)).lerp(vec3(0.78, 0.85, 0.92), ice)
 }
 /// Glow of lamps at a point, smooth between cells.
 #[inline(always)]

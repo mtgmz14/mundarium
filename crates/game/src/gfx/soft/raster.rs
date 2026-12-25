@@ -560,12 +560,17 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
                 let (s0, s1) = (_mm_slli_epi16::<2>(c0), _mm_slli_epi16::<2>(c1));
                 (c0, c1) = (_mm_mulhi_epu16(s0, g), _mm_mulhi_epu16(s1, g));
                 if BENT {
-                    // Two straight lines, one from black and one from white, stand for the curve.
+                    // Two straight lines, one from black and one from white, stand for the curve. Of what they give and the colour as it
+                    // is, the one in the middle counts: so nothing jumps where the light goes from more to less. The second line may
+                    // end below black, and less than nothing would come out as full light in the shift below.
                     let h = _mm_srai_epi32::<8>(lack);
                     let h = _mm_packs_epi32(h, h);
                     let all = _mm_shuffle_epi8(h, misty);
-                    let (white, more, full) = (_mm_sub_epi16(all, _mm_srli_epi16::<8>(all)), _mm_cmpgt_epi16(g, all), _mm_set1_epi16(0xff00u16 as i16));
-                    let bend = |s: __m128i, p: __m128i| { let q = _mm_sub_epi16(white, _mm_mulhi_epu16(_mm_subs_epu16(full, s), h)); _mm_blendv_epi8(_mm_max_epi16(p, q), _mm_min_epi16(p, q), more) };
+                    let (white, full) = (_mm_sub_epi16(all, _mm_srli_epi16::<8>(all)), _mm_set1_epi16(0xff00u16 as i16));
+                    let bend = |s: __m128i, p: __m128i| {
+                        let q = _mm_max_epi16(_mm_sub_epi16(white, _mm_mulhi_epu16(_mm_subs_epu16(full, s), h)), zero);
+                        _mm_max_epi16(_mm_min_epi16(p, q), _mm_min_epi16(_mm_max_epi16(p, q), _mm_mulhi_epu16(s, all)))
+                    };
                     (c0, c1) = (bend(s0, c0), bend(s1, c1));
                 }
                 let done = |c: __m128i| _mm_add_epi16(_mm_srli_epi16::<4>(c), m);
@@ -690,7 +695,7 @@ unsafe fn turf_<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, 
             for i in 0..3 {
                 let v = w[i] as f32;
                 let mut p = v * b[i];
-                if BENT { let q = 255.0 * h[3] - (255.0 - v).max(0.0) * h[i]; p = if b[i] > h[3] { p.min(q) } else { p.max(q) }; }
+                if BENT { let q = (255.0 * h[3] - (255.0 - v).max(0.0) * h[i]).max(0.0); p = p.min(q).max(p.max(q).min(v * h[3])); }
                 w[i] = ((p + f.mist[i] as f32 * b[3]) / GAIN).clamp(0.0, 255.0) as i32;
             }
             *c = (w[2] << 16 | w[1] << 8 | w[0]) as u32;
@@ -1285,6 +1290,36 @@ mod tests {
         // Towards the end of a long row the places of the ripples part by a tenth of a texel, which shows at the rim of the foam.
         assert!(sum < all && far * 1000 < all, "off by {} on average, {far} of {all} by a lot", sum as f32 / all as f32);
         assert!(foam > 100, "no foam at all: {foam}");
+    }
+    /// Where the light over a picture is almost the one it was lit in, the two lines that stand for the curve meet, and one of
+    /// them may end just below black. Dark water must stay dark there, in every colour.
+    #[test]
+    fn dark_water_stays_dark_when_the_light_changes() {
+        let mut sea = Sea::new();
+        for c in 0..128 { sea.code[255 - c] = 50; }
+        let mut rng = mundarium_sim::util::Rng::new(8);
+        for turn in 0..4000 {
+            // Light over the two ends of a row against the light in the picture, as `Land::weave` works it out for a knot.
+            let mut end = || { let v0 = rng.range(0.004, 1.0); let near = rng.range(0.0, 1.0) < 0.7; let v1 = if near { (v0 * rng.range(0.94, 1.06)).min(1.0) } else { rng.range(0.0, 1.0f32).min(v0 * 7.0) }; let (p, q) = (v0 * (1.0 - v1), v1 * (1.0 - v0)); (v1 / v0, (p * 0.9 + q * 0.1) / (p * 0.1 + q * 0.9).max(1e-9)) };
+            let ends: [[(f32, f32); 3]; 2] = std::array::from_fn(|_| std::array::from_fn(|_| end()));
+            let shade = turn as u32 % 24;
+            let tex = vec![160 << 24 | shade * 0x010101; LAND * LAND];
+            let f = Turf { tex: &tex, mist: [0; 3], wave: (turn % 2 == 0).then(|| Wave::new([0.0; 2], 8.0, false)), far: [2.0, 0.0], sea: &sea };
+            let all = GAIN * [1.0, 0.7, 0.3][turn % 3];
+            let of = |k: usize, pale: bool| F4::new(if pale { ends[k][0].1 } else { ends[k][0].0 } * all, if pale { ends[k][1].1 } else { ends[k][1].0 } * all, if pale { ends[k][2].1 } else { ends[k][2].0 } * all, if pale { all } else { 0.0 });
+            let n = 64;
+            let step = F4::all(1.0 / n as f32);
+            let mut out = [[0u32; 67]; 2];
+            let mut deep = [[0.0f32; 67]; 2];
+            let (at, by) = ([F4::new(0.0, 0.8, 0.0, 65536.0), of(0, false), of(0, true)], [F4::new(1.0, 0.0, 0.31 * 65536.0, 0.0), (of(1, false) - of(0, false)) * step, (of(1, true) - of(0, true)) * step]);
+            unsafe { turf::<true>(&mut out[0], &mut deep[0], n, at, by, &f); turf_::<true>(&mut out[1], &mut deep[1], n, at, by, &f); }
+            for i in 0..n { for (k, c) in [0, 8, 16].into_iter().enumerate() {
+                // The fast version keeps one light for four points, so it may be a little ahead or behind.
+                let a = out[0][i] >> c & 255;
+                let (lo, hi) = out[1][i.saturating_sub(4)..(i + 5).min(n)].iter().map(|v| v >> c & 255).fold((255, 0), |(l, h), v| (l.min(v), h.max(v)));
+                assert!(a + 8 > lo && a < hi + 8, "turn {turn}, point {i}, colour {k}: {a} instead of {lo} to {hi} on ground of {shade} between {:?} and {:?}", ends[0][k], ends[1][k]);
+            } }
+        }
     }
     /// Foam rolls along the shore and nowhere else, and waves are faint where there is hardly any light.
     #[test]

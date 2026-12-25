@@ -1,4 +1,5 @@
 //! Worker threads that stay alive between frames.
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -6,7 +7,7 @@ type Job = *const (dyn Fn(usize, usize) + Sync);
 struct Task { job: Job, count: usize }
 unsafe impl Send for Task {}
 /// `few`: only workers with a number up to this one take part, the others sleep on `doze`.
-struct State { round: u64, task: Option<Task>, active: usize, few: usize, quit: bool }
+struct State { round: u64, task: Option<Task>, active: usize, few: usize, quit: bool, /** A worker broke down over its work. */ broken: bool }
 struct Shared { state: Mutex<State>, wake: Condvar, doze: Condvar, done: Condvar, next: AtomicUsize }
 
 pub struct Pool { shared: Arc<Shared>, threads: Vec<std::thread::JoinHandle<()>>, busy: Mutex<()> }
@@ -14,7 +15,7 @@ pub struct Pool { shared: Arc<Shared>, threads: Vec<std::thread::JoinHandle<()>>
 impl Pool {
     /// `n` counts the calling thread too.
     pub fn new(n: usize) -> Pool {
-        let shared = Arc::new(Shared { state: Mutex::new(State { round: 0, task: None, active: 0, few: usize::MAX, quit: false }), wake: Condvar::new(), doze: Condvar::new(), done: Condvar::new(), next: AtomicUsize::new(0) });
+        let shared = Arc::new(Shared { state: Mutex::new(State { round: 0, task: None, active: 0, few: usize::MAX, quit: false, broken: false }), wake: Condvar::new(), doze: Condvar::new(), done: Condvar::new(), next: AtomicUsize::new(0) });
         let threads = (1..n.max(1)).map(|id| { let s = shared.clone(); std::thread::Builder::new().name(format!("draw {id}")).spawn(move || Self::work(&s, id)).expect("cannot start a thread") }).collect();
         Pool { shared, threads, busy: Mutex::new(()) }
     }
@@ -42,9 +43,11 @@ impl Pool {
             let (job, count) = (t.job, t.count);
             g.active += 1;
             drop(g);
-            loop { let i = s.next.fetch_add(1, Ordering::Relaxed); if i >= count { break; } unsafe { (*job)(id, i) }; }
+            // A fault in one worker must reach the caller, which would otherwise wait for it for ever.
+            let fine = catch_unwind(AssertUnwindSafe(|| loop { let i = s.next.fetch_add(1, Ordering::Relaxed); if i >= count { break; } unsafe { (*job)(id, i) }; })).is_ok();
             g = s.state.lock().unwrap();
             g.active -= 1;
+            g.broken |= !fine;
             if g.active == 0 { s.done.notify_all(); }
         }
     }
@@ -52,7 +55,7 @@ impl Pool {
     pub fn run(&self, count: usize, f: impl Fn(usize, usize) + Sync) {
         if count == 0 { return; }
         if self.threads.is_empty() || count == 1 { for i in 0..count { f(0, i); } return; }
-        let _one = self.busy.lock().unwrap();
+        let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
         let r: &(dyn Fn(usize, usize) + Sync) = &f;
         // The borrow outlives its use: this function does not return before every worker has let go of it.
         let job: Job = unsafe { std::mem::transmute(r) };
@@ -61,9 +64,12 @@ impl Pool {
         s.wake.notify_all();
         struct Close<'a>(&'a Shared);
         impl Drop for Close<'_> { fn drop(&mut self) { self.0.next.store(usize::MAX / 2, Ordering::Relaxed); let mut g = self.0.state.lock().unwrap(); g.task = None; while g.active > 0 { g = self.0.done.wait(g).unwrap(); } } }
-        let _close = Close(s);
+        let close = Close(s);
         loop { let i = s.next.fetch_add(1, Ordering::Relaxed); if i >= count { break; } f(0, i); }
         // Work already taken by others must finish before `next` is touched again; `Close` waits for it.
+        drop(close);
+        let broken = std::mem::take(&mut s.state.lock().unwrap().broken);
+        assert!(!broken, "a worker broke down");
     }
 }
 impl Drop for Pool { fn drop(&mut self) { self.shared.state.lock().unwrap().quit = true; self.shared.wake.notify_all(); self.shared.doze.notify_all(); for t in self.threads.drain(..) { let _ = t.join(); } } }
@@ -108,6 +114,20 @@ mod tests {
             let mut hits = vec![0u8; n];
             let s = Split::new(&mut hits);
             p.run(n, |_, i| unsafe { *s.at(i) += 1 });
+            assert!(hits.iter().all(|&h| h == 1));
+        }
+    }
+    /// Whoever breaks down over some work, the caller hears of it, and the next work is done as usual.
+    #[test]
+    fn a_fault_reaches_the_caller() {
+        let p = Pool::new(3);
+        for round in 0..40 {
+            let bad = round % 50;
+            let r = catch_unwind(AssertUnwindSafe(|| p.run(50, |_, i| { std::thread::sleep(std::time::Duration::from_micros(50)); assert!(i != bad, "on purpose"); })));
+            assert!(r.is_err(), "nobody noticed that {bad} went wrong");
+            let mut hits = vec![0u8; 50];
+            let s = Split::new(&mut hits);
+            p.run(50, |_, i| unsafe { *s.at(i) += 1 });
             assert!(hits.iter().all(|&h| h == 1));
         }
     }

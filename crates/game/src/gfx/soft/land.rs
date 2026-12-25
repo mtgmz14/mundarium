@@ -168,9 +168,9 @@ fn stream(x: f32) -> f32 { x - x.floor() }
 fn keep(spare: &mut Vec<Vec<u32>>, v: Vec<u32>) { if v.capacity() > 0 && spare.len() < 48 { spare.push(v); } }
 /// As much of the light of a moment as is needed to tell how a picture lit in it would look in that of another.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
-struct Shine { dir: Vec3, sun: Vec3, sky: Vec3, low: Vec3, heat: f32, season: f32 }
+struct Shine { dir: Vec3, sun: Vec3, sky: Vec3, low: Vec3, fog: Vec3, heat: f32, season: f32 }
 impl Shine {
-    fn of(e: &Env) -> Shine { Shine { dir: e.sun, sun: e.sun_col, sky: e.sky, low: e.low, heat: e.heat, season: e.season } }
+    fn of(e: &Env) -> Shine { Shine { dir: e.sun, sun: e.sun_col, sky: e.sky, low: e.low, fog: e.fog, heat: e.heat, season: e.season } }
     /// Light on ground that faces `n` where `vis` of the sun gets through, as in `bake::light`. In the morning a slope
     /// turned to the sun has many times the light of the plain at its foot.
     #[inline(always)]
@@ -179,6 +179,12 @@ impl Shine {
         let d = n.dot(self.dir);
         let direct = (d + (d * d + 0.004).sqrt()) * 0.5 * vis;
         self.sun * (direct + self.dir.y * 0.055 * (1.0 - n.y * 0.6)) + self.low + (self.sky - self.low) * (n.y * 0.5 + 0.5)
+    }
+    /// Light that comes from water of the colour `tone`, as in `bake::light`: it is level, whatever its bed is like, and shows
+    /// some of the sky. Counted like the light above, for ground that is grey.
+    #[inline(always)]
+    fn off_water(&self, tone: Vec3, vis: f32, lamp: Vec3) -> Vec3 {
+        (tone * (self.sun * (self.dir.y.max(0.0) * 0.85 * vis) + self.sky * 0.95 + lamp * 0.8) + (self.fog * 1.15 + self.sky * 0.5) * 0.075) / 0.18
     }
     /// How different the light is on open level ground: 0 the same, 0.7 half or twice as much of some colour.
     fn apart(&self, o: &Shine) -> f32 {
@@ -918,6 +924,7 @@ impl Land {
         };
         let light = &scene.lamps.light;
         let whole = light.len() == g.map.w * g.map.h;
+        let [shallow, deep] = [17, 18].map(|i| { let c = now.pal[i]; vec3(c[0], c[1], c[2]) });
         let nodes = Split::new(&mut nodes_);
         let gains = Split::new(&mut gains_);
         let items = Split::new(&mut items_);
@@ -945,17 +952,20 @@ impl Land {
                 let p = vec3(x, land.lay(g, fx, fz), z);
                 let light_on = &mut gain[j * (n + 1) + i];
                 if it.old.is_none() {
-                    let face = g.norm[fz.min(g.fh - 1) * g.fw + fx.min(g.fw - 1)];
+                    let o = fz.min(g.fh - 1) * g.fw + fx.min(g.fw - 1);
+                    let (face, wet) = (g.norm[o], g.wet[o]);
                     let (nx, nz) = (face[0] as f32 / 127.5 - 1.0, face[1] as f32 / 127.5 - 1.0);
                     let up = vec3(nx, (1.0 - nx * nx - nz * nz).max(0.0).sqrt(), nz);
                     // What lies in the shade of a hill has only the light of the sky, and no cloud makes it darker.
                     let over = cloud(vec2(x, z));
                     let sunny = if steady && over > 0.99 { 1.0 } else { now.hills.sun(p + Vec3::Y * 0.3).unwrap_or(1.0) };
-                    let (mut b, mut was) = (shine.on(up, sunny * over), old.on(up, sunny));
-                    if lamps_now {
-                        was += Vec3::from_array(lamp_at(&now.lamps, g.map.w, g.map.h, x, z));
-                        if whole { b += Vec3::from_array(lamp_at(light, g.map.w, g.map.h, x, z)); }
-                    }
+                    let lamp = |l: &[[f32; 3]]| Vec3::from_array(lamp_at(l, g.map.w, g.map.h, x, z));
+                    let (glow, glowed) = if lamps_now { (if whole { lamp(light) } else { Vec3::ZERO }, lamp(&now.lamps)) } else { (Vec3::ZERO, Vec3::ZERO) };
+                    let (b, was) = if wet[1] > 0.0 {
+                        let degrees = g.mats[1][g.map.cell(vec2(x, z))][2] as f32 * (80.0 / 255.0) - 40.0 + old.heat;
+                        let tone = water_tone(wet[1], (wet[2] * wet[2] + wet[3] * wet[3]).sqrt(), shallow, deep, degrees);
+                        (shine.off_water(tone, sunny * over, glow), old.off_water(tone, sunny, glowed))
+                    } else { (shine.on(up, sunny * over) + glow, old.on(up, sunny) + glowed) };
                     let (b, was) = (curve(b), curve(was));
                     light_on.off = 0.0;
                     for i in 0..3 {
@@ -1196,6 +1206,52 @@ mod tests {
         }
         assert!(kept > 1000, "nothing was kept: {kept}");
         assert!(off < 0.02, "kept light is off by {off}");
+    }
+    /// Water that is still shown as it was lit an hour ago looks as if it were lit now: level, whatever lies below it, in
+    /// shallow places and in deep ones.
+    #[test]
+    fn old_light_fits_the_water() {
+        let lib = Library::default();
+        let mut soft = Soft::new(&lib, 2);
+        let side = 96;
+        let mut scene = Scene::default();
+        scene.lamps.light = vec![[0.0; 3]; side * side];
+        let mut g = Ground::new(side, side);
+        soft.reset();
+        soft.sync(&mut g, None);
+        // A sea with steep walls and wide flats below it.
+        for j in 0..g.fh { for i in 0..g.fw {
+            let (x, y) = (i as f32 * 0.16, j as f32 * 0.13);
+            let bed = -2.6 - 2.4 * ((x.sin() + (y * 1.3).cos()) * 3.0).tanh();
+            let slope = [(x.cos() * 0.8 * 127.0 + 127.5) as u8, ((y * 1.3).sin() * -0.8 * 127.0 + 127.5) as u8];
+            let o = j * g.fw + i;
+            (g.fine[o], g.wet[o], g.norm[o]) = (bed, [0.0, -bed, 0.0, 0.0], [slope[0], slope[1], 255, 0]);
+        } }
+        g.map.temp.fill(180);
+        for m in &mut g.mats[1] { m[2] = 180; }
+        g.renew();
+        let size = (960u32, 540u32);
+        let mut cam = Camera::new(Vec2::splat(side as f32));
+        (cam.at, cam.dist) = (Vec2::splat(side as f32 * 0.5), 34.0);
+        cam.settle(&g, 10.0);
+        let v = cam.view(vec2(size.0 as f32, size.1 as f32));
+        let mut show = |day: f32, aim: f32, times: usize| {
+            let env = Env::new(0.0, day, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
+            let mut frame = vec![0u32; (size.0 * size.1) as usize];
+            // With a limit of time and nothing owed, a picture is drawn from what is there.
+            soft.owed = 0.0;
+            for _ in 0..times { soft.draw(&mut frame, size, &g, &scene, &lib, &env, &v, None, None, 1.0, aim, 0.0); }
+            frame
+        };
+        for (from, to) in [(0.62, 0.69), (0.30, 0.36), (0.70, 0.735)] {
+            show(from, 0.0, 12);
+            let (old, new) = (show(to, 16.6, 1), show(to, 0.0, 12));
+            let (mut sum, mut far) = (0u64, 0usize);
+            for (a, b) in old.iter().zip(&new) { let d = [0, 8, 16].into_iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).max().unwrap(); sum += d as u64; far += (d > 12) as usize; }
+            let mean = sum as f32 / old.len() as f32;
+            // Lit by the slope of the sea bed, as it once was, two thirds of the points were off by that much.
+            assert!(mean < 4.0 && far * 100 < old.len(), "light of {from} does not fit {to}: off by {mean:.2} on average, {far} points by a lot");
+        }
     }
     /// Things stand exactly on the surface that is drawn, however coarse its net is.
     #[test]

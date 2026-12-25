@@ -77,6 +77,17 @@ pub struct App {
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
+impl Drop for App {
+    /// When the game breaks down, the world lives on in a thread of its own. It is saved before it goes.
+    fn drop(&mut self) {
+        if !std::thread::panicking() || !self.playing || self.waiting || !self.link.alive() { return; }
+        let job = SaveJob { path: self.store.auto_path(&self.name), name: self.name.clone(), auto: true, stamp: now(), thumb: (0, 0, vec![]) };
+        while self.link.notes.try_recv().is_ok() {}
+        self.link.send(Cmd::Save(Box::new(job)));
+        let end = Instant::now() + std::time::Duration::from_secs(15);
+        while let Ok(n) = self.link.notes.recv_timeout(end.saturating_duration_since(Instant::now())) { if matches!(n, Note::Saved { .. } | Note::SaveFailed(_)) { break; } }
+    }
+}
 /// Movements of the mouse played by a script.
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
@@ -87,7 +98,14 @@ pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
     let root = store.root.clone();
     let usual = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |i| { let _ = std::fs::write(root.join("crash.txt"), format!("Mundarium {}\n{i}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture())); usual(i); }));
+    // One fault may bring others with it, and the first tells the most.
+    let again = std::sync::atomic::AtomicBool::new(false);
+    std::panic::set_hook(Box::new(move |i| {
+        let more = again.swap(true, std::sync::atomic::Ordering::Relaxed);
+        let file = std::fs::OpenOptions::new().create(true).write(true).append(more).truncate(!more).open(root.join("crash.txt"));
+        if let Ok(mut f) = file { let _ = std::io::Write::write_all(&mut f, format!("Mundarium {}\n{i}\n{}\n", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture()).as_bytes()); }
+        usual(i);
+    }));
     let mut app = App::new(args, store)?;
     if app.args.blind { return app.run_blind(); }
     let el = EventLoop::new().map_err(|e| e.to_string())?;
@@ -738,6 +756,7 @@ impl App {
             // A world opened with a pause stays exactly as it was saved.
             "load" => { self.order(Order::Load(PathBuf::from(word(1)))); self.paused = word(2) == "paused"; }
             "lose" => if let Some(c) = &self.canvas { c.lose(); },
+            "crash" => panic!("on purpose"),
             "print" => self.link.send(Cmd::Print),
             "day" => self.link.send(Cmd::Day(num(1).unwrap_or(0.5))),
             "save" => { if !word(1).is_empty() { self.file = Some(PathBuf::from(word(1))); } self.keep = Some(Keep::Manual); }
