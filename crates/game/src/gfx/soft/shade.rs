@@ -27,6 +27,8 @@ pub struct Shade {
     /// Rows run along z instead of x when the sun stands east or west.
     swap: bool,
     sun: Vec3,
+    /// How many leaves have fallen.
+    pub bare: f32,
     top: Vec<f32>,
     /// Up to this height nothing of the sun is seen, and from the other one on all of it. Close to what throws a shadow they
     /// are the same, far from it they part. The lower one may lie below the ground: then a part of the sun is seen there.
@@ -35,16 +37,16 @@ pub struct Shade {
     /// Of the last two rows of the sweep: the height below which all of the sun is gone, and how much of its breadth is covered.
     back: Vec<f32>,
     row: usize,
-    /// Rows of bare land, then things, then the sweep.
+    /// Rows of bare land, then things, then the sweep, then the shadows of bare trees.
     stage: u8,
 }
 
 impl Shade {
     /// Starts a new table over a rectangle of the map.
-    pub fn begin(&mut self, at: Vec2, size: Vec2, res: f32, sun: Vec3) {
+    pub fn begin(&mut self, at: Vec2, size: Vec2, res: f32, sun: Vec3, bare: f32) {
         self.swap = sun.x.abs() > sun.z.abs();
         let (at, size) = if self.swap { (vec2(at.y, at.x), vec2(size.y, size.x)) } else { (at, size) };
-        (self.at, self.res, self.sun) = (at, res, sun);
+        (self.at, self.res, self.sun, self.bare) = (at, res, sun, bare);
         // The last sample may lie a little beyond the rectangle, but never short of its end.
         (self.w, self.h) = ((size.x * res).ceil() as usize + 1, (size.y * res).ceil() as usize + 1);
         self.top.resize(self.w * self.h, 0.0);
@@ -52,7 +54,11 @@ impl Shade {
         self.lit.resize(self.w * self.h, 0.0);
         (self.row, self.stage) = (0, 0);
     }
-    pub fn done(&self) -> bool { self.stage > 2 }
+    pub fn done(&self) -> bool { self.stage > 3 }
+    /// Only what lets light through is still missing.
+    pub fn last(&self) -> bool { self.stage == 3 }
+    /// Length of the shadow of a thing one unit high.
+    pub fn reach(&self) -> f32 { vec2(self.sun.x, self.sun.z).length() / self.sun.y.max(0.05) }
     /// Whether the finished table knows the shade everywhere in a rectangle of the map.
     pub fn holds(&self, a: Vec2, b: Vec2) -> bool {
         if self.w < 2 || self.h < 2 || !self.done() { return false; }
@@ -68,6 +74,7 @@ impl Shade {
                 0 => { let a = self.row; self.land(g, a, a + 16); self.row += 16; if self.row >= self.h { (self.row, self.stage) = (0, 1); } }
                 1 => { casters(self); self.stage = 2; }
                 2 => if self.sweep(32, outer) { self.stage = 3; },
+                3 => { casters(self); self.stage = 4; }
                 _ => return,
             }
         }
@@ -123,8 +130,9 @@ impl Shade {
             for o in &mut top[y as usize * w + x0 as usize..y as usize * w + x1 as usize] { *o = o.max(z); z += zx; }
         });
     }
-    /// A round crown: `sharp` 1 for cones, 0 for balls.
-    pub fn crown(&mut self, p: Vec3, r: f32, tall: f32, sharp: f32) {
+    /// A round crown: `sharp` 1 for cones, 0 for balls, `bare` 1 when all the leaves are gone.
+    pub fn crown(&mut self, p: Vec3, r: f32, tall: f32, sharp: f32, bare: f32) {
+        if bare >= 1.0 { return; }
         let c = self.to(p);
         let r = (r * self.res).max(0.8);
         let (x0, x1) = (((c.x - r).max(0.0)) as usize, ((c.x + r).min(self.w as f32 - 1.0)).max(0.0) as usize);
@@ -135,8 +143,47 @@ impl Shade {
             // Leaves let some of the light through, most of all at the edge.
             let ragged = if self.res > 6.0 { leafy((self.at.x + x as f32 / self.res) * 5.0, (self.at.y + y as f32 / self.res) * 5.0) } else { 0.45 };
             let d = d * (0.72 + 0.62 * ragged);
+            // Leaves fall in clusters.
+            if bare > 0.0 && bare * 1.04 > smooth(0.18, 0.82, leafy((self.at.x + x as f32 / self.res) * 3.1 + 40.0, (self.at.y + y as f32 / self.res) * 3.1)) { continue; }
             if d < 1.0 { let k = (1.0 - d).sqrt(); let f = k + ((1.0 - d.sqrt()) - k) * sharp; let o = &mut self.top[y * self.w + x]; *o = o.max(p.y + tall * (0.30 + 0.70 * f)); }
         } }
+    }
+    /// A tree without leaves, laid over the finished table where its shadow falls: a thin veil of twigs and, if the table is
+    /// fine enough, every branch. Swept along with the rest it would be a wall down to the ground, as dark as a full crown.
+    pub fn branches(&mut self, p: Vec3, turn: [f32; 2], size: f32, [r, tall]: [f32; 2], twigs: &[(Vec3, Vec3, f32)], bare: f32) {
+        let fall = vec2(self.sun.x, self.sun.z) / self.sun.y.max(0.05);
+        let (w, h, res, at, swap) = (self.w, self.h, self.res, self.at, self.swap);
+        // Sample under a place on the map, `None` outside.
+        let spot = |g: Vec2| { let (u, v) = if swap { (g.y, g.x) } else { (g.x, g.y) }; let (x, y) = ((u - at.x) * res + 0.5, (v - at.y) * res + 0.5); (x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32).then(|| y as usize * w + x as usize) };
+        // Where the shadow of a point lands: the ground there may lie higher or lower than at the foot of the tree.
+        let top = &self.top;
+        let land = |q: Vec3| { let mut g = vec2(q.x, q.z) - fall * (q.y - p.y); for _ in 0..2 { if let Some(o) = spot(g) { g = vec2(q.x, q.z) - fall * (q.y - top[o]).max(0.0); } } g };
+        // The higher the shade reaches over the ground, up to 0.4, the darker it is.
+        let (lit, dark) = (&mut self.lit, &mut self.s);
+        let mut lay = |o: usize, much: f32| { let y = top[o] + much; if lit[o] < y { (lit[o], dark[o]) = (y, y); } };
+        let mid = land(p + Vec3::Y * tall * 0.70);
+        let way = fall.normalize_or(Vec2::X);
+        let (long, wide) = ((r * r + (tall * 0.30 * fall.length()).powi(2)).sqrt(), r);
+        let fine = res > 6.0;
+        let n = (long * res) as i32 + 1;
+        for j in -n..=n { for i in -n..=n {
+            let g = mid + vec2(i as f32, j as f32) / res;
+            let q = g - mid;
+            let d = (q.dot(way) / long).powi(2) + (q.perp_dot(way) / wide).powi(2);
+            if d >= 1.0 { continue; }
+            let Some(o) = spot(g) else { continue };
+            lay(o, bare * smooth(1.0, 0.35, d) * if fine { 0.11 + 0.11 * leafy(g.x * 7.0, g.y * 7.0) } else { 0.21 });
+        } }
+        if !fine { return; }
+        for (a, b, thick) in std::iter::once(&(Vec3::ZERO, Vec3::Y * 0.72, 0.10)).chain(twigs) {
+            let q = |v: Vec3| { let v = v * size; land(p + vec3(v.x * turn[0] - v.z * turn[1], v.y, v.x * turn[1] + v.z * turn[0])) };
+            let (a, b) = (q(*a), q(*b));
+            let broad = thick * size * res;
+            let much = bare * 0.36 * broad.clamp(0.45, 1.0);
+            let side = (b - a).perp().normalize_or(Vec2::X) / res;
+            let (n, m) = (((b - a).length() * res) as usize + 1, (broad as usize).clamp(1, 5));
+            for i in 0..=n { for k in 0..m { if let Some(o) = spot(a.lerp(b, i as f32 / n as f32) + side * (k as f32 - (m - 1) as f32 * 0.5)) { lay(o, much); } } }
+        }
     }
     /// Heights of the shade over a point given in the order of the table.
     fn over(&self, u: f32, v: f32) -> [f32; 2] {
@@ -272,9 +319,9 @@ mod tests {
         for sun in [vec3(0.0, 0.5, 1.0), vec3(0.0, 0.5, -1.0), vec3(1.0, 0.5, 0.0), vec3(-1.0, 0.5, 0.2), vec3(0.6, 0.5, 0.7)] {
             let sun = sun.normalize();
             let mut s = Shade::default();
-            s.begin(Vec2::ZERO, vec2(64.0, 64.0), 4.0, sun);
+            s.begin(Vec2::ZERO, vec2(64.0, 64.0), 4.0, sun, 0.0);
             s.land(&g, 0, s.h);
-            s.crown(vec3(32.0, 0.0, 32.0), 2.0, 4.0, 0.0);
+            s.crown(vec3(32.0, 0.0, 32.0), 2.0, 4.0, 0.0, 0.0);
             while !s.sweep(50, None) {}
             let away = -vec2(sun.x, sun.z).normalize();
             let len = 4.0 * vec2(sun.x, sun.z).length() / sun.y;
@@ -296,7 +343,7 @@ mod tests {
         let g = Ground::new(256, 64);
         let sun = vec3(-1.0, 0.25, 0.0).normalize();
         let mut s = Shade::default();
-        s.begin(Vec2::ZERO, vec2(256.0, 64.0), 2.0, sun);
+        s.begin(Vec2::ZERO, vec2(256.0, 64.0), 2.0, sun, 0.0);
         s.land(&g, 0, s.h);
         // Two walls, one twenty times as high as the other.
         let mut wall = |x: f32, tall: f32| { let q = [vec3(x, tall, 20.0), vec3(x + 1.0, tall, 20.0), vec3(x + 1.0, tall, 44.0), vec3(x, tall, 44.0)]; s.solid([q[0], q[1], q[2]]); s.solid([q[0], q[2], q[3]]); };
@@ -314,7 +361,7 @@ mod tests {
         for sun in [vec3(-1.0, 0.25, 0.0), vec3(-1.0, 0.25, 0.23), vec3(-1.0, 0.25, -0.23)] {
             let sun = sun.normalize();
             let mut s = Shade::default();
-            s.begin(Vec2::ZERO, vec2(256.0, 160.0), 2.0, sun);
+            s.begin(Vec2::ZERO, vec2(256.0, 160.0), 2.0, sun, 0.0);
             s.land(&g, 0, s.h);
             let q = [vec3(20.0, 60.0, 68.0), vec3(24.0, 60.0, 68.0), vec3(24.0, 60.0, 92.0), vec3(20.0, 60.0, 92.0)];
             s.solid([q[0], q[1], q[2]]);
@@ -332,6 +379,31 @@ mod tests {
             assert!(near < 1.0 && far > 2.0 && far < 6.0, "{sun}: near {near}, far {far}");
         }
     }
+    /// A tree without leaves throws the thin shadow of its branches, at the place where that of its crown would be.
+    #[test]
+    fn bare_trees_let_the_light_through() {
+        let g = Ground::new(64, 64);
+        let twigs: Vec<(Vec3, Vec3, f32)> = (0..9).map(|i| { let a = i as f32 * 0.7; (Vec3::Y * (0.5 + i as f32 * 0.05), vec3(a.cos() * 0.4, 1.0 + i as f32 * 0.05, a.sin() * 0.4), 0.03) }).collect();
+        for sun in [vec3(0.0, 0.5, 1.0), vec3(1.0, 0.5, 0.2), vec3(-0.6, 0.6, 0.7)] { for res in [2.0, 12.0] {
+            let sun = sun.normalize();
+            let foot = vec3(32.0, 0.0, 32.0);
+            let shadow = vec2(32.0, 32.0) - vec2(sun.x, sun.z) / sun.y * 2.0;
+            // Mean light around the middle of the shadow, and the darkest point there.
+            let light = |bare: f32| {
+                let mut s = Shade::default();
+                s.begin(vec2(20.0, 20.0), Vec2::splat(24.0), res, sun, bare);
+                let tree = |s: &mut Shade| if s.last() { s.branches(foot, [1.0, 0.0], 2.0, [1.0, 2.9], &twigs, bare) } else { s.crown(foot, 1.0, 2.9, 0.0, bare) };
+                s.advance(&g, &tree, None, 1e6);
+                assert!(s.done());
+                let all: Vec<f32> = (0..400).map(|i| s.sun(vec3(shadow.x + (i % 20) as f32 * 0.05 - 0.475, 0.0, shadow.y + (i / 20) as f32 * 0.05 - 0.475)).unwrap()).collect();
+                (all.iter().sum::<f32>() / 400.0, all.iter().fold(1.0f32, |a, b| a.min(*b)))
+            };
+            let (full, bare) = (light(0.0), light(1.0));
+            assert!(full.0 < 0.15, "{sun} {res}: {full:?} below leaves");
+            assert!(bare.0 > 0.45 && bare.0 < 0.92, "{sun} {res}: {bare:?} below branches");
+            assert!(res < 6.0 || bare.1 < 0.45, "{sun} {res}: {bare:?}, no branch throws a shadow");
+        } }
+    }
     /// A small table knows about a tower that stands outside of it.
     #[test]
     fn shadows_from_outside() {
@@ -342,9 +414,9 @@ mod tests {
             let tower = vec2(32.0, 32.0) - away * 12.0;
             let table = |at: Vec2, size: f32, res: f32, outer: Option<&Shade>| {
                 let mut s = Shade::default();
-                s.begin(at, Vec2::splat(size), res, sun);
+                s.begin(at, Vec2::splat(size), res, sun, 0.0);
                 s.land(&g, 0, s.h);
-                s.crown(vec3(tower.x, 0.0, tower.y), 2.5, 8.0, 0.0);
+                s.crown(vec3(tower.x, 0.0, tower.y), 2.5, 8.0, 0.0, 0.0);
                 while !s.sweep(7, outer) {}
                 s
             };
@@ -372,11 +444,11 @@ mod tests {
         for sun in [vec3(0.5, 0.35, 0.8), vec3(0.8, 0.3, 0.5), vec3(-0.8, 0.3, 0.5), vec3(-0.5, 0.35, -0.8)] {
             let sun = sun.normalize();
             let mut wide = Shade::default();
-            wide.begin(Vec2::ZERO, Vec2::splat(128.0), 2.0, sun);
+            wide.begin(Vec2::ZERO, Vec2::splat(128.0), 2.0, sun, 0.0);
             wide.land(&g, 0, wide.h);
             while !wide.sweep(50, None) {}
             let mut near = Shade::default();
-            near.begin(vec2(40.0, 40.0), Vec2::splat(48.0), 12.0, sun);
+            near.begin(vec2(40.0, 40.0), Vec2::splat(48.0), 12.0, sun, 0.0);
             near.land(&g, 0, near.h);
             while !near.sweep(50, Some(&wide)) {}
             let (mut off, mut n, mut sum, mut err) = (0, 0, [0.0f32; 3], [0.0f32; 2]);

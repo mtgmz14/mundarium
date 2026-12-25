@@ -21,6 +21,7 @@ use crate::pool::{Pool, Split};
 use art::*;
 use crowd::Crowd;
 use glam::{Vec3, Vec3A, vec2, vec3};
+use mundarium_sim::map::Tree;
 use grove::Grove;
 use land::Land;
 use raster::*;
@@ -59,7 +60,7 @@ pub struct Soft {
     pace: f32,
 }
 /// Shape of a thing for its shadow.
-enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32 } }
+enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32, /** Branches of a tree that may stand without leaves. */ twigs: Vec<(Vec3, Vec3, f32)>, /** Never has any. */ dead: bool } }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, with ground less sharp than it should be, with squares of another season, and with all of it behind the season. */ pub flaws: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
@@ -96,7 +97,12 @@ impl Soft {
             self.casts[i].get_or_init(|| match self.sorts[i] {
                 _ if m.index.is_empty() => Cast::None,
                 Sort::House | Sort::HouseFar | Sort::Ship | Sort::Misc => { let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos); Cast::Solid(m.index.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-6).collect()) }
-                Sort::Tree(k, _) => Cast::Crown { r: m.radius * 0.88, h: m.height, sharp: if k == 3 { 1.0 } else { 0.0 } },
+                Sort::Tree(k, v) => {
+                    let (kind, far) = (Tree::from_u8(k), v == 3);
+                    // From afar a tree has no branches. They are those of the same tree seen from close by.
+                    let twigs = match kind { Tree::Oak | Tree::Birch | Tree::Willow | Tree::Dead => if far { lib.meshes[lib.tree(k, 0, false)].twigs.clone() } else { m.twigs.clone() }, _ => vec![] };
+                    Cast::Crown { r: m.radius * 0.88, h: m.height, sharp: if kind == Tree::Pine { 1.0 } else { 0.0 }, twigs, dead: kind == Tree::Dead }
+                }
                 _ => Cast::None,
             });
         });
@@ -540,7 +546,12 @@ fn casters<'a>(casts: &'a [OnceLock<Cast>], sorts: &'a [Sort], scene: &'a Scene)
                 for k in list {
                     let at = Vec3::from_array(k.pos);
                     match cast {
-                        Cast::Crown { r, h, sharp } => { let r = r * k.scale; if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, h * k.scale, *sharp); } }
+                        Cast::Crown { r, h, sharp, twigs, dead } => {
+                            let (r, tall, bare) = (r * k.scale, h * k.scale, if *dead { 1.0 } else if twigs.is_empty() { 0.0 } else { s.bare });
+                            if s.last() { if bare > 0.0 && s.covers(vec2(at.x, at.z), r + 1.0 + tall * s.reach()) { s.branches(at, k.rot, k.scale, [r, tall], twigs, bare); } }
+                            else if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, tall, *sharp, bare); }
+                        }
+                        Cast::Solid(_) if s.last() => {}
                         Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * k.rot[1], p.y.min(top), p.x * k.rot[1] + p.z * k.rot[0]) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
                         Cast::None => {}
                     }

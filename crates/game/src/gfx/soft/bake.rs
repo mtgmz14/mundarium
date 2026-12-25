@@ -94,9 +94,9 @@ fn four(t: (&Tiled, f32), x: [f32; 4], z: f32, off: f32) -> [F4; 4] {
 
 pub const ROW: usize = LAND + 2;
 /// Smooth values along one row of texels: elevation, depth of water, current x and z, normal x and z, openness.
-pub struct Row { pub y: [f32; ROW], pub depth: [f32; ROW], pub vx: [f32; ROW], pub vz: [f32; ROW], pub nx: [f32; ROW], pub nz: [f32; ROW], pub open: [f32; ROW] }
+pub struct Row { pub y: [f32; ROW], pub depth: [f32; ROW], pub vx: [f32; ROW], pub vz: [f32; ROW], pub nx: [f32; ROW], pub nz: [f32; ROW], pub open: [f32; ROW], pub deep: [f32; ROW] }
 impl Row {
-    pub fn new() -> Row { Row { y: [0.0; ROW], depth: [0.0; ROW], vx: [0.0; ROW], vz: [0.0; ROW], nx: [0.0; ROW], nz: [0.0; ROW], open: [0.0; ROW] } }
+    pub fn new() -> Row { Row { y: [0.0; ROW], depth: [0.0; ROW], vx: [0.0; ROW], vz: [0.0; ROW], nx: [0.0; ROW], nz: [0.0; ROW], open: [0.0; ROW], deep: [0.0; ROW] } }
     pub fn fill(&mut self, g: &Ground, x: f32, z: f32, step: f32, all: bool) {
         let v = (z * FINE as f32).clamp(0.0, g.fh as f32 - 1.001);
         let (iz, fz) = (v as usize, v.fract());
@@ -109,19 +109,19 @@ impl Row {
         let (n0, n1) = (&g.norm[o0..o0 + g.fw], &g.norm[o1..o1 + g.fw]);
         // Values change only where a new fine square begins.
         let mut at = usize::MAX;
-        let (mut a, mut b) = ([0.0f32; 7], [0.0f32; 7]);
+        let (mut a, mut b) = ([0.0f32; 8], [0.0f32; 8]);
         for i in 0..ROW {
             let u = (u0 + k * i as f32).clamp(0.0, top);
             let ix = u as usize;
             let f = u - ix as f32;
             if ix != at {
-                let col = |q: usize| -> [f32; 7] {
+                let col = |q: usize| -> [f32; 8] {
                     let m = |a: f32, b: f32| a + (b - a) * fz;
                     let y = m(f0[q], f1[q]);
                     let d = m(w0[q][1], w1[q][1]);
-                    if !all { return [y, d, 0.0, 0.0, 0.0, 0.0, 0.0]; }
+                    if !all { return [y, d, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; }
                     let c = |i: usize| m(n0[q][i] as f32, n1[q][i] as f32) * (1.0 / 255.0);
-                    [y, d, m(w0[q][2], w1[q][2]), m(w0[q][3], w1[q][3]), c(0) * 2.0 - 1.0, c(1) * 2.0 - 1.0, c(2)]
+                    [y, d, m(w0[q][2], w1[q][2]), m(w0[q][3], w1[q][3]), c(0) * 2.0 - 1.0, c(1) * 2.0 - 1.0, c(2), c(3)]
                 };
                 a = if at.wrapping_add(1) == ix && at != usize::MAX { b } else { col(ix) };
                 b = col(ix + 1);
@@ -129,7 +129,7 @@ impl Row {
             }
             let m = |q: usize| a[q] + (b[q] - a[q]) * f;
             self.y[i] = m(0); self.depth[i] = m(1);
-            if all { self.vx[i] = m(2); self.vz[i] = m(3); self.nx[i] = m(4); self.nz[i] = m(5); self.open[i] = m(6); }
+            if all { self.vx[i] = m(2); self.vz[i] = m(3); self.nx[i] = m(4); self.nz[i] = m(5); self.open[i] = m(6); self.deep[i] = m(7) * SOUND; }
         }
     }
 }
@@ -358,12 +358,18 @@ impl Painter<'_> {
                     col = mul3(col, f[3] * 0.17 + 0.915);
                 }
                 // Water covers what lies below it.
-                let d = depth + (m[0] - 0.5) * 0.05;
+                let mut d = depth + (m[0] - 0.5) * 0.05;
+                let deepest = F4::read(&row.deep[i..]);
+                let (vx, vz) = (F4::read(&row.vx[i..]), F4::read(&row.vz[i..]));
+                let run = (vx * vx + vz * vz).sqrt();
+                if F4::all(-0.25).lt(depth).bits() != 0 {
+                    // The rim of a puddle follows every dent in the ground. A brook keeps to its bed.
+                    let pool = sm(0.70, 0.45, deepest) * sm(0.07, 0.02, run);
+                    d = d + ((m[0] - 0.5) * 0.22 + grain * 0.07 - 0.03) * pool * sm(0.30, 0.05, depth);
+                }
                 let under = F4::all(0.0).lt(d);
                 let mut code = (F4::all(127.0) + d * 50.0).max(F4::all(1.0)).min(F4::all(127.0));
                 if under.bits() != 0 {
-                    let (vx, vz) = (F4::read(&row.vx[i..]), F4::read(&row.vz[i..]));
-                    let run = (vx * vx + vz * vz).sqrt();
                     let deep = sm(0.15, 5.5, d + (m[1] - 0.5) * 0.9).sqrt();
                     let body = mix3(pal(17), pal(18), deep);
                     // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
@@ -398,7 +404,11 @@ impl Painter<'_> {
                     let sand = sand - sand.floor() - 0.5;
                     // Rivers have a number of their own, far from those where surf rolls. They take it at once: a slow change
                     // would run through all of the others and draw a white thread across the water.
-                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.05), F4::all(125.0), (d * 50.0).min(F4::all(DEEPEST as f32)));
+                    // Surf needs deeper water to come from. Along nineteen of twenty shores of a sea there is some within six cells,
+                    // a flooded meadow has none. That, too, is told by the number of the deep sea, and at once.
+                    let rolls = (d * 1.4).max(F4::all(0.6)).lt(deepest);
+                    let still = F4::pick(rolls, (d * 50.0).min(F4::all(DEEPEST as f32)), F4::all(DEEPEST as f32));
+                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.05), F4::all(125.0), still);
                     code = F4::pick(under, (F4::all(255.0) - surf + sand).max(F4::all(128.0)).min(F4::all(255.0)), code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();
@@ -605,8 +615,8 @@ mod tests {
             let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, wide: Shade::default(), near: Default::default(), last: 0, hills: Shade::default(), map: None, over: 0.0 };
             let size = vec2(g.map.w as f32, g.map.h as f32);
             let none = |_: &mut Shade| {};
-            let wide = best(Box::new(|| { l.wide.begin(Vec2::ZERO, size, 2.0, env.sun); l.wide.advance(&g, &none, None, 1e6); }));
-            let near = best(Box::new(|| { l.near[0].begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun); l.near[0].advance(&g, &none, Some(&l.wide), 1e6); }));
+            let wide = best(Box::new(|| { l.wide.begin(Vec2::ZERO, size, 2.0, env.sun, 0.0); l.wide.advance(&g, &none, None, 1e6); }));
+            let near = best(Box::new(|| { l.near[0].begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun, 0.0); l.near[0].advance(&g, &none, Some(&l.wide), 1e6); }));
             println!("{name}: shadows of the whole map {wide:.1} ms, sharp ones {near:.1} ms");
             for lv in [0, 1, 3, 5] {
                 let (tx, tz) = ((at.x / span(lv) as f32) as usize, (at.y / span(lv) as f32) as usize);

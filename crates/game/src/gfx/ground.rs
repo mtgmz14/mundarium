@@ -12,6 +12,8 @@ pub const FINE: usize = 2;
 pub const ROAD: usize = 4;
 /// Depth reported where there is no water at all.
 pub const DRY: f32 = -8.0;
+/// Greatest depth that is told apart when looking for deep water near a shore.
+pub const SOUND: f32 = 3.0;
 
 pub struct Ground {
     pub map: Map,
@@ -24,7 +26,7 @@ pub struct Ground {
     pub fine: Vec<f32>,
     /// Water surface, depth below it (negative on land), direction of the current.
     pub wet: Vec<[f32; 4]>,
-    /// Normal x and z, openness to the sky, roughness.
+    /// Normal x and z, openness to the sky, and the depth of the deepest water within six cells, of `SOUND`.
     pub norm: Vec<[u8; 4]>,
     /// grass, lushness, sand, rock | forest floor, mud, temperature, scorch | soil, crop stage, radiation, ash
     pub mats: [Vec<[u8; 4]>; 3],
@@ -285,12 +287,15 @@ impl Ground {
         for j in (cy * FINE) as i32..=((cy + CHUNK) * FINE).min(self.fh - 1) as i32 { for i in (cx * FINE) as i32..=((cx + CHUNK) * FINE).min(self.fw - 1) as i32 {
             let h = at(i, j);
             let n = vec3(at(i - 1, j) - at(i + 1, j), 1.0, at(i, j - 1) - at(i, j + 1)).normalize();
-            let mut wide = 0.0;
-            for (dx, dy) in [(5, 0), (-5, 0), (0, 5), (0, -5), (12, 0), (-12, 0), (0, 12), (0, -12)] { wide += at(i + dx, j + dy).max(-0.5); }
+            let (mut wide, mut sea) = (0.0, 0.0f32);
+            for (dx, dy) in [(5, 0), (-5, 0), (0, 5), (0, -5), (12, 0), (-12, 0), (0, 12), (0, -12)] {
+                wide += at(i + dx, j + dy).max(-0.5);
+                sea = sea.max(self.wet[((j + dy).clamp(0, fh - 1) * fw + (i + dx).clamp(0, fw - 1)) as usize][1]);
+            }
             let near = (at(i + 2, j) + at(i - 2, j) + at(i, j + 2) + at(i, j - 2)) * 0.25 - h;
             let open = (1.0 - (wide / 8.0 - h.max(-0.5)).max(-0.8) * 0.16 - near * 0.55).clamp(0.40, 1.0);
             let o = (j * fw + i) as usize;
-            let new = [((n.x * 0.5 + 0.5) * 255.0) as u8, ((n.z * 0.5 + 0.5) * 255.0) as u8, (open * 255.0) as u8, 0];
+            let new = [((n.x * 0.5 + 0.5) * 255.0) as u8, ((n.z * 0.5 + 0.5) * 255.0) as u8, (open * 255.0) as u8, (sea.clamp(0.0, SOUND) * (255.0 / SOUND)) as u8];
             // What has only just been touched keeps its old value, so that small steps add up until they count.
             if new.iter().zip(self.norm[o]).all(|(a, b)| a.abs_diff(b) < 3) { continue; }
             mark(&mut seen, i as usize - cx * FINE, j as usize - cy * FINE);

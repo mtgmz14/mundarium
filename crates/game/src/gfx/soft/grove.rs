@@ -123,7 +123,14 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
     let mid = vec3(0.0, m.height * 0.5, 0.0);
     let to_sun = |p: Vec3| { let d = p - mid; P { x: SUN as f32 * 0.5 + d.dot(right) * ks, y: SUN as f32 * 0.5 + d.dot(up) * ks, z: d.dot(e.sun) } };
     let mut deep = vec![-1e9f32; SUN * SUN];
+    let (gaps, hk) = art.noise(0.9, 1.0 / k);
+    // Leaves fall in clusters with ragged edges until only branches are left.
+    let fallen = |(u, v): (f32, f32)| { let [gr, _, _, ga] = gaps.at(u * hk + seed * 91.0, v * hk + seed * 57.0).to_le_bytes().map(|v| v as f32 / 255.0); made.bare * 1.04 > smooth(0.18, 0.82, ga * 0.62 + gr * 0.38) };
+    // The pattern lies on the side of the crown that faces it most: seen edge-on it would be drawn out into streaks.
+    let laid = |ps: &[Vec3; 3], l: Vec3| { let side = (ps[1] - ps[0]).cross(ps[2] - ps[0]).abs(); if side.y >= side.x && side.y >= side.z { (l.x, l.z) } else if side.x > side.z { (l.z, l.y) } else { (l.x, l.y) } };
     for t in m.index.chunks_exact(3) {
+        // What has fallen leaves the branches in the sun.
+        if made.bare > 0.0 && m.verts[t[0] as usize].color[3] == mat::LEAF { let ps = [0, 1, 2].map(|i| Vec3::from_array(m.verts[t[i] as usize].pos)); if fallen(laid(&ps, (ps[0] + ps[1] + ps[2]) / 3.0)) { continue; } }
         let q = [0, 1, 2].map(|i| to_sun(pos[t[i] as usize]));
         let a = super::raster::area(&q);
         if a.abs() < 1e-6 { continue; }
@@ -132,7 +139,6 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
     }
     let (leaf, lk) = art.noise(1.35, 1.0 / k);
     let (grain, gk) = art.noise(2.1, 1.0 / k);
-    let (gaps, hk) = art.noise(0.9, 1.0 / k);
     let mut dep = vec![-1e9f32; sw * sh];
     let mut col = vec![[0u8; 3]; sw * sh];
     // Every other sample of every other row once more, as it looks without the sun.
@@ -155,9 +161,6 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
         let raw = vs.map(|q| (q.color[0] as f32 + q.color[1] as f32 + q.color[2] as f32) / 255.0 * 0.42);
         let mt = vs[0].color[3];
         let leafy = mt == mat::LEAF;
-        // The pattern lies on the side of the crown that faces it most: seen edge-on it would be drawn out into streaks.
-        let side = (ps[1] - ps[0]).cross(ps[2] - ps[0]).abs();
-        let laid = |l: Vec3| if side.y >= side.x && side.y >= side.z { (l.x, l.z) } else if side.x > side.z { (l.z, l.y) } else { (l.x, l.y) };
         let inv = 1.0 / a;
         spans(q, [0, 0, sw as i32, sh as i32], |y, xa, xb| for x in xa..xb {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -172,14 +175,10 @@ fn paint(m: &Mesh, art: &Art, e: &Env, v: &View, yaw: f32, ppu: f32, snow: f32, 
             let mut c = cs[0] * b0 + cs[1] * b1 + cs[2] * b2;
             let ao;
             if leafy || mt == mat::NEEDLE {
-                let (lu, lv) = if leafy { laid(l) } else { (l.x + l.y * 0.8, l.z + l.y * 0.6) };
+                let (lu, lv) = if leafy { laid(&ps, l) } else { (l.x + l.y * 0.8, l.z + l.y * 0.6) };
                 let f = leaf.at(lu * lk + seed * leaf.side as f32, lv * lk + seed * leaf.side as f32);
                 let [fr, fg, _, fa] = f.to_le_bytes().map(|v| v as f32 / 255.0);
-                // Leaves fall in clusters with ragged edges until only branches are left.
-                if leafy && made.bare > 0.0 {
-                    let [gr, _, _, ga] = gaps.at(lu * hk + seed * 91.0, lv * hk + seed * 57.0).to_le_bytes().map(|v| v as f32 / 255.0);
-                    if made.bare * 1.04 > smooth(0.18, 0.82, ga * 0.62 + gr * 0.38) { continue; }
-                }
+                if leafy && made.bare > 0.0 && fallen((lu, lv)) { continue; }
                 if leafy && n.dot(eye) < 0.42 * fa { continue; }
                 // Light falls through leaves: more of the sky gets to them than to a wall.
                 ao = 0.80 + 0.54 * smooth(0.15, 1.35, l.y);

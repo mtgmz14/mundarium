@@ -620,14 +620,14 @@ impl Land {
         // Large tables of the moment gone by are used again.
         let (wide, near, mut hills) = old.map(|m| (m.light.wide, m.light.near, m.light.hills)).unwrap_or_default();
         // Coarse enough to be made at once.
-        hills.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 0.5, env.sun);
+        hills.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 0.5, env.sun, 0.0);
         hills.land(g, 0, hills.h);
         while !hills.sweep(64, None) {}
         let recast = std::mem::take(&mut self.recast) || self.now.as_ref().is_none_or(|n| (n.light.over - over).abs() > 0.01);
         let mut light = Light { id: self.next_id, env: *env, pal: palette(env.season, env.warm), lamps: scene.lamps.steady().to_vec(), dark: env.night > 0.02 || scene.lamps.steady().iter().any(|l| l[0] > 0.02), wide, near, last: 0, hills, map: self.over.clone(), over };
-        light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun);
+        light.wide.begin(Vec2::ZERO, vec2(g.map.w as f32, g.map.h as f32), 2.0, env.sun, env.bare());
         for t in &mut light.near { t.w = 0; }
-        if let Some(s) = stead { light.near[0].begin(s.at, s.size, s.res, env.sun); }
+        if let Some(s) = stead { light.near[0].begin(s.at, s.size, s.res, env.sun, env.bare()); }
         Moment { light, ready: false, recast }
     }
     /// Decides what the workers should do besides drawing. `spare` is processor time in milliseconds, `most` the time after
@@ -666,13 +666,13 @@ impl Land {
         if let Some(s) = &stead {
             if let Some(n) = self.next.as_mut().filter(|n| n.ready && !Self::serves(&n.light, s)) {
                 n.light.last = 1 - n.light.last;
-                let sun = n.light.env.sun;
-                n.light.near[n.light.last].begin(s.at, s.size, s.res, sun);
+                let e = n.light.env;
+                n.light.near[n.light.last].begin(s.at, s.size, s.res, e.sun, e.bare());
                 n.ready = false;
             }
             if self.side.is_none() && let Some(n) = self.now.as_ref().filter(|n| !Self::serves(&n.light, s)) {
                 let mut t = std::mem::take(&mut self.idle);
-                t.begin(s.at, s.size, s.res, n.light.env.sun);
+                t.begin(s.at, s.size, s.res, n.light.env.sun, n.light.env.bare());
                 self.astir.clear();
                 self.side = Some(t);
             }
@@ -1277,7 +1277,10 @@ mod tests {
             let mut frame = vec![0u32; (size.0 * size.1) as usize];
             // With a limit of time and nothing owed, a picture is drawn from what is there.
             soft.owed = 0.0;
+            // Without one everything is laid anew, at once and not only when the last light has been there for a while.
+            soft.land.asked |= aim <= 0.0;
             for _ in 0..times { soft.draw(&mut frame, size, &g, &scene, &lib, &env, &v, None, None, 1.0, aim, 0.0); }
+            assert!(aim > 0.0 || soft.land.lit_for().unwrap().day == day);
             frame
         };
         for (from, to) in [(0.62, 0.69), (0.30, 0.36), (0.70, 0.735)] {

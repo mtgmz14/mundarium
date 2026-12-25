@@ -537,7 +537,13 @@ unsafe fn turf<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, b
             let old = _mm_loadu_ps(dp);
             let mut near = _mm_cmpgt_ps(z4, old);
             let left = n - i;
-            if left < 4 { near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(left as i32), _mm_set_epi32(3, 2, 1, 0)))); }
+            if left < 4 {
+                near = _mm_and_ps(near, _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(left as i32), _mm_set_epi32(3, 2, 1, 0))));
+                // The middle of those that are left. That of four would lie outside, on a sliver so far that no light is like that.
+                let at = _mm_set1_ps(i as f32 + (left - 1) as f32 * 0.5);
+                gain = _mm_cvtps_epi32(_mm_add_ps(b.0, _mm_mul_ps(db.0, at)));
+                if BENT { lack = _mm_cvtps_epi32(_mm_add_ps(c.0, _mm_mul_ps(dc.0, at))); }
+            }
             let hit = _mm_movemask_ps(near);
             if hit != 0 {
                 let (su, sv) = (_mm_min_epi32(_mm_max_epi32(u4, zero), top), _mm_min_epi32(_mm_max_epi32(v4, zero), top));
@@ -1290,6 +1296,40 @@ mod tests {
         // Towards the end of a long row the places of the ripples part by a tenth of a texel, which shows at the rim of the foam.
         assert!(sum < all && far * 1000 < all, "off by {} on average, {far} of {all} by a lot", sum as f32 / all as f32);
         assert!(foam > 100, "no foam at all: {foam}");
+    }
+    /// A slope seen along its face is a sliver on the screen, thinner than a point. Its light must stay between that of its
+    /// corners, however fast it changes across it.
+    #[test]
+    fn slivers_keep_to_the_light_of_their_corners() {
+        let sea = Sea::new();
+        let tex = vec![0x5a5a5a; LAND * LAND];
+        let f = Turf { tex: &tex, mist: [0; 3], wave: None, far: [2.0, 0.0], sea: &sea };
+        let mut rng = mundarium_sim::util::Rng::new(5);
+        let mut t = Tile::new();
+        let mut seen = 0;
+        for round in 0..40_000 {
+            // A long narrow square across the tile, with a corner of the picture at each end.
+            let (x, y, turn) = (rng.range(20.0, 230.0), rng.range(10.0, 100.0), rng.range(0.0, std::f32::consts::TAU));
+            let (along, thin) = (glam::Vec2::from_angle(turn) * rng.range(1.0, 16.0), glam::Vec2::from_angle(turn + std::f32::consts::FRAC_PI_2) * 0.02f32.powf(rng.f()) * 4.0);
+            let bent = round % 2 == 0;
+            let light: [f32; 4] = std::array::from_fn(|_| rng.range(0.25, 1.6));
+            let k: [Knot; 4] = std::array::from_fn(|i| {
+                let at = glam::vec2(x, y) + [glam::Vec2::ZERO, along, along + thin, thin][i];
+                let by = light[i] * GAIN;
+                Knot { a: [at.x, 0.02, 65536.0 * 40.0, 65536.0 * 40.0], b: [by, by, by, 0.0], c: [(1.7 - light[i]) * GAIN, (1.7 - light[i]) * GAIN, (1.7 - light[i]) * GAIN, GAIN], y: at.y, off: if bent { 1.0 } else { 0.0 } }
+            });
+            t.start(0, 0, TW as i32, TH as i32, 0);
+            ground(&mut t, [&k[0], &k[1], &k[2], &k[3]], &f);
+            let (lo, hi) = light.iter().fold((9.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+            // Bent, a point is never darker than the picture where there is more light, nor brighter where there is less.
+            let (lo, hi) = ((90.0 * if bent { lo.min(1.0) } else { lo }) as i32 - 3, (90.0 * if bent { hi.max(1.0) } else { hi }) as i32 + 3);
+            for y in 0..TH { for (c, d) in t.col[y * PITCH..][..TW].iter().zip(&t.dep[y * PITCH..]) { if *d > 0.0 {
+                seen += 1;
+                let v = (c & 255) as i32;
+                assert!(v >= lo && v <= hi, "round {round}: {v} is not between {lo} and {hi}, light {light:?}, along {along}, across {thin}");
+            } } }
+        }
+        assert!(seen > 100_000, "only {seen} points");
     }
     /// Where the light over a picture is almost the one it was lit in, the two lines that stand for the curve meet, and one of
     /// them may end just below black. Dark water must stay dark there, in every colour.

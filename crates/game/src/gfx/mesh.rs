@@ -43,16 +43,16 @@ pub mod bone {
 pub struct Vertex { pub pos: [f32; 3], pub normal: [i8; 4], pub color: [u8; 4], /** Joint the bone turns around, in 1/60 of a unit. */ pub joint: [i8; 4] }
 
 #[derive(Clone, Default)]
-pub struct Mesh { pub verts: Vec<Vertex>, pub index: Vec<u32>, pub height: f32, pub radius: f32 }
+pub struct Mesh { pub verts: Vec<Vertex>, pub index: Vec<u32>, pub height: f32, pub radius: f32, /** Branches of a tree, from where to where and how thick: they throw a shadow of their own when the leaves are gone. */ pub twigs: Vec<(Vec3, Vec3, f32)> }
 
 /// A colour, or a colour with the pattern of its material.
 pub trait Paint: Copy { fn paint(self) -> (u32, u8); }
 impl Paint for u32 { fn paint(self) -> (u32, u8) { (self, mat::PLAIN) } }
 impl Paint for (u32, u8) { fn paint(self) -> (u32, u8) { self } }
 
-pub struct Builder { tris: Vec<[Vertex; 3]>, stack: Vec<Affine3A>, now: Affine3A, col: [u8; 3], mat: u8, bone: u8, joint: Vec3, seed: u32, /** Meant for the middle distance: round things get fewer sides, trifles are left out. */ pub simple: bool }
+pub struct Builder { tris: Vec<[Vertex; 3]>, stack: Vec<Affine3A>, now: Affine3A, col: [u8; 3], mat: u8, bone: u8, joint: Vec3, seed: u32, /** Meant for the middle distance: round things get fewer sides, trifles are left out. */ pub simple: bool, /** Beams from here on are branches of a tree. */ pub grown: bool, twigs: Vec<(Vec3, Vec3, f32)> }
 
-impl Default for Builder { fn default() -> Self { Builder { tris: vec![], stack: vec![], now: Affine3A::IDENTITY, col: [200; 3], mat: 0, bone: 0, joint: Vec3::ZERO, seed: 1, simple: false } } }
+impl Default for Builder { fn default() -> Self { Builder { tris: vec![], stack: vec![], now: Affine3A::IDENTITY, col: [200; 3], mat: 0, bone: 0, joint: Vec3::ZERO, seed: 1, simple: false, grown: false, twigs: vec![] } } }
 
 fn pack(n: Vec3) -> [i8; 3] { let n = n.normalize_or(Vec3::Y) * 127.0; [n.x as i8, n.y as i8, n.z as i8] }
 
@@ -114,6 +114,7 @@ impl Builder {
         let d = b - a;
         let l = d.length();
         if l < 1e-4 { return self; }
+        if self.grown { self.twigs.push((self.now.transform_point3(a), self.now.transform_point3(b), w)); }
         let m = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a);
         self.with(m, |s| { s.boxy(Vec3::ZERO, vec3(w, l, w)); })
     }
@@ -199,7 +200,7 @@ impl Builder {
 
     pub fn build(self) -> Mesh {
         let mut seen = std::collections::HashMap::<[u8; 24], u32>::new();
-        let mut m = Mesh::default();
+        let mut m = Mesh { twigs: self.twigs, ..Default::default() };
         for t in &self.tris { for v in t {
             let k: [u8; 24] = bytemuck::cast(*v);
             let i = *seen.entry(k).or_insert_with(|| { m.verts.push(*v); m.verts.len() as u32 - 1 });

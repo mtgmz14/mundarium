@@ -96,7 +96,13 @@ fn thing(v: Thing) -> ThingV {
   return o;
 }
 @vertex fn thing_vs(v: Thing) -> ThingV { var o = thing(v); o.clip = g.vp * vec4(o.pos, 1.0); return o; }
-@vertex fn thing_shadow(v: Thing) -> @builtin(position) vec4<f32> { return g.lvp * vec4(thing(v).pos, 1.0); }
+@vertex fn thing_shadow(v: Thing) -> @builtin(position) vec4<f32> {
+  let t = thing(v);
+  // Leaves that have fallen throw no shadow. The crown shrinks to nothing, and that of the branches is left; from afar there
+  // are none, and a smaller crown stands for them.
+  let bare = select(0.0, g.sun_col.w * mix(1.0, 0.45, v.extra.w), t.kind.x == 3u);
+  return g.lvp * vec4(mix(t.pos, v.at.xyz + vec3(0.0, 0.9 * v.at.w, 0.0), bare), 1.0);
+}
 
 /// Courses of tiles, thatch, masonry and boards, or grass, drawn over the plain colour when they are large enough to see.
 fn weave(mat: u32, l: vec3<f32>, seed: f32) -> f32 {

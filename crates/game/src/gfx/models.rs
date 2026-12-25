@@ -587,6 +587,7 @@ pub fn beast(k: Beast, simple: bool) -> Mesh {
 pub fn tree(t: Tree, v: u32, far: bool) -> Mesh {
     mesh(|b| {
         b.seed(v * 7919 + t as u32 * 101 + 3);
+        b.grown = true;
         let (rings, n) = if far { (3, 5) } else { (5, 8) };
         let trunk = |b: &mut Builder, r: f32, h: f32, col: u32| { b.col(col).lathe(Vec3::ZERO, if far { 3 } else { 6 }, &[(r * 1.5, 0.0), (r, h * 0.25), (r * 0.7, h)], true); };
         match t {

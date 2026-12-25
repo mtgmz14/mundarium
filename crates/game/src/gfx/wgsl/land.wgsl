@@ -39,11 +39,14 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   // Grass, from parched to juicy, in patches.
   let grass = sm(0.16, 0.52, a.r + clump * 0.45 + grain * 0.22);
   let green = mix(g.pal[3].rgb, g.pal[2].rgb, sat(a.g * 1.15 - 0.05 + broad * 0.50 + clump * 0.24));
-  col = mix(col, green * (1.0 + grain * 0.36 + clump * 0.30 + broad * 0.15), grass * (1.0 - sand * 0.55));
+  // Under water, whatever grew there has long since turned to dark silt.
+  let drowned = sm(-0.02, 0.04, depth); let silt = vec3(0.082, 0.098, 0.060);
+  col = mix(col, mix(green * (1.0 + grain * 0.36 + clump * 0.30 + broad * 0.15), silt, drowned), grass * (1.0 - sand * 0.55));
   // Woods: litter below the trees, a closed canopy when seen from far away.
   let wood = sm(0.18, 0.75, b.r + clump * 0.35);
   let crown = 0.62 + 0.75 * fin.b * mid.r + (mid.b - 0.5) * 0.3;
-  col = mix(col, mix(g.pal[4].rgb * (1.0 + grain * 0.4), g.pal[10].rgb * crown, g.opts.w), wood * mix(0.80, 0.92, g.opts.w));
+  col = mix(col, mix(mix(g.pal[4].rgb * (1.0 + grain * 0.4), g.pal[10].rgb * crown, g.opts.w), silt, drowned), wood * mix(0.80, 0.92, g.opts.w));
+  col *= 1.0 - 0.2 * drowned;
   // Rock shows its layers on slopes. The grain of a steep face is seen from the side it looks to, not from above.
   let rock = sm(0.34, 0.66, a.a + clump * 0.35 + grain * 0.2);
   let steep = sm(0.95, 0.80, n0.y);
@@ -180,9 +183,12 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let w = textureSample(t_wet, s_lin, fine_uv(p));
   let t = g.eye.w;
   let mid = textureSample(t_noise, s_rep, p / 11.0 + 0.2);
-  let d = w.g + (mid.r - 0.5) * 0.05;
-  if (d <= 0.0) { discard; }
   let run = length(w.ba);
+  // The rim of a puddle follows every dent in the ground. A brook keeps to its bed.
+  let deepest = textureSample(t_norm, s_lin, fine_uv(p)).a * 3.0;
+  let pool = sm(0.70, 0.45, deepest) * sm(0.07, 0.02, run);
+  let d = w.g + (mid.r - 0.5) * 0.05 + ((mid.r - 0.5) * 0.22 + (textureSample(t_noise, s_rep, p / 2.9).r - 0.5) * 0.07 - 0.03) * pool * sm(0.30, 0.05, w.g);
+  if (d <= 0.0) { discard; }
   // Ripples travel with the current in rivers and with the wind on open water.
   let a0 = fract(t * 0.22); let a1 = fract(t * 0.22 + 0.5); let mixer = abs(a0 * 2.0 - 1.0);
   let dir = w.ba * 1.9;
@@ -222,6 +228,8 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let still = sm(0.02, 0.15, run);
   var foam = line * sm(0.30, 0.62, lace.b + lace.a * 0.45 - 0.15) * (1.0 - still);
   foam = max(foam, sm(0.13, 0.02, d + (lace.r - 0.5) * 0.14) * mix(0.80, 0.22, still));
+  // It needs deeper water to come from. Near most shores of a sea there is some, a flooded meadow has none.
+  foam *= sm(0.5, 0.7, deepest) * sm(1.2, 1.6, deepest / max(d, 0.05));
   // White water: thin threads carried by the current, long streaks where the river falls steeply.
   let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
   let thread = mix(w0, w1, mixer);
@@ -229,8 +237,6 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.84 - 0.30 * rush;
   foam = max(foam, sm(top - 0.13, top + 0.17, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
   foam = max(foam, sm(0.86, 0.99, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.24 * sm(2.0, 4.0, d) * sm(0.02, 0.10, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
-  var big = 0.0; for (var i = 0; i < 4; i++) { big = max(big, textureSampleLevel(t_wet, s_lin, fine_uv(p + array<vec2<f32>, 4>(vec2(1.4, 0.0), vec2(-1.4, 0.0), vec2(0.0, 1.4), vec2(0.0, -1.4))[i]), 0.0).g); }
-  foam *= sm(0.12, 0.55, big);
   var alpha = max(sat(thick * 1.12), f);
   let white = g.pal[19].rgb * (g.sun_col.rgb * max(g.sun.y, 0.15) * shade * 0.80 + g.sky.rgb + lamps(p));
   // Winter closes still water with ice.
