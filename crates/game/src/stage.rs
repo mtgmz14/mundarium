@@ -213,7 +213,7 @@ impl Stage {
         self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { (left / (p.frame.tick - p.from) as f32).min(0.9) };
         let f = &p.frame;
         self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
-        if self.fresh == 0 { self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
+        if self.fresh == 0 { self.scene.forget(); self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
         self.day = f.day;
         self.fx.feed(&f.fx);
         self.news.extend_from_slice(&f.news);

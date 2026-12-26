@@ -1,18 +1,15 @@
 # Postęp
 
 ## Teraz
-Etap 5. Rundy krytyki 1, 2 i 3 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 3
-i to, co znalazłem sam (D92–D103), są w wydaniu 0.9.0-beta.4. Na nim trwa runda 4, która ocenia też obraz z karty
-graficznej.
+Etap 5. Rundy krytyki 1, 2, 3 i 4 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 4 i
+to, co znalazłem sam (D104–D122), wejdą do wydania 0.9.0-beta.5. Na nim zacznie się runda 5.
 
-Na maszynie bez karty obserwator ma teraz średnio 59,2–59,4 kl./s przy 5,5–5,9 tys. mieszkańców i 57,2–57,6 przy 10 tys.
-Pamięć rosła przez godziny, bo zostawały obrazki dawno niewidzianych rzeczy. Teraz znikają (D100); dowodem ma być kilkugodzinny
-przebieg na becie 4.
+Pięć godzin na Windowsie na becie 4 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51865815390)): bez błędu, 60,0
+kl./s w każdej godzinie, pamięć 455, 466, 460, 458 i 449 MB, najwyżej 525 MB. Dawniej rosła bez końca, bo zostawały obrazki dawno
+niewidzianych rzeczy (D100).
 
-Balans 24 światów po 400 lat ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51758290014)): żaden nie wymarł,
-na końcu 2339–6860 mieszkańców, udziały ludów 36/18/21/25 % (Halmar, Tazgar, Yrven, Skarn), wszystkie cztery ludy żyją w
-każdym świecie. Na 100 lat przypada 22,5 wojny, 7,0 buntu, 3,9 upadłego państwa, 2,8 suszy i 1,6 ukończonego wielkiego dzieła.
-Najdłuższa cisza w kronice trwa średnio 6 lat, a po roku 200 trzy lata.
+Symulacja jest gotowa. Po ostatnich zmianach (granice, przystanie, rejsy) liczą się jeszcze raz serie 24 światów po 400 i po 1000
+lat, a z nich powstanie `BALANCE.md`.
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.
@@ -31,7 +28,6 @@ Najdłuższa cisza w kronice trwa średnio 6 lat, a po roku 200 trzy lata.
 
 ## Do zrobienia
 - Końcowa seria światów po zamrożeniu symulacji i raport z balansu.
-- Kilkugodzinny pomiar pamięci na becie 4.
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`); beta 2 i 3 przeszły go na Windowsie.
 - Co najmniej pięć rund krytyki przez osobnego subagenta.
 - Świeże zrzuty do README, budowanie z czystego klona, wydanie 1.0.0 i sprawdzenie jego instalatora.

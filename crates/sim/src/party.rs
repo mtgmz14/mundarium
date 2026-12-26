@@ -37,6 +37,9 @@ fn place(errand: Errand, i: usize, n: usize) -> Vec2 {
     }
 }
 
+/// Place aboard the ships, which are where the head of the party is. Nobody sees who stands where on them.
+fn berth(pos: Vec2, dir: Vec2, i: usize, n: usize) -> Vec2 { pos - dir * (0.2 + 1.4 * i as f32 / n.max(1) as f32) + vec2(-dir.y, dir.x) * if i.is_multiple_of(2) { 0.17 } else { -0.17 } }
+
 impl World {
     /// Calls people together for a journey. `None` when there is no way to the goal.
     pub fn start_party(&mut self, errand: Errand, state: Id, from: Id, town: Id, cell: usize, men: Vec<Id>) -> Option<Id> {
@@ -165,7 +168,8 @@ impl World {
         let v = if deep { 0.20 } else { 0.112 * culture.traits().walk * match self.map.road[here] { 0 => if self.map.tree[here] != 0 { 0.85 } else { 0.95 }, 1 => 1.1, 2 => 1.25, _ => 1.5 } * if armed(me.errand) || me.errand == Errand::Home { 1.12 } else { 0.95 } };
         // The head waits for those who lag behind, so that a column does not come apart on its way.
         let (n, side) = (me.men.len(), vec2(-me.dir.y, me.dir.x));
-        let late = me.men.iter().enumerate().filter(|(i, m)| { let o = place(me.errand, *i, n); self.people.get(**m).is_some_and(|q| q.pos.distance_squared(me.pos + me.dir * o.x + side * o.y) > 25.0) }).count();
+        let post = |i: usize| if me.afloat { me.pos } else { let o = place(me.errand, i, n); me.pos + me.dir * o.x + side * o.y };
+        let late = me.men.iter().enumerate().filter(|(i, m)| self.people.get(**m).is_some_and(|q| q.pos.distance_squared(post(*i)) > 25.0)).count();
         let v = v * (1.0 - 0.8 * late as f32 / n.max(1) as f32);
         let aim = self.map.center(next);
         let d = aim - me.pos;
@@ -188,29 +192,43 @@ impl World {
         for (i, m) in men.into_iter().enumerate() {
             let Some(q) = self.people.get(m) else { continue };
             if !matches!(q.plan, Plan::Party | Plan::Fight) { continue; }
+            if afloat {
+                // Aboard, or on the way there. All sail and land together, and ways over the land they have left mean nothing any more.
+                self.people[m].path.clear();
+                self.sail_with(m, berth(pos, dir, i, n));
+                continue;
+            }
             let o = place(errand, i, n);
             let mut to = pos + dir * o.x + side * o.y;
             let c = self.map.cell(to);
             // Bridges and gates squeeze the ranks together; only in a ford everyone gets wet.
-            if !afloat && (self.map.occ[c] != 0 || if ford { self.map.depth(c) > FORD + 0.15 } else { self.wet(to) }) {
+            if self.map.occ[c] != 0 || if ford { self.map.depth(c) > FORD + 0.15 } else { self.wet(to) } {
                 // Two abreast, one pair behind the other.
                 let pair = pos - dir * (i / 2) as f32 * 0.42 + side * if i % 2 == 0 { 0.17 } else { -0.17 };
                 to = if self.map.inside(pair) && !self.wet(pair) && self.map.occ[self.map.cell(pair)] == 0 { pair } else { pos + dir * o.x * 0.2 + side * (o.y * 0.15).clamp(-0.22, 0.22) };
                 if !ford && self.wet(to) { to = pos; }
             }
             let far = q.pos.distance(to);
-            if !afloat { to = self.around(m, to); }
+            to = self.around(m, to);
             let v = if far > 5.0 { 0.24 } else { 0.165 };
             let heavy = matches!(errand, Errand::Settle | Errand::Refuge | Errand::Move);
-            self.shift(m, to, v, if afloat { Act::Sail } else if heavy { Act::Carry } else { Act::Walk });
+            self.shift(m, to, v, if heavy { Act::Carry } else { Act::Walk });
             if far < 0.12 && !moving { let q = &mut self.people[m]; q.dir = dir; q.act = Act::Stand; }
         }
+    }
+    /// One step with the ships, or on the beach towards them.
+    fn sail_with(&mut self, id: Id, to: Vec2) {
+        self.shift(id, to, 0.26, Act::Sail);
+        let q = &mut self.people[id];
+        if self.map.depth(self.map.cell(q.pos)) <= SHALLOW { q.act = Act::Walk; }
     }
     /// Where to go first in order to get somewhere. Mostly that is the place itself; but nobody swims through a river after
     /// those who have taken the bridge, and whoever is cut off by water walks round it.
     fn around(&mut self, id: Id, to: Vec2) -> Vec2 {
         let from = self.people[id].pos;
         if self.dry_shod(from, to) { self.people[id].path.clear(); return to; }
+        // A way that was to lead to another place, before a march or a crossing, is of no use here.
+        if self.people[id].path.first().is_some_and(|&end| self.map.center(end as usize).distance_squared(to) > 144.0) { self.people[id].path.clear(); }
         if self.people[id].path.is_empty() {
             // Whoever is in the water already leaves it by the shortest way; the others wait on the bank for a while.
             let stay = if self.wet(from) { to } else { from };
@@ -260,14 +278,14 @@ impl World {
         let (epoch, culture) = (state.epoch, state.culture);
         let t = culture.traits();
         let enemy = foes.iter().map(|&f| self.parties[f].pos).min_by(|a, b| a.distance_squared(me.pos).total_cmp(&b.distance_squared(me.pos))).unwrap();
-        { let p = &mut self.parties[id]; p.dir = p.dir.lerp((enemy - me.pos).normalize_or(p.dir), 0.08).normalize_or(Vec2::X); if me.errand != Errand::Defend && me.pos.distance(enemy) > 5.0 { p.pos += p.dir * 0.07; } }
+        { let p = &mut self.parties[id]; p.dir = p.dir.lerp((enemy - me.pos).normalize_or(p.dir), 0.08).normalize_or(Vec2::X); if me.errand != Errand::Defend && me.pos.distance(enemy) > 5.0 { p.pos += p.dir * 0.07; p.afloat &= self.map.depth(self.map.cell(p.pos)) > FORD; } }
         let (dir, base) = { let p = &self.parties[id]; (p.dir, p.pos) };
         let side = vec2(-dir.y, dir.x);
         let n = me.men.len();
         for (i, &m) in me.men.iter().enumerate() {
             let Some(q) = self.people.get(m) else { continue };
             if !matches!(q.plan, Plan::Party | Plan::Fight) { if q.pos.distance(enemy) < 11.0 && q.plan == Plan::Join { let q = &mut self.people[m]; q.plan = Plan::Fight; q.path.clear(); } else { continue; } }
-            let (pos, mut foe, until, seed, traits, own) = { let q = &mut self.people[m]; q.plan = Plan::Fight; (q.pos, q.goal, q.until, q.seed, q.traits, q.culture) };
+            let (pos, mut foe, until, seed, traits, own) = { let q = &mut self.people[m]; if q.plan == Plan::Party { q.plan = Plan::Fight; q.path.clear(); } (q.pos, q.goal, q.until, q.seed, q.traits, q.culture) };
             let arm = arm_of(own, epoch, seed);
             let (range, pause, base_dmg, aim) = arm.stats(epoch);
             let valid = |w: &World, f: Id| w.people.get(f).is_some_and(|x| foes.contains(&x.party) && x.pos.distance_squared(pos) < 225.0);
@@ -279,7 +297,10 @@ impl World {
                 }
                 self.people[m].goal = foe;
             }
-            let Some(target) = self.people.get(foe).map(|f| f.pos) else {
+            let target = self.people.get(foe).map(|f| f.pos);
+            // One can shoot from a ship, but nobody jumps into the deep to get at somebody on the beach.
+            if me.afloat && self.map.depth(self.map.cell(pos)) > FORD && target.is_none_or(|t| t.distance(pos) > range * 0.95) { self.sail_with(m, berth(base, dir, i, n)); continue; }
+            let Some(target) = target else {
                 let o = place(me.errand, i, n);
                 self.shift(m, base + dir * (o.x + 1.0) + side * o.y, 0.13, Act::Walk);
                 continue;

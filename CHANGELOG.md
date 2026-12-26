@@ -13,12 +13,19 @@ bez przerwy.
 - The land of a town ends at rivers, cliffs and shores, and the map of realms shows it with clear lines and livelier colours. /
   Ziemia miasta kończy się na rzekach, urwiskach i brzegach, a mapa państw pokazuje to wyraźną linią i żywszymi barwami.
 - Town walls close, keep out of rivers and go round houses. / Mury miast się domykają, omijają rzeki i domy.
+- Landing stages run out into deep, quiet water and their sheds stand on dry land. / Przystanie wychodzą w głęboką, spokojną
+  wodę, a ich szopy stoją na suchym lądzie.
+- Armies and settlers sail and land together, and their ships wait at the beach. Nobody swims back for a path begun on the other
+  shore. / Wojska i osadnicy płyną i lądują razem, a statki czekają na nich przy plaży. Nikt nie wraca już wpław, żeby dokończyć
+  drogę zaczętą na drugim brzegu.
 - Bridges reach the other bank, and nobody lays planks along a beach. / Mosty sięgają drugiego brzegu, a wzdłuż plaż nikt nie
   układa kładek.
 - Streets are paved in one piece, and houses on slopes stand on foundations. / Ulice są brukowane w jednym kawałku, a domy na
   stokach stoją na podmurówkach.
 - Large towns of later ages live from fields, orchards and fishing instead of gathering berries, and boats go out to fish. /
   Wielkie miasta późnych epok żyją z pól, sadów i połowu zamiast ze zbieractwa, a na wodzie widać łodzie rybackie.
+- A town wall under construction shows its courses of stone, a scaffold and the blocks waiting beside it. / Budowany mur widać
+  warstwa po warstwie, z rusztowaniem i ciosami czekającymi obok.
 - The Yrven no longer fade away over a thousand years. / Yrvenowie nie znikają już przez tysiąc lat.
 - Names of towns in one world no longer sound alike. / Nazwy osad w jednym świecie nie są już do siebie podobne.
 - At night one sees the windows of the towns from high above, and on the processor alone windows glow at every distance. /
@@ -27,6 +34,8 @@ bez przerwy.
   prostszym terenem zamiast nad rozmazanym.
 - When years go by in seconds the seasons can be seen on the land again, and no corner stays blurred. / Gdy lata mijają w
   sekundy, na ziemi znowu widać pory roku, a żaden róg nie zostaje rozmazany.
+- The clock never lags behind the chronicle, and the observer no longer speaks of a fire that has just gone out. / Zegar nie
+  zostaje za kroniką, a obserwator nie mówi już o pożarze, który właśnie zgasł.
 - Dust, smoke, steam and black mist have volume, and a flash of lightning or of a bomb covers people too. / Pył, dym, para i
   czarna mgła mają bryłę, a błysk pioruna albo bomby zakrywa też ludzi.
 - The observer walks round a house that is in the way, and looks a colossus in the chest and not at its feet. / Obserwator

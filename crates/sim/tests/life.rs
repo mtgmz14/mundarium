@@ -192,6 +192,53 @@ fn water_does_not_part_people_for_ever() {
     }
 }
 
+/// Those who sail put to sea together and land together. Nobody swims after the ships, and nobody turns back into the sea
+/// for a path begun on the other shore.
+#[test]
+fn a_crew_lands_together() {
+    let (mut voyages, mut deep, mut astray, mut steps, mut slow) = (0, 0, 0, 0, 0);
+    for (seed, shape) in [(16, Shape::Continent), (33, Shape::Archipelago), (35, Shape::Twins), (12, Shape::InnerSea)] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, tribes: [2; 4], disasters: 0, ..Default::default() });
+        run(&mut w, 45);
+        let towns: Vec<Id> = w.towns.iter().map(|(id, _)| id).collect();
+        for from in towns {
+            let Some(t) = w.towns.get(from) else { continue };
+            let (pos, state) = (t.pos, t.state);
+            let men: Vec<Id> = t.people.iter().copied().filter(|&p| w.people[p].age(w.tick) > 16.0 && w.people[p].party.none()).take(26).collect();
+            if men.len() < 18 || !w.states.has(state) { continue; }
+            w.states[state].known.add(Tech::Sailing);
+            // The nearest shore that can be reached by sea only.
+            let here = w.land[w.map.cell(pos)];
+            let mut far: Vec<usize> = (0..w.map.len()).filter(|&c| w.land[c] != 0 && w.land[c] != here && w.map.owner[c] == 0 && w.map.occ[c] == 0 && w.map.neighbors8(c).all(|n| w.map.depth(n) < 0.02)).collect();
+            far.sort_by(|a, b| w.map.center(*a).distance(pos).total_cmp(&w.map.center(*b).distance(pos)));
+            let Some(&goal) = far.get(40) else { continue };
+            let Some(id) = w.start_party(Errand::Settle, state, from, Id::NONE, goal, men) else { continue };
+            let (mut landed, mut back) = (None, false);
+            for _ in 0..4 * YEAR {
+                let before = w.parties.get(id).is_some_and(|p| p.afloat);
+                w.tick();
+                w.fx.clear();
+                let Some(p) = w.parties.get(id) else { break };
+                if p.afloat {
+                    landed = None;
+                    for &m in &p.men { if let Some(q) = w.people.get(m) && q.plan == Plan::Party && w.map.depth(w.map.cell(q.pos)) > 0.7 { steps += 1; astray += (q.pos.distance(p.pos) > 4.0) as u32; } }
+                } else {
+                    if before { voyages += 1; landed = Some(w.tick); }
+                    if let Some(t) = landed {
+                        let wet = p.men.iter().filter(|&&m| w.people.get(m).is_some_and(|q| q.plan == Plan::Party && w.map.depth(w.map.cell(q.pos)) > 0.7 && !w.map.on_road(q.pos))).count();
+                        deep += wet;
+                        if w.tick == t + 60 { slow += wet; if !back { back = true; w.go_home(id); } }
+                    }
+                }
+            }
+        }
+    }
+    println!("{voyages} voyages: {astray} of {steps} steps at sea away from the ships, {deep} in deep water after a landing, {slow} men still there after six seconds");
+    assert!(voyages >= 8, "only {voyages} voyages");
+    assert!(astray * 100 < steps, "{astray} of {steps} steps at sea away from the ships");
+    assert!(slow == 0, "{slow} men stay in deep water after a landing");
+}
+
 /// Places between two neighbouring pieces of a town's wall where anybody could walk in: dry and without a house.
 fn breaches(w: &World, town: Id) -> (usize, usize) {
     let t = &w.towns[town];

@@ -38,11 +38,13 @@ pub struct PersonDetail {
     /// What the work is while `plan` is `Work`: 0 field, 1 gathering, 2 hunt, 3 fishing, 4 herd, 5 wood, 6 rock, 7 building site, 8 workshop, 9 guard.
     pub task: u8, pub town: Option<(Id, String)>, /** With the colours, the emblem and the people that rules it. */ pub state: Option<(Id, String, u8, u16, Culture)>, pub traits: u16, pub hp: f32,
     pub hunger: f32, pub mood: f32, pub tired: f32, pub sick: bool, pub dose: f32, pub spouse: Option<Kin>, pub parents: Vec<Kin>, pub kids: Vec<Kin>, pub born_kids: u8, pub story: Vec<(u32, Life)>, pub kills: u16, pub renown: u16, pub leader: bool, pub favourite: bool, pub load: Option<(Good, f32)>, pub errand: Option<Errand>, pub seed: u32,
+    /// The town keeps orchards and bees, so those who pick there do not live off the wild any more.
+    pub orchards: bool,
 }
 #[derive(Clone, Debug)]
 pub struct TownDetail {
     pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, /** The people that rules here; its own may be another. */ pub state_culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
-    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, /** Finished buildings of each kind, people and epoch, and how many there are. */ pub buildings: Vec<(Kind, Culture, u8, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool,
+    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, /** Finished buildings of each kind, people and epoch, and how many there are. */ pub buildings: Vec<(Kind, Culture, u8, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool, /** See `PersonDetail`. */ pub orchards: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Tie { pub id: Id, pub name: String, pub hue: u8, pub emblem: u16, pub culture: Culture, pub opinion: f32, pub pact: Pact, pub war: bool, pub cause: Option<(Cause, f32)>, pub trade: bool }
@@ -102,7 +104,7 @@ impl World {
             let mut epoch = epoch;
             if let Some(q) = self.parties.get(p.party) {
                 f |= pf::PARTY;
-                if q.afloat && matches!(p.plan, Plan::Party | Plan::Fight) { f |= pf::AFLOAT; }
+                if q.afloat && matches!(p.plan, Plan::Party | Plan::Fight) && self.map.depth(self.map.cell(p.pos)) > crate::path::SHALLOW { f |= pf::AFLOAT; }
                 if matches!(q.errand, Errand::Conquer | Errand::Raid | Errand::Defend) || (q.errand == Errand::Home && p.job == Job::Soldier) { f |= pf::FIGHTER; }
                 if let Some(s) = self.states.get(q.state) { hue = s.hue; epoch = s.epoch; }
             }
@@ -161,7 +163,7 @@ impl World {
                 Detail::Person(Box::new(PersonDetail {
                     id, name: p.name(), family: p.culture.family_name(p.line), female: p.female, culture: p.culture, age: p.age(now), job: p.job, plan: p.plan, task: p.stage & 0x3f, act: p.act, town: t.map(|t| (p.town, t.name.clone())), state: s.map(|(i, s)| (i, s.name.clone(), s.hue, s.emblem, s.culture)), traits: p.traits, hp: p.hp, hunger: p.hunger, mood: p.mood,
                     tired: p.tired, sick: p.sick > 0, dose: p.dose, spouse: self.kin(p.spouse), parents: [p.mother, p.father].into_iter().filter_map(|k| self.kin(k)).collect(), kids: p.kids.iter().filter_map(|&k| self.kin(k)).collect(), born_kids: p.born_kids, story: p.story.clone(), kills: p.kills, renown: p.renown, leader: s.is_some_and(|(_, s)| s.leader == id),
-                    favourite: p.favourite, load: p.load, errand: self.parties.get(p.party).map(|q| q.errand), seed: p.seed,
+                    favourite: p.favourite, load: p.load, errand: self.parties.get(p.party).map(|q| q.errand), seed: p.seed, orchards: s.is_some_and(|(_, s)| s.known.orchard() > 1.0),
                 }))
             }
             Focus::Town(id) => {
@@ -175,7 +177,7 @@ impl World {
                 Detail::Town(Box::new(TownDetail {
                     id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), state_culture: s.map_or(t.culture, |s| s.culture), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
                     years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds.iter().filter(|k| k.0 == Kind::House).map(|k| k.3 as u32).sum(), rooms: self.free_rooms(id),
-                    buildings: kinds, blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine,
+                    buildings: kinds, blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine, orchards: s.is_some_and(|s| s.known.orchard() > 1.0),
                 }))
             }
             Focus::State(id) => {

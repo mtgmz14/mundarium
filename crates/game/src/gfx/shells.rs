@@ -382,7 +382,15 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
                 }
             }
             Kind::Wall => {
-                if way == Up { b.col(k.wall2).boxy(Vec3::ZERO, vec3(1.08, 0.14, 0.54)).col(k.wall).boxy(Vec3::Y * 0.14, vec3(1.08, 0.76, 0.46)); }
+                if way == Up {
+                    // Courses of stone that end in steps, a plank between two poles, and the blocks for the next course.
+                    b.col(k.wall2).boxy(Vec3::ZERO, vec3(1.08, 0.14, 0.54));
+                    for (i, h) in [0.76f32, 0.57, 0.76, 0.38, 0.57].into_iter().enumerate() { b.col(dim(k.wall, 1.0 - (i % 2) as f32 * 0.07)).boxy(vec3(-0.432 + i as f32 * 0.216, 0.14, 0.0), vec3(0.216, h, 0.46)); }
+                    b.col(DARKWOOD);
+                    for x in [-0.42f32, 0.42] { b.beam(vec3(x, 0.0, 0.46), vec3(x, 0.98, 0.40), 0.045); }
+                    b.col(PALEWOOD).boxy(vec3(0.0, 0.48, 0.34), vec3(1.0, 0.03, 0.20));
+                    for (x, y, z) in [(-0.26f32, 0.0f32, 0.66f32), (-0.02, 0.0, 0.70), (-0.14, 0.11, 0.68)] { b.col(k.wall2).at(vec3(x, y, z), x * 0.6, |q| { q.boxy(Vec3::ZERO, vec3(0.21, 0.11, 0.15)); }); }
+                }
                 else {
                     b.col(k.wall2).boxy(Vec3::ZERO, vec3(1.08, 0.12, 0.54));
                     for (i, h) in [0.52f32, 0.24, 0.66].into_iter().enumerate() { b.col(if i == 1 { dim(k.wall, 0.9) } else { k.wall }).block(vec3(-0.36 + i as f32 * 0.36, 0.12, 0.0), vec3(0.36, h, 0.46), vec2(0.94, 0.86)); }
@@ -390,9 +398,13 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
                 }
             }
             Kind::Gate => for s in [1.0f32, -1.0] {
-                let h = if way == Up { 1.30 } else if s > 0.0 { 0.92 } else { 0.40 };
+                let h = if way == Up { if s > 0.0 { 1.30 } else { 1.06 } } else if s > 0.0 { 0.92 } else { 0.40 };
                 b.col(k.wall2).boxy(vec3(s * 0.66, 0.0, 0.0), vec3(0.44, h, 0.62));
-                if way == Down { b.col(dim(k.wall2, 0.9)).boxy(vec3(s * 0.70, h, 0.06), vec3(0.26, 0.14, 0.40)); rubble(b, vec3(s * 0.5, 0.0, 0.0), 0.9, 1.2, 5, [k.wall, k.wall2]); }
+                if way == Up {
+                    // One side is a course ahead. Timber holds the arch until it closes.
+                    b.boxy(vec3(s * 0.74, h, 0.0), vec3(0.26, 0.20, 0.62)).col(DARKWOOD).beam(vec3(s * 0.38, 0.0, 0.0), vec3(s * 0.38, 0.88, 0.0), 0.06).beam(vec3(s * 0.38, 0.88, 0.0), vec3(0.0, 1.06, 0.0), 0.05);
+                    b.col(PALEWOOD).beam(vec3(s * 0.66, 0.0, 0.62), vec3(s * 0.66, 1.0, 0.36), 0.045);
+                } else { b.col(dim(k.wall2, 0.9)).boxy(vec3(s * 0.70, h, 0.06), vec3(0.26, 0.14, 0.40)); rubble(b, vec3(s * 0.5, 0.0, 0.0), 0.9, 1.2, 5, [k.wall, k.wall2]); }
             },
             Kind::Factory => {
                 b.col(k.wall2).boxy(vec3(-0.15, 0.0, 0.0), vec3(2.0, 0.12, 2.5));

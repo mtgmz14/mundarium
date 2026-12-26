@@ -773,3 +773,16 @@ Przy 10× rok trwa 6 sekund. Pola i ścieżki zmieniały się bez przerwy, fale 
 od razu w następnym świetle i pokazują razem z nim. Od 5× ziemia jest odrobinę prostsza, kolejne światła dzielą tablice cieni,
 dopóki słońce nie przesunie się o 3 stopnie, a ziemia poza stojącym kadrem czeka. Malowań w tle jest 12 na sekundę zamiast 84, a
 światło i pora zmieniają się 1,4 raza na sekundę zamiast wcale. Fala po bombie i woda w ruchu nadal mają swoje pierwszeństwo.
+
+## D122. Kto płynie, płynie i ląduje razem, a przystań stoi nad wodą
+Żołnierze pamiętali ścieżkę zaczętą przed wejściem na statek. Po wylądowaniu, gdy zaczynała się bitwa, **wracali po nią wpław przez
+morze**: w świecie wysp 3,3 % wojska stało w wodzie. Statek stawał też za ludźmi albo przed nimi, bo płynęło tylko czoło kolumny.
+Teraz od wejścia na wodę wszyscy trzymają się statków, dawna ścieżka przepada, a do brzegu dobijają razem. Ze statku można
+strzelać, ale nikt nie skacze w głębinę za wrogiem na plaży. W tym samym świecie w wodzie jest 1,2 % wojska, prawie zawsze w bitwie
+na samym brzegu. W teście 74 rejsów z dala od statków jest 0,2 % kroków na morzu zamiast 78 %.
+
+Statki nie znikają w chwili dobicia. Czekają przy plaży, dopóki oddział jest w pobliżu, najwyżej 50 sekund. To tylko obraz:
+symulacja ich nie zna, więc format zapisu się nie zmienił. Przez rzekę ludzie przeprawiają się bez zostawiania statków.
+
+Przystań wybiera sobie kierunek, w którym pomost kończy się w spokojnej, głębokiej wodzie, a szopa i dojście są suche. Wcześniej
+bywało, że pomost leżał na piasku albo szopa stała w morzu.

@@ -15,7 +15,7 @@ use mundarium_sim::map::*;
 use mundarium_sim::bridge::over_water;
 use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
-use mundarium_sim::util::{hash01, smooth};
+use mundarium_sim::util::{Id, hash01, smooth};
 use mundarium_sim::view::*;
 use std::sync::Mutex;
 
@@ -233,6 +233,35 @@ pub struct Scene {
     pub drawn: Stats,
     /// Room for everybody who helps to put the scene together.
     parts: [Part; 4],
+    fleets: Vec<Fleet>,
+}
+/// The ships of a party. Once it has landed they wait on the beach for a while.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Fleet { party: Id, pos: Vec2, dir: Vec2, men: u16, hue: u8, epoch: u8, /** How far it has sailed. */ way: f32, /** When it goes away, after a landing. */ until: Option<f32> }
+impl Fleet {
+    /// How long ships wait for those who have landed, and how long for those who are far away by now.
+    const WAIT: [f32; 2] = [50.0, 4.0];
+    /// Ships that crossed a river only are not left behind there.
+    const VOYAGE: f32 = 6.0;
+    /// `1.0`, and less for the moment in which it goes away.
+    fn size(&self, now: f32) -> f32 { self.until.map_or(1.0, |t| smooth(0.0, 1.6, t - now)) }
+}
+/// Follows the ships of all parties from one picture to the next.
+fn follow(fleets: &mut Vec<Fleet>, parties: &[PartyView], now: f32) {
+    for f in fleets.iter_mut() {
+        let p = parties.iter().find(|p| p.id == f.party);
+        if let Some(p) = p && p.afloat {
+            let step = p.pos.distance(f.pos);
+            *f = Fleet { pos: p.pos, dir: p.dir, men: p.n, way: if f.until.is_some() { 0.0 } else { f.way + step }, until: None, ..*f };
+        } else {
+            let wait = Fleet::WAIT[p.is_none_or(|p| p.pos.distance(f.pos) > 26.0) as usize];
+            f.until = Some(f.until.map_or(now + wait, |t| t.min(now + wait)));
+        }
+    }
+    fleets.retain(|f| f.until.is_none_or(|t| f.way > Fleet::VOYAGE && t > now));
+    for p in parties.iter().filter(|p| p.afloat) {
+        if !fleets.iter().any(|f| f.party == p.id) { fleets.push(Fleet { party: p.id, pos: p.pos, dir: p.dir, men: p.n, hue: p.hue, epoch: p.epoch, way: 0.0, until: None }); }
+    }
 }
 /// What one of several workers adds to the scene.
 #[derive(Default)]
@@ -261,10 +290,13 @@ pub struct Shot<'a> {
 impl Scene {
     pub fn clear(&mut self, lib: &Library) { self.lists.resize_with(lib.meshes.len(), Vec::new); for l in &mut self.lists { l.clear(); } self.sprites.clear(); self.drawn = Stats::default(); }
 
+    /// Another world has come: ships that wait in the old one are gone.
+    pub fn forget(&mut self) { self.fleets.clear(); }
     /// Puts together everything that can be seen. With a `pool` several threads share the work.
     pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx, pool: Option<&Pool>) {
         self.survey(s);
-        let Scene { lists, sprites, trees, bridges, open, lamps, cloud, drawn, parts } = self;
+        follow(&mut self.fleets, &s.frame.parties, s.clock);
+        let Scene { lists, sprites, trees, bridges, open, lamps, cloud, drawn, parts, fleets } = self;
         for p in parts.iter_mut() { p.lists.resize_with(s.lib.meshes.len(), Vec::new); p.sprites.clear(); p.drawn = Stats::default(); }
         // The first part has most of the things, so they stay where it puts them.
         std::mem::swap(lists, &mut parts[0].lists);
@@ -272,14 +304,14 @@ impl Scene {
         let [a, b, c, d] = parts;
         let (mut glows, mut glints) = (std::mem::take(&mut lamps.glows), std::mem::take(&mut lamps.glints));
         let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new((&mut *b, &mut *lamps)), Mutex::new(&mut *c), Mutex::new((&mut *d, &mut glows, &mut glints, cloud)));
-        let open = &open[..];
+        let (open, fleets) = (&open[..], &fleets[..]);
         let people = &s.frame.people[..];
         // Animals are quicker to place than people.
         let half = people.len() / 2 + s.frame.beasts.len().min(people.len()) / 8;
         let job = |k: usize| match k {
             0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
             1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
-            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); }
+            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); }
             _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
@@ -609,7 +641,7 @@ impl Part {
     }
 
     fn parties(&mut self, s: &Shot) {
-        for p in &s.frame.parties {
+        for p in s.frame.parties.iter().filter(|p| !p.afloat) {
             let at = s.ground.place(p.pos);
             if !s.view.sees(at, 6.0) { continue; }
             let px = s.view.wide_px(at);
@@ -617,35 +649,59 @@ impl Part {
             let d = p.dir.normalize_or(Vec2::X);
             let side = vec2(-d.y, d.x);
             let inst = |q: Vec2, y: f32, scale: f32| Inst { pos: [q.x, y, q.y], scale, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.id.0 as u8, 0], extra: [0; 4] };
-            if p.afloat {
-                let n = (p.n as usize).div_ceil(12).clamp(1, 6);
-                let grow = (9.0 / px).clamp(1.0, 2.2);
-                // Water under the keel, from bow to stern.
-                let keel = |q: Vec2| [-0.75, 0.0, 0.75].iter().map(|u| s.ground.water(q + d * (u * grow)).1).fold(f32::MAX, f32::min);
-                for i in 0..n {
-                    // Side by side where there is room for it, else one behind the other. Whoever has no water yet has not put to sea.
-                    let (row, right) = ((i / 2) as f32, (i % 2) as f32);
-                    let berth = |f: f32| p.pos - d * (row * 2.3 + right * 1.15 * (1.0 - f)) + side * ((right - 0.5) * 1.7 * f * (n > 1) as u8 as f32);
-                    let mut f = 1.0;
-                    if keel(berth(f)) < 0.35 { let mut step = 0.5; f = 0.0; for _ in 0..5 { if keel(berth(f + step)) >= 0.35 { f += step; } step *= 0.5; } }
-                    let q = berth(f);
-                    let size = if i == 0 { 1.0 } else { smooth(0.12, 0.35, keel(q)) };
-                    if size > 0.0 { self.lists[s.lib.ship(p.epoch)].push(inst(q, s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03, grow * size)); }
-                }
-                continue;
-            }
             match p.errand {
                 Errand::Settle | Errand::Move | Errand::Refuge => { let n = (p.n as usize / 7).clamp(1, 5); let id = s.lib.misc(Misc::Cart); for i in 0..n { let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 }; let (at, grow) = (s.ground.place(q), (8.0 / px).clamp(1.0, 2.0)); self.lists[id].push(inst(q, at.y, grow)); if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.36 * grow, 0.46 * grow, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); } } }
                 _ => { let id = s.lib.misc(Misc::Standard); let n = (p.n as usize / 14).clamp(1, 4); for i in 0..n { let q = p.pos + d * 0.3 + side * ((i as f32 - (n as f32 - 1.0) * 0.5) * 1.3); self.lists[id].push(inst(q, s.ground.surface(q), (15.0 / px).clamp(1.0, 3.2))); } }
             }
         }
     }
-
+    fn ships(&mut self, s: &Shot, fleets: &[Fleet]) {
+        for p in fleets {
+            let at = s.ground.place(p.pos);
+            if !s.view.sees(at, 6.0) { continue; }
+            let k = hue(p.hue);
+            let d = p.dir.normalize_or(Vec2::X);
+            let side = vec2(-d.y, d.x);
+            let n = (p.men as usize).div_ceil(12).clamp(1, 6);
+            let (grow, whole) = ((9.0 / s.view.wide_px(at)).clamp(1.0, 2.2), p.size(s.clock));
+            // Water under the keel, from bow to stern.
+            let keel = |q: Vec2| [-0.75, 0.0, 0.75].iter().map(|u| s.ground.water(q + d * (u * grow)).1).fold(f32::MAX, f32::min);
+            for i in 0..n {
+                // Side by side where there is room for it, else one behind the other. Whoever has no water yet has not put to sea.
+                let (row, right) = ((i / 2) as f32, (i % 2) as f32);
+                let berth = |f: f32| p.pos - d * (row * 2.3 + right * 1.15 * (1.0 - f)) + side * ((right - 0.5) * 1.7 * f * (n > 1) as u8 as f32);
+                let mut f = 1.0;
+                if keel(berth(f)) < 0.35 { let mut step = 0.5; f = 0.0; for _ in 0..5 { if keel(berth(f + step)) >= 0.35 { f += step; } step *= 0.5; } }
+                let q = berth(f);
+                let size = if i == 0 { 1.0 } else { smooth(0.12, 0.35, keel(q)) } * whole;
+                if size <= 0.0 { continue; }
+                let y = s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03;
+                self.lists[s.lib.ship(p.epoch)].push(Inst { pos: [q.x, y, q.y], scale: grow * size, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.party.0 as u8, 0], extra: [0; 4] });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ships_wait_for_those_who_have_landed() {
+        let party = |id: u32, x: f32, afloat: bool| PartyView { id: Id(id), errand: Errand::Conquer, pos: vec2(x, 5.0), dir: Vec2::X, n: 30, heart: vec2(x, 5.0), close: 30, state: Id(1), hue: 3, emblem: 0, culture: Culture::Halmar, epoch: 1, afloat, fighting: false, ready: true, loot: false };
+        let mut fleets = vec![];
+        // The first crosses a sea, the second a river.
+        for i in 0..100 { let x = i as f32 * 0.2; follow(&mut fleets, &[party(1, x, true), party(2, x, (20..40).contains(&i))], i as f32 * 0.1); }
+        assert_eq!(fleets.iter().map(|f| f.party.0).collect::<Vec<_>>(), [1], "ships were left behind at a river");
+        let at = fleets[0].pos;
+        for i in 0..200 { follow(&mut fleets, &[party(1, 20.0 + i as f32 * 0.05, false)], 10.0 + i as f32 * 0.1); }
+        assert!(fleets.len() == 1 && fleets[0].pos == at && fleets[0].size(30.0) == 1.0, "ships did not wait on the beach");
+        // The army is far away by now, or lost.
+        let gone = |parties: &[PartyView]| { let mut f = fleets.clone(); let mut last = 1.0; for i in 0..60 { let now = 30.0 + i as f32 * 0.1; follow(&mut f, parties, now); let size = f.first().map_or(0.0, |f| f.size(now)); assert!(size <= last && last - size < 0.15, "ships vanished at once"); last = size; } f.is_empty() };
+        assert!(gone(&[]) && gone(&[party(1, 90.0, false)]));
+        // They take the army home again.
+        follow(&mut fleets, &[party(1, 18.0, true)], 30.0);
+        assert!(fleets.len() == 1 && fleets[0].until.is_none() && fleets[0].pos.x == 18.0);
+    }
     /// Decks of a pier whose neighbours are written down from the east round by the south.
     fn ways(ring: &str) -> Vec<usize> {
         let b: Vec<Bank> = ring.bytes().map(|c| match c { b'p' => Bank::Pier, b'r' => Bank::Road, b'.' => Bank::Dry, _ => Bank::None }).collect();

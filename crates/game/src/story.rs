@@ -58,12 +58,14 @@ fn epoch_into(e: u8) -> &'static str { [t("Epokę Ognisk", "Age of Hearths"), t(
 fn epoch_to(e: u8) -> &'static str { [t("Epoki Ognisk", "Age of Hearths"), t("Epoki Brązu", "Bronze Age"), t("Epoki Żelaza", "Iron Age"), t("Epoki Prochu", "Age of Powder"), t("Epoki Pary", "Age of Steam")][e.min(4) as usize] }
 pub fn season(s: f32) -> (&'static str, Icon) { match (s.rem_euclid(1.0) * 4.0) as u8 { 0 => (t("wiosna", "spring"), Icon::Flower), 1 => (t("lato", "summer"), Icon::Sun), 2 => (t("jesień", "autumn"), Icon::Leaf), _ => (t("zima", "winter"), Icon::Snow) } }
 
-pub fn job(j: Job, female: bool, c: Culture) -> &'static str {
+/// `orchards`: the town has learned to graft and to keep bees.
+pub fn job(j: Job, female: bool, c: Culture, orchards: bool) -> &'static str {
     match (j, female) {
         // The forest folk do not just take what grows: they plant and tend it.
         (Job::Forager, false) if c == Culture::Yrven => t("leśny ogrodnik", "forest gardener"), (Job::Forager, true) if c == Culture::Yrven => t("leśna ogrodniczka", "forest gardener"),
         (Job::None, false) => t("bez zajęcia", "no trade"), (Job::None, true) => t("bez zajęcia", "no trade"),
         (Job::Farmer, false) => t("rolnik", "farmer"), (Job::Farmer, true) => t("rolniczka", "farmer"),
+        (Job::Forager, false) if orchards => t("sadownik", "orchardist"), (Job::Forager, true) if orchards => t("sadowniczka", "orchardist"),
         (Job::Forager, false) => t("zbieracz", "forager"), (Job::Forager, true) => t("zbieraczka", "forager"),
         (Job::Hunter, false) => t("myśliwy", "hunter"), (Job::Hunter, true) => t("łowczyni", "huntress"),
         (Job::Fisher, false) => t("rybak", "fisher"), (Job::Fisher, true) => t("rybaczka", "fisher"),
@@ -86,11 +88,11 @@ pub fn calling(d: &mundarium_sim::view::PersonDetail) -> &'static str {
         a if a < 2.0 => t("niemowlę", "infant"),
         a if a < 14.0 => if d.female { t("dziewczynka", "girl") } else { t("chłopiec", "boy") },
         a if a >= 68.0 && d.job == Job::None => if d.female { t("staruszka", "elder") } else { t("starzec", "elder") },
-        _ => job(d.job, d.female, d.culture),
+        _ => job(d.job, d.female, d.culture, d.orchards),
     }
 }
 /// Name of a trade as a group, for the card of a town.
-pub fn trade(j: Job, c: Culture) -> &'static str { match j { Job::None => t("Bez zajęcia", "No trade"), Job::Forager if c == Culture::Yrven => t("Ogrodnicy lasu", "Gardeners"), Job::Farmer => t("Rolnicy", "Farmers"), Job::Forager => t("Zbieracze", "Foragers"), Job::Hunter => t("Myśliwi", "Hunters"), Job::Fisher => t("Rybacy", "Fishers"), Job::Herder => t("Pasterze", "Herders"), Job::Woodcutter => t("Drwale", "Woodcutters"), Job::Miner => t("Górnicy", "Miners"), Job::Builder => t("Budowniczowie", "Builders"), Job::Smith => t("Kowale", "Smiths"), Job::Artisan => t("Rzemieślnicy", "Artisans"), Job::Trader => t("Kupcy", "Traders"), Job::Scholar => t("Uczeni", "Scholars"), Job::Healer => t("Uzdrowiciele", "Healers"), Job::Soldier => t("Żołnierze", "Soldiers"), Job::Leader => t("Przywódcy", "Leaders") } }
+pub fn trade(j: Job, c: Culture, orchards: bool) -> &'static str { match j { Job::None => t("Bez zajęcia", "No trade"), Job::Forager if c == Culture::Yrven => t("Ogrodnicy lasu", "Gardeners"), Job::Farmer => t("Rolnicy", "Farmers"), Job::Forager if orchards => t("Sadownicy", "Orchardists"), Job::Forager => t("Zbieracze", "Foragers"), Job::Hunter => t("Myśliwi", "Hunters"), Job::Fisher => t("Rybacy", "Fishers"), Job::Herder => t("Pasterze", "Herders"), Job::Woodcutter => t("Drwale", "Woodcutters"), Job::Miner => t("Górnicy", "Miners"), Job::Builder => t("Budowniczowie", "Builders"), Job::Smith => t("Kowale", "Smiths"), Job::Artisan => t("Rzemieślnicy", "Artisans"), Job::Trader => t("Kupcy", "Traders"), Job::Scholar => t("Uczeni", "Scholars"), Job::Healer => t("Uzdrowiciele", "Healers"), Job::Soldier => t("Żołnierze", "Soldiers"), Job::Leader => t("Przywódcy", "Leaders") } }
 pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
     if let Some(e) = d.errand && matches!(d.plan, Plan::Party | Plan::Join) { return errand(e); }
     if d.age < 14.0 && matches!(d.plan, Plan::None | Plan::Stroll | Plan::Work | Plan::Meet) {
@@ -101,7 +103,7 @@ pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
         Plan::Meet => t("Rozmawia", "Talking"), Plan::Pray => t("Modli się", "Praying"), Plan::Stroll => t("Spaceruje", "Taking a walk"), Plan::Party | Plan::Join => t("W drodze", "On the way"),
         Plan::Work => match (d.task, d.job) {
             (0, _) => t("Pracuje w polu", "Working in the field"),
-            (1, _) => if d.culture == Culture::Yrven { t("Dogląda leśnego ogrodu", "Tending the forest garden") } else { t("Zbiera jagody i zioła", "Gathering berries and herbs") },
+            (1, _) => if d.culture == Culture::Yrven { t("Dogląda leśnego ogrodu", "Tending the forest garden") } else if d.orchards { t("Pracuje w sadzie", "Working in the orchard") } else { t("Zbiera jagody i zioła", "Gathering berries and herbs") },
             (2, _) => t("Tropi zwierzynę", "Tracking game"), (3, _) => t("Łowi ryby", "Fishing"), (4, _) => t("Pasie stado", "Tending the herd"),
             (5, _) => if d.culture == Culture::Yrven { t("Zbiera chrust", "Gathering fallen branches") } else { t("Ścina drzewa", "Felling trees") },
             (6, _) => t("Kopie w skale", "Digging into rock"), (7, _) => t("Buduje", "Building"), (9, _) => t("Ćwiczy", "Drilling"),
