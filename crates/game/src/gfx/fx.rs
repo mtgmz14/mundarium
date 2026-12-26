@@ -116,7 +116,7 @@ impl Fx {
         glints.clear();
         cloud.clear();
         cloud.resize(SHADE * SHADE, 0);
-        let mut b = Brush { out: &mut part.sprites, view: s.view, g: s.ground, amb, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows, glints: s.over.then_some(glints), shade: cloud, things: vec![] };
+        let mut b = Brush { out: &mut part.sprites, view: s.view, g: s.ground, amb, sun: e.sun, halo: s.halo, wind: e.wind * 10.0, t: self.clock, glows, glints: s.over.then_some(glints), shade: cloud, things: vec![] };
         self.sky(&mut b, s);
         for c in &s.frame.clouds { weather(&mut b, s, c); }
         fires(&mut b, s);
@@ -153,7 +153,7 @@ impl Fx {
     }
 }
 
-struct Brush<'a> { out: &'a mut Vec<Sprite>, view: &'a View, g: &'a Ground, /** Daylight falling on something white. */ amb: Vec3, halo: f32, /** Cells per second. */ wind: Vec2, t: f32, glows: &'a mut Vec<(Vec2, f32, Vec3)>, /** Where the shortest lights go, if not there. */ glints: Option<&'a mut Vec<(Vec3, f32, Vec3)>>, shade: &'a mut Vec<u8>, things: Vec<(Misc, Inst)> }
+struct Brush<'a> { out: &'a mut Vec<Sprite>, view: &'a View, g: &'a Ground, /** Daylight falling on something white. */ amb: Vec3, /** Where the sun stands, or the moon. */ sun: Vec3, halo: f32, /** Cells per second. */ wind: Vec2, t: f32, glows: &'a mut Vec<(Vec2, f32, Vec3)>, /** Where the shortest lights go, if not there. */ glints: Option<&'a mut Vec<(Vec3, f32, Vec3)>>, shade: &'a mut Vec<u8>, things: Vec<(Misc, Inst)> }
 impl Brush<'_> {
     fn put(&mut self, s: Sprite) { if s.col[3] > 0.006 && s.size > 0.0 { self.out.push(s); } }
     /// Something soft that is lit by the day: smoke, dust, steam.
@@ -211,6 +211,32 @@ impl Brush<'_> {
         let at = |i: i32| { let a = i as f32 / n as f32 * TAU; let q = c + vec2(a.cos(), a.sin()) * r; vec3(q.x, self.g.surface(q) + lift, q.y) };
         let pts: Vec<Vec3> = (0..=n).map(at).collect();
         for w in pts.windows(2) { self.link(w[0], w[1], width, col, alpha, light); }
+    }
+    /// A thick cloud that keeps welling up, of steam, smoke or dust: billow upon billow, each with a dark belly and a side that
+    /// catches the sun. It is `wide` at its foot and at its top, `t` seconds old, and grows up to `high` at a pace of `k`.
+    #[allow(clippy::too_many_arguments)]
+    fn plume(&mut self, foot: Vec3, wide: [f32; 2], high: f32, (t, k): (f32, f32), tone: Vec3, a: f32, n: i32, seed: i32) {
+        let tall = high * (1.0 - (-t * k).exp());
+        let mut list = vec![];
+        for i in 0..n {
+            let way = t * 0.75 / high.max(1.0) + (i as f32 + 0.7 * h(seed, i, 641)) / n as f32;
+            let (f, turn) = (way.fract(), i + n * (way.floor() as i32 & 255));
+            let (e, g) = (h(seed, turn, 642), h(seed, turn, 643));
+            let round = turn as f32 * 2.399 + f * 1.4;
+            let r = lerp(wide[0], wide[1], f.powf(0.7)) * (0.70 + 0.45 * e);
+            // Most of them make the outside, where they can be told apart.
+            let off = 0.30 + 0.70 * g.sqrt();
+            let q = foot + vec3(round.cos() * off * r, tall * (f + 0.10 * (e - 0.5)), round.sin() * off * r) + vec3(self.wind.x, 0.0, self.wind.y) * f * f * tall * 0.20;
+            let size = r * (0.42 + 0.26 * h(seed, turn, 644)) * (0.85 + 0.45 * f);
+            list.push(((q - self.view.eye).dot(self.view.fwd), q, size, a * smooth(0.0, 0.08, f) * smooth(1.0, 0.55, f), turn, (e - 0.5) * (2.0 + f * 1.6), 0.88 + 0.24 * g));
+        }
+        list.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        let sun = self.sun * 0.36 + Vec3::Y * 0.10;
+        for (_, q, size, a, i, spin, own) in list {
+            // What lies in the shade is lit by the sky.
+            self.puff(q, size, tone * vec3(0.47, 0.50, 0.56) * own, a, i, spin);
+            self.puff(q + sun * size, size * 0.62, tone * 1.16 * own, a * 0.84, i + 1, spin * 1.3);
+        }
     }
     /// One cloud: a handful of overlapping balls, brighter on top, with its shade on the ground.
     #[allow(clippy::too_many_arguments)]
@@ -359,10 +385,7 @@ impl Brush<'_> {
         }
         // Steam: what fell was hot.
         let k = smooth(0.7, 2.0, t) * smooth(life, life * 0.35, t);
-        if k > 0.0 { for i in 0..13 {
-            let f = i as f32 / 13.0; let e = h(seed, i, 547); let a = i as f32 * 2.399; let w = r * (0.3 + 0.6 * f);
-            self.puff(p + vec3(a.cos() * w * 0.6 + self.wind.x * t * f * 0.8, r * 0.25 + f * r * 2.2 * (1.0 - (-t * 0.5).exp()), a.sin() * w * 0.6 + self.wind.y * t * f * 0.8), r * (0.36 + 0.42 * f), Vec3::splat(0.80 + 0.12 * e), 0.40 * k, i, t * 0.12 * (e - 0.5));
-        } }
+        if k > 0.0 { self.plume(p, [r * 0.62, r * 0.95], r * 2.3, (t, 0.5), Vec3::splat(0.98), 0.90 * k, 30, seed); }
     }
     fn sparks(&mut self, p: Vec3, r: f32, t: f32, life: f32, n: i32, seed: i32, col: Vec3) {
         for i in 0..n {
@@ -503,6 +526,23 @@ fn smoke(b: &mut Brush, p: Vec3, r0: f32, r1: f32, tall: f32, rate: f32, tone: f
         b.hot(q, lerp(r0, r1, f.powf(0.7)), vec3(lum * 1.03, lum, lum * 0.98), fire, a * smooth(0.0, 0.10, f) * (1.0 - f).powf(1.1), turn, f * (e - 0.5) * 2.4);
     }
 }
+/// Coal smoke of a factory: it leaves the stack in thick dark puffs, bends with the wind and thins out over the roofs.
+fn stack(b: &mut Brush, p: Vec3, px: f32, seed: i32) {
+    let n = if px > 20.0 { 16 } else if px > 9.0 { 10 } else { 5 };
+    let rate = 0.115;
+    for i in 0..n {
+        let t = b.t * rate + (i as f32 + h(seed, i, 584) * 0.7) / n as f32;
+        let (f, turn) = (t.fract(), (t.floor() as i32).wrapping_mul(7) + i);
+        let (e, g) = (h(seed, turn, 585), h(seed, turn, 586));
+        let lean = f / rate * (0.10 + 0.70 * f);
+        let q = p + vec3((e - 0.5) * 0.9 * f + b.wind.x * lean, 4.4 * f.powf(0.92) + 0.03, (g - 0.5) * 0.9 * f + b.wind.y * lean);
+        let size = lerp(0.25, 1.10, f.powf(0.80)) * (0.88 + 0.24 * e);
+        let a = 0.86 * smooth(0.0, 0.012, f) * (1.0 - f).powf(0.9);
+        let tone = lerp(0.055, 0.24, f) * (0.85 + 0.3 * g);
+        b.puff(q, size, vec3(tone * 1.04, tone, tone * 0.97), a, turn, f * (e - 0.5) * 2.0);
+        if px > 9.0 { let tone = tone * 1.9 + 0.05; b.puff(q + b.sun * size * 0.42, size * 0.66, vec3(tone * 1.03, tone, tone * 0.95), a * 0.42, turn + 1, f * (g - 0.5) * 2.0); }
+    }
+}
 fn fires(b: &mut Brush, s: &Shot) {
     let f = &s.frame.fires;
     let mut seen: Vec<(i32, Vec2, f32)> = vec![];
@@ -565,12 +605,20 @@ fn chimneys(b: &mut Brush, s: &Shot) {
             b.lamp(k.pos, 5.5, vec3(1.0, 0.42, 0.12) * 0.9);
             continue;
         }
-        if works { if px > 3.0 { let d = vec2(k.angle.cos(), k.angle.sin()) * 0.5; smoke(b, at + vec3(d.x, 2.6, d.y), 0.16, 0.85, 5.2, 0.17, 0.20, 0.62, if px > 9.0 { 8 } else { 4 }, seed, 0.0); } continue; }
+        // Smoke comes out of the chimneys, wherever a house has them.
+        let vents = &s.lib.meshes[s.lib.building(k.kind, k.culture, k.epoch, k.seed)].vents;
+        let (cs, sn) = (k.angle.cos(), k.angle.sin());
+        let top = |v: &Vec3| at + vec3(v.x * cs - v.z * sn, v.y, v.x * sn + v.z * cs);
+        if works {
+            if px > 3.0 { for (i, v) in vents.iter().enumerate() { stack(b, top(v), px, seed + i as i32 * 17); } }
+            continue;
+        }
         let (when, dark) = match k.kind { Kind::House | Kind::Hall => (hearth, 0.62), Kind::Smithy => (0.9, 0.30), Kind::Craft => (0.35, 0.5), _ => continue };
         if px < 9.0 || h(seed, 5, 592) > when { continue; }
-        let tall = match k.culture { Culture::Tazgar => 1.15, Culture::Yrven => 1.35, _ => 1.45 } * if k.kind == Kind::Hall { 1.35 } else { 1.0 };
         let fade = smooth(9.0, 14.0, px);
-        smoke(b, at + Vec3::Y * tall, 0.07, 0.34, 2.1, 0.19, dark, 0.34 * fade, if px > 22.0 { 5 } else { 3 }, seed, 0.0);
+        // A smithy has a hearth in the house and a forge beside it; the forge smokes.
+        let Some(v) = (if k.kind == Kind::Smithy { vents.last() } else { vents.first() }) else { continue };
+        smoke(b, top(v), 0.07, 0.36, 2.1, 0.19, dark, if k.kind == Kind::Smithy { 0.55 } else { 0.42 } * fade, if px > 22.0 { 7 } else { 4 }, seed, 0.0);
     }
 }
 /// Molten rock shimmers and gives off fumes.
@@ -594,17 +642,26 @@ fn mist(b: &mut Brush, s: &Shot) {
     let g = &s.frame.gas;
     if g.is_empty() { return; }
     let seen: Vec<(i32, Vec2, f32)> = g.iter().map(|&(c, k)| (c as i32, s.ground.map.center(c as usize), k)).filter(|x| b.view.sees(s.ground.place(x.1), 1.5)).collect();
-    let share = (420.0 / seen.len().max(1) as f32).min(1.0);
+    let share = (360.0 / seen.len().max(1) as f32).min(1.0);
     let grow = (1.0 / share).sqrt().min(2.0);
-    for (c, p, k) in seen {
-        let e = h(c, 0, 594);
-        if e > share { continue; }
-        let w = vec2((b.t * 0.35 + e * 30.0).sin(), (b.t * 0.28 + e * 50.0).cos()) * 0.35;
-        let q = p + w;
-        let y = s.ground.surface(q);
-        let a = sat(k * 1.6);
-        let green = h(c, 1, 595);
-        b.puff(vec3(q.x, y + 0.30 + 0.25 * e, q.y), (0.95 + 0.45 * e) * grow, vec3(0.050, 0.075 + 0.045 * green, 0.045), 0.60 * a, c, b.t * 0.25 * (e - 0.5) + e * 6.0);
+    let some: Vec<(i32, Vec2, f32, f32)> = seen.into_iter().map(|(c, p, k)| (c, p, sat(k * 1.6), h(c, 0, 594))).filter(|x| x.3 <= share).map(|(c, p, a, e)| (c, p, a, e / share)).collect();
+    // It creeps along the ground, black below. Its backs, higher up, catch some light, and here and there a wisp rises from it.
+    let place = |p: Vec2, e: f32, by: f32, slow: f32| { let q = p + vec2((b.t * 0.35 * slow + e * 30.0).sin(), (b.t * 0.28 * slow + e * 50.0).cos()) * by; vec3(q.x, s.ground.surface(q), q.y) };
+    let (low, high): (Vec<_>, Vec<_>) = (some.iter().map(|&(_, p, _, e)| place(p, e, 0.35, 1.0)).collect(), some.iter().map(|&(_, p, _, e)| place(p, e, 0.60, 0.7)).collect());
+    for (&(c, _, a, e), &q) in some.iter().zip(&low) { b.puff(q + Vec3::Y * (0.22 + 0.25 * e), (0.95 + 0.45 * e) * grow, vec3(0.038, 0.050, 0.042), 0.62 * a, c, b.t * 0.25 * (e - 0.5) + e * 6.0); }
+    let sun = b.sun * 0.22;
+    for (&(c, _, a, e), &q) in some.iter().zip(&high) {
+        let g = h(c, 1, 595);
+        if g < 0.42 { continue; }
+        let size = (0.55 + 0.50 * h(c, 2, 596)) * grow;
+        let at = q + Vec3::Y * (0.45 + 0.75 * g * a);
+        b.puff(at, size, vec3(0.055, 0.070, 0.057), 0.62 * a, c, b.t * 0.35 * (e - 0.5) + e * 9.0);
+        b.puff(at + sun * size, size * 0.78, vec3(0.108, 0.136, 0.102) * (0.8 + 0.4 * e), 0.36 * a, c + 1, b.t * 0.40 * (e - 0.5) + e * 5.0);
+        if g > 0.90 { for m in 0..4 {
+            let f = (b.t * 0.16 + e * 7.0 + m as f32 * 0.25).fract();
+            let sway = vec2((f * 5.0 + e * 20.0).sin(), (f * 4.0 + e * 33.0).cos()) * 0.30 * f + b.wind * f * 0.5;
+            b.puff(at + vec3(sway.x, 0.3 + 1.7 * f, sway.y), 0.16 + 0.30 * f, vec3(0.085, 0.105, 0.080), 0.50 * a * smooth(0.0, 0.15, f) * (1.0 - f), c + m, f * 3.0);
+        } }
     }
 }
 
@@ -758,7 +815,9 @@ fn tornado(b: &mut Brush, sun: Vec3, p: Vec2, r: f32, fire: f32) {
     let foot = b.land(p);
     let top = 7.0 + r * 1.8;
     let wet = b.wet(p);
-    let soil = if wet { vec3(0.66, 0.74, 0.78) } else { vec3(0.52, 0.41, 0.29) };
+    // On bare rock it finds grit and little else.
+    let rock = b.g.mats[0][b.g.map.cell(p)][3] as f32 / 255.0;
+    let soil = if wet { vec3(0.66, 0.74, 0.78) } else { vec3(0.52, 0.41, 0.29).lerp(vec3(0.34, 0.32, 0.30), rock) };
     let slate = vec3(0.33, 0.34, 0.37);
     let (t, wind) = (b.t, b.wind);
     let sway = |y: f32| { let k = y / top; vec2((t * 0.9 - k * 3.2).sin(), (t * 0.7 - k * 2.7 + 1.0).cos()) * k.powf(1.3) * (0.5 + r * 0.24) + wind * k * 0.7 };
@@ -800,12 +859,20 @@ fn tornado(b: &mut Brush, sun: Vec3, p: Vec2, r: f32, fire: f32) {
         if h(n as i32, 1, 633) > 0.5 { b.glow(vec3(c.x, foot.y + top, c.y), r * 2.4, vec3(0.72, 0.84, 1.25) * 3.0, 0.75 * smooth(0.0, 0.03, f) * smooth(0.24, 0.05, f)); }
     }
     b.dim(p, r * 3.2, 0.78);
-    // Dust it drives before it, and what it has torn off.
-    for i in 0..34 {
-        let a = i as f32 * 2.399 - t * (3.6 + 1.6 * h(i, 2, 623));
-        let q = p + vec2(a.cos(), a.sin()) * r * (0.38 + 0.80 * h(i, 3, 624));
-        b.puff(vec3(q.x, b.g.surface(q) + 0.2 + (0.5 + r * 0.14) * h(i, 4, 625), q.y), 0.42 + r * 0.23, soil * (0.80 + 0.5 * h(i, 5, 629)), 0.55, i, -a);
+    // Dust it drives before it: a wide veil close to the ground, and in it the billows that are thrown up. On a slope they stay
+    // around its foot instead of running down like beads on a string.
+    let low = |q: Vec2| { let y = b.g.surface(q); foot.y + (y - foot.y).clamp(-0.5 - r * 0.22, 0.6 + r * 0.30) };
+    let mut raised = vec![];
+    for i in 0..60 {
+        let (veil, a) = (i < 24, i as f32 * 2.399 - t * (3.6 + 1.6 * h(i, 2, 623)) * if i < 24 { 0.6 } else { 1.0 });
+        let far = if veil { 0.75 + 0.95 * h(i, 3, 624) } else { 0.34 + 0.72 * h(i, 3, 624) };
+        let q = p + vec2(a.cos(), a.sin()) * r * far;
+        let up = if veil { 0.10 } else { 0.2 + (0.6 + r * 0.22) * h(i, 4, 625) * (1.25 - far) };
+        let y = low(q).max(if veil { b.g.surface(q) - 0.4 } else { b.g.surface(q) });
+        raised.push((vec3(q.x, y + up, q.y), (0.42 + r * 0.23) * if veil { 1.55 } else { 0.70 + 0.55 * h(i, 6, 636) }, soil * (0.74 + 0.5 * h(i, 5, 629)), if veil { 0.20 * smooth(1.75, 1.0, far) } else { 0.44 }, i, -a));
     }
+    for (q, size, tone, k, i, a) in raised { b.puff(q, size, tone, k, i, a); }
+    // What it has torn off.
     for i in 0..64 {
         let up = (h(i, 5, 626) + t * (0.07 + 0.08 * h(i, 7, 634))).fract();
         let y = 0.3 + top * 0.8 * up;
@@ -1380,8 +1447,14 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             let at = b.land(p);
             let k = (1.0 - f).powf(1.2) * if (t * 22.0) as i32 % 3 == 1 { 0.45 } else { 1.0 };
             bolt(b, at + vec3((h(seed, 0, 684) - 0.5) * 7.0, 16.0, (h(seed, 1, 685) - 0.5) * 7.0), at, seed, k);
-            b.glow(at + Vec3::Y * 0.3, 3.6, vec3(3.0, 3.6, 6.0), 0.8 * k);
-            b.glow(at + Vec3::Y * 16.0, 7.0, vec3(1.6, 2.0, 3.6), 0.55 * k);
+            // It flickers. A woven picture could not keep up with a veil of light, so there it is laid over everything like the rest.
+            if b.glints.is_some() {
+                b.glint(at + Vec3::Y * 0.6, 4.2, vec3(3.6, 4.4, 7.4) * k);
+                b.glint(at + Vec3::Y * 15.0, 9.0, vec3(1.8, 2.2, 3.8) * k);
+            } else {
+                b.glow(at + Vec3::Y * 0.3, 3.6, vec3(3.0, 3.6, 6.0), 0.8 * k);
+                b.glow(at + Vec3::Y * 16.0, 7.0, vec3(1.6, 2.0, 3.6), 0.55 * k);
+            }
             b.sparks(at + Vec3::Y * 0.1, 1.6, t, 0.55, 12, seed, vec3(7.0, 6.0, 4.0));
             b.glint(at, 15.0, vec3(1.6, 2.0, 3.4) * k);
         }
@@ -1404,7 +1477,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             let crown = smooth(3.2, 0.7, t);
             if crown > 0.0 { let d = r * (0.6 + 1.3 * (1.0 - (-t * 2.6).exp())); let up = r * 1.7 * t.min(1.6) * (1.0 - t.min(1.6) * 0.31); for i in 0..16 { let a = i as f32 / 16.0 * TAU; b.puff(at + vec3(a.cos() * d, up * (0.7 + 0.5 * h(seed, i, 691)), a.sin() * d), r * (0.28 + 0.16 * t.min(2.0)), vec3(0.34, 0.27, 0.21), 0.82 * crown, i, t * 0.4); } }
             let k = smooth(0.4, 1.8, t) * smooth(l.life, l.life * 0.45, t);
-            if k > 0.0 { for i in 0..14 { let g = i as f32 / 14.0; let e = h(seed, i, 692); let a = i as f32 * 2.399; let w = r * (0.35 + 0.75 * g); b.puff(at + vec3(a.cos() * w * 0.5 + b.wind.x * t * g * 0.8, r * 0.3 + g * r * 2.4 * (1.0 - (-t * 0.5).exp()), a.sin() * w * 0.5 + b.wind.y * t * g * 0.8), r * (0.42 + 0.45 * g), Vec3::splat(0.26 + 0.16 * g + 0.05 * e), 0.62 * k, i, t * 0.12 * (e - 0.5)); } }
+            if k > 0.0 { b.plume(at, [r * 0.50, r * 0.95], r * 2.6, (t, 0.5), vec3(0.44, 0.40, 0.36), 0.90 * k, 30, seed); }
         }
         Event::Flash(p, r) => {
             let at = b.land(p);
@@ -1415,7 +1488,7 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             b.debris(at, q * 1.1, t, 20, seed);
             b.sparks(at + Vec3::Y * 0.3, q * 2.0, t, 1.0, 24, seed, vec3(8.0, 4.0, 1.0));
             let k = smooth(0.3, 1.4, t) * smooth(l.life, l.life * 0.4, t);
-            if k > 0.0 { for i in 0..11 { let g = i as f32 / 11.0; let e = h(seed, i, 693); let a = i as f32 * 2.399; b.puff(at + vec3(a.cos() * q * 0.45 + b.wind.x * t * g, q * 0.3 + g * q * 3.4 * (1.0 - (-t * 0.6).exp()), a.sin() * q * 0.45 + b.wind.y * t * g), q * (0.42 + 0.5 * g), Vec3::splat(0.15 + 0.14 * g + 0.04 * e), 0.70 * k, i, t * 0.15 * (e - 0.5)); } }
+            if k > 0.0 { b.plume(at, [q * 0.50, q * 1.00], q * 3.8, (t, 0.6), vec3(0.30, 0.285, 0.275), 0.92 * k, 24, seed); }
         }
         Event::Atom(p, r) => mushroom(b, p, r, t, l.life, seed),
         Event::Bless(p, r, kind) => bless(b, s, p, r, kind, t, l.life, seed),

@@ -93,7 +93,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, q: Body, way: Way) {
 }
 /// A house of four walls.
 fn walls(b: &mut Builder, c: Culture, e: u8, q: Body, way: Way) {
-    let k = kit(c, e);
+    let k = painted(c, e, q.v);
     let Body { at, w, l, v, grand, .. } = q;
     let h = wall_height(c, e, q.h);
     let (thick, base) = match c { Culture::Skarn => (0.13, 0.12), Culture::Tazgar => (0.10, 0.09), _ => (0.09, if e >= 1 { 0.10 } else { 0.03 }) };
@@ -172,7 +172,7 @@ fn walls(b: &mut Builder, c: Culture, e: u8, q: Body, way: Way) {
 }
 /// A felt tent on a frame of poles.
 fn tent(b: &mut Builder, c: Culture, e: u8, q: Body, way: Way) {
-    let k = kit(c, e);
+    let k = painted(c, e, q.v);
     let Body { at, w, l, v, grand, .. } = q;
     let (r, h, n) = (w.min(l) * 0.5, wall_height(c, e, q.h), if grand { 16 } else { 12 });
     let rh = r * 0.62;
@@ -205,7 +205,7 @@ fn tent(b: &mut Builder, c: Culture, e: u8, q: Body, way: Way) {
 }
 /// A lodge of poles whose roof reaches down to the ground.
 fn lodge(b: &mut Builder, q: Body, way: Way) {
-    let k = kit(Culture::Yrven, 0);
+    let k = painted(Culture::Yrven, 0, q.v);
     let Body { at, w, l, v, grand, .. } = q;
     let (x, z, rh) = (w * 0.5, l * 0.5, w * 0.95 + if grand { 0.35 } else { 0.0 });
     b.col(if way == Up { (0x6b5a40, 0) } else { (ASH, 0) }).boxy(at, vec3(w * 0.9, 0.03, l * 0.9));
@@ -225,7 +225,7 @@ fn lodge(b: &mut Builder, q: Body, way: Way) {
 }
 /// A round house on posts.
 fn rotunda(b: &mut Builder, e: u8, q: Body, way: Way) {
-    let k = kit(Culture::Yrven, e);
+    let k = painted(Culture::Yrven, e, q.v);
     let Body { at, w, l, v, grand, .. } = q;
     let (n, r, lift, h) = (8, w.min(l) * 0.5, [0.0, 0.16, 0.26, 0.20, 0.12][e as usize], wall_height(Culture::Yrven, e, q.h));
     let rh = r * [1.0, 1.15, 1.35, 1.20, 1.15][e as usize] * if grand { 1.22 } else { 1.0 };
@@ -276,7 +276,7 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
         b.seed(v * 977 + kind as u32 * 131 + c as u32 * 37 + e as u32 * 11 + 5);
         let main = |b: &mut Builder, at: Vec3, w: f32, l: f32, h: f32, grand: bool, v: u32| body(b, c, e, Body { at, w, l, h, grand, v }, way);
         match kind {
-            Kind::House => { let (w, l) = HOUSES[v as usize % 3]; main(b, vec3(-0.06, 0.0, 0.0), w, l, 0.74, false, v); if way == Up { if stone { rubble(b, vec3(0.90, 0.0, -0.45), 0.22, 0.5, 5, [k.wall, k.wall2]); } else { logs(b, vec3(0.92, 0.0, -0.45), 5); } } }
+            Kind::House => { let (w, l) = HOUSES[v as usize % VARIANTS]; main(b, vec3(-0.06, 0.0, 0.0), w, l, 0.74, false, v); if way == Up { if stone { rubble(b, vec3(0.90, 0.0, -0.45), 0.22, 0.5, 5, [k.wall, k.wall2]); } else { logs(b, vec3(0.92, 0.0, -0.45), 5); } } }
             Kind::Hall => {
                 main(b, vec3(-0.12, 0.0, 0.0), 2.02, 2.30, 1.12, true, 1);
                 if way == Up { logs(b, vec3(1.22, 0.0, 0.7), 6); if stone { rubble(b, vec3(1.22, 0.0, -0.6), 0.3, 0.8, 7, [k.wall, k.wall2]); } }

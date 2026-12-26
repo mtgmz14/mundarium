@@ -1,9 +1,11 @@
+mod afar;
 pub mod cabinet;
 pub mod cam;
 pub mod env;
 pub mod fx;
 pub mod gpu;
 pub mod ground;
+mod homes;
 pub mod lamps;
 pub mod mesh;
 pub mod models;

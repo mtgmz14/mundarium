@@ -713,3 +713,38 @@ długo takiej nie znajdzie, wystarcza jej coraz mniejsza różnica.
 Na stromej skale rogi domów wisiały w powietrzu. Zamiast zabraniać budowy na stokach (górskie miasta straciłyby urok) każda
 pionowa krawędź przy ziemi ciągnie się teraz ponad komórkę w dół, a namiot stoi na usypanej ziemi. Odcinek muru pochyla się
 razem z gruntem między swoimi końcami, więc mury nie są już schodkami z dziurami.
+
+## D112. W locie obraz jest prostszy, ale nie rozmazany
+Runda 4: każdy przelot kamery mącił cały obraz. Powody były trzy: ziemia schodziła w locie do ćwiartki ostrości, drobne obrazy
+ziemi ginęły, zanim powstały grubsze, które miały je zastąpić, a drzewa rysowane pojedynczo znikały razem z ostrą ziemią. Teraz
+ziemia nie schodzi poniżej połowy ostrości, drobne obrazy zostają, dopóki nie ma właściwych, drzewa nie zależą od szczebla ziemi,
+a gra maluje po drodze to, nad czym kamera będzie za chwilę. Loty obserwatora są spokojniejsze, a loty na życzenie gracza tak
+szybkie jak dotąd. Zmierzone na przemian ze starą wersją: w locie 56,8 → 57,4 kl./s, w spoczynku 59,3 → 59,5. Próbowałem też
+stopniować czas malowania i trzymać jeden wspólny obraz głębokiego morza; nie dało to nic mierzalnego i nie weszło.
+
+## D113. Oko patrzy kolosowi w pierś
+Wielkie dzieła, tornado i wulkan są kilka razy wyższe od domów, a kamera celowała w ich stopy, więc szczyt wypadał poza obrazem.
+Ujęcie zna teraz wysokość tego, co pokazuje, i patrzy na środek tej wysokości.
+
+## D114. Drzewo stoi na brzegu, a bystrze zaczyna się łagodnie
+Pień dostaje miejsce w polu bez zaglądania do wody, więc na wąskich rzekach drzewa rosły w nurcie. Jedna funkcja przesuwa teraz
+pień na suchą część pola i korzystają z niej oba miejsca, które rysują las. Biała woda bystrzy zależy od spadku liczonego z
+sąsiednich poziomów, więc nie zaczyna się już ostrą krawędzią w poprzek rzeki. Kałuże płytkie w całości zostają w jednym kawałku,
+bo nierówności gruntu wycinały z nich strzępy.
+
+## D115. Dym ma brzuch i słoneczny bok, a błysk zakrywa wszystkich
+Słupy pyłu, dymu i pary to teraz kłęby o wspólnej bryle: ciemne od spodu, jasne od słońca. Czarna mgła pełznie smugami i ma
+grzbiety. Światło pioruna i wybuchu nakłada się na gotowy obraz jako światło, a nie jako duszek przed domami, i dociera do
+każdego pasa obrazu w tej samej klatce. Ludzie rysowani są po obłokach, więc jasny błysk zakrywał domy, a ich nie; teraz blask
+zapisuje w tym samym bajcie co dym, ile zasłania.
+
+## D116. Sześć domów na lud i epokę, prawdziwa fabryka
+Trzy warianty domu różniły się rozmiarem, więc miasto wyglądało jak odlane z jednej formy, a epoki pary prawie nie było widać.
+Teraz każdy lud ma w każdej epoce sześć domów o różnej bryle (skrzydło, wieżyczka, podcień, ogród na dachu, dom wokół żywego
+drzewa…) i własną gamę tynków, a w epoce pary dochodzą zbiorniki, wykusze i latarnie gazowe. Fabryka ma dach szedowy ze szkłem,
+bramę z zegarem, hałdę węgla i kominy. Model sam zapisuje, gdzie ma wylot dymu, więc dym nie wychodzi już ze środka dachu.
+
+## D117. Daleki model powstaje z tych samych miar co bliski
+Uproszczone budynki do dalekich ujęć były osobną, starszą listą brył i spichlerz albo świątynia zmieniały się przy zbliżeniu w
+inny budynek. Teraz osobny moduł liczy je z tych samych planów i kolorów, a arkusz porównawczy (`studio`, strona 7) pokazuje oba
+obok siebie. Biblioteka trzyma tylko to, co ma warianty: 2125 modeli zamiast 3805, budowanych w 70–90 ms.

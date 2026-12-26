@@ -128,20 +128,28 @@ pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, S
 pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding }
 /// Great works are kept under this age only.
 const GREAT: u8 = 2;
+/// Where a building is found among those of its sort: the houses with all their variants first, then everything else.
+fn place(k: Kind, c: Culture, e: u8, v: u16) -> usize {
+    if k == Kind::House { return (c as usize * EPOCHS + e as usize) * models::VARIANTS + v as usize % models::VARIANTS; }
+    4 * EPOCHS * models::VARIANTS + (k as usize * 4 + c as usize) * EPOCHS + if k == Kind::Wonder { GREAT } else { e } as usize
+}
+const PLACES: usize = 4 * EPOCHS * (models::VARIANTS + Kind::ALL.len());
 /// Posture of somebody in deep water, beside those that the simulation knows.
 pub const SWIM: u8 = 17;
 impl Library {
     pub fn new() -> Library {
-        // Only houses come in several variants, and great works look the same in every age.
-        let made = |kind: Kind, e: u8, v: u32| (kind == Kind::House || v == 0) && (kind != Kind::Wonder || e == GREAT);
+        // Only houses come in several variants, and great works look the same in every age; see `place`.
+        let mut plan: Vec<Option<(Kind, Culture, u8, u32)>> = vec![];
+        for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { plan.push(Some((Kind::House, c, e, v))); } } }
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { plan.push((kind != Kind::House && (kind != Kind::Wonder || e == GREAT)).then_some((kind, c, e, 0))); } } }
         // First the list of what there is, then all threads build it.
         let mut m: Vec<Box<dyn Fn() -> Mesh + Send + Sync>> = vec![];
         let house = m.len();
-        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(Box::new(move || if made(kind, e, v) { models::building(kind, c, e, v) } else { Mesh::default() })); } } } }
+        for &p in &plan { m.push(Box::new(move || p.map_or_else(Mesh::default, |(kind, c, e, v)| models::building(kind, c, e, v)))); }
         let shells = m.len();
-        for way in [Way::Up, Way::Down] { for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { m.push(Box::new(move || if made(kind, e, v) { shells::shell(kind, c, e, v, way) } else { Mesh::default() })); } } } } }
+        for way in [Way::Up, Way::Down] { for &p in &plan { m.push(Box::new(move || p.map_or_else(Mesh::default, |(kind, c, e, v)| shells::shell(kind, c, e, v, way)))); } }
         let far = m.len();
-        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(Box::new(move || if made(kind, e, 0) { models::building_far(kind, c, e) } else { Mesh::default() })); } } }
+        for &p in &plan { m.push(Box::new(move || p.map_or_else(Mesh::default, |(kind, c, e, v)| super::afar::building(kind, c, e, v)))); }
         let ruins_far = m.len();
         for c in Culture::ALL { for e in 0..EPOCHS as u8 { m.push(Box::new(move || shells::ruin_far(c, e))); } }
         let people = m.len();
@@ -165,12 +173,12 @@ impl Library {
         { let s = Split::new(&mut meshes); pool.run(m.len(), |_, i| unsafe { *s.at(i) = m[i]() }); }
         Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
     }
-    pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { let (e, v) = (if k == Kind::Wonder { GREAT } else { e }, if k == Kind::House { v as usize % models::VARIANTS } else { 0 }); self.house + ((k as usize * 4 + c as usize) * EPOCHS + e as usize) * models::VARIANTS + v }
+    pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { self.house + place(k, c, e, v) }
     /// The same building before it is finished or after its end.
-    pub fn shell(&self, k: Kind, c: Culture, e: u8, v: u16, way: Way) -> usize { self.shells - self.house + self.building(k, c, e, v) + if way == Way::Down { Kind::ALL.len() * Culture::ALL.len() * EPOCHS * models::VARIANTS } else { 0 } }
+    pub fn shell(&self, k: Kind, c: Culture, e: u8, v: u16, way: Way) -> usize { self.shells + place(k, c, e, v) + if way == Way::Down { PLACES } else { 0 } }
     /// Any ruin from afar, with a half side of one unit.
     pub fn ruin_far(&self, c: Culture, e: u8) -> usize { self.ruins_far + c as usize * EPOCHS + e as usize }
-    pub fn building_far(&self, k: Kind, c: Culture, e: u8) -> usize { let e = if k == Kind::Wonder { GREAT } else { e }; self.far + (k as usize * 4 + c as usize) * EPOCHS + e as usize }
+    pub fn building_far(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { self.far + place(k, c, e, v) }
     /// From this many points per unit on, people and animals show their boots, hands and round heads.
     const CLOSE: f32 = 118.0;
     pub fn person(&self, c: Culture, female: bool, fighter: bool, e: u8, px: f32) -> usize { self.people + if px < Self::CLOSE { Self::PERSONS } else { 0 } + (c as usize * 2 + female as usize) * 6 + if fighter { e as usize + 1 } else { 0 } }
@@ -354,9 +362,8 @@ impl Part {
         for y in cy..(cy + CHUNK).min(g.map.h) { for x in cx..(cx + CHUNK).min(g.map.w) {
             let c = y * g.map.w + x;
             let t = g.map.tree[c];
-            if t != 0 {
+            if t != 0 && let Some(p) = g.stem(x, y) {
                 let r = |k: u32| hash01(x as i32, y as i32, k);
-                let p = vec2(x as f32 + 0.5 + (r(1) - 0.5) * 0.62, y as f32 + 0.5 + (r(2) - 0.5) * 0.62);
                 let size = (0.30 + 0.78 * (g.map.tree_size[c] as f32 / 255.0).sqrt()) * (0.86 + 0.34 * r(3)) * 1.06;
                 let a = r(4) * std::f32::consts::TAU;
                 list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
@@ -449,6 +456,7 @@ impl Part {
                 let kind = if r(1) < 0.06 { 2 } else if r(1) < 0.13 && lush > 0.45 { 3 } else if r(1) < 0.17 && lush > 0.5 { 4 } else { (r(2) * 2.0) as usize };
                 if kind != 2 && lush < 0.12 { continue; }
                 let p = vec2(x as f32 + r(3), y as f32 + r(4));
+                if g.water(p).1 > -0.02 { continue; }
                 let a = r(5) * std::f32::consts::TAU;
                 self.lists[s.lib.tuft(kind)].push(Inst { pos: [p.x, g.height(p) - 0.01, p.y], scale: (0.75 + 0.7 * r(6)) * fade * if kind < 2 { 0.75 + lush * 0.5 } else { 1.0 }, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow.snow(g.map.celsius(c)) * 255.0) as u8], anim: [0, 0, (r(7) * 255.0) as u8, 0], extra: [0, (r(8) * 255.0) as u8, (snow.autumn() * 120.0) as u8, 0] });
             }
@@ -476,7 +484,7 @@ impl Part {
                 // The great tree is not built but grown.
                 if b.kind == Kind::Wonder && b.culture == Culture::Yrven { (id, scale * (0.22 + 0.76 * b.done.sqrt()), 1e6, 0.0) }
                 else { (id, scale, (0.05 + s.lib.meshes[id].height * (b.done / 0.93).min(1.0)) * scale, 0.0) }
-            } else { (if far { s.lib.building_far(b.kind, b.culture, b.epoch) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) }, scale, 1e6, 0.0) };
+            } else { (if far { s.lib.building_far(b.kind, b.culture, b.epoch, b.seed) } else { s.lib.building(b.kind, b.culture, b.epoch, b.seed) }, scale, 1e6, 0.0) };
             let c = s.ground.map.cell(b.pos);
             let snow = (s.soil.snow(s.ground.map.celsius(c)) * 255.0) as u8;
             let k = hue(b.hue);

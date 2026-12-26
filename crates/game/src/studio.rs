@@ -45,8 +45,9 @@ pub fn run() {
     if let Some(d) = arg("--sounds") { if let Err(e) = crate::sound::look::all(std::path::Path::new(&d), num("--secs", 180.0)) { eprintln!("{e}"); } return; }
     let mut w = world();
     let (sw, sh): (u32, u32) = (num("--w", 1600), num("--h", 900));
+    let t = std::time::Instant::now();
     let lib = Library::new();
-    println!("models: {} meshes, {} vertices", lib.meshes.len(), lib.meshes.iter().map(|m| m.verts.len()).sum::<usize>());
+    println!("models: {} meshes, {} vertices in {:.0} ms", lib.meshes.len(), lib.meshes.iter().map(|m| m.verts.len()).sum::<usize>(), t.elapsed().as_secs_f32() * 1000.0);
     let q = Quality { msaa: num("--msaa", 4), shadow: num("--shadow", 2048), ..Default::default() };
     let mut soft = std::env::args().any(|a| a == "--soft").then(|| Soft::new(&lib, num("--threads", 4)));
     let mut gpu = if soft.is_some() { None } else { let g = Gpu::new(None, (sw, sh), q, &lib, true).expect("no graphics"); println!("{}", g.name); Some(g) };
@@ -228,6 +229,9 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
     let mut cam = Camera::new(vec2(96.0, 64.0));
     cam.at = vec2(48.0, 33.0); cam.dist = 74.0; cam.tilt = -0.02;
     if let (Some(c), true) = (row, page == 5.0) { cam.dist = 25.0; cam.at = vec2(48.0, 8.6 + c * 14.0); cam.tilt = -0.02; }
+    else if page == 7.0 { cam.dist = 38.0; cam.at = vec2(48.0, 28.5); cam.tilt = -0.02; }
+    else if page == 8.0 { cam.dist = 20.0; cam.at = vec2(48.0, 28.5); cam.tilt = -0.02; }
+    else if let (Some(c), true) = (row, page == 6.0) { cam.dist = 11.5; cam.at = vec2(47.0, 9.2 + c * 14.0); cam.tilt = -0.02; }
     else if let Some(c) = row { cam.dist = 34.0; cam.at = vec2(48.0, 11.0 + c * 14.0); cam.tilt = 0.0; }
     else if page > 0.0 && page < 3.0 { cam.dist = if page > 1.0 { 6.5 } else { 15.0 }; cam.at = vec2(48.0, 32.0); }
     for _ in 0..60 { cam.settle(&g, 0.2); }
@@ -240,10 +244,26 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
         use crate::gfx::shells::Way;
         for c in Culture::ALL {
             let k = mundarium_sim::model::Kind::Wonder;
-            for (i, id) in [lib.building(k, c, 2, 0), lib.building_far(k, c, 2), lib.shell(k, c, 2, 0, Way::Up), lib.shell(k, c, 2, 0, Way::Down)].into_iter().enumerate() {
+            for (i, id) in [lib.building(k, c, 2, 0), lib.building_far(k, c, 2, 0), lib.shell(k, c, 2, 0, Way::Up), lib.shell(k, c, 2, 0, Way::Down)].into_iter().enumerate() {
                 put(id, 38.5 + i as f32 * 6.4, 11.0 + c as u8 as f32 * 14.0, 0.95, 1.0, Act::Stand, 0, hue(c as u8 * 3));
             }
         }
+    } else if page == 6.0 {
+        // The houses of every people side by side, and a factory.
+        for c in Culture::ALL {
+            for v in 0..crate::gfx::models::VARIANTS { put(lib.building(Kind::House, c, epoch, v as u16), 38.0 + v as f32 * 2.9, 9.0 + c as u8 as f32 * 14.0 + (v % 2) as f32 * 0.4, 1.05, 1.0, Act::Stand, 0, hue(c as u8 * 3)); }
+            put(lib.building(Kind::Factory, c, epoch, 0), 56.0, 9.6 + c as u8 as f32 * 14.0, 1.05, 1.0, Act::Stand, 0, hue(c as u8 * 3));
+        }
+    } else if page == 7.0 {
+        // What stands in the middle distance beside what replaces it from afar: they have to look alike.
+        let c = Culture::ALL[row.unwrap_or(0.0) as usize % 4];
+        for (i, k) in Kind::ALL.iter().filter(|k| !matches!(k, Kind::Wonder | Kind::House)).enumerate() { for (r, id) in [lib.building(*k, c, epoch, 0), lib.building_far(*k, c, epoch, 0)].into_iter().enumerate() { put(id, 34.0 + (i % 8) as f32 * 4.0 + if i >= 8 { 1.0 } else { 0.0 }, 25.0 + (i / 8) as f32 * 7.6 + r as f32 * 3.6, 1.2, 1.0, Act::Stand, 0, hue(c as u8 * 3)); } }
+        for v in 0..crate::gfx::models::VARIANTS { for (r, id) in [lib.building(Kind::House, c, epoch, v as u16), lib.building_far(Kind::House, c, epoch, v as u16)].into_iter().enumerate() { put(id, 34.0 + v as f32 * 5.0, 18.0 + r as f32 * 3.4, 1.2, 1.0, Act::Stand, 0, hue(c as u8 * 3)); } }
+    } else if page == 8.0 {
+        // Houses of one people: whole, rising and fallen.
+        use crate::gfx::shells::Way;
+        let c = Culture::ALL[row.unwrap_or(0.0) as usize % 4];
+        for v in 0..crate::gfx::models::VARIANTS as u16 { for (r, id) in [lib.building(Kind::House, c, epoch, v), lib.shell(Kind::House, c, epoch, v, Way::Up), lib.shell(Kind::House, c, epoch, v, Way::Down)].into_iter().enumerate() { put(id, 40.0 + v as f32 * 3.2, 24.0 + r as f32 * 4.4, 1.05, 1.0, Act::Stand, 0, hue(c as u8 * 3)); } }
     } else if page >= 3.0 {
         // Buildings that are not whole: 3 rising, 4 fallen.
         use crate::gfx::shells::Way;

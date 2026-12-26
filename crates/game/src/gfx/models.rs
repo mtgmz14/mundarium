@@ -41,70 +41,155 @@ pub(super) fn kit(c: Culture, e: u8) -> Kit {
     }
 }
 
+/// How every variant of a house departs from the common colours of its people: walls and how much of them, then the roof.
+const PAINTS: [[(u32, f32, u32, f32); VARIANTS]; 4] = [
+    [(0, 0.0, 0, 0.0), (0xd6a860, 0.26, 0x7c5a3a, 0.18), (0xe9e4d6, 0.36, 0xb06a48, 0.24), (0xc98a70, 0.28, 0x5a5a5e, 0.30), (0xa9b08c, 0.28, 0x8f4a3a, 0.22), (0xe2c27c, 0.36, 0x6e4a34, 0.28)],
+    [(0, 0.0, 0, 0.0), (0xc98c5a, 0.34, 0x5c9a7a, 0.55), (0xf0e8d8, 0.52, 0x3a6a9a, 0.50), (0xd9a184, 0.40, 0xb0623c, 0.62), (0xb98e5e, 0.46, 0xc9a24a, 0.45), (0xe6cf9c, 0.46, 0xe6dcc4, 0.55)],
+    [(0, 0.0, 0, 0.0), (0x9a7a50, 0.40, 0x7f8f4a, 0.40), (0x5d4a36, 0.34, 0x4f6f5a, 0.40), (0x8f8a7c, 0.42, 0x8a7a4a, 0.45), (0x7f6a58, 0.35, 0x5f7f6f, 0.45), (0xa58a62, 0.42, 0x6f6240, 0.45)],
+    [(0, 0.0, 0, 0.0), (0x6a7486, 0.38, 0x5a4a3c, 0.35), (0x8a7a6c, 0.42, 0x39424e, 0.40), (0x55555c, 0.34, 0x6a5a48, 0.38), (0x8d8a84, 0.42, 0x44484c, 0.40), (0x76685e, 0.42, 0x5e6a58, 0.42)],
+];
+/// The materials of one of several houses: nobody mixes lime or picks stones in quite the same way as the neighbours.
+pub(super) fn painted(c: Culture, e: u8, v: u32) -> Kit {
+    let mix = |(a, m): (u32, u8), b: u32, k: f32| { let f = |s: u32| (((a >> s & 255) as f32 * (1.0 - k) + (b >> s & 255) as f32 * k).round() as u32) << s; (f(16) | f(8) | f(0), m) };
+    let (wall, much, roof, more) = PAINTS[c as usize][v as usize % VARIANTS];
+    let k = kit(c, e);
+    // Felt tents all come from the same sheep.
+    let more = if c == Culture::Tazgar && e < 2 { 0.0 } else { more };
+    Kit { wall: mix(k.wall, wall, much), wall2: mix(k.wall2, wall, much * 0.6), trim: k.trim, roof: mix(k.roof, roof, more), roof2: mix(k.roof2, roof, more) }
+}
+
 pub(super) fn window(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
     b.col(frame).pane(c + vec3(yaw.cos(), 0.0, yaw.sin()) * 0.012 - Vec3::Y * 0.02, yaw, w + 0.06, h + 0.05);
     b.col(GLASS).mat(mat::WINDOW).pane(c + vec3(yaw.cos(), 0.0, yaw.sin()) * 0.022, yaw, w, h);
 }
-fn door(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
+pub(super) fn door(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: impl Paint) {
     let d = vec3(yaw.cos(), 0.0, yaw.sin());
     b.col(frame).pane(c + d * 0.012, yaw, w + 0.09, h + 0.06);
     b.col(DOOR).pane(c + d * 0.024, yaw, w, h);
 }
-fn chimney(b: &mut Builder, c: Vec3, h: f32, w: f32, col: impl Paint) { b.col(col).boxy(c, vec3(w, h, w)).col(DARKSTONE).boxy(c + Vec3::Y * h, vec3(w * 1.25, 0.05, w * 1.25)); }
+pub(super) fn chimney(b: &mut Builder, c: Vec3, h: f32, w: f32, col: impl Paint) { b.vent(c + Vec3::Y * (h + 0.05)).col(col).boxy(c, vec3(w, h, w)).col(DARKSTONE).boxy(c + Vec3::Y * h, vec3(w * 1.25, 0.05, w * 1.25)); }
 pub(super) fn banner(b: &mut Builder, c: Vec3, h: f32, long: f32) {
     b.col(DARKWOOD).beam(c, c + Vec3::Y * h, 0.045);
     b.col(BANNER).mat(mat::BANNER);
     let (y1, y0) = (h - 0.04, h - 0.04 - long);
     for s in [0.0f32, 1.0] { let q = |x: f32, y: f32| c + vec3(0.0, y, 0.03 + x); if s == 0.0 { b.quad(q(0.0, y0), q(0.34, y0 + 0.05), q(0.34, y1), q(0.0, y1)); } else { b.quad(q(0.34, y0 + 0.05), q(0.0, y0), q(0.0, y1), q(0.34, y1)); } }
 }
-fn barrel(b: &mut Builder, c: Vec3) { b.col(0x7b5633).lathe(c, 7, &[(0.075, 0.0), (0.095, 0.09), (0.075, 0.18), (0.0, 0.18)], true); }
-fn crate_(b: &mut Builder, c: Vec3, s: f32) { b.col(PALEWOOD).boxy(c, Vec3::splat(s)).col(WOOD).boxy(c + Vec3::Y * s, vec3(s * 1.06, 0.015, s * 1.06)); }
+pub(super) fn barrel(b: &mut Builder, c: Vec3) { b.col(0x7b5633).lathe(c, 7, &[(0.075, 0.0), (0.095, 0.09), (0.075, 0.18), (0.0, 0.18)], true); }
+pub(super) fn crate_(b: &mut Builder, c: Vec3, s: f32) { b.col(PALEWOOD).boxy(c, Vec3::splat(s)).col(WOOD).boxy(c + Vec3::Y * s, vec3(s * 1.06, 0.015, s * 1.06)); }
 pub(super) fn logs(b: &mut Builder, c: Vec3, n: usize) { for i in 0..n { let row = i / 3; let o = vec3(((i % 3) as f32 - 1.0 + (row % 2) as f32 * 0.5) * 0.11, 0.05 + row as f32 * 0.09, 0.0); b.col(if i % 2 == 0 { 0x8a6a45 } else { 0x7a5c3a }).beam(c + o - Vec3::Z * 0.26, c + o + Vec3::Z * 0.26, 0.085); } }
 pub(super) fn sheaf(b: &mut Builder, c: Vec3) { b.col(0xd2ae55).cyl(c, 0.10, 0.07, 0.14, 6).cyl(c + Vec3::Y * 0.14, 0.05, 0.12, 0.12, 6); }
 
 /// Width and length of the houses, one pair for every variant.
-pub(super) const HOUSES: [(f32, f32); VARIANTS] = [(1.24, 1.50), (1.36, 1.36), (1.18, 1.66)];
+pub(super) const HOUSES: [(f32, f32); VARIANTS] = [(1.24, 1.50), (1.36, 1.36), (1.18, 1.66), (1.24, 1.44), (1.20, 1.60), (1.26, 1.30)];
 /// How high the walls of a people rise in a given age, for a building of nominal height `h`.
 pub(super) fn wall_height(c: Culture, e: u8, h: f32) -> f32 {
     h * match c { Culture::Halmar => [0.82, 1.0, 1.12, 1.75, 2.05], Culture::Tazgar => [0.72, 0.72, 0.95, 1.10, 1.70], Culture::Yrven => [1.0, 0.92, 1.0, 1.05, 1.10], Culture::Skarn => [0.72, 0.95, 1.10, 1.30, 1.45] }[e as usize]
 }
+/// Walls of the Halmar with windows and a door: planks, timber frames, later bricks and more storeys.
+pub(super) fn framed(b: &mut Builder, k: &Kit, e: u8, at: Vec3, w: f32, l: f32, h: f32) {
+    let base = if e >= 1 { 0.10 } else { 0.03 };
+    b.col(if e < 2 { 0x857a68 } else { 0x9b9384 }).boxy(at, vec3(w + 0.07, base, l + 0.07));
+    let lower = if e == 2 || e == 3 { h * 0.42 } else { 0.0 };
+    if lower > 0.0 { b.col(if e == 2 { k.wall2 } else { k.wall }).boxy(at + Vec3::Y * base, vec3(w + 0.03, lower, l + 0.03)); }
+    b.col(k.wall).boxy(at + Vec3::Y * (base + lower), vec3(w, h - base - lower, l));
+    // Timber frame.
+    if e <= 2 {
+        b.col(k.trim);
+        let (x, z) = (w * 0.5, l * 0.5);
+        for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.boxy(at + vec3(sx * x, base + lower, sz * z), vec3(0.075, h - base - lower, 0.075)); }
+        b.boxy(at + vec3(x, h - 0.07, 0.0), vec3(0.05, 0.07, l)).boxy(at + vec3(-x, h - 0.07, 0.0), vec3(0.05, 0.07, l));
+        if e >= 1 { for sz in [-0.17f32, 0.17] { b.boxy(at + vec3(x, base + lower, sz * l * 1.6), vec3(0.045, h - base - lower, 0.05)); } let y = base + lower + (h - base - lower) * 0.5; b.boxy(at + vec3(x, y, 0.0), vec3(0.045, 0.045, l)); for s in [1.0f32, -1.0] { b.beam(at + vec3(-x * 0.9, base + lower, s * (z + 0.005)), at + vec3(-x * 0.1, h, s * (z + 0.005)), 0.045).beam(at + vec3(x * 0.9, base + lower, s * (z + 0.005)), at + vec3(x * 0.1, h, s * (z + 0.005)), 0.045); } }
+    }
+    let floors = [1, 1, 1, 2, 3][e as usize];
+    let fh = (h - base) / floors as f32;
+    for f in 0..floors {
+        let y = base + fh * f as f32 + fh * 0.36;
+        let n = if l > 1.7 { 3 } else { 2 };
+        for i in 0..n { let z = ((i as f32 + 0.5) / n as f32 - 0.5) * l * 0.92; if f == 0 && i == n / 2 && n % 2 == 1 { continue; } if f == 0 && n == 2 && i == 0 { continue; } window(b, at + vec3(w * 0.5 + 0.02, y, z), 0.0, 0.17, fh * 0.36, k.trim); }
+        for s in [1.0f32, -1.0] { window(b, at + vec3(w * 0.12, y, s * (l * 0.5 + 0.02)), s * FRAC_PI_2, 0.16, fh * 0.34, k.trim); }
+        window(b, at + vec3(-w * 0.5 - 0.02, y, l * 0.18), PI, 0.16, fh * 0.34, k.trim);
+    }
+    let z = if l > 1.7 { 0.0 } else { -l * 0.23 };
+    door(b, at + vec3(w * 0.5 + 0.02, base * 0.5, z), 0.0, 0.24, 0.44, k.trim);
+}
+/// A roof as steep as a wall below and nearly level above, with dormers. `at` is the middle of the top of the walls.
+pub(super) fn mansard(b: &mut Builder, k: &Kit, at: Vec3, w: f32, l: f32, rh: f32) {
+    b.col(k.trim).boxy(at, vec3(w + 0.10, 0.06, l + 0.10));
+    b.col(k.roof).block(at + Vec3::Y * 0.06, vec3(w + 0.02, rh * 0.75, l + 0.02), vec2(0.62, 0.72)).col(k.roof2).block(at + Vec3::Y * (0.06 + rh * 0.75), vec3(w * 0.62, 0.07, l * 0.72), vec2(0.8, 0.86));
+    for s in [-0.22f32, 0.22] { b.col(k.trim).boxy(at + vec3(w * 0.40, 0.10, s * l), vec3(0.16, 0.24, 0.20)); window(b, at + vec3(w * 0.48, 0.14, s * l), 0.0, 0.12, 0.16, k.trim); }
+}
+/// Walls of the Tazgar under a flat roof, with windows and a door. Returns how high the roof lies.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn adobe(b: &mut Builder, k: &Kit, e: u8, at: Vec3, w: f32, l: f32, h: f32, turrets: bool) -> f32 {
+    b.col(k.wall2).boxy(at, vec3(w + 0.06, 0.09, l + 0.06)).col(k.wall).block(at + Vec3::Y * 0.09, vec3(w, h, l), vec2(0.95, 0.95));
+    let y = 0.09 + h;
+    b.col(k.trim).boxy(at + Vec3::Y * (y - 0.10), vec3(w * 0.985, 0.07, l * 0.985)).col(k.wall).boxy(at + Vec3::Y * y, vec3(w * 0.98, 0.09, l * 0.98)).col(k.wall2).boxy(at + Vec3::Y * (y + 0.05), vec3(w * 0.86, 0.045, l * 0.86));
+    if e >= 3 && turrets { for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.col(k.wall2).boxy(at + vec3(sx * w * 0.46, y, sz * l * 0.46), vec3(0.10, 0.20, 0.10)).col(k.roof).dome(at + vec3(sx * w * 0.46, y + 0.20, sz * l * 0.46), 0.07, 0.10, 6); } }
+    let floors = if e == 4 { 2 } else { 1 };
+    for f in 0..floors { let yy = 0.09 + h * (f as f32 + 0.42) / floors as f32; for s in [-0.30f32, 0.30] { arch(b, at + vec3(w * 0.49, yy, s * l), 0.0, 0.17, 0.26, k.trim); } for s in [1.0f32, -1.0] { arch(b, at + vec3(0.0, yy, s * l * 0.49), s * FRAC_PI_2, 0.17, 0.26, k.trim); } arch(b, at + vec3(-w * 0.49, yy, 0.0), PI, 0.17, 0.26, k.trim); }
+    door(b, at + vec3(w * 0.495, 0.05, 0.0), 0.0, 0.26, 0.46, k.trim);
+    // The hearth has a pipe of clay, later one of iron.
+    let p = at + vec3(-w * 0.38, y + 0.05, l * 0.36);
+    if e < 4 { b.col(k.wall2).cyl(p, 0.055, 0.042, 0.17, 6).vent(p + Vec3::Y * 0.17); } else { b.col(IRON).mat(mat::METAL).cyl(p, 0.055, 0.05, 0.62, 7).lathe(p + Vec3::Y * 0.66, 7, &[(0.10, 0.0), (0.0, 0.07)], false).vent(p + Vec3::Y * 0.70); }
+    y
+}
+/// A dome on a drum. Returns its height.
+pub(super) fn cupola(b: &mut Builder, k: &Kit, e: u8, at: Vec3, r: f32) -> f32 {
+    b.col(k.wall2).cyl(at, r, r, 0.12, 12).col(if e == 2 { k.roof } else { k.roof2 }).lathe(at + Vec3::Y * 0.12, 12, &[(r * 1.03, 0.0), (r * 1.06, r * 0.28), (r * 0.86, r * 0.66), (r * 0.42, r * 0.98), (0.03, r * 1.26)], true);
+    b.col(0xd8b04a).mat(mat::METAL).beam(at + Vec3::Y * (0.12 + r * 1.2), at + Vec3::Y * (0.12 + r * 1.2 + 0.18), 0.03);
+    0.30 + r * 1.2
+}
+/// A round house of the Yrven on posts under a steep, flared roof. Returns its height.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn roundhouse(b: &mut Builder, k: &Kit, e: u8, at: Vec3, r: f32, h: f32, v: u32, grand: bool) -> f32 {
+    let n = 8;
+    let lift = [0.0, 0.16, 0.26, 0.20, 0.12][e as usize];
+    b.col(k.trim); for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + d * r * 0.86 - Vec3::Y * DEEP, at + d * r * 0.86 + Vec3::Y * (lift + h), 0.06); }
+    b.col(k.wall2).cyl(at + Vec3::Y * lift, r * 1.02, r * 1.02, 0.06, n);
+    b.col(k.wall).lathe(at + Vec3::Y * (lift + 0.06), n, &[(r * 0.82, 0.0), (r * 0.84, h)], false);
+    for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; if i == 0 || i == n - 1 { continue; } if e >= 3 || i % 2 == 0 { let d = vec3(a.cos(), 0.0, a.sin()); window(b, at + d * (r * 0.775) + Vec3::Y * (lift + h * 0.34), a, if e >= 3 { 0.24 } else { 0.16 }, h * if e >= 3 { 0.50 } else { 0.32 }, k.trim); } }
+    door(b, at + vec3(r * 0.84, lift + 0.05, 0.0), 0.0, 0.25, h * 0.66, k.trim);
+    if lift > 0.1 { b.col(k.wall2); for i in 0..3 { let t = i as f32 / 3.0; b.boxy(at + vec3(r * 0.95 + 0.10 * (3 - i) as f32, lift * t, 0.0), vec3(0.12, lift / 3.0, 0.34)); } }
+    let y = lift + h + 0.04;
+    let rh = r * [1.0, 1.15, 1.35, 1.20, 1.15][e as usize] * if grand { 1.22 } else { 1.0 };
+    let roof = if v % 3 == 0 { k.roof2 } else { k.roof };
+    if e >= 3 {
+        b.col(roof).lathe(at + Vec3::Y * y, n, &[(r * 1.22, -0.10), (r * 0.80, rh * 0.22), (r * 0.56, rh * 0.36)], false).col(k.wall).lathe(at + Vec3::Y * (y + rh * 0.34), n, &[(r * 0.48, 0.0), (r * 0.48, h * 0.42)], false);
+        for i in 0..4 { let a = i as f32 * FRAC_PI_2; window(b, at + vec3(a.cos(), 0.0, a.sin()) * r * 0.445 + Vec3::Y * (y + rh * 0.40), a, 0.18, h * 0.26, k.trim); }
+        let y2 = y + rh * 0.34 + h * 0.42;
+        b.col(roof).lathe(at + Vec3::Y * y2, n, &[(r * 0.78, -0.07), (r * 0.40, rh * 0.30), (r * 0.12, rh * 0.80), (0.02, rh * 1.05)], false);
+        b.col(0xcfe0c8).mat(mat::GLOW).blob(at + Vec3::Y * (y2 + rh * 1.08), Vec3::splat(0.05), 3, 5, 0.0).vent(at + Vec3::Y * (y2 + rh));
+        y2 + rh * 1.1
+    } else {
+        b.col(roof).lathe(at + Vec3::Y * y, n, &[(r * 1.28, -0.14), (r * 0.80, rh * 0.26), (r * 0.36, rh * 0.68), (r * 0.10, rh * 1.02), (0.02, rh * 1.12)], false);
+        b.col(k.roof2).lathe(at + Vec3::Y * (y - 0.16), n, &[(r * 0.86, 0.10), (r * 1.28, 0.02)], false).vent(at + Vec3::Y * (y + rh));
+        y + rh * 1.12
+    }
+}
+/// Walls of the Skarn: thick, leaning inwards, with heavy corner stones and windows like slits.
+pub(super) fn keep(b: &mut Builder, k: &Kit, e: u8, at: Vec3, w: f32, l: f32, h: f32) {
+    b.col(k.wall2).block(at, vec3(w + 0.10, 0.16, l + 0.10), vec2(0.97, 0.97));
+    b.col(k.wall).block(at + Vec3::Y * 0.16, vec3(w, h - 0.16, l), vec2(0.90, 0.92));
+    // Heavy corner stones.
+    if e >= 1 { b.col(k.wall2); for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.block(at + vec3(sx * w * 0.46, 0.0, sz * l * 0.46), vec3(0.22, h * 0.92, 0.22), vec2(0.72, 0.72)); } }
+    let slit = if e >= 2 { 0.10 } else { 0.13 };
+    let wx = w * 0.5 * 0.955;
+    for s in [-0.27f32, 0.27] { window(b, at + vec3(wx, h * 0.46, s * l), 0.0, slit, 0.26, k.wall2); }
+    for s in [1.0f32, -1.0] { window(b, at + vec3(0.12, h * 0.46, s * l * 0.5 * 0.965), s * FRAC_PI_2, slit, 0.26, k.wall2); }
+    window(b, at + vec3(-wx, h * 0.46, 0.0), PI, slit, 0.24, k.wall2);
+    door(b, at + vec3(w * 0.5 * 0.985, 0.02, 0.0), 0.0, 0.28, 0.46, if e >= 2 { k.trim } else { k.wall2 });
+}
 /// A volume in the manner of a culture: `w` along the front axis, `l` across, walls `h` high. Returns the height of the top.
 fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, seed: u32, grand: bool) -> f32 {
-    let k = kit(c, e);
+    let k = painted(c, e, seed);
     let v = seed;
     match c {
         Culture::Halmar => {
             let h = wall_height(c, e, h);
-            let base = if e >= 1 { 0.10 } else { 0.03 };
-            b.col(if e < 2 { 0x857a68 } else { 0x9b9384 }).boxy(at, vec3(w + 0.07, base, l + 0.07));
-            let lower = if e == 2 || e == 3 { h * 0.42 } else { 0.0 };
-            if lower > 0.0 { b.col(if e == 2 { k.wall2 } else { k.wall }).boxy(at + Vec3::Y * base, vec3(w + 0.03, lower, l + 0.03)); }
-            b.col(k.wall).boxy(at + Vec3::Y * (base + lower), vec3(w, h - base - lower, l));
-            // Timber frame.
-            if e <= 2 {
-                b.col(k.trim);
-                let (x, z) = (w * 0.5, l * 0.5);
-                for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.boxy(at + vec3(sx * x, base + lower, sz * z), vec3(0.075, h - base - lower, 0.075)); }
-                b.boxy(at + vec3(x, h - 0.07, 0.0), vec3(0.05, 0.07, l)).boxy(at + vec3(-x, h - 0.07, 0.0), vec3(0.05, 0.07, l));
-                if e >= 1 { for sz in [-0.17f32, 0.17] { b.boxy(at + vec3(x, base + lower, sz * l * 1.6), vec3(0.045, h - base - lower, 0.05)); } let y = base + lower + (h - base - lower) * 0.5; b.boxy(at + vec3(x, y, 0.0), vec3(0.045, 0.045, l)); for s in [1.0f32, -1.0] { b.beam(at + vec3(-x * 0.9, base + lower, s * (z + 0.005)), at + vec3(-x * 0.1, h, s * (z + 0.005)), 0.045).beam(at + vec3(x * 0.9, base + lower, s * (z + 0.005)), at + vec3(x * 0.1, h, s * (z + 0.005)), 0.045); } }
-            }
-            let floors = [1, 1, 1, 2, 3][e as usize];
-            let fh = (h - base) / floors as f32;
-            for f in 0..floors {
-                let y = base + fh * f as f32 + fh * 0.36;
-                let n = if l > 1.7 { 3 } else { 2 };
-                for i in 0..n { let z = ((i as f32 + 0.5) / n as f32 - 0.5) * l * 0.92; if f == 0 && i == n / 2 && n % 2 == 1 { continue; } if f == 0 && n == 2 && i == 0 { continue; } window(b, at + vec3(w * 0.5 + 0.02, y, z), 0.0, 0.17, fh * 0.36, k.trim); }
-                for s in [1.0f32, -1.0] { window(b, at + vec3(w * 0.12, y, s * (l * 0.5 + 0.02)), s * FRAC_PI_2, 0.16, fh * 0.34, k.trim); }
-                window(b, at + vec3(-w * 0.5 - 0.02, y, l * 0.18), PI, 0.16, fh * 0.34, k.trim);
-            }
-            let z = if l > 1.7 { 0.0 } else { -l * 0.23 };
-            door(b, at + vec3(w * 0.5 + 0.02, base * 0.5, z), 0.0, 0.24, 0.44, k.trim);
+            framed(b, &k, e, at, w, l, h);
             let rh = w * [0.62, 0.60, 0.58, 0.62, 0.40][e as usize] * if grand { 1.15 } else { 1.0 };
             if e == 4 {
-                // Mansard with dormers.
-                b.col(k.trim).boxy(at + Vec3::Y * h, vec3(w + 0.10, 0.06, l + 0.10));
-                b.col(k.roof).block(at + Vec3::Y * (h + 0.06), vec3(w + 0.02, rh * 0.75, l + 0.02), vec2(0.62, 0.72)).col(k.roof2).block(at + Vec3::Y * (h + 0.06 + rh * 0.75), vec3(w * 0.62, 0.07, l * 0.72), vec2(0.8, 0.86));
-                for s in [-0.22f32, 0.22] { b.col(k.trim).boxy(at + vec3(w * 0.40, h + 0.10, s * l), vec3(0.16, 0.24, 0.20)); window(b, at + vec3(w * 0.48, h + 0.14, s * l), 0.0, 0.12, 0.16, k.trim); }
+                mansard(b, &k, at + Vec3::Y * h, w, l, rh);
             } else {
                 b.gable(at + Vec3::Y * h, w, l, rh, [0.16, 0.14, 0.13, 0.04, 0.05][e as usize], if v % 3 == 0 { k.roof2 } else { k.roof }, if e < 2 { k.wall2 } else { k.wall });
                 if e == 0 { b.col(k.roof2).beam(at + vec3(0., h + rh + 0.03, -l * 0.55), at + vec3(0., h + rh + 0.03, l * 0.55), 0.10); }
@@ -128,22 +213,14 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 b.col(k.roof2); for i in 0..n / 2 { let a = i as f32 / (n / 2) as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + Vec3::Y * (h - 0.02) + d * r * 1.08, at + Vec3::Y * (h + rh * 0.60) + d * r * 0.62, 0.028); }
                 b.col(k.trim).cyl(at + Vec3::Y * (h + rh * 0.90), r * 0.24, r * 0.20, 0.07, 8).col(DARKWOOD).mat(mat::PLAIN).cyl(at + Vec3::Y * (h + rh * 0.92), r * 0.15, r * 0.15, 0.075, 8);
                 door(b, at + vec3(r * 1.02, 0.0, 0.0), 0.0, 0.26, h * 0.80, k.trim);
-                b.col(k.trim).boxy(at + vec3(r * 1.02, h * 0.82, 0.0), vec3(0.10, 0.05, 0.40));
+                b.col(k.trim).boxy(at + vec3(r * 1.02, h * 0.82, 0.0), vec3(0.10, 0.05, 0.40)).vent(at + Vec3::Y * (h + rh));
                 h + rh
             } else {
                 let h = wall_height(c, e, h);
-                b.col(k.wall2).boxy(at, vec3(w + 0.06, 0.09, l + 0.06)).col(k.wall).block(at + Vec3::Y * 0.09, vec3(w, h, l), vec2(0.95, 0.95));
-                let y = 0.09 + h;
-                b.col(k.trim).boxy(at + Vec3::Y * (y - 0.10), vec3(w * 0.985, 0.07, l * 0.985)).col(k.wall).boxy(at + Vec3::Y * y, vec3(w * 0.98, 0.09, l * 0.98)).col(k.wall2).boxy(at + Vec3::Y * (y + 0.05), vec3(w * 0.86, 0.045, l * 0.86));
-                if e >= 3 { for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.col(k.wall2).boxy(at + vec3(sx * w * 0.46, y, sz * l * 0.46), vec3(0.10, 0.20, 0.10)).col(k.roof).dome(at + vec3(sx * w * 0.46, y + 0.20, sz * l * 0.46), 0.07, 0.10, 6); } }
-                let floors = if e == 4 { 2 } else { 1 };
-                for f in 0..floors { let yy = 0.09 + h * (f as f32 + 0.42) / floors as f32; for s in [-0.30f32, 0.30] { arch(b, at + vec3(w * 0.49, yy, s * l), 0.0, 0.17, 0.26, k.trim); } for s in [1.0f32, -1.0] { arch(b, at + vec3(0.0, yy, s * l * 0.49), s * FRAC_PI_2, 0.17, 0.26, k.trim); } arch(b, at + vec3(-w * 0.49, yy, 0.0), PI, 0.17, 0.26, k.trim); }
-                door(b, at + vec3(w * 0.495, 0.05, 0.0), 0.0, 0.26, 0.46, k.trim);
+                let y = adobe(b, &k, e, at, w, l, h, true);
                 let r = w.min(l) * if grand { 0.40 } else { 0.31 };
                 if grand || v % 3 != 1 {
-                    b.col(k.wall2).cyl(at + Vec3::Y * (y + 0.05), r, r, 0.12, 12).col(if e == 2 { k.roof } else { k.roof2 }).lathe(at + Vec3::Y * (y + 0.17), 12, &[(r * 1.03, 0.0), (r * 1.06, r * 0.28), (r * 0.86, r * 0.66), (r * 0.42, r * 0.98), (0.03, r * 1.26)], true);
-                    b.col(0xd8b04a).mat(mat::METAL).beam(at + Vec3::Y * (y + 0.17 + r * 1.2), at + Vec3::Y * (y + 0.17 + r * 1.2 + 0.18), 0.03);
-                    y + 0.35 + r * 1.2
+                    y + 0.05 + cupola(b, &k, e, at + Vec3::Y * (y + 0.05), r)
                 } else { b.col(WOOD).boxy(at + vec3(-w * 0.15, y + 0.09, 0.0), vec3(0.5, 0.03, 0.6)); y + 0.12 }
             }
         }
@@ -158,61 +235,27 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 b.col(k.trim); for s in [1.0f32, -1.0] { for zz in [-1.0f32, 1.0] { b.beam(at + vec3(s * x * 1.04, 0.0, zz * z * 1.05), at + vec3(-s * 0.12, rh * 1.14, zz * z * 1.05), 0.055); } }
                 // Entrance on the long side under a small awning.
                 b.col(k.trim).beam(at + vec3(x * 0.98, 0.0, 0.2), at + vec3(x * 0.98, 0.5, 0.2), 0.05).beam(at + vec3(x * 0.98, 0.0, -0.2), at + vec3(x * 0.98, 0.5, -0.2), 0.05);
-                b.col(k.roof2).quad(at + vec3(x * 1.05, 0.48, 0.28), at + vec3(x * 1.05, 0.48, -0.28), at + vec3(x * 0.35, 0.72, -0.28), at + vec3(x * 0.35, 0.72, 0.28)).col(DOOR).boxy(at + vec3(x * 0.62, 0.0, 0.0), vec3(0.32, 0.48, 0.34));
+                b.col(k.roof2).quad(at + vec3(x * 1.05, 0.48, 0.28), at + vec3(x * 1.05, 0.48, -0.28), at + vec3(x * 0.35, 0.72, -0.28), at + vec3(x * 0.35, 0.72, 0.28)).col(DOOR).boxy(at + vec3(x * 0.62, 0.0, 0.0), vec3(0.32, 0.48, 0.34)).vent(at + Vec3::Y * rh);
                 rh * 1.14
             } else {
-                // Round houses on posts with steep, flared roofs.
-                let n = 8;
-                let r = w.min(l) * 0.5;
-                let lift = [0.0, 0.16, 0.26, 0.20, 0.12][e as usize];
-                let h = wall_height(c, e, h);
-                b.col(k.trim); for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + d * r * 0.86 - Vec3::Y * DEEP, at + d * r * 0.86 + Vec3::Y * (lift + h), 0.06); }
-                b.col(k.wall2).cyl(at + Vec3::Y * lift, r * 1.02, r * 1.02, 0.06, n);
-                b.col(k.wall).lathe(at + Vec3::Y * (lift + 0.06), n, &[(r * 0.82, 0.0), (r * 0.84, h)], false);
-                for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; if i == 0 || i == n - 1 { continue; } if e >= 3 || i % 2 == 0 { let d = vec3(a.cos(), 0.0, a.sin()); window(b, at + d * (r * 0.775) + Vec3::Y * (lift + h * 0.34), a, if e >= 3 { 0.24 } else { 0.16 }, h * if e >= 3 { 0.50 } else { 0.32 }, k.trim); } }
-                door(b, at + vec3(r * 0.84, lift + 0.05, 0.0), 0.0, 0.25, h * 0.66, k.trim);
-                if lift > 0.1 { b.col(k.wall2); for i in 0..3 { let t = i as f32 / 3.0; b.boxy(at + vec3(r * 0.95 + 0.10 * (3 - i) as f32, lift * t, 0.0), vec3(0.12, lift / 3.0, 0.34)); } }
-                let y = lift + h + 0.04;
-                let rh = r * [1.0, 1.15, 1.35, 1.20, 1.15][e as usize] * if grand { 1.22 } else { 1.0 };
-                let roof = if v % 3 == 0 { k.roof2 } else { k.roof };
-                if e >= 3 {
-                    b.col(roof).lathe(at + Vec3::Y * y, n, &[(r * 1.22, -0.10), (r * 0.80, rh * 0.22), (r * 0.56, rh * 0.36)], false).col(k.wall).lathe(at + Vec3::Y * (y + rh * 0.34), n, &[(r * 0.48, 0.0), (r * 0.48, h * 0.42)], false);
-                    for i in 0..4 { let a = i as f32 * FRAC_PI_2; window(b, at + vec3(a.cos(), 0.0, a.sin()) * r * 0.445 + Vec3::Y * (y + rh * 0.40), a, 0.18, h * 0.26, k.trim); }
-                    let y2 = y + rh * 0.34 + h * 0.42;
-                    b.col(roof).lathe(at + Vec3::Y * y2, n, &[(r * 0.78, -0.07), (r * 0.40, rh * 0.30), (r * 0.12, rh * 0.80), (0.02, rh * 1.05)], false);
-                    b.col(0xcfe0c8).mat(mat::GLOW).blob(at + Vec3::Y * (y2 + rh * 1.08), Vec3::splat(0.05), 3, 5, 0.0);
-                    y2 + rh * 1.1
-                } else {
-                    b.col(roof).lathe(at + Vec3::Y * y, n, &[(r * 1.28, -0.14), (r * 0.80, rh * 0.26), (r * 0.36, rh * 0.68), (r * 0.10, rh * 1.02), (0.02, rh * 1.12)], false);
-                    b.col(k.roof2).lathe(at + Vec3::Y * (y - 0.16), n, &[(r * 0.86, 0.10), (r * 1.28, 0.02)], false);
-                    y + rh * 1.12
-                }
+                roundhouse(b, &k, e, at, w.min(l) * 0.5, wall_height(c, e, h), v, grand)
             }
         }
         Culture::Skarn => {
             let h = wall_height(c, e, h);
-            b.col(k.wall2).block(at, vec3(w + 0.10, 0.16, l + 0.10), vec2(0.97, 0.97));
-            b.col(k.wall).block(at + Vec3::Y * 0.16, vec3(w, h - 0.16, l), vec2(0.90, 0.92));
-            // Heavy corner stones.
-            if e >= 1 { b.col(k.wall2); for (sx, sz) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] { b.block(at + vec3(sx * w * 0.46, 0.0, sz * l * 0.46), vec3(0.22, h * 0.92, 0.22), vec2(0.72, 0.72)); } }
-            let slit = if e >= 2 { 0.10 } else { 0.13 };
-            let wx = w * 0.5 * 0.955;
-            for s in [-0.27f32, 0.27] { window(b, at + vec3(wx, h * 0.46, s * l), 0.0, slit, 0.26, k.wall2); }
-            for s in [1.0f32, -1.0] { window(b, at + vec3(0.12, h * 0.46, s * l * 0.5 * 0.965), s * FRAC_PI_2, slit, 0.26, k.wall2); }
-            window(b, at + vec3(-wx, h * 0.46, 0.0), PI, slit, 0.24, k.wall2);
-            door(b, at + vec3(w * 0.5 * 0.985, 0.02, 0.0), 0.0, 0.28, 0.46, if e >= 2 { k.trim } else { k.wall2 });
+            keep(b, &k, e, at, w, l, h);
             match e {
-                0 => { b.col(0x5a4a34).block(at + Vec3::Y * h, vec3(w * 1.02, 0.07, l * 1.04), vec2(0.98, 0.98)).col(if v % 2 == 0 { k.roof } else { k.roof2 }).hip(at + Vec3::Y * (h + 0.07), w * 1.0, l * 1.02, w * 0.26, l * 0.5); h + 0.07 + w * 0.26 }
+                0 => { b.col(0x5a4a34).block(at + Vec3::Y * h, vec3(w * 1.02, 0.07, l * 1.04), vec2(0.98, 0.98)).col(if v % 2 == 0 { k.roof } else { k.roof2 }).hip(at + Vec3::Y * (h + 0.07), w * 1.0, l * 1.02, w * 0.26, l * 0.5).vent(at + Vec3::Y * (h + 0.07 + w * 0.26)); h + 0.07 + w * 0.26 }
                 1 => { b.col(k.roof).block(at + Vec3::Y * h, vec3(w * 1.0, 0.10, l * 1.0), vec2(0.96, 0.96)).col(k.roof2).hip(at + Vec3::Y * (h + 0.10), w * 0.92, l * 0.94, w * 0.30, l * 0.45); chimney(b, at + vec3(-w * 0.25, h, l * 0.22), 0.52, 0.20, k.wall2); h + 0.52 }
                 _ => {
                     b.col(k.roof).block(at + Vec3::Y * h, vec3(w * 0.98, 0.09, l * 1.0), vec2(0.97, 0.97));
                     let (w2, l2, h2) = (w * 0.62, l * 0.66, h * if grand { 0.75 } else { 0.42 });
                     b.col(k.wall).block(at + Vec3::Y * (h + 0.09), vec3(w2, h2, l2), vec2(0.88, 0.90));
-                    for s in [-0.20f32, 0.20] { window(b, at + vec3(w2 * 0.475, h + 0.09 + h2 * 0.34, s * l2), 0.0, slit, h2 * 0.34, k.wall2); }
+                    for s in [-0.20f32, 0.20] { window(b, at + vec3(w2 * 0.475, h + 0.09 + h2 * 0.34, s * l2), 0.0, 0.10, h2 * 0.34, k.wall2); }
                     b.col(k.roof).block(at + Vec3::Y * (h + 0.09 + h2), vec3(w2 * 0.98, 0.07, l2), vec2(0.95, 0.95)).col(k.roof2).hip(at + Vec3::Y * (h + 0.16 + h2), w2 * 0.86, l2 * 0.9, w2 * 0.26, l2 * 0.4);
                     if e >= 3 { b.col(k.trim).mat(mat::METAL); for s in [1.0f32, -1.0] { b.beam(at + vec3(-w * 0.44, h * 0.10, s * l * 0.30), at + vec3(-w * 0.40, h, s * l * 0.30), 0.05); } b.boxy(at + vec3(0.0, h - 0.05, 0.0), vec3(w * 0.955, 0.04, l * 0.97)); }
                     let ch = if e == 4 { 0.95 } else { 0.55 };
-                    if e == 4 { b.col(IRON).mat(mat::METAL).cyl(at + vec3(-w * 0.30, h + 0.05, -l * 0.30), 0.09, 0.07, ch, 7); } else { chimney(b, at + vec3(-w * 0.32, h, -l * 0.30), ch, 0.19, k.wall2); }
+                    if e == 4 { b.col(IRON).mat(mat::METAL).cyl(at + vec3(-w * 0.30, h + 0.05, -l * 0.30), 0.09, 0.07, ch, 7).vent(at + vec3(-w * 0.30, h + 0.05 + ch, -l * 0.30)); } else { chimney(b, at + vec3(-w * 0.32, h, -l * 0.30), ch, 0.19, k.wall2); }
                     h + 0.2 + h2 + w2 * 0.26
                 }
             }
@@ -239,10 +282,11 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
         match kind {
             Kind::House => {
                 let (w, l) = HOUSES[v as usize % VARIANTS];
-                body(b, c, e, vec3(-0.06, 0.0, 0.0), w, l, 0.74, v, false);
-                match (c, v % 3) {
+                if v < 3 { body(b, c, e, vec3(-0.06, 0.0, 0.0), w, l, 0.74, v, false); } else { super::homes::house(b, c, e, v, vec3(-0.06, 0.0, 0.0), w, l); }
+                if e == 4 { super::homes::steam(b, c, v, vec3(-0.06, 0.0, 0.0), w, l); }
+                match (c, v) {
                     (Culture::Halmar, 0) => logs(b, vec3(0.05, 0.0, 0.94), 5), (Culture::Halmar, 1) => { barrel(b, vec3(0.76, 0.0, 0.52)); barrel(b, vec3(0.80, 0.0, 0.30)); }
-                    (Culture::Halmar, _) => { b.col(WOOD); for i in 0..5 { b.beam(vec3(0.86, 0.0, -0.8 + i as f32 * 0.18), vec3(0.86, 0.22, -0.8 + i as f32 * 0.18), 0.035); } b.beam(vec3(0.86, 0.16, -0.84), vec3(0.86, 0.16, -0.04), 0.03); }
+                    (Culture::Halmar, 2) => { b.col(WOOD); for i in 0..5 { b.beam(vec3(0.86, 0.0, -0.8 + i as f32 * 0.18), vec3(0.86, 0.22, -0.8 + i as f32 * 0.18), 0.035); } b.beam(vec3(0.86, 0.16, -0.84), vec3(0.86, 0.16, -0.04), 0.03); }
                     (Culture::Tazgar, 0) => { b.col(k.trim).boxy(vec3(0.80, 0.0, 0.42), vec3(0.24, 0.02, 0.34)); crate_(b, vec3(0.70, 0.0, -0.52), 0.18); }
                     (Culture::Tazgar, 1) => { b.col(DARKWOOD).beam(vec3(0.82, 0.0, 0.45), vec3(0.82, 0.62, 0.45), 0.04).beam(vec3(0.60, 0.0, 0.72), vec3(0.60, 0.62, 0.72), 0.04).beam(vec3(0.82, 0.60, 0.45), vec3(0.60, 0.60, 0.72), 0.03).col(k.trim).quad(vec3(0.80, 0.30, 0.47), vec3(0.63, 0.30, 0.69), vec3(0.63, 0.58, 0.69), vec3(0.80, 0.58, 0.47)); }
                     (Culture::Yrven, 0) => { b.col(DARKWOOD).beam(vec3(0.84, 0.0, 0.46), vec3(0.84, 0.62, 0.46), 0.04).col(0xbfe3d6).mat(mat::GLOW).blob(vec3(0.84, 0.60, 0.46), Vec3::splat(0.055), 3, 5, 0.0); }
@@ -354,13 +398,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             // The slimmer core reaches into the next piece where the line bends, and down into the slope.
             Kind::Wall => { b.col(k.wall).boxy(Vec3::Y * -1.2, vec3(1.32, 2.0, 0.42)).col(k.wall2).block(Vec3::ZERO, vec3(1.08, 0.16, 0.56), vec2(1.0, 0.92)).col(k.wall).block(Vec3::Y * 0.16, vec3(1.08, 0.70, 0.48), vec2(1.0, 0.90)).col(k.wall2); for i in 0..3 { b.boxy(vec3(-0.36 + i as f32 * 0.36, 0.86, 0.17), vec3(0.20, 0.15, 0.10)); } b.boxy(vec3(0.0, 0.84, 0.0), vec3(1.08, 0.04, 0.46)); }
             Kind::Gate => { for s in [1.0f32, -1.0] { b.col(k.wall2).block(vec3(s * 0.66, 0.0, 0.0), vec3(0.44, 1.30, 0.64), vec2(0.92, 0.92)); for (dx, dz) in [(0.12, 0.2), (-0.12, 0.2), (0.12, -0.2), (-0.12, -0.2)] { b.boxy(vec3(s * 0.66 + dx, 1.28, dz), vec3(0.13, 0.13, 0.13)); } } b.col(k.wall).boxy(vec3(0.0, 0.86, 0.0), vec3(0.94, 0.26, 0.46)); b.col(BANNER).mat(mat::BANNER).quad(vec3(-0.14, 0.52, 0.245), vec3(0.14, 0.52, 0.245), vec3(0.14, 1.02, 0.245), vec3(-0.14, 1.02, 0.245)).quad(vec3(0.14, 0.52, -0.245), vec3(-0.14, 0.52, -0.245), vec3(-0.14, 1.02, -0.245), vec3(0.14, 1.02, -0.245)); b.col(DARKWOOD).boxy(vec3(-0.42, 0.0, 0.30), vec3(0.05, 0.80, 0.40)).boxy(vec3(0.42, 0.0, 0.30), vec3(0.05, 0.80, 0.40)); }
-            Kind::Factory => {
-                b.col(k.wall2).boxy(vec3(-0.15, 0.0, 0.0), vec3(2.0, 0.12, 2.5)).col(k.wall).boxy(vec3(-0.15, 0.12, 0.0), vec3(1.9, 1.0, 2.4));
-                // Saw-tooth roof with north lights.
-                for i in 0..4 { let z = -1.2 + i as f32 * 0.6; let (x0, x1) = (-1.1, 0.80); b.col(k.roof2).quad(vec3(x0, 1.12, z + 0.6), vec3(x1, 1.12, z + 0.6), vec3(x1, 1.52, z), vec3(x0, 1.52, z)); b.col(GLASS).mat(mat::WINDOW).quad(vec3(x1, 1.12, z), vec3(x0, 1.12, z), vec3(x0, 1.52, z), vec3(x1, 1.52, z)); b.col(k.wall).tri(vec3(x1, 1.12, z + 0.6), vec3(x1, 1.12, z), vec3(x1, 1.52, z)).tri(vec3(x0, 1.12, z), vec3(x0, 1.12, z + 0.6), vec3(x0, 1.52, z)); }
-                for i in 0..5 { window(b, vec3(0.80, 0.42, -0.96 + i as f32 * 0.48), 0.0, 0.26, 0.42, k.trim); } for (x, z, h) in [(-0.72, -0.80, 2.7), (-0.72, 0.30, 2.35)] { b.col(if c == Culture::Skarn { DARKSTONE } else { 0x96503c }).lathe(vec3(x, 0.8, z), 9, &[(0.19, 0.0), (0.12, h - 0.8), (0.15, h - 0.74), (0.15, h - 0.68), (0.0, h - 0.68)], true).col(0xded5c2).lathe(vec3(x, 0.8, z), 9, &[(0.142, h - 1.15), (0.136, h - 1.03)], true); }
-                b.col(DOOR).pane(vec3(0.815, 0.06, 0.0), 0.0, 0.46, 0.62); crate_(b, vec3(1.05, 0.0, 0.62), 0.24); crate_(b, vec3(1.08, 0.0, 0.92), 0.19); b.col(IRON).mat(mat::METAL).cyl(vec3(-0.2, 1.1, 0.92), 0.17, 0.17, 0.62, 9);
-            }
+            Kind::Factory => super::homes::factory(b, &k, c),
             Kind::Monument => {
                 for i in 0..3 { b.col(if i == 1 { k.wall2 } else { (STONE, mat::STONE) }).boxy(vec3(0.0, i as f32 * 0.10, 0.0), vec3(1.5 - i as f32 * 0.32, 0.10, 1.5 - i as f32 * 0.32)); }
                 match c { Culture::Tazgar => { b.col(k.trim).lathe(Vec3::Y * 0.3, 8, &[(0.20, 0.0), (0.14, 1.2), (0.20, 1.26), (0.0, 1.55)], false).col(0xd9b557).mat(mat::METAL).lathe(Vec3::Y * 1.86, 8, &[(0.02, 0.0), (0.16, 0.10), (0.02, 0.24)], true); }
@@ -383,35 +421,6 @@ pub(super) fn root(b: &mut Builder, kind: Kind, c: Culture, e: u8) {
     if tent { b.rooted(DEEP, 0.42, Some(0x74643f)); } else { b.rooted(DEEP, 0.04, None); }
 }
 
-/// Far-away stand-in: a few boxes in the right colours.
-pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
-    if kind == Kind::Wonder { return super::wonders::wonder(c, super::wonders::Look::Far); }
-    let k = kit(c, e);
-    let near = building(kind, c, e, 0);
-    let (r, h) = (near.radius.min(kind.half() * 1.15), near.height);
-    mesh(|b| { match kind {
-        // From above mostly the walk along the top is seen, and it has another colour than the sides.
-        Kind::Wall => { b.col(k.wall).boxy(Vec3::Y * -1.2, vec3(1.32, 2.06, 0.5)).col(k.wall2).boxy(Vec3::Y * 0.86, vec3(1.32, 0.10, 0.5)); }
-        Kind::Tower | Kind::Gate => { b.col(k.wall).boxy(Vec3::ZERO, vec3(0.95, h * 0.85, 0.8)).col(k.roof).hip(Vec3::Y * h * 0.85, 0.95, 0.8, h * 0.2, 0.1); }
-        Kind::Market => {
-            b.col(0x9a8a68).cyl(Vec3::ZERO, 1.15, 1.10, 0.05, 10);
-            for i in 0..6 { let a = i as f32 / 6.0 * TAU + 0.3; let p = vec3(a.cos() * 0.78, 0.0, a.sin() * 0.78); b.col(DARKWOOD).boxy(p + Vec3::Y * 0.05, vec3(0.30, 0.17, 0.30)).col(0xd9cfb6).boxy(p + Vec3::Y * 0.42, vec3(0.50, 0.05, 0.44)); if i % 2 == 0 { b.col(BANNER).mat(mat::BANNER).boxy(p + Vec3::Y * 0.46, vec3(0.24, 0.03, 0.44)); } }
-        }
-        Kind::Dock => { b.col(PALEWOOD).boxy(vec3(0.55, 0.1, 0.0), vec3(2.1, 0.1, 0.52)).col(k.wall).boxy(vec3(-0.6, 0.0, -0.6), vec3(0.8, 0.6, 0.8)).col(k.roof).hip(vec3(-0.6, 0.6, -0.6), 0.95, 0.95, 0.4, 0.3); }
-        Kind::Mine => { b.col(0x7f776c).block(vec3(-0.3, 0.0, 0.0), vec3(1.5, 0.95, 1.7), vec2(0.45, 0.5)); }
-        Kind::Mill => { b.col(k.wall).block(Vec3::ZERO, vec3(1.0, 1.6, 1.0), vec2(0.66, 0.66)).col(k.roof).hip(Vec3::Y * 1.6, 0.9, 0.9, 0.55, 0.05); b.bone(bone::SAILS, vec3(0.64, 1.58, 0.0)); for i in 0..4 { let a = i as f32 * FRAC_PI_2 + 0.4; let d = vec3(0.0, a.cos(), a.sin()); b.col(0xe9dfc8).beam(vec3(0.64, 1.58, 0.0) + d * 0.2, vec3(0.64, 1.58, 0.0) + d * 1.04, 0.15); } }
-        Kind::Monument => { b.col(STONE).boxy(Vec3::ZERO, vec3(1.4, 0.25, 1.4)).col(k.wall).block(Vec3::Y * 0.25, vec3(0.45, h - 0.3, 0.45), vec2(0.5, 0.5)); }
-        Kind::Factory => { b.col(k.wall).boxy(Vec3::ZERO, vec3(1.9, 1.2, 2.4)).col(k.roof).hip(Vec3::Y * 1.2, 1.9, 2.4, 0.3, 1.6).col(0x96503c).boxy(vec3(-0.72, 1.2, -0.8), vec3(0.26, 1.5, 0.26)).boxy(vec3(-0.72, 1.2, 0.3), vec3(0.26, 1.15, 0.26)); }
-        _ => {
-            let s = r * 1.35;
-            let wall = h * if c == Culture::Yrven { 0.42 } else { 0.55 };
-            if c == Culture::Tazgar && e < 2 { b.col(k.trim).cyl(Vec3::Y * wall * 0.78, s * 0.53, s * 0.53, wall * 0.16, 6).col(k.wall).cyl(Vec3::ZERO, s * 0.52, s * 0.52, wall, 6).col(k.roof).cyl(Vec3::Y * wall, s * 0.56, 0.05, h - wall, 6); }
-            // Flat roofs with a dome in the middle.
-            else if c == Culture::Tazgar { let r = s * 0.29; let wall = (h - 0.30 - r * 1.25).max(h * 0.4); b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)).col(k.trim).boxy(Vec3::Y * (wall - 0.13), vec3(s * 0.93, 0.07, s * 1.01)).col(k.wall2).boxy(Vec3::Y * wall, vec3(s * 0.80, 0.06, s * 0.88)).col(if e == 2 { k.roof } else { k.roof2 }).lathe(Vec3::Y * (wall + 0.06), 8, &[(r * 1.05, 0.0), (r * 0.88, r * 0.68), (r * 0.42, r * 1.02), (0.03, r * 1.28)], true); }
-            else { b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)); b.col(k.roof); if c == Culture::Halmar { b.hip(Vec3::Y * wall, s * 1.02, s * 1.1, h - wall, s * 0.95); } else { b.hip(Vec3::Y * wall, s * 1.02, s * 1.08, (h - wall) * if c == Culture::Skarn { 0.7 } else { 1.0 }, s * 0.12); } }
-        }
-    } root(b, kind, c, e); })
-}
 /// Poles and planks around a construction site.
 pub fn scaffold() -> Mesh {
     mesh(|b| {
@@ -753,4 +762,4 @@ pub fn pier() -> Mesh {
         b.col(0x86683f).lathe(vec3(0., 0.05, 0.), 8, &[(0.0, 0.0), (0.44, 0.0), (0.44, 0.036), (0.0, 0.036)], false);
     })
 }
-pub const VARIANTS: usize = 3;
+pub const VARIANTS: usize = 6;
