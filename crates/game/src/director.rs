@@ -34,6 +34,8 @@ struct Way { look: f32, want: f32, go: f32 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Proof { Nothing, Fire(Vec2), Fight(Id), Party(Id), Wild(Id), /** Somebody who can be seen. */ Out(Id), /** A calamity or what it has left behind. */ Peril(Vec2) }
 impl Proof {
+    /// What to call it when it has just ended.
+    fn after(self) -> Option<&'static str> { match self { Proof::Fire(_) => Some(t("Po pożarze", "After the fire")), Proof::Fight(_) => Some(t("Po bitwie", "After the battle")), _ => None } }
     fn holds(self, s: &Stage) -> bool {
         let Some(f) = s.frame() else { return true };
         match self {
@@ -123,7 +125,8 @@ impl Director {
         self.since = if self.there { self.since + dt } else { 0.0 };
         if let Some(k) = &mut self.shot && !k.proof.holds(s) {
             // Too late: whatever was to be seen there is over. Still on the way, the camera turns to something else at once.
-            if self.there { k.time = k.time.min(k.age + 3.0); } else { k.time = 0.0; k.weight = 0.0; self.think = 0.0; }
+            // The line under the picture must not speak of flames when there are none.
+            if self.there { k.time = k.time.min(k.age + 3.0); if let Some(t) = k.proof.after() { k.caption.title = t.into(); } } else { k.time = 0.0; k.weight = 0.0; self.think = 0.0; }
             k.proof = Proof::Nothing;
         }
         // Trees make room for a figure or a small scene, not for a view over a town.

@@ -93,7 +93,7 @@ Wszystkie klawisze można zmienić w ustawieniach.
 
 Karta graficzna z DirectX 12, Vulkanem lub Metalem **albo** żadna: gra ma drugi, własny sposób rysowania samym
 procesorem i wybiera go, gdy karty nie ma. Procesor 64-bitowy z SSE4.2 (praktycznie każdy od 2009 roku) lub Apple
-Silicon, około 400 MB pamięci. Internet nie jest potrzebny, gra niczego nie wysyła.
+Silicon, około 500 MB pamięci. Internet nie jest potrzebny, gra niczego nie wysyła.
 
 ### Na czym sprawdzono
 
@@ -131,7 +131,7 @@ Bez biblioteki dźwięku: `cargo run --release -p mundarium --no-default-feature
 | `crates/game` | gra: dwa sposoby rysowania, interfejs, dźwięk, zapisy |
 | `crates/lab` | symulacje wielu światów bez grafiki i raporty |
 | `packaging` | instalatory i ich sprawdzanie |
-| `docs` | [decyzje](docs/DECISIONS.md), [plan](docs/PLAN.md), [postęp](docs/PROGRESS.md), [wydajność](docs/PERFORMANCE.md) |
+| `docs` | [decyzje](docs/DECISIONS.md), [plan](docs/PLAN.md), [postęp](docs/PROGRESS.md), [wydajność](docs/PERFORMANCE.md), [rundy krytyki](docs/CRITIQUE.md) |
 
 ```sh
 cargo run --release -p mundarium-lab -- run --seed 7 --years 300 --every 25   # jeden świat w liczbach

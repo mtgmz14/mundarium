@@ -1345,8 +1345,12 @@ mod tests {
             let waiting = land.slots.iter().filter(|s| s.ahead.is_some() && s.shown == land.frame).count();
             if t > 5.0 && turns > 3 && waiting > 3 { break; }
             assert!(t < 60.0, "the light does not go on");
-            for _ in 0..30 { k = k.wrapping_mul(0x9E37_79B1).rotate_left(9) ^ 0x51; let c = k as usize % (96 * 96); g.mats[0][c] = k.to_be_bytes(); g.mats[1][c] = k.rotate_left(13).to_be_bytes(); }
-            if k % 5 == 0 { g.renew(); }
+            let mut roll = || { k = k.wrapping_mul(0x9E37_79B1).rotate_left(9) ^ 0x51; k };
+            // What changes is told at once, or the land could not know of it.
+            if roll() % 5 == 0 {
+                for _ in 0..150 { let k = roll(); let c = k as usize % (96 * 96); g.mats[0][c] = k.to_be_bytes(); g.mats[1][c] = k.rotate_left(13).to_be_bytes(); }
+                g.renew();
+            }
             round(&mut land, &mut g, &air((0.3 + t * 0.167).fract(), 0.167), 14.0);
             turns += land.stats.turned as usize;
             // Now and then somebody lays a map over the land.
@@ -1360,10 +1364,14 @@ mod tests {
         let mut same = 0;
         for a in land.slots.iter().filter(|s| s.full && s.shown == land.frame) {
             let b = new.slots.iter().find(|b| b.full && (b.lv, b.tx, b.tz) == (a.lv, a.tx, a.tz)).expect("another choice of pictures");
-            // Shadows may have been laid for the sun as it stood a moment before: that is one point in twenty here, a change that
-            // is lost one in five.
-            let far = a.lit.iter().zip(&b.lit).filter(|(a, b)| [0, 8, 16].into_iter().any(|s| (*a >> s & 255).abs_diff(*b >> s & 255) > 24)).count();
-            assert!(far * 12 < a.lit.len(), "level {} at {}, {} is not as it should be: {far} points differ", a.lv, a.tx, a.tz);
+            // Both have the same light, but its shadows may have been laid for the sun as it stood a moment before. So the paint is
+            // compared with that of the new land, and what is seen with the same paint in the light that has remained.
+            let other = |x: &Vec<[u8; 4]>, y: &Vec<[u8; 4]>| x.iter().zip(y).filter(|(x, y)| x != y).count();
+            let unpainted = other(&a.paint.a, &b.paint.a) + other(&a.paint.b, &b.paint.b) + other(&a.paint.c, &b.paint.c);
+            let mut lit = vec![];
+            light(&g, &art, &a.paint, &land.now.as_ref().unwrap().light, a.lv, a.tx, a.tz, [0, 0, LAND, LAND], &mut lit);
+            let unlit = lit.iter().zip(&a.lit).filter(|(x, y)| x != y).count();
+            assert!(unpainted == 0 && unlit == 0, "level {} at {}, {}: {unpainted} points were not painted, {unlit} not lit", a.lv, a.tx, a.tz);
             same += 1;
         }
         assert!(same > 10, "nothing to be seen: {same}");

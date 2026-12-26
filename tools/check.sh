@@ -3,5 +3,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo clippy --workspace --locked --profile fast --all-targets -- -D warnings
-cargo test --workspace --locked --profile fast
+cargo test --workspace --locked --profile fast --no-fail-fast
 echo "All good."

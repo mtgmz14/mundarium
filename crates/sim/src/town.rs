@@ -590,6 +590,25 @@ impl World {
         self.fear(town, peril.unwrap_or(Peril::War), 0.25);
     }
 
+    /// Which way a landing stage at `p` has to run to end in still water that is deep enough for boats, with its house and those
+    /// who come to it on dry land. Nothing if there is no such way.
+    fn berth(&self, p: Vec2) -> Option<f32> {
+        let depth = |q: Vec2| if self.map.inside(q) { self.map.depth(self.map.cell(q)) } else { 0.0 };
+        let still = |q: Vec2| self.map.inside(q) && { let c = self.map.cell(q); self.map.flow[c] == [0, 0] && self.map.water[c] >= 0.0 };
+        let mut best = (0.0, None);
+        for i in 0..16 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_8;
+            let (d, side) = (vec2(m::cos(a), m::sin(a)), vec2(-m::sin(a), m::cos(a)));
+            // The house stands behind the stage and to one side of it.
+            let dry = [p - d * 0.62 - side * 0.66, p - d * 1.0, p - d * 1.8].iter().all(|&q| depth(q) < 0.05);
+            if !dry || depth(p + d * 1.7) < 0.3 || depth(p + d * 2.6) < 0.35 || !still(p + d * 1.7) { continue; }
+            // Water on both sides as well, or it would run along the beach.
+            let open: f32 = [(1.1, 0.0), (1.7, 0.0), (2.6, 0.0), (3.4, 0.0), (1.4, 1.0), (1.4, -1.0), (2.4, 1.2), (2.4, -1.2)].iter().map(|&(x, y)| depth(p + d * x + side * y).clamp(0.0, 1.2)).sum();
+            if open > best.0 { best = (open, Some(a)); }
+        }
+        best.1
+    }
+
     /// Is the ground free and level enough for a building?
     fn fits(&self, town: Id, kind: Kind, p: Vec2) -> bool {
         let h = kind.half();
@@ -630,11 +649,9 @@ impl World {
             let mut tried = 0;
             for (far, s) in all {
                 let p = self.map.center(s as usize);
-                let Some(w) = self.map.neighbors4(s as usize).find(|&n| self.map.depth(n) > 0.35) else { continue };
-                let d = self.map.center(w) - p;
-                if self.map.water[w] < 0.0 || self.map.flow[w] != [0, 0] || !self.fits(id, kind, p) { continue; }
+                let Some(a) = self.berth(p).filter(|_| self.fits(id, kind, p)) else { continue };
                 // A reef behind a strait looks near on a map, but nobody carries timber there.
-                if self.route(c, s as usize, false, false).is_some_and(|w| (w.len() as f32) < far * 1.7 + 8.0) { return Some((p, m::atan2(d.y, d.x))); }
+                if self.route(c, s as usize, false, false).is_some_and(|w| (w.len() as f32) < far * 1.7 + 8.0) { return Some((p, a)); }
                 tried += 1;
                 if tried == 5 { break; }
             }

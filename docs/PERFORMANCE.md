@@ -173,6 +173,29 @@ Obserwator przez trzy minuty, te same warunki:
 | kontynent, 5,5–5,9 tys. mieszkańców | 58,1–58,6 kl./s | **59,2–59,4** | 57,4–58,3 |
 | bliźniaki, 10 tys. mieszkańców | – | 57,2–57,6 | 50,0–55,2 |
 
+W wersji beta 4 obraz w przelotach był rozmazany, bo gra ratowała płynność mniejszą ostrością wszystkiego. Teraz prostszy jest
+sam grunt (D112). Ten sam zestaw przelotów, obie wersje na przemian: w locie 56,8 → 57,4 kl./s, w spoczynku 59,3 → 59,5, razem
+58,0 → 58,4.
+
+### Cały świat, gdy lata mijają w sekundy
+Najgorszy przypadek z rundy 4: cała mapa w kadrze i prędkość 10×, 1920×1080, bez karty graficznej. Ziemia malowała się wtedy bez
+przerwy, 22 obrazki krajobrazu nigdy nie dostawały ostrości, a pora roku na ziemi stała w miejscu. Po zmianie (D121), stara i
+nowa wersja na przemian:
+
+| Świat | przed | po |
+|---|---|---|
+| kontynent 640×640, 5,9 tys. mieszkańców | 53,9–54,8 kl./s | **56,3–57,1** |
+| góry 640×640, 8,4 tys. mieszkańców | 39–40 kl./s | 39–40 |
+| malowań gruntu w tle | 84 na sekundę | **12** |
+| zmian światła i pory roku na ziemi | 0,6 na sekundę | **1,4** |
+
+W świecie górskim jeden cały rdzeń zajmuje symulacja (100 kroków na sekundę), a z reszty nie wystarcza na płynny obraz tylu
+ludzi naraz. To znane ograniczenie. Ten sam świat z bliska trzyma przy 10× 59,7 kl./s, a w całości przy 1× 58,4 (pomiary
+krytyka z rundy 4). Na prawdziwej karcie graficznej nie mierzyłem, bo ten komputer jej nie ma.
+
+Mapa państw liczyła się od nowa w całości przy każdej zmianie granicy: 7–9 ms na mapie 640×640. Teraz tylko tam, gdzie granica
+się przesunęła: ok. 1 ms.
+
 ## Tryb oszczędny
 Świat docelowy (5,5 tys. mieszkańców), renderer CPU, czas procesora całej gry z `/proc/<pid>/stat` w procentach jednego rdzenia. Okno w tle rysuje 24 obrazy na sekundę połową wątków.
 
@@ -203,6 +226,19 @@ Wersja 0.9.0-beta.3, 65,4 minuty, ten sam świat od roku 125 do 292
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51788186791)): średnio 59,9 kl./s, najgorsze 10 s 56,6, bez błędu.
 Pamięć 448 MB w pierwszych pięciu minutach i 522 MB w ostatnich. Większość wzrostu to większy świat (od 3,3 do 8,9 tys.
 mieszkańców). W ostatnich 25 minutach mieszkańców już nie przybywało, a najwyższe wartości leżały między 517 a 538 MB.
+
+### Pięć godzin
+Wersja 0.9.0-beta.4, Windows Server 2025 bez karty graficznej, okno 1000×640, świat z seeda 16 od roku 125 do 862
+([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51865815390)). Po poprawce pamięci (D100) wzrostu nie ma:
+
+| | |
+|---|---|
+| czas pomiaru | 296,4 minuty, wyjście bez błędu |
+| mieszkańcy | od 5297 do 10 707 |
+| klatki na sekundę | w każdej godzinie średnio 60,0; najgorsza dwudziesta część 59,9, najgorsze 10 s 57,2 |
+| 99 % klatek | do 17,3 ms |
+| pamięć, godzina po godzinie | 455, 466, 460, 458, 449 MB, najwyżej 525 MB |
+| najdłuższe klatki | 371–424 ms, po jednej przy każdym z 20 wczytań świata; poza nimi najwyżej 79 ms |
 
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).

@@ -32,7 +32,7 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy && rustup default 1.100.1 && rustc -V
       - uses: Swatinem/rust-cache@v2
       - name: Tests
-        run: cargo test --workspace --locked --profile fast
+        run: cargo test --workspace --locked --profile fast --no-fail-fast
       - name: Lints
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --locked --profile fast --all-targets -- -D warnings

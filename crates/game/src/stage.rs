@@ -183,14 +183,8 @@ impl Stage {
     /// Has it only just happened? The chronicle of a loaded world comes all at once, but it is no news.
     pub fn just_now(&self, e: &Entry) -> bool { self.frame().is_some_and(|f| f.tick.saturating_sub(e.tick) < 150) }
     pub fn year(&self) -> u32 { (self.tick() / YEAR) as u32 }
-    /// Year and season that the picture shows. When years fly by, the ground keeps up only in steps, and nobody should read
-    /// "summer" over snow.
-    pub fn date(&self) -> (u32, f32) {
-        let (year, now) = (self.year(), self.frame().map_or(0.0, |f| f.season));
-        let Some(l) = self.laid else { return (year, now) };
-        let ahead = l.season - now;
-        (if ahead > 0.5 { year.saturating_sub(1) } else if ahead < -0.5 { year + 1 } else { year }, l.season)
-    }
+    /// Year and season that the picture shows.
+    pub fn date(&self) -> (u32, f32) { date(self.tick(), self.frame().map_or(0.0, |f| f.season), self.laid.map(|l| l.season), self.news.last().map(|e| e.tick)) }
 
     /// Moves between pictures and takes the next one when the last has been reached. Returns true when one came.
     pub fn follow(&mut self, link: &Link, dt: f32, speed: f32) -> bool {
@@ -476,9 +470,30 @@ fn behind(c: &Camera, roofs: impl Iterator<Item = (Vec2, f32, f32)>) -> f32 {
     (steep.atan() - c.pitch()).max(0.0)
 }
 
+/// Year and season to be read over a picture of the world at a step, when the ground has been lit for the season `laid`. When
+/// years fly by it keeps up only in steps, and nobody should read "summer" over snow. What the chronicle has `told` of does not
+/// wait for the ground, and the clock must not stay behind it.
+fn date(step: u64, now: f32, laid: Option<f32>, told: Option<u64>) -> (u32, f32) {
+    let year = (step / YEAR) as u32;
+    let Some(l) = laid else { return (year, now) };
+    let ahead = l - now;
+    let shown = if ahead > 0.5 { year.saturating_sub(1) } else if ahead < -0.5 { year + 1 } else { year };
+    if told.is_some_and(|t| t <= step && (t / YEAR) as u32 > shown) { (year, now) } else { (shown, l) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_clock_goes_with_the_ground_but_not_behind_the_chronicle() {
+        let new_year = 139 * YEAR + 12;
+        assert_eq!(date(new_year, 0.02, Some(0.02), None), (139, 0.02));
+        assert_eq!(date(new_year, 0.02, None, None), (139, 0.02));
+        assert_eq!(date(new_year, 0.02, Some(0.96), None), (138, 0.96), "there is still snow of the last year");
+        assert_eq!(date(new_year, 0.02, Some(0.96), Some(138 * YEAR + 500)), (138, 0.96), "nothing has been told of the new one yet");
+        assert_eq!(date(new_year, 0.02, Some(0.96), Some(139 * YEAR + 3)), (139, 0.02), "the chronicle writes the new year");
+        assert_eq!(date(138 * YEAR + 590, 0.98, Some(0.05), None), (139, 0.05), "the light is made for a moment to come");
+    }
     #[test]
     fn a_house_hides_only_what_is_behind_it() {
         // The eye stands in the south and looks north.

@@ -85,3 +85,30 @@ dawnych powodów. Prostokąty w obrazie i cichy początek wróciły na listę.
 
 Przy sprawdzaniu znalazłem jeszcze ludzi, których rzeka odcięła od osady i którzy bez końca szukali drogi do domu (D95), oraz
 awarię rysowania, która zamrażała okno zamiast zapisać świat (D92).
+
+## Runda 4 (26 grudnia 2026, wersja 0.9.0-beta.4)
+
+Nowy krytyk grał 2 godziny i 10 minut w pięciu gotowych światach i dwóch własnych, w latach 1–325, z tego 16 minut patrzył na
+samego obserwatora. Obejrzał też 34 widoki z karty graficznej. **Poważnych problemów nie znalazł.** Z 30 starych uwag 23 uznał za
+naprawione, 6 za naprawione częściowo, a jedną (oddział w rzece obok mostu) widział nadal. Najbliżej poważnych były mury i mosty.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | średni | Mury w kawałkach, w rzece, przez domy, a na skale jak wiszące klocki | Mur szuka drogi wokół domów i wody, idzie wzdłuż stoku i powstaje dopiero, gdy może się zamknąć (D106). Całych murów po 20 latach jest 95 % zamiast 77 % w świecie krytyka i 97 % zamiast 83 % w drugim |
+| 2 | średni | Mosty do połowy rzeki, kładki wzdłuż plaż | Most sięga brzegu, z którego prowadzi dalej droga, a wzdłuż wody nikt nie kładzie desek (D107) |
+| 3 | średni | W przelotach rozmazany cały obraz | W locie prostszy jest sam grunt, a domy, drzewa i ludzie zachowują ostrość (D112). Płynność nie spadła: 56,8 → 57,4 kl./s w locie |
+| 4 | średni | Domy na prawie pionowej skale, róg w powietrzu | Domy wybierają łagodniejsze miejsca i stoją na podmurówkach (D111) |
+| 5 | średni | Wielkie miasta żyją ze zbieractwa | Pola idą za potrzebami, a późne miasta mają sady, warsztaty i łodzie rybackie (D109) |
+| 6 | drobny | Bruk w płatach, na stromiźnie i pod wodą | Ulica jest linią, a bruk rośnie od środka miasta (D108) |
+| 7 | drobny | Miasto z jednej formy, epoki pary nie widać | Sześć domów na lud i epokę, fabryka z kominami i zegarem (D116), dalekie modele zgodne z bliskimi (D117) |
+| 8 | drobny | Kwadraty w dymie, para jak rura, mgła jak kałuża, pasy w błysku | Dym, para i mgła mają bryłę, a błysk zakrywa cały obraz naraz (D115) |
+| 9 | drobny | Patyki w koronach, zwierzęta jak klocki, drzewo w nurcie | Nowe pnie, korony i zwierzęta z bliska, drzewa stoją na brzegu (D114) |
+| 10 | drobny | Ogień na śniegu gaśnie bez słowa, Escape przy liście map, obserwator zabiera kamerę | Gra mówi, dlaczego nic nie płonie. Escape zamyka najpierw listę. Obserwator oddaje miejsce, z którego wziął kamerę, a klawisz działa od razu |
+
+Z drobiazgów w dodatku: granice z kół i barwy państw jak podłoże (D118, D119), słabe światła miast z daleka (D120), podobne nazwy
+(D110), puste morze (łodzie rybackie), przystań w wodzie z pomostem wzdłuż plaży (pomost musi teraz kończyć się na głębokiej,
+stojącej wodzie, a dom stać na suchym), podpis „Pożar” nad zgaszonym ogniem i zegar o rok za kroniką. Spadek do 48 kl./s przy
+całym świecie i 10× miał głębszą przyczynę: ziemia malowała się bez końca i pora roku na niej stała (D121).
+
+Przy sprawdzaniu znalazłem jeszcze, że Yrvenowie powoli znikali przez tysiąc lat (D105), że obserwator patrzył na dachy zamiast na
+ludzi (D104) i na stopy wielkich dzieł (D113).
