@@ -85,6 +85,8 @@ fn lattice(x: f32, y: f32, s: u32) -> f32 {
     lerp(lerp(h(0, 0), h(1, 0), u), lerp(h(0, 1), h(1, 1), u), v)
 }
 
+/// How far above the water something has to grow. Depths of dry land are negative.
+const BANK: f32 = -0.05;
 /// What is found at one point of the land.
 #[derive(Clone, Copy)]
 pub struct Here { land: f32, /** Water surface and depth. */ level: f32, deep: f32, /** A bridge leads over it. */ deck: bool }
@@ -245,7 +247,7 @@ impl Ground {
             let (ix, iy) = ((i as i32 + 1) / 2 - 1, (j as i32 + 1) / 2 - 1);
             let (wx, wy) = (&AT[i & 1], &AT[j & 1]);
             let (mut s, mut rocky, mut run, mut pool) = (0.0, 0.0, 0.0, 0.0);
-            let (mut ls, mut ln, mut fx, mut fy, mut top, mut low) = (0.0, 0.0, 0.0, 0.0, -1e9f32, 1e9f32);
+            let (mut ls, mut ln, mut lq, mut fx, mut fy) = (0.0, 0.0, 0.0, 0.0, 0.0);
             for (b, wy) in wy.iter().enumerate() { for (a, wx) in wx.iter().enumerate() {
                 let k = wx * wy;
                 if k == 0.0 { continue; }
@@ -253,7 +255,7 @@ impl Ground {
                 s += k * self.map.height[c];
                 rocky += k * self.mats[0][c][3] as f32;
                 if self.map.water[c] > NO_WATER { pool += k; if self.map.flow[c] != [0, 0] { run += k; } }
-                if self.level[c] > NO_WATER { ls += k * self.level[c]; ln += k; top = top.max(self.level[c]); low = low.min(self.level[c]); fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
+                if self.level[c] > NO_WATER { let l = self.level[c]; ls += k * l; lq += k * l * l; ln += k; fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
             } }
             // Bare rock is broken up into crags and ledges.
             let r = rocky / 255.0;
@@ -269,7 +271,10 @@ impl Ground {
             let wet = if ln > 0.02 {
                 // Behind the crest of a bank the land may lie lower than the lake. No water gets there.
                 let l = if pool < 0.02 { (ls / ln).min(s - 0.05) } else { ls / ln };
-                let speed = (0.30 + (top - low) * 0.9).min(1.25) / ln / 100.0;
+                // The steeper the water, the faster it runs. Measured by how far the levels around depart from their mean, rapids
+                // begin and end gently, not in a line across the river.
+                let mean = ls / ln;
+                let speed = (0.30 + (lq / ln - mean * mean).max(0.0).sqrt() * 3.2).min(1.25) / ln / 100.0;
                 [l, (l - s).max(DRY), fx * speed, fy * speed]
             } else { [s - 4.0, DRY, 0.0, 0.0] };
             let old = self.wet[o];
@@ -386,6 +391,17 @@ impl Ground {
         let o = y * self.fw + x;
         let k = |i: usize| lerp(lerp(self.wet[o][i], self.wet[o + 1][i], fx), lerp(self.wet[o + self.fw][i], self.wet[o + self.fw + 1][i], fx), fy);
         (k(0), k(1))
+    }
+    /// Where the tree of a cell stands: somewhere in it, but not in the river beside it, whose banks are rounder than cells are.
+    /// Nowhere if a narrow spit lies under water as a whole. A flood moves no trees.
+    pub fn stem(&self, x: usize, y: usize) -> Option<Vec2> {
+        let r = |k: u32| hash01(x as i32, y as i32, k) - 0.5;
+        let mid = vec2(x as f32 + 0.5, y as f32 + 0.5);
+        let p = mid + vec2(r(1), r(2)) * 0.62;
+        if self.map.is_water(y * self.map.w + x) || self.water(p).1 < BANK { return Some(p); }
+        let near = [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7)];
+        let (deep, q) = near.map(|(dx, dy)| { let q = mid + vec2(dx, dy) * 0.42; (self.water(q).1, q) }).into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (deep < BANK).then_some(q)
     }
     /// Ground and water at one point, for several questions about it.
     #[inline]

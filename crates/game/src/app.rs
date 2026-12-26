@@ -255,7 +255,7 @@ impl App {
         if !on && self.observer {
             self.stage.want = self.stage.cam; self.stage.flight = None;
             // Whoever was only looking on when the observer took the camera away gets the place back.
-            if let Some((since, c, f)) = before && since.elapsed().as_secs() < 10 { self.stage.fly_over(c.at, c.dist, c.yaw, c.tilt, 1.6); self.hud.select(f); self.wish(Wish::Select(f)); }
+            if let Some((since, c, f)) = before && since.elapsed().as_secs() < 10 { self.stage.fly_over(c.at, c.dist, c.yaw, c.tilt, 0.0, 2.1); self.hud.select(f); self.wish(Wish::Select(f)); }
         }
         self.observer = on;
         self.idle = 0.0;
@@ -283,8 +283,8 @@ impl App {
             Wish::Window => { self.set.mode = Mode::Window; }
             Wish::Close => self.leave(),
             Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); if f != Focus::None { self.learn(1); } }
-            Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 1.5); }
-            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.place(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 1.6); } }
+            Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 2.0); }
+            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.place(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 2.1); } }
             Wish::Favourite(i, on) => self.link.send(Cmd::Favourite(i, on)),
             Wish::Records => self.link.send(Cmd::Records),
         }
@@ -513,7 +513,7 @@ impl App {
         let c = &mut self.stage.cam;
         c.at = c.size * 0.5; c.dist = c.farthest() * 0.72;
         self.stage.want = self.stage.cam;
-        if !self.observer && self.playing { self.stage.fly(p, if tick < 100 { 58.0 } else { 74.0 }, 0.0, 0.55); }
+        if !self.observer && self.playing { self.stage.fly(p, if tick < 100 { 58.0 } else { 74.0 }, 0.0, 0.75); }
     }
 
     /// Builds the interface and draws the picture. Returns false if the last picture is still right.

@@ -76,7 +76,7 @@ impl Soft {
         let pool = Pool::new(threads);
         let n = lib.meshes.len();
         let sorts: Vec<Sort> = (0..n).map(|i| lib.sort(i)).collect();
-        let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb].map(|m| lib.misc(m));
+        let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb, Misc::Rock].map(|m| lib.misc(m));
         let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();
@@ -290,7 +290,7 @@ impl Soft {
         self.times.late = self.outs.iter().map(|o| o.late.len()).sum();
 
         let t = std::time::Instant::now();
-        let slight = match (whole, &wide) { (Some(v), Some(grid)) => Some(Slight { view: v, grid, out: &mut self.actors[0], land: g }), _ => None };
+        let slight = match (whole, &wide) { (Some(v), Some(grid)) => Slight { view: v, grid, out: &mut self.actors[0], land: g, whole: false }, _ => Slight { view, grid: &grid, out: &mut self.outs[0], land: g, whole: true } };
         particles(&mut self.puffs, &mut self.puff_bins, self.glare.as_deref(), scene, view, &grid, slight);
         self.times.puffs = ms(t);
 
@@ -476,12 +476,14 @@ pub fn soon<T>(v: &T) {
     }
 }
 /// How particles are shared out when the picture is woven: `out` takes those that are too thin and too quick for it, in
-/// points of the window, and the land tells what floats high above it.
-struct Slight<'a> { view: &'a View, grid: &'a Grid, out: &'a mut Out, land: &'a Ground }
+/// points of the window, and the land tells what floats high above it. In a `whole` picture only the shadows of the living
+/// need such care, for they lie closer to the ground than anything else.
+struct Slight<'a> { view: &'a View, grid: &'a Grid, out: &'a mut Out, land: &'a Ground, whole: bool }
 impl Slight<'_> {
     /// Takes a particle if it is small enough.
     fn take(&mut self, s: &Sprite, at: Vec3, light: [f32; 3]) -> bool {
         if s.pic as u8 == crate::gfx::noise::Pic::Shadow as u8 { return self.blot(s, at); }
+        if self.whole { return false; }
         if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
         // The bright part of a picture is less than half as wide as the whole. A leaf is broader and much shorter.
         let (wide, long) = if s.pic as u8 == crate::gfx::noise::Pic::Leaf as u8 { if s.mode < 0.5 { (0.48, 0.0) } else { (0.62, 0.33) } } else { (0.385, 0.92) };
@@ -520,7 +522,7 @@ impl Slight<'_> {
         true
     }
 }
-fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option<&Blaze>, scene: &Scene, view: &View, grid: &Grid, mut slight: Option<Slight>) {
+fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option<&Blaze>, scene: &Scene, view: &View, grid: &Grid, mut slight: Slight) {
     puffs.clear();
     puff_bins.resize_with(grid.tiles(), Vec::new);
     for b in &mut *puff_bins { b.clear(); }
@@ -533,7 +535,7 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option
         let at = Vec3::from_array(s.pos);
         let light = Vec3::new(s.col[0], s.col[1], s.col[2]);
         let light = match glare { Some(b) if s.add > 0.5 || light.max_element() > 1.5 => light * b.spare(at), _ => light }.to_array();
-        if let Some(q) = &mut slight && q.take(s, at, light) { continue; }
+        if slight.take(s, at, light) { continue; }
         let (sn, cs) = s.spin.sin_cos();
         let mut q = [P::default(); 4];
         let mut ok = true;
@@ -549,7 +551,9 @@ fn particles(puffs: &mut Vec<Puff>, puff_bins: &mut Vec<Vec<u32>>, glare: Option
         let id = puffs.len() as u32;
         let (x0, x1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
         let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
-        puffs.push(Puff { q, pic: s.pic as usize, light, a: s.col[3].min(1.0), add: s.add, soft, veil: slight.as_ref().is_some_and(|q| at.y > q.land.height(vec2(at.x, at.z)) + 0.7) });
+        // Smoke hides whoever stands below it. The light of a blast hides everybody inside it.
+        let veil = !slight.whole && if s.add < 0.5 { at.y > slight.land.height(vec2(at.x, at.z)) + 0.7 } else { s.size > 1.5 && light[0].max(light[1]) > 2.0 };
+        puffs.push(Puff { q, pic: s.pic as usize, light, a: s.col[3].min(1.0), add: s.add, soft, veil });
         let bins = &mut *puff_bins;
         grid.touch(x0, y0, x1, y1, |b| bins[b].push(id));
     }

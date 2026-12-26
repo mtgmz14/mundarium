@@ -124,6 +124,7 @@ impl Canvas {
                     // Lightning is no light of the world here, it comes over the finished picture.
                     let (calm, blaze) = (s.env.calm(), Blaze::new(&s.env, &s.view, &s.scene.lamps.glints).map(std::sync::Arc::new));
                     soft.glare = blaze.clone();
+                    soft.loom.flash = blaze.is_some();
                     let flash = |b: usize, rows: &mut [u32]| if let Some(z) = &blaze { z.over(rows, w as usize, b * BAND); };
                     if s.drawn.fine <= 1.0 {
                         soft.loom.clear();

@@ -394,9 +394,11 @@ impl Painter<'_> {
                 let (vx, vz) = (F4::read(&row.vx[i..]), F4::read(&row.vz[i..]));
                 let run = (vx * vx + vz * vz).sqrt();
                 if F4::all(-0.25).lt(depth).bits() != 0 {
-                    // The rim of a puddle follows every dent in the ground. A brook keeps to its bed.
+                    // The rim of a puddle follows every dent in the ground. A brook keeps to its bed, and what is shallow
+                    // everywhere stays in one piece.
                     let pool = sm(0.70, 0.45, deepest) * sm(0.07, 0.02, run);
-                    d = d + ((m[0] - 0.5) * 0.22 + grain * 0.07 - 0.03) * pool * sm(0.30, 0.05, depth);
+                    let dents = sm(0.06, 0.36, deepest.max(depth)) * 0.80 + 0.20;
+                    d = d + ((m[0] - 0.5) * 0.22 * dents + grain * 0.07 * dents * dents - 0.03) * pool * sm(0.30, 0.05, depth);
                 }
                 let under = F4::all(0.0).lt(d);
                 let mut code = (F4::all(127.0) + d * 50.0).max(F4::all(1.0)).min(F4::all(127.0));
@@ -419,7 +421,7 @@ impl Painter<'_> {
                     let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d);
                     if F4::all(0.01).lt(rush).bits() != 0 {
                         let (r, vx, vz) = (rush.arr(), vx.arr(), vz.arr());
-                        let s: [f32; 4] = std::array::from_fn(|q| if r[q] <= 0.01 { 0.0 } else if lv < 3 { r[q] * 0.42 } else { let top = 0.80 - 0.32 * r[q]; smf(top - 0.13, top + 0.17, threads(midt, xs[q], z, vx[q], vz[q])) * r[q].sqrt() });
+                        let s: [f32; 4] = std::array::from_fn(|q| if r[q] <= 0.01 { 0.0 } else if lv < 2 { r[q] * 0.42 } else { let top = 0.80 - 0.32 * r[q]; smf(top - 0.13, top + 0.17, threads(midt, xs[q], z, vx[q], vz[q])) * r[q].sqrt() });
                         wet = mix3(wet, pal(19), F4::read(&s) * 0.80);
                     }
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
@@ -486,7 +488,7 @@ impl Painter<'_> {
             let k = g.map.tree[c];
             if k == 0 { continue; }
             let rnd = |q: u32| hash01(x, z, q);
-            let (px, pz) = (x as f32 + 0.5 + (rnd(1) - 0.5) * 0.62, z as f32 + 0.5 + (rnd(2) - 0.5) * 0.62);
+            let Some(glam::Vec2 { x: px, y: pz }) = g.stem(x as usize, z as usize) else { continue };
             let size = (0.30 + 0.78 * (g.map.tree_size[c] as f32 / 255.0).sqrt()) * (0.86 + 0.34 * rnd(3));
             let kind = Tree::from_u8(k);
             let (rad, needle) = match kind { Tree::Pine => (0.40, true), Tree::Birch => (0.42, false), Tree::Palm => (0.44, true), Tree::Jungle => (0.72, true), Tree::Acacia => (0.62, true), Tree::Cactus => (0.16, true), Tree::Dead => (0.16, false), _ => (0.60, false) };

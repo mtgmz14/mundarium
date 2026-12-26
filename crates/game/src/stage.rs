@@ -104,10 +104,16 @@ impl Flight {
         let (r0, r1) = (r(w0, w1, 1.0), r(w0, w1, -1.0));
         let s = if u < 0.5 { (w1 / w0).ln().abs() / RHO } else { (r1 - r0) / RHO };
         let turn = (b.yaw - a.yaw).abs() * 0.8;
-        Flight { a, b, t: 0.0, time: ((s * 1.05 + turn).max(0.5) / pace).clamp(0.5, 7.0), r0, s }
+        Flight { a, b, t: 0.0, time: ((s * 1.45 + turn).max(0.6) / pace).clamp(0.5, 9.0), r0, s }
     }
     /// The view at the end, and how much of the way is still to go.
     fn goal(&self) -> (Camera, f32) { (self.b, 1.0 - (self.t / self.time).clamp(0.0, 1.0)) }
+    /// The view so many seconds later, and how it moves there, see `Stage::motion`.
+    fn soon(&self, later: f32) -> (Camera, [f32; 4]) {
+        let at = |t: f32| Flight { t: self.t + t, ..*self }.at();
+        let (c, d, dt) = (at(later), at(later + 0.05), 0.05);
+        (c, [(d.at.x - c.at.x) / dt, (d.at.y - c.at.y) / dt, (d.dist / c.dist).ln() / dt, (d.yaw - c.yaw) / dt])
+    }
     /// Part of the way still to go.
     pub fn left(&self) -> f32 { self.goal().1 }
     /// Bends the flight towards a goal that moves.
@@ -123,7 +129,7 @@ impl Flight {
             let w = a.dist * self.r0.cosh() / (RHO * s + self.r0).cosh();
             ((a.dist / (RHO * RHO) * (self.r0.cosh() * (RHO * s + self.r0).tanh() - self.r0.sinh()) / u).clamp(0.0, 1.0), w)
         };
-        Camera { at: a.at.lerp(b.at, go), dist, yaw: lerp(a.yaw, b.yaw, k), tilt: lerp(a.tilt, b.tilt, k), over: lerp(a.over, b.over, k), ..b }
+        Camera { at: a.at.lerp(b.at, go), dist, yaw: lerp(a.yaw, b.yaw, k), tilt: lerp(a.tilt, b.tilt, k), over: lerp(a.over, b.over, k), chest: lerp(a.chest, b.chest, k), ..b }
     }
 }
 
@@ -139,7 +145,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -216,6 +222,7 @@ impl Stage {
             c.dist *= (w.dist / c.dist).powf(k);
             c.yaw += (w.yaw - c.yaw) * k;
             c.tilt += (w.tilt - c.tilt) * k;
+            c.chest += (w.chest - c.chest) * k;
         }
         self.want.tilt = self.want.tilt.clamp(-0.45, 0.5);
         self.want.settle(&self.ground, dt);
@@ -227,10 +234,10 @@ impl Stage {
         let old = std::mem::replace(&mut self.trail, *c);
         if dt > 1e-4 { let v = [(c.at.x - old.at.x) / dt, (c.at.y - old.at.y) / dt, (c.dist / old.dist).ln() / dt, (c.yaw - old.yaw) / dt]; for (m, v) in self.motion.iter_mut().zip(v) { *m += (v - *m) * k; } }
     }
-    pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) { self.fly_over(at, dist, yaw, 0.0, pace); }
-    /// The same, looking down more steeply at the end.
-    pub fn fly_over(&mut self, at: Vec2, dist: f32, yaw: f32, tilt: f32, pace: f32) {
-        let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt, ..self.cam };
+    pub fn fly(&mut self, at: Vec2, dist: f32, yaw: f32, pace: f32) { self.fly_over(at, dist, yaw, 0.0, 0.0, pace); }
+    /// The same, looking down more steeply at the end, and at something as high above the ground as `chest`.
+    pub fn fly_over(&mut self, at: Vec2, dist: f32, yaw: f32, tilt: f32, chest: f32, pace: f32) {
+        let mut b = Camera { at, dist: dist.clamp(Camera::NEAR, self.cam.farthest()), yaw, tilt, chest, ..self.cam };
         // The shorter way round.
         b.yaw = self.cam.yaw + ((yaw - self.cam.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI);
         let b = Camera { at: b.at, ..b.settled(&self.ground) };
@@ -242,12 +249,14 @@ impl Stage {
         let (s, c) = self.want.yaw.sin_cos();
         let k = self.want.dist * 2.0 * (FOV * 0.5).tan() / self.view.size.y;
         let d = vec2(by.x, by.y / self.want.pitch().sin()) * k;
+        self.want.chest = 0.0;
         self.want.at += vec2(d.x * c - d.y * s, d.x * s + d.y * c);
     }
     /// Zooms so that the place under the pointer stays where it is.
     pub fn zoom(&mut self, steps: f32, under: Option<Vec2>) {
         self.flight = None;
         let old = self.want.dist;
+        self.want.chest = 0.0;
         self.want.dist = (old * (-steps * 0.18).exp()).clamp(Camera::NEAR, self.want.farthest());
         if let Some(p) = under { let k = 1.0 - self.want.dist / old; self.want.at += (p - self.want.at) * k; }
     }
@@ -268,21 +277,28 @@ impl Stage {
         self.drawn = if grain.n > 1 { self.cloth.every(grain.n, vec2(grain.at.0 as f32, grain.at.1 as f32)) } else { self.cloth };
         let (inner, fine) = (self.drawn.size, self.drawn.fine);
         // Nobody sees the grain of the ground while it rushes past. Until it stops, there is less of it to paint.
-        let m = self.motion;
-        let rush = vec2(m[0], m[1]).length() * self.view.scale / cam.dist + m[2].abs() * size.y * 0.5 + m[3].abs() * size.x * 0.5;
+        let scale = self.view.scale;
+        let rushing = |m: [f32; 4], dist: f32| vec2(m[0], m[1]).length() * scale / dist + m[2].abs() * size.y * 0.5 + m[3].abs() * size.x * 0.5;
         // Pictures of a sharpness that is over in half a second are not worth painting either: the time is better spent on
-        // those at the end of the way.
-        self.drawn.land = fine.powf(1.0 - 0.5 * smooth(350.0, 1400.0, rush)) * 0.5f32.powf(smooth(0.4, 1.3, m[2].abs()));
+        // those at the end of the way. More than half of it is missed, though: fields lose their furrows.
+        let plain = |m: [f32; 4], dist: f32| fine * 0.5f32.powf(smooth(350.0, 1400.0, rushing(m, dist)).max(smooth(0.4, 1.3, m[2].abs())));
+        let rush = rushing(self.motion, cam.dist);
+        self.drawn.land = plain(self.motion, cam.dist);
         let land = self.drawn.land;
         // What will be seen next: the end of a flight, or else the way things are moving now, with a rim around the picture.
-        self.ahead = match self.flight.as_ref().map(Flight::goal) {
-            Some((goal, left)) => Ahead { view: View { fine, land: fine, ..goal.view(inner) }, at: goal.at, dist: goal.dist, soon: left < 0.7, still: false, rush: true },
+        self.ahead = match &self.flight {
+            Some(f) => {
+                let ((goal, left), (next, m)) = (f.goal(), f.soon(0.45));
+                let next = Camera { lift: self.cam.lift, rise: self.cam.rise, ..next };
+                let way = Some((View { fine, land: plain(m, next.dist), ..next.view(inner) }, next.at, next.dist));
+                Ahead { view: View { fine, land: fine, ..goal.view(inner) }, at: goal.at, dist: goal.dist, way, soon: left < 0.7, still: false, rush: true }
+            }
             None => {
                 let (c, m, s) = (self.cam, self.motion, 0.55);
                 let by = (vec2(m[0], m[1]) * s).clamp_length_max(c.dist * 0.8);
                 let to = Camera { at: c.at + by, dist: (c.dist * (m[2] * s).clamp(-0.7, 0.7).exp()).clamp(Camera::NEAR, c.farthest()), yaw: c.yaw + (m[3] * s).clamp(-0.5, 0.5), ..c };
                 let still = by.length() < c.dist * 0.004 && m[2].abs().max(m[3].abs()) < 0.01;
-                Ahead { view: View { fine, land, ..to.wide(inner, 1.12) }, at: to.at, dist: to.dist, soon: false, still, rush: rush > 350.0 }
+                Ahead { view: View { fine, land, ..to.wide(inner, 1.12) }, at: to.at, dist: to.dist, way: None, soon: false, still, rush: rush > 350.0 }
             }
         };
         let Some(p) = &self.parcel else { return };

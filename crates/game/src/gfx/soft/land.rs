@@ -86,6 +86,8 @@ pub struct Land {
     /// How many pictures the view needs, and how much of the usual sharpness they get so that all fit in memory.
     needed: usize,
     ease: f32,
+    /// Finer pictures than needed that are shown because they are at hand, and how many of them there may be.
+    finer: usize, most_finer: usize,
     /// Coarse pictures that have to be shown and still have the light of another season.
     tardy: Vec<u16>,
     /// Pictures that change together, and since when they are being painted.
@@ -208,7 +210,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -422,12 +424,7 @@ impl Land {
     fn wants(s: &Pic, id: u32, frame: u64, all: bool) -> bool { s.full && s.next_id != id && (s.used + 2 > frame || (s.lv < 2 && all)) }
     fn seen(v: &View, a: Vec3, b: Vec3) -> bool { v.planes.iter().all(|p| p.x * if p.x > 0.0 { b.x } else { a.x } + p.y * if p.y > 0.0 { b.y } else { a.y } + p.z * if p.z > 0.0 { b.z } else { a.z } + p.w > 0.0) }
     fn visit(&mut self, g: &Ground, v: &View, lv: usize, tx: usize, tz: usize, over: Option<(u16, usize)>) {
-        let s = span(lv) as f32;
-        let (x, z) = (tx as f32 * s, tz as f32 * s);
-        if x >= g.map.w as f32 || z >= g.map.h as f32 { return; }
-        let [lo, hi] = self.range(g, lv, tx, tz);
-        let (a, b) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
-        if !Self::seen(v, a, b) { return; }
+        let Some((a, b)) = self.sight(g, v, lv, tx, tz) else { return };
         let mid = (a + b) * 0.5;
         let px = Self::near(v, a, b);
         let have = self.ready(g, lv, tx, tz).map(|k| (k, lv)).or(over);
@@ -436,6 +433,13 @@ impl Land {
             return;
         }
         self.needed += 1;
+        // The eye has moved away, or rushes on and is content with plainer ground: what it has seen up to now is finer than what
+        // it should get, and better than any stopgap. It stays until the right picture is there. What is missing comes first.
+        if have.is_none_or(|h| h.1 != lv) && self.finer < self.most_finer && self.at_hand(g, v, lv, tx, tz, 2) {
+            self.wanted.push((vec2(mid.x, mid.z).distance(self.seen.0) / (self.seen.1 + 1.0) + 2.0, lv, tx, tz, false));
+            self.keep_finer(g, v, lv, tx, tz);
+            return;
+        }
         let id = self.now.as_ref().map_or(0, |m| m.light.id);
         let new = have.is_none_or(|h| h.1 != lv);
         // Light of another hour beside that of this one makes an ugly seam, and it is soon laid: that comes before everything.
@@ -447,7 +451,38 @@ impl Land {
             // Where there is nothing but the coarsest, one of middling sharpness comes first: it covers sixteen of these.
             if new && have.map_or(0, |h| h.1) + 2 < lv { self.wanted.push((c - 2.0, lv - 2, tx / 4, tz / 4, false)); }
         }
-        let Some((slot, shown)) = have else { return };
+        if let Some(have) = have { self.show(g, v, have, lv, tx, tz, px); }
+    }
+    /// Whether everything in view of a square is there in finer pictures, up to so many steps down.
+    fn at_hand(&self, g: &Ground, v: &View, lv: usize, tx: usize, tz: usize, steps: usize) -> bool {
+        lv + 1 < LEVELS && steps > 0 && [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().all(|(dx, dz)| {
+            let (lv, tx, tz) = (lv + 1, tx * 2 + dx, tz * 2 + dz);
+            self.sight(g, v, lv, tx, tz).is_none() || self.ready(g, lv, tx, tz).is_some() || self.at_hand(g, v, lv, tx, tz, steps - 1)
+        })
+    }
+    /// Shows the finer pictures of a square for which `at_hand` is true.
+    fn keep_finer(&mut self, g: &Ground, v: &View, lv: usize, tx: usize, tz: usize) {
+        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let (lv, tx, tz) = (lv + 1, tx * 2 + dx, tz * 2 + dz);
+            let Some((a, b)) = self.sight(g, v, lv, tx, tz) else { continue };
+            match self.ready(g, lv, tx, tz) {
+                Some(k) => { self.finer += 1; self.show(g, v, (k, lv), lv, tx, tz, Self::near(v, a, b)); }
+                None => self.keep_finer(g, v, lv, tx, tz),
+            }
+        }
+    }
+    /// Lowest and highest corner of a square of the map, if any of it can be in view.
+    fn sight(&self, g: &Ground, v: &View, lv: usize, tx: usize, tz: usize) -> Option<(Vec3, Vec3)> {
+        let s = span(lv) as f32;
+        let (x, z) = (tx as f32 * s, tz as f32 * s);
+        if x >= g.map.w as f32 || z >= g.map.h as f32 { return None; }
+        let [lo, hi] = self.range(g, lv, tx, tz);
+        let (a, b) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
+        Self::seen(v, a, b).then_some((a, b))
+    }
+    /// Covers a square of the map with a picture of its own or with part of a coarser one. A cell is `px` points wide.
+    #[allow(clippy::too_many_arguments)]
+    fn show(&mut self, g: &Ground, v: &View, (slot, shown): (u16, usize), lv: usize, tx: usize, tz: usize, px: f32) {
         (self.slots[slot as usize].used, self.slots[slot as usize].shown) = (self.frame, self.frame);
         if shown < 2 && !self.slots[slot as usize].was.close(&self.shine) { self.tardy.push(slot); }
         // Every chunk has a net of its own; pictures smaller than a chunk take their share of it.
@@ -461,21 +496,18 @@ impl Land {
             self.items.push(Item { slot, x, z, size: part, n, first: 0, old: None, bbox: [0; 4], px: px * v.fine });
         } }
         let bw = g.map.w / 4;
+        // Trees large enough to be told apart stand on a coarse picture as well, over the crowns painted there.
+        let shown = if px * v.fine * 0.62 * self.ease > texels(2) { shown.max(3) } else { shown };
         for z in z0 / 4..((z0 + span(lv)).div_ceil(4)).min(g.map.h / 4) { for x in x0 / 4..((x0 + span(lv)).div_ceil(4)).min(bw) { self.cover[z * bw + x] = shown as u8; } }
     }
 
     /// Asks for the pictures that the next view will need, and keeps those that are there already.
-    fn foresee(&mut self, g: &Ground, a: &Ahead, lv: usize, tx: usize, tz: usize, room: &mut usize) {
-        let v = &a.view;
-        let s = span(lv) as f32;
-        let (x, z) = (tx as f32 * s, tz as f32 * s);
-        if x >= g.map.w as f32 || z >= g.map.h as f32 { return; }
-        let [lo, hi] = self.range(g, lv, tx, tz);
-        let (p, q) = (vec3(x, lo, z), vec3(x + s, hi, z + s));
-        if !Self::seen(v, p, q) { return; }
+    fn foresee(&mut self, g: &Ground, a: &(View, Vec2, f32), haste: f32, lv: usize, tx: usize, tz: usize, room: &mut usize) {
+        let (v, at, dist) = a;
+        let Some((p, q)) = self.sight(g, v, lv, tx, tz) else { return };
         let px = Self::near(v, p, q);
         if texels(lv) < px * v.land * 0.62 * self.ease && lv < LEVELS - 1 {
-            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.foresee(g, a, lv + 1, tx * 2 + dx, tz * 2 + dz, room); }
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] { self.foresee(g, a, haste, lv + 1, tx * 2 + dx, tz * 2 + dz, room); }
             return;
         }
         if *room == 0 { return; }
@@ -490,7 +522,7 @@ impl Land {
             if s.full && s.lit_id == id && s.dirty.is_none() && s.part.is_none() { return; }
         }
         self.stats.coming += 1;
-        self.wanted.push((0.5 + vec2(x + s * 0.5, z + s * 0.5).distance(a.at) / (a.dist * 0.35 + 1.0), lv, tx, tz, false));
+        self.wanted.push((haste + (vec2(p.x + q.x, p.z + q.z) * 0.5).distance(*at) / (dist * 0.35 + 1.0), lv, tx, tz, false));
     }
     /// Points for one cell in the middle of a box and its closest corner.
     fn near(v: &View, a: Vec3, b: Vec3) -> f32 {
@@ -514,18 +546,23 @@ impl Land {
         self.items.clear();
         self.wanted.clear();
         let (cols, rows) = (Self::cols(g, 0), g.map.h.div_ceil(span(0)));
-        self.needed = 0;
-        for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
         // The coarsest pictures of the whole land always stay. If the view needs more than there is room for beside them, all
         // get a little less sharp; otherwise pictures would drive each other out for ever.
         let room = SLOTS - (0..2).map(|lv| Self::cols(g, lv) * g.map.h.div_ceil(span(lv))).sum::<usize>().min(SLOTS / 2);
+        (self.finer, self.most_finer) = (0, (room * 80 / 100).saturating_sub(self.needed));
+        self.needed = 0;
+        for tz in 0..rows { for tx in 0..cols { self.visit(g, view, 0, tx, tz, None); } }
         if self.needed > room * 90 / 100 { self.ease = (self.ease * 0.92).max(0.25); } else if self.needed < room * 62 / 100 { self.ease = (self.ease * 1.02).min(1.0); }
         self.gather();
         self.stats = LandStats { items: self.items.len(), missing: self.wanted.iter().filter(|w| w.4).count(), stale: self.wanted.iter().filter(|w| w.0 < URGENT + 5.0).count(), quads: self.items.iter().map(|i| i.n * i.n).sum(), ..Default::default() };
         self.catch_up(g, art, pool);
         self.stats.odd = self.items.iter().map(|i| self.slots[i.slot as usize].was.turned(&self.shine)).fold(0.0, f32::max);
         self.stats.late = self.shine.turned(&Shine::of(env));
-        if let Some(a) = ahead { let mut room = (room * 95 / 100).saturating_sub(self.needed); for tz in 0..rows { for tx in 0..cols { self.foresee(g, a, 0, tx, tz, &mut room); } } }
+        if let Some(a) = ahead {
+            let mut room = (room * 95 / 100).saturating_sub(self.needed);
+            // What the way there will show comes before what is seen at its end.
+            for (view, haste) in [(a.way, 0.15), (Some((a.view, a.at, a.dist)), 0.5)] { if let Some(v) = &view { for tz in 0..rows { for tx in 0..cols { self.foresee(g, v, haste, 0, tx, tz, &mut room); } } } }
+        }
         self.stats.ms[1] = lap();
         self.weave(g, scene, env, view, art, pool, fog);
         self.stats.ms[2] = lap();
@@ -1133,7 +1170,7 @@ mod tests {
             let mid = Vec2::splat(side as f32 * 0.5);
             let eye = |at: Vec2, dist: f32| { let mut c = Camera::new(Vec2::splat(side as f32)); (c.at, c.dist) = (at, dist); c.settle(&g, 10.0); c.view(vec2(size.0 as f32, size.1 as f32)) };
             // The next view lies elsewhere, so that its pictures are needed beside those of this one.
-            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, soon: false, still: false, rush: false };
+            let ahead = Ahead { view: eye(mid * 1.5, 60.0), at: mid * 1.5, dist: 60.0, way: None, soon: false, still: false, rush: false };
             // In a test, drawing fails when the coarse pictures of the ground cannot all be painted.
             for _ in 0..3 { soft.draw(&mut frame, size, &g, &scene, &lib, &env, &eye(mid * 0.5, 60.0), None, Some(&ahead), 1.0, 0.0, 0.0); }
         };

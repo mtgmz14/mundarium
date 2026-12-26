@@ -23,7 +23,9 @@ pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Co
 pub struct Mark { pub at: Vec2, /** Seconds since the camera came to rest here. */ pub age: f32, pub party: Option<Id> }
 
 #[derive(Clone, Debug)]
-struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof, way: Way }
+struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, /** How high it stands: the eye looks at the middle of it. */ tall: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof, way: Way }
+/// Height of a great work, as tall as they come.
+const GIANT: f32 = 7.0;
 /// How the camera walks round a house that has come between it and a person: seconds until it looks again, where it wants to go, and how fast it goes now.
 #[derive(Clone, Copy, Debug, Default)]
 struct Way { look: f32, want: f32, go: f32 }
@@ -150,7 +152,7 @@ impl Director {
         self.last_wide = k.wide;
         // In a small window the camera comes closer, or people would be specks of two or three points.
         let small = (s.view.size.y / 900.0).clamp(0.2, 1.0);
-        match k.subject { Subject::World => {} Subject::Town(_) => k.dist *= small.powf(0.15), _ if k.dist < 60.0 => k.dist = (k.dist * small.powf(0.35)).max(Camera::NEAR), _ => {} }
+        match k.subject { Subject::World => {} Subject::Town(_) => k.dist *= small.powf(0.15), _ if k.tall > 0.0 => {} _ if k.dist < 60.0 => k.dist = (k.dist * small.powf(0.35)).max(Camera::NEAR), _ => {} }
         // Whatever happened here has now been seen.
         for f in &mut self.fresh { if f.entry.pos.distance(k.at) < 12.0 { f.shown = true; } }
         let yaw = s.cam.yaw * 0.6 + (self.rng.f() - 0.5) * 0.9 * (1.0 - smooth(120.0, 400.0, k.dist));
@@ -170,14 +172,15 @@ impl Director {
         };
         let yaw = yaw + [0.0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4].into_iter().min_by(|a, b| blind(*a).total_cmp(&blind(*b))).unwrap_or(0.0);
         self.there = false;
-        s.fly_over(k.at, k.dist, yaw, k.tilt, k.pace);
+        s.fly_over(k.at, k.dist, yaw, k.tilt, k.tall * 0.44, k.pace);
         self.shot = Some(k);
     }
 
     /// Slow movement that keeps a still picture alive.
     fn lead(&mut self, s: &mut Stage, dt: f32) {
         let Some(k) = &mut self.shot else { return };
-        k.age += dt;
+        // The way there is a part of the picture, but the place itself should be seen long enough.
+        k.age += dt * if s.flight.is_some() { 0.6 } else { 1.0 };
         let at = match k.subject {
             Subject::World | Subject::Spot(_) => Some(k.at),
             Subject::Town(i) => s.town(i).map(|t| t.pos.lerp(k.at, 0.5)),
@@ -225,7 +228,7 @@ impl Director {
         let big = s.cam.size.max_element();
         let swing = |r: &mut Rng, v: f32| if r.chance(0.5) { v } else { -v };
         let arms = |id: Id| f.states.iter().find(|x| x.id == id).map(|x| (x.hue, x.emblem));
-        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing, way: Way::default() };
+        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, tall: 0.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing, way: Way::default() };
 
         // What has just happened
         for e in &self.fresh {
@@ -259,7 +262,8 @@ impl Director {
             if matches!(e.0.fact, Fact::Battle { .. }) && men.is_none() { w -= 60.0; }
             if matches!(e.0.fact, Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. }) && lonely(s, f, e.0.pos) { w -= 60.0; }
             let (subject, dist) = men.map_or((Subject::Spot(e.0.pos), dist), |p| (Subject::Party(p.id), 21.0));
-            all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.heart), dist, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
+            let tall = if matches!(e.0.fact, Fact::WonderDone { .. } | Fact::WonderBegun { .. }) { GIANT } else { 0.0 };
+            all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.heart), dist, tall, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
         }
         // What is going on
         let near = |p: Vec2| s.town_at(p, 60.0).map(|t| { let n = &t.name; say!("Najbliżej: {n}", "Near {n}") }).unwrap_or_default();
@@ -275,9 +279,9 @@ impl Director {
                 Hazard::Quake { pos, .. } => (*pos, Icon::Quake, t("Ziemia drży", "The earth shakes"), 60.0, 88.0),
                 _ => continue,
             };
-            let subject = if matches!(h, Hazard::Tornado { .. }) { Subject::Tornado } else { Subject::Spot(p) };
+            let (subject, tall) = match h { Hazard::Tornado { .. } => (Subject::Tornado, 9.0), Hazard::Volcano { .. } => (Subject::Spot(p), 8.0), _ => (Subject::Spot(p), 0.0) };
             let w = if lonely(s, f, p) { w * 0.4 } else { w };
-            all.push(Shot { subject, proof: Proof::Peril(p), key: key(2, place_key(p)), at: p, dist, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 1.6, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: !matches!(h, Hazard::Drought { .. }), wide: 1, ..still.clone() });
+            all.push(Shot { subject, proof: Proof::Peril(p), key: key(2, place_key(p)), at: p, dist, tall, turn: swing(r, 0.03), time: 15.0, weight: w, pace: 2.0, caption: Caption { icon, title: name.into(), text: near(p), arms: None, place: p }, slow: !matches!(h, Hazard::Drought { .. }), wide: 1, ..still.clone() });
         }
         for p in f.parties.iter().filter(|p| gathered(p)) {
             let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();
@@ -325,7 +329,7 @@ impl Director {
             let town = s.town_at(b.pos, 40.0);
             let p = (b.done * 100.0).round();
             let text = match (b.done < 1.0, town) { (true, Some(t)) => { let n = &t.name; say!("{n} · w budowie, {p}%", "{n} · under construction, {p}%") } (false, Some(t)) => t.name.clone(), (true, None) => say!("w budowie, {p}%", "under construction, {p}%"), _ => String::new() };
-            all.push(Shot { subject: Subject::Spot(b.pos), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.0 + 4.0 * r.f(), turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
+            all.push(Shot { subject: Subject::Spot(b.pos), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.5 + 4.0 * r.f(), tall: GIANT, turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
         }
         // A few people taken at random, those with something to do first.
         if !f.people.is_empty() {

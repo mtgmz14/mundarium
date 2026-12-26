@@ -11,6 +11,8 @@ pub struct Camera {
     pub at: Vec2,
     /// Height of the point looked at, follows the land slowly.
     pub lift: f32,
+    /// How far above the ground that point lies: a colossus is looked in the chest, not at its feet.
+    pub chest: f32,
     pub dist: f32,
     pub yaw: f32,
     /// Player's own change of the angle, added to the natural one.
@@ -25,7 +27,7 @@ pub struct Camera {
 pub struct View { /** Points of the window for one drawn point, in a row or in a column. */ pub fine: f32, /** The same as far as the ground is concerned, which may be plainer. */ pub land: f32, pub vp: Mat4, pub inv: Mat4, pub eye: Vec3, pub fwd: Vec3, pub right: Vec3, pub up: Vec3, pub size: Vec2, pub near: f32, pub far: f32, pub scale: f32, pub planes: [Vec4; 6] }
 
 /// A view that will be needed in a moment, so that the ground can be painted before the eye gets there.
-pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool, /** The eye rests, and nothing is in a hurry. */ pub still: bool, /** The world rushes past: whatever can wait has to. */ pub rush: bool }
+pub struct Ahead { pub view: View, pub at: Vec2, pub dist: f32, /** Where a flight will be before long, on its way to the view above. */ pub way: Option<(View, Vec2, f32)>, /** The eye is about to arrive: sharp shadows belong there now. */ pub soon: bool, /** The eye rests, and nothing is in a hurry. */ pub still: bool, /** The world rushes past: whatever can wait has to. */ pub rush: bool }
 
 pub fn persp(fov: f32, aspect: f32, n: f32, f: f32) -> Mat4 {
     let k = 1.0 / (fov * 0.5).tan();
@@ -41,7 +43,7 @@ pub fn ortho(w: f32, h: f32, n: f32, f: f32) -> Mat4 { Mat4::from_cols(vec3(2.0 
 
 impl Camera {
     pub const NEAR: f32 = 9.0;
-    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, rise: 0.0, over: 0.0, size: map }; c.dist = c.farthest(); c }
+    pub fn new(map: Vec2) -> Camera { let mut c = Camera { at: map * 0.5, lift: 0.0, chest: 0.0, dist: 100.0, yaw: 0.0, tilt: 0.0, rise: 0.0, over: 0.0, size: map }; c.dist = c.farthest(); c }
     /// Distance from which the whole cabinet fits into the picture.
     pub fn farthest(&self) -> f32 { self.size.max_element() * 2.30 }
     /// 0 close to the ground, 1 above the whole continent.
@@ -73,7 +75,7 @@ impl Camera {
     /// The view as it will be once everything has come to rest.
     pub fn settled(mut self, g: &Ground) -> Camera { for _ in 0..3 { self.settle(g, 10.0); } self }
     /// Height of the place looked at.
-    fn level(&self, g: &Ground) -> f32 { g.mean_level(self.at, (self.dist * 0.08).min(12.0)).max(0.0) * smooth(1.0, 0.6, self.zoom()) + 0.25 - self.size.y * 0.055 * smooth(0.86, 1.0, self.zoom()) }
+    fn level(&self, g: &Ground) -> f32 { g.mean_level(self.at, (self.dist * 0.08).min(12.0)).max(0.0) * smooth(1.0, 0.6, self.zoom()) + 0.25 + self.chest - self.size.y * 0.055 * smooth(0.86, 1.0, self.zoom()) }
     /// Extra angle needed not to fly through hills, nor so close to one that it would be cut open: the eye looks down more
     /// steeply, and only if that is not enough it goes higher. Land may rise under the hand of the player while they watch.
     fn steep(&self, g: &Ground) -> f32 {

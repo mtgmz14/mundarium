@@ -185,10 +185,12 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let t = g.eye.w;
   let mid = textureSample(t_noise, s_rep, p / 11.0 + 0.2);
   let run = length(w.ba);
-  // The rim of a puddle follows every dent in the ground. A brook keeps to its bed.
+  // The rim of a puddle follows every dent in the ground. A brook keeps to its bed, and what is shallow everywhere stays in
+  // one piece.
   let deepest = textureSample(t_norm, s_lin, fine_uv(p)).a * 3.0;
   let pool = sm(0.70, 0.45, deepest) * sm(0.07, 0.02, run);
-  let d = w.g + (mid.r - 0.5) * 0.05 + ((mid.r - 0.5) * 0.22 + (textureSample(t_noise, s_rep, p / 2.9).r - 0.5) * 0.07 - 0.03) * pool * sm(0.30, 0.05, w.g);
+  let dents = sm(0.06, 0.36, max(deepest, w.g)) * 0.80 + 0.20;
+  let d = w.g + (mid.r - 0.5) * 0.05 + ((mid.r - 0.5) * 0.22 * dents + (textureSample(t_noise, s_rep, p / 2.9).r - 0.5) * 0.07 * dents * dents - 0.03) * pool * sm(0.30, 0.05, w.g);
   if (d <= 0.0) { discard; }
   // Ripples travel with the current in rivers and with the wind on open water.
   let a0 = fract(t * 0.22); let a1 = fract(t * 0.22 + 0.5); let mixer = abs(a0 * 2.0 - 1.0);

@@ -1018,7 +1018,7 @@ impl Sheet {
 /// nothing, `soft` how many units of inverse distance it takes to sink into something solid. All of it is reckoned in light
 /// and not in colours of the screen: a thin wisp of a yellow flame is red then, and not a pale yellow.
 #[derive(Clone, Copy)]
-pub struct Puff { pub q: [P; 4], pub pic: usize, pub light: [f32; 3], pub a: f32, pub add: f32, pub soft: f32, /** It floats above everything alive: the top byte adds up how much it hides. */ pub veil: bool }
+pub struct Puff { pub q: [P; 4], pub pic: usize, pub light: [f32; 3], pub a: f32, pub add: f32, pub soft: f32, /** It floats above everything alive, or is a light that dazzles: the top byte adds up how much it hides. */ pub veil: bool }
 pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let q = &p.q;
     let tri = [q[0], q[1], q[3]];
@@ -1041,7 +1041,7 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
     let (y0, y1) = q.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.y), a.1.max(p.y)));
     let (iy0, iy1) = (((y0 - 0.5).ceil() as i32).max(t.y), ((y1 - 0.5).ceil() as i32).min(t.y + t.h));
     let bounds = [((cx + 0.6) * 65536.0) as i32, ((cx + cell - 0.6) * 65536.0) as i32, ((cy + 0.6) * 65536.0) as i32, ((cy + cell - 0.6) * 65536.0) as i32];
-    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, light: p.light, veil: p.veil && p.add < 0.5, a: p.a, keep: 1.0 - p.add, soft: 1.0 / p.soft.max(1e-9) };
+    let how = Drop { du: ux * 65536.0, dv: vx * 65536.0, dz: zx, bounds, side, light: p.light, veil: p.veil, glare: if p.add < 0.5 { 0.0 } else { p.light[0].max(p.light[1]).max(p.light[2]) }, a: p.a, keep: 1.0 - p.add, soft: 1.0 / p.soft.max(1e-9) };
     let tex = &sheet.levels[lv];
     for y in iy0..iy1 {
         let yc = y as f32 + 0.5;
@@ -1059,7 +1059,9 @@ pub fn puff(t: &mut Tile, p: &Puff, sheet: &Sheet) {
         unsafe { waft(&mut t.col[o..o + n + 3], &t.dep[o..o + n + 3], n, at, &how, tex); }
     }
 }
-struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, veil: bool, light: [f32; 3], a: f32, keep: f32, soft: f32 }
+struct Drop { du: f32, dv: f32, dz: f32, bounds: [i32; 4], side: usize, veil: bool, /** How bright a light is that hides by dazzling, 0 for what hides by being there. */ glare: f32, light: [f32; 3], a: f32, keep: f32, soft: f32 }
+/// A light half as strong again as sunlit ground leaves half of what stands in it to be seen.
+const DAZZLE: f32 = 0.9;
 /// The film curve is nearly `HEAD * l / (l + KNEE)`. That can be turned round, so that the light behind a point of the picture
 /// is known again. New light joins it there, and one division brings both back to the scale of the screen.
 const HEAD: f32 = 1.08;
@@ -1135,7 +1137,10 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
                     let new = _mm_or_si128(_mm_slli_epi32::<16>(join(_mm_srli_epi32::<16>(old), light[0])), _mm_or_si128(_mm_slli_epi32::<8>(join(_mm_srli_epi32::<8>(old), light[1])), join(old, light[2])));
                     // The top byte stays as it is, or gathers opacity.
                     let top = _mm_srli_epi32::<24>(old);
-                    let top = if h.veil { _mm_min_epi32(_mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(top), left), _mm_mul_ps(fa, full))), low) } else { top };
+                    let top = if h.veil {
+                        let (stay, hide) = if h.glare > 0.0 { let m = _mm_mul_ps(more, _mm_set1_ps(h.glare)); let k = _mm_div_ps(m, _mm_add_ps(m, _mm_set1_ps(DAZZLE))); (_mm_sub_ps(one, k), k) } else { (left, fa) };
+                        _mm_min_epi32(_mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(top), stay), _mm_mul_ps(hide, full))), low)
+                    } else { top };
                     _mm_storeu_si128(cr.as_mut_ptr().add(i) as *mut _, _mm_blendv_epi8(old, _mm_or_si128(new, _mm_slli_epi32::<24>(top)), _mm_castps_si128(seen)));
                 }
             }
@@ -1151,11 +1156,13 @@ unsafe fn waft(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex
 /// The same thing pixel by pixel: for other processors and for checking the fast version.
 #[cfg(any(test, not(target_arch = "x86_64")))]
 fn waft_plain(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex: &[u64]) {
-    let [mut u, mut v, mut z] = at;
-    for (c, d) in cr[..n].iter_mut().zip(dr) {
+    // Places in the texture are whole numbers that advance by fours, exactly as in the fast version.
+    let place = |a: f32, d: f32, i: usize| (a + d * (i % 4) as f32).round_ties_even() as i32 + (d * 4.0) as i32 * (i / 4) as i32;
+    let mut z = at[2];
+    for (i, (c, d)) in cr[..n].iter_mut().zip(dr).enumerate() {
         let depth = (z - d) * h.soft;
         if depth > 0.0 {
-            let (su, sv) = ((u as i32).clamp(h.bounds[0], h.bounds[1]), (v as i32).clamp(h.bounds[2], h.bounds[3]));
+            let (su, sv) = (place(at[0], h.du, i).clamp(h.bounds[0], h.bounds[1]), place(at[1], h.dv, i).clamp(h.bounds[2], h.bounds[3]));
             let t = tex[(sv >> 16) as usize * h.side + (su >> 16) as usize].to_le_bytes().map(|b| b as i32);
             let (fx, fy) = (su >> 10 & 63, sv >> 10 & 63);
             let mix = |o: usize| ((t[o] * (64 - fx) + t[o + 1] * fx) * (64 - fy) + (t[o + 2] * (64 - fx) + t[o + 3] * fx) * fy) as f32 * TEXEL;
@@ -1163,11 +1170,12 @@ fn waft_plain(cr: &mut [u32], dr: &[f32], n: usize, at: [f32; 3], h: &Drop, tex:
             if fa > 0.0 {
                 let (more, left) = (fa * mix(4), 1.0 - fa * h.keep);
                 let top = *c >> 24;
-                let top = if h.veil { ((top as f32 * left + fa * 255.0) as u32).min(255) } else { top };
+                let (stay, hide) = if h.glare > 0.0 { let m = more * h.glare; (1.0 - m / (m + DAZZLE), m / (m + DAZZLE)) } else { (left, fa) };
+                let top = if h.veil { ((top as f32 * stay + hide * 255.0) as u32).min(255) } else { top };
                 *c = top << 24 | kindle(*c, left, h.light.map(|k| more * k));
             }
         }
-        u += h.du; v += h.dv; z += h.dz;
+        z += h.dz;
     }
 }
 
@@ -1232,7 +1240,7 @@ mod tests {
             let (side, cell) = (noise::SHEET >> lv, (noise::CELL >> lv) as f32);
             let (cx, cy) = (rng.below(4) as f32 * cell - 0.5, rng.below(4) as f32 * cell - 0.5);
             let bounds = [cx + 0.6, cx + cell - 0.6, cy + 0.6, cy + cell - 0.6].map(|v| (v * 65536.0) as i32);
-            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, veil: round % 2 == 0, light: std::array::from_fn(|_| rng.range(0.0, if round % 3 == 0 { 9.0 } else { 1.0 })), a: rng.f(), keep: rng.f(), soft: 1.0 / 0.004 };
+            let h = Drop { du: rng.range(-2.0, 2.0) * 65536.0, dv: rng.range(-2.0, 2.0) * 65536.0, dz: rng.range(-1e-5, 1e-5), bounds, side, veil: round % 2 == 0, glare: if round % 5 < 2 { rng.range(0.5, 9.0) } else { 0.0 }, light: std::array::from_fn(|_| rng.range(0.0, if round % 3 == 0 { 9.0 } else { 1.0 })), a: rng.f(), keep: rng.f(), soft: 1.0 / 0.004 };
             let n = 1 + rng.below(40);
             let at = [(cx + rng.f() * cell) * 65536.0, (cy + rng.f() * cell) * 65536.0, 0.02];
             let old: Vec<u32> = (0..n + 3).map(|_| (rng.below(1 << 24) | rng.below(256) << 24) as u32).collect();
@@ -1243,7 +1251,7 @@ mod tests {
             assert_eq!(fast[n..], old[n..], "the row ends where it should");
             for i in 0..n { for c in 0..4 {
                 let (f, p) = ((fast[i] >> (c * 8) & 255) as i32, (plain[i] >> (c * 8) & 255) as i32);
-                assert!((f - p).abs() <= 3, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
+                assert!((f - p).abs() <= 1, "round {round}, pixel {i} of {n}, channel {c}: {f} instead of {p}");
             } }
         }
     }
@@ -1256,7 +1264,7 @@ mod tests {
         let show = |l: f32| super::super::art::tone(l) * 255.0;
         for ground in [0.0f32, 0.01, 0.06, 0.2, 0.6, 1.4] { for a in [0.0, 0.01, 0.04, 0.15, 0.5, 1.0] { for keep in [0.0, 0.5, 1.0] {
             let light = [5.2, 1.25, 0.12];
-            let h = Drop { du: 0.0, dv: 0.0, dz: 0.0, bounds: [4 << 16, 9 << 16, 4 << 16, 9 << 16], side: noise::SHEET, veil: false, light, a, keep, soft: 1e9 };
+            let h = Drop { du: 0.0, dv: 0.0, dz: 0.0, bounds: [4 << 16, 9 << 16, 4 << 16, 9 << 16], side: noise::SHEET, veil: false, glare: 0.0, light, a, keep, soft: 1e9 };
             let old = show(ground) as u32;
             let mut c = [old << 16 | old << 8 | old; 7];
             unsafe { waft(&mut c, &[0.0; 7], 4, [5.0 * 65536.0, 5.0 * 65536.0, 1.0], &h, &sheet.levels[0]); }

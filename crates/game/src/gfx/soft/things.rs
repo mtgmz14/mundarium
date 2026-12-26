@@ -716,7 +716,7 @@ mod tests {
                 let a = rng.f() * std::f32::consts::TAU;
                 let r = dist * 0.36;
                 let at = [192.0 + rng.range(-r, r), 0.0, 192.0 + rng.range(-r, r) * 0.6];
-                (if far { lib.building_far(k, c, e) } else { lib.building(k, c, e, 0) }, Inst { pos: at, scale: 1.0, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [120, 60, 40, 0], anim: [0, 0, rng.below(255) as u8, 0], extra: [0, rng.below(255) as u8, 0, 0] })
+                (if far { lib.building_far(k, c, e, 0) } else { lib.building(k, c, e, 0) }, Inst { pos: at, scale: 1.0, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [120, 60, 40, 0], anim: [0, 0, rng.below(255) as u8, 0], extra: [0, rng.below(255) as u8, 0, 0] })
             }).collect();
             list.sort_by_key(|x| x.0);
             let models: Vec<Option<Model>> = (0..lib.meshes.len()).map(|i| list.iter().any(|x| x.0 == i).then(|| Model::new(&lib.meshes[i]))).collect();

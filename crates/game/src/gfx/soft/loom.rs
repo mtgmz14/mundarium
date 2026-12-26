@@ -193,6 +193,8 @@ pub struct Loom {
     slip: Vec2, far: f32,
     /// Rounds in which the camera moved.
     hop: usize,
+    /// Something flashes. Light that is gone in a moment has to be followed everywhere in every picture.
+    pub flash: bool,
     /// Processor time of the last picture in milliseconds: moving the old one, looking for changes, joining, handing over, living things and interface.
     pub spent: [f32; 5],
 }
@@ -371,7 +373,7 @@ impl Loom {
                     loud(&r.gain[o..o + lw + EDGE], &mut r.loud[(y - a) * (cols + 2) + 1..][..cols]);
                 }
                 // While everything moves, every other picture is soon enough for shadows and clouds.
-                let relit = still || (b + self.count).is_multiple_of(2);
+                let relit = still || self.flash || (b + self.count).is_multiple_of(2);
                 // Distrust spreads to the neighbours. A group of coarse points is busy if any of them or the next one has any.
                 r.doubt.resize((end - first) * lp, 0);
                 let groups = ((w - at.0).div_ceil(n) + 1).div_ceil(GROUP);
