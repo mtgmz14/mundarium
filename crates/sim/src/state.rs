@@ -47,10 +47,20 @@ impl World {
         let good: Vec<usize> = (0..COLOURS.len()).filter(|h| worth[*h] >= best * 0.85).collect();
         good[self.rng.below(good.len())] as u8
     }
+    /// A name for a town or a state that nobody mixes up with one in use.
+    pub(crate) fn new_name(&mut self, culture: Culture) -> String {
+        let mut name = String::new();
+        for k in 0..36 {
+            name = culture.place_name(self.rng.next() as u32);
+            let used = self.states.iter().map(|s| &s.1.name).chain(self.towns.iter().map(|t| &t.1.name));
+            // The longer the search, the less it takes: in the end it is enough that nobody else bears it.
+            if used.map(|n| alike(n, &name)).max().unwrap_or(0) <= k / 14 { break; }
+        }
+        name
+    }
     pub fn new_state(&mut self, culture: Culture, leader: Id) -> Id {
         let hue = self.new_colour(self.people.get(leader).map_or(Vec2::ZERO, |p| p.pos));
-        let mut name = String::new();
-        for _ in 0..16 { name = culture.place_name(self.rng.next() as u32 ^ 0x5a5a); if !self.states.iter().any(|(_, s)| s.name == name) && !self.towns.iter().any(|(_, t)| t.name == name) { break; } }
+        let name = self.new_name(culture);
         let mut known = Known::default();
         for t in match culture { Culture::Halmar => [Tech::Farming, Tech::Pottery], Culture::Tazgar => [Tech::Herding, Tech::Carpentry], Culture::Yrven => [Tech::Healing, Tech::Carpentry], Culture::Skarn => [Tech::Farming, Tech::Herding] } { known.add(t); }
         let emblem = self.rng.next() as u16;
@@ -65,8 +75,7 @@ impl World {
     fn fall(&mut self, id: Id) {
         let s = &self.states[id];
         let years = ((self.tick - s.founded) / YEAR) as u32;
-        let (name, peak, known, epoch) = (s.name.clone(), s.peak, s.known, s.epoch);
-        let _ = (known, epoch);
+        let (name, peak) = (s.name.clone(), s.peak);
         let pos = self.chronicle.entries.iter().rev().find(|e| e.state == id).map(|e| e.pos).unwrap_or_default();
         self.note(pos, if peak >= 5 || years > 220 { 4 } else if peak >= 2 || years > 60 { 3 } else { 2 }, id, Fact::StateFell { state: name, years });
         self.tally.fallen += 1;
@@ -666,11 +675,10 @@ impl World {
         // After a disaster people cling to their own, but blame a stranger.
         let kin = if t.culture == s.culture { t.dread * 0.07 } else { 0.0 };
         let want = 0.60 * (1.0 - t.mood) + 0.18 * (0.6 - mood) + t.hunger * 0.28 - kin + if cap { 0.0 } else { far + over + alien + old } + weary * 0.14 + rule - guard - if s.known.has(Tech::Law) { 0.05 } else { 0.0 } + if t.discord > self.tick { 0.55 } else { 0.0 } - 0.06;
-        let (state, culture, pos, mine, founded) = (t.state, t.culture, t.pos, s.culture, t.founded);
+        let (state, pos, founded) = (t.state, t.pos, t.founded);
         let u = lerp(t.unrest, want.clamp(0.0, 1.2), 0.035);
         self.towns[id].unrest = u;
         if self.tick - founded < YEAR * 8 { return; }
-        let _ = (culture, mine);
         if cap { if u > 0.70 && pop > 20.0 && self.rng.chance(0.03) { self.coup(state, id, pos); } }
         else if u > 0.60 && pop > 22.0 && self.rng.chance(0.028 * (1.0 + (u - 0.6) * 5.0)) { self.revolt(id); }
     }

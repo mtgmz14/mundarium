@@ -3,6 +3,7 @@ use crate::chronicle::{Fate, Peril};
 use crate::culture::Culture;
 use crate::map::*;
 use crate::path::{PAVED, PITCH};
+use crate::streets;
 use crate::model::*;
 use crate::util::*;
 use crate::world::World;
@@ -411,19 +412,25 @@ impl World {
                 // Fords are forgotten when nobody wades there any more.
                 let wear = self.map.wear[c];
                 if wear > 0 && self.map.road[c] == 0 { self.map.wear[c] = wear.saturating_sub(self.rng.round(0.6 + wear as f32 * 0.045) as u8); }
+                if self.map.road[c] != 0 && crate::bridge::over_water(&self.map, c) && self.rng.chance(0.10) { self.mind_bridge(c); }
                 continue;
             }
             let wear = self.map.wear[c];
             if wear > 0 {
                 let k = self.rng.round(0.6 + wear as f32 * 0.045) as u8;
                 self.map.wear[c] = wear.saturating_sub(k);
-                // Paths are lines, not fields of mud: a cell with paths all around it stays trodden grass.
-                if wear > 105 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.pitch(c) < PITCH && self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).count() < 4 { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
+                // Paths are lines, not fields of mud: beside a path the grass is trodden, but no second one comes into being.
+                if wear > 105 && self.map.road[c] == 0 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.pitch(c) < PITCH && !streets::beaten(&self.map, c) { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
                 if self.map.road[c] == 1 && self.map.wear[c] < 18 && self.rng.chance(0.20) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
                 if (wear / 16) != (self.map.wear[c] / 16) { dirty |= DIRTY_GROUND; }
             }
             // Paved roads that nobody uses any more fall apart as well, only slower. Bridges stand.
             else if self.map.road[c] != 0 && self.rng.chance(if self.map.road[c] == 1 { 0.10 } else { 0.012 }) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
+            // Of ways side by side the least used one goes. Slabs that lie alone are carried off.
+            if self.map.road[c] != 0 && self.rng.chance(0.4) {
+                if streets::needless(&self.map, c) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
+                else if self.map.road[c] > 1 && !streets::paved_by(&self.map, c, 2) { self.map.road[c] = 1; dirty |= DIRTY_GROUND; }
+            }
             // Slabs do not stay on a steep slope, and nothing at all on a rock face.
             if self.map.road[c] != 0 && self.map.depth(c) <= 0.0 && self.map.pitch(c) > if self.map.road[c] > 1 { PAVED + 0.12 } else { PITCH + 0.5 } && self.rng.chance(0.25) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
             if self.map.scorch[c] > 0 {

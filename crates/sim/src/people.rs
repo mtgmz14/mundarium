@@ -85,7 +85,7 @@ impl World {
         if self.rng.chance(frail * dt) { self.kill(id, if age < span * 0.80 { Fate::Sudden } else { Fate::Age }); return; }
 
         // Swept into deep water: swim for the nearest shore.
-        if self.map.depth(c) > 0.75 && !self.map.on_road(pos) && !matches!(plan, Plan::Trade | Plan::Party | Plan::Fight) && !self.people[id].inside {
+        if self.map.depth(c) > 0.75 && !self.map.on_road(pos) && !matches!(plan, Plan::Trade | Plan::Net | Plan::Party | Plan::Fight) && !self.people[id].inside {
             // Whoever crosses on purpose knows where to go, and gets cold all the same.
             if plan == Plan::Swim && !self.people[id].path.is_empty() { self.hurt(id, 3.0, Fate::Peril(Peril::Flood)); return; }
             let shore = self.map.disc(pos, 9.0).into_iter().filter(|&(i, _)| self.map.depth(i) < 0.4).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -95,10 +95,10 @@ impl World {
         }
         // Danger underfoot outranks everything else.
         if self.map.fire[c] > 0 || self.map.gas[c] > 0.05 || self.map.flood[c] > 0.4 || self.map.lava[c] > 0.02 {
-            if !matches!(plan, Plan::Flee | Plan::Party | Plan::Fight) { let q = pos + self.in_disc(1.0); self.flee(id, q, 40); }
+            if !matches!(plan, Plan::Flee | Plan::Party | Plan::Fight) && !self.aboard(&self.people[id]) { let q = pos + self.in_disc(1.0); self.flee(id, q, 40); }
         }
         if age > 16.0 && spouse.none() && self.rng.chance(0.055) { self.court(id, age, female); }
-        if female && spouse.some() && (17.0..=43.0).contains(&age) { self.maybe_child(id, age, town, tblessed, dt); }
+        if female && spouse.some() && (17.0..=culture.traits().bears - 1.0).contains(&age) { self.maybe_child(id, age, town, tblessed, dt); }
     }
 
     /// Returns true when the patient dies.
@@ -189,7 +189,8 @@ impl World {
         let roof = if room > 0 { 1.0 } else { 0.35 };
         let modern = [1.0, 1.0, 0.95, 0.80, 0.58][known.epoch() as usize];
         let settled = if self.map.rad[self.map.cell(p.pos)] > 40 { 0.15 } else { 1.0 };
-        let chance = 0.40 * p.culture.traits().fertility * food * roof * modern * settled * smooth(44.0, 34.0, age) * (0.6 + p.mood * 0.6) * if blessed { 1.7 } else { 1.0 };
+        let kin = p.culture.traits();
+        let chance = 0.40 * kin.fertility * food * roof * modern * settled * smooth(kin.bears, kin.bears - 10.0, age) * (0.6 + p.mood * 0.6) * if blessed { 1.7 } else { 1.0 };
         if !self.rng.chance(chance * dt) { return; }
         // Narrow streets and a crowded country make small families. Towns stop growing long before they swallow the woods between them.
         let crowd = (n / self.ease(town)).max(self.press(t.pos)).powi(4);
@@ -263,14 +264,7 @@ impl World {
             }
             Plan::Sleep => { let p = &mut self.people[id]; p.inside = false; p.tired = 0.0; self.done(id); }
             Plan::Work => self.work_on(id, here),
-            Plan::Haul => {
-                if let Some((g, n)) = self.people[id].load.take() {
-                    let t = self.people[id].town;
-                    if let Some(t) = self.towns.get_mut(t) { t.stock[g as usize] += n; if g == Good::Food { t.food_in[0] += n; } }
-                    self.people[id].purse += 0.05;
-                }
-                self.done(id);
-            }
+            Plan::Haul => self.unload(id),
             // A crowd on the square has more to talk about than two neighbours.
             Plan::Meet if p.stage == 2 => { let n = 200 + self.rng.below(140) as u64; self.wait(id, n, Act::Talk); self.people[id].stage = 1; }
             Plan::Stroll | Plan::Meet | Plan::Pray => {
@@ -286,6 +280,66 @@ impl World {
             Plan::Douse => self.douse(id, here),
             Plan::Join => { let c = p.cell as usize; if !here && p.stage < 3 { let s = p.stage + 1; self.go(id, c, Plan::Join, s); } else { self.done(id); } }
             Plan::Trade => self.trade_on(id, here),
+            Plan::Net => self.net_on(id),
+        }
+    }
+    /// Puts what was carried into the store of the town.
+    fn unload(&mut self, id: Id) {
+        if let Some((g, n)) = self.people[id].load.take() {
+            let t = self.people[id].town;
+            if let Some(t) = self.towns.get_mut(t) { t.stock[g as usize] += n; if g == Good::Food { t.food_in[0] += n; } }
+            self.people[id].purse += 0.05;
+        }
+        self.done(id);
+    }
+    /// In a boat on the water: neither fear nor duty reaches anybody there before they are ashore again.
+    pub(crate) fn aboard(&self, p: &Person) -> bool {
+        matches!(p.plan, Plan::Trade | Plan::Net) && { let c = self.map.cell(p.pos); self.map.water[c] - self.map.height[c] > FORD && !self.map.on_road(p.pos) }
+    }
+    /// Puts out to where the water is wide and deep. Rivers and ponds are fished from the bank.
+    fn put_out(&mut self, id: Id, town: Id, pos: Vec2) -> bool {
+        let n = self.towns[town].shore.len();
+        let from = self.map.center(self.towns[town].shore[self.rng.below(n)] as usize);
+        let heart = self.towns[town].pos;
+        for _ in 0..5 {
+            let q = from + self.in_disc(9.0) + (from - heart).normalize_or_zero() * 6.0;
+            if !self.map.inside(q) { continue; }
+            let c = self.map.cell(q);
+            let open = |c: usize, least: f32| self.map.water[c] - self.map.height[c] > least && self.map.flow[c] == [0, 0];
+            if !open(c, 0.9) || self.map.neighbors8(c).any(|n| !open(n, FORD)) { continue; }
+            // The way there leads over water all along, or somebody would search for it in vain.
+            let far = from.distance(q);
+            if !(1..far as usize).all(|k| k < 2 || open(self.map.cell(from.lerp(q, k as f32 / far)), 0.2)) { continue; }
+            let Some(path) = self.route(pos, c, true, false) else { continue };
+            let now = self.tick;
+            let p = &mut self.people[id];
+            (p.path, p.plan, p.stage, p.cell, p.until, p.inside) = (path, Plan::Net, 0, c as u32, now + 1, false);
+            return true;
+        }
+        false
+    }
+    /// The nets go down, come up again and the boat turns home.
+    fn net_on(&mut self, id: Id) {
+        let (stage, town, pos) = { let p = &self.people[id]; (p.stage, p.town, p.pos) };
+        match stage {
+            0 if self.aboard(&self.people[id]) => { let n = 90 + self.rng.below(50) as u64; self.wait(id, n, Act::Fish); self.people[id].stage = 1; }
+            1 => {
+                let known = self.towns.get(town).and_then(|t| self.states.get(t.state)).map_or(Known::default(), |s| s.known);
+                self.people[id].load = Some((Good::Food, known.catch() * 1.7 * self.rng.range(0.6, 1.3)));
+                self.fx.push(Fx::Splash(pos, 0.3));
+                let store = self.store(town, pos, true).and_then(|b| self.door(b)).unwrap_or(self.towns[town].pos);
+                let c = self.map.cell(store);
+                let now = self.tick;
+                let path = self.route(pos, c, true, false);
+                let p = &mut self.people[id];
+                match path {
+                    Some(path) => { p.path = path; p.stage = 2; p.cell = c as u32; p.until = now + 1; }
+                    // The way home is cut off. Half of the catch still gets there, as with everybody else who carries something.
+                    None => { let n = p.load.take().map_or(0.0, |l| l.1 * 0.5); let t = &mut self.towns[town]; t.stock[0] += n; t.food_in[0] += n; self.head_home(id); }
+                }
+            }
+            2 => self.unload(id),
+            _ => self.done(id),
         }
     }
 
@@ -444,7 +498,7 @@ impl World {
     pub(crate) fn rally(&mut self, town: Id) {
         if !self.towns.has(town) { return; }
         let (at, now) = (self.square(town), self.tick);
-        let free = |p: &Person| p.party.none() && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Join | Plan::Douse);
+        let free = |p: &Person| p.party.none() && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Net | Plan::Join | Plan::Douse);
         let folk: Vec<Id> = self.towns[town].people.iter().copied().filter(|&p| free(&self.people[p])).take(40).collect();
         for id in folk { let to = at + self.in_disc(3.2); let c = self.dry(to, at); self.people[id].goal = Id::NONE; self.go(id, c, Plan::Meet, 2); }
         self.fx.push(Fx::Cheer(at));
@@ -458,15 +512,17 @@ impl World {
         self.map.disc(p, 2.6).into_iter().filter(|x| good(x.0)).min_by(|a, b| a.1.total_cmp(&b.1)).map_or_else(|| self.map.cell(or), |x| x.0)
     }
 
+    /// The nearest place of the town where goods are kept.
+    fn store(&self, town: Id, pos: Vec2, food: bool) -> Option<Id> {
+        self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && (b.kind == Kind::Hall || (food && b.kind == Kind::Granary) || (!food && b.kind == Kind::Market))))
+            .min_by(|&a, &b| self.buildings[a].pos.distance_squared(pos).total_cmp(&self.buildings[b].pos.distance_squared(pos)))
+    }
     pub fn haul(&mut self, id: Id) {
         let p = &self.people[id];
         let (pos, town) = (p.pos, p.town);
         let food = p.load.is_some_and(|l| l.0 == Good::Food);
-        let t = &self.towns[town];
-        let store = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && (b.kind == Kind::Hall || (food && b.kind == Kind::Granary) || (!food && b.kind == Kind::Market))))
-            .min_by(|&a, &b| self.buildings[a].pos.distance_squared(pos).total_cmp(&self.buildings[b].pos.distance_squared(pos)));
         let load = self.people[id].load;
-        let ok = match store { Some(b) => self.go_to_building(id, b, Plan::Haul, 0), None => { let c = self.map.cell(t.pos); self.go(id, c, Plan::Haul, 0) } };
+        let ok = match self.store(town, pos, food) { Some(b) => self.go_to_building(id, b, Plan::Haul, 0), None => { let c = self.map.cell(self.towns[town].pos); self.go(id, c, Plan::Haul, 0) } };
         // If the way back is blocked the goods still count; only the walk is lost.
         if !ok && let Some((g, n)) = load { let t = &mut self.towns[town]; t.stock[g as usize] += n * 0.5; if g == Good::Food { t.food_in[0] += n * 0.5; } }
     }
@@ -509,6 +565,7 @@ impl World {
             Job::Fisher => {
                 let n = self.towns[town].shore.len();
                 if n == 0 { return self.find_work(id, Job::Forager, pos, town, tpos, radius); }
+                if self.knows(self.towns[town].state, Tech::Sailing) && self.rng.chance(0.65) && self.put_out(id, town, pos) { return true; }
                 // Rather from the bank than up to the waist in the water.
                 let c = (0..4).map(|_| self.towns[town].shore[self.rng.below(n)] as usize).min_by(|&a, &b| self.map.depth(a).total_cmp(&self.map.depth(b))).unwrap();
                 self.go(id, c, Plan::Work, 3)
@@ -543,7 +600,8 @@ impl World {
                 let need_ore = { let t = &self.towns[town]; t.stock[Good::Ore as usize] < t.stock[Good::Stone as usize] * 0.8 + 6.0 };
                 let mut pick = self.towns[town].quarry[self.rng.below(n)] as usize;
                 for _ in 0..6 { if (self.map.ore[pick] != 0 && self.map.ore_left[pick] > 0) == need_ore { break; } pick = self.towns[town].quarry[self.rng.below(n)] as usize; }
-                self.go(id, pick, Plan::Work, 6)
+                // Where the way to the rocks is cut off, there is still something to pick on this side.
+                self.go(id, pick, Plan::Work, 6) || self.find_work(id, Job::Forager, pos, town, tpos, radius)
             }
             Job::Builder => {
                 let t = &self.towns[town];
@@ -637,7 +695,8 @@ impl World {
             0 => {
                 let season = self.season();
                 let better = known.farm() + tools * 0.30 + match culture { Culture::Halmar => 0.20, Culture::Skarn => 0.20, _ => 0.0 };
-                let rest = if known.has(Tech::Rotation) { 1 } else { 2 };
+                // Clover gives back what grain takes away, up to a point.
+                let (rest, least_soil) = if known.has(Tech::Rotation) { (1, 105) } else { (2, 0) };
                 let year = self.yield_of_the_year();
                 let mut first = false;
                 if let Some(f) = self.fields.get_mut(goal) {
@@ -647,7 +706,7 @@ impl World {
                         let mut sum = 0.0;
                         // Whoever lives among rocks carries soil up to the terraces by the basket.
                         let least = if culture == Culture::Skarn { 0.46 } else { 0.0 };
-                        for &c in &f.cells { let c = c as usize; sum += 0.35 + (self.map.fert[c] as f32 / 255.0).max(least) * 0.95; self.map.fert[c] = self.map.fert[c].saturating_sub(rest); }
+                        for &c in &f.cells { let c = c as usize; sum += 0.35 + (self.map.fert[c] as f32 / 255.0).max(least) * 0.95; if self.map.fert[c] > least_soil { self.map.fert[c] = self.map.fert[c].saturating_sub(rest); } }
                         load = Some((Good::Food, sum * 4.5 * f.grown.min(1.05) * better * year));
                         first = true;
                         // The same hands put the winter seed into the ground; it sleeps under the snow until spring.
@@ -660,7 +719,7 @@ impl World {
             1 => {
                 // Nobody knows the forest like those who never cut it.
                 let garden = culture == Culture::Yrven && self.map.tree[cell] != 0;
-                let v = self.forage(cell) * if garden { 1.35 * known.garden() } else { 1.0 };
+                let v = self.forage(cell) * if garden { 1.35 * known.garden() } else if culture == Culture::Yrven { 1.0 } else { known.orchard() };
                 // They sow what they eat, and so the woods around their towns grow thicker with the years.
                 if culture == Culture::Yrven && self.rng.chance(0.4) { let q = pos + self.in_disc(5.0); if self.map.inside(q) { let c = self.map.cell(q); self.sprout(c, 6.0); } }
                 self.map.grass[cell] = self.map.grass[cell].saturating_sub(if garden { 30 } else { 55 }); self.map.mark(cell, DIRTY_GROUND); load = Some((Good::Food, v * (1.0 + tools * 0.2))); }
@@ -680,7 +739,7 @@ impl World {
                     }
                 }
             }
-            3 => { let best = 23.0 + if known.has(Tech::Sailing) { 4.0 } else { 0.0 } + if known.has(Tech::Navigation) { 6.0 } else { 0.0 } + if known.has(Tech::Steam) { 12.0 } else { 0.0 }; load = Some((Good::Food, best * self.rng.range(0.6, 1.3))); self.fx.push(Fx::Splash(pos, 0.3)); }
+            3 => { load = Some((Good::Food, known.catch() * self.rng.range(0.6, 1.3))); self.fx.push(Fx::Splash(pos, 0.3)); }
             4 => { let t = &mut self.towns[town]; let n = t.milk.min(if culture == Culture::Skarn { 29.0 } else { 23.0 }); t.milk -= n; if n > 1.0 { load = Some((Good::Food, n)); if n > 15.0 { t.stock[Good::Wares as usize] += 0.12; } } }
             5 => {
                 let t = self.map.tree[cell];
@@ -772,7 +831,7 @@ impl World {
     pub fn call_buckets(&mut self, c: usize) {
         let p = self.map.center(c);
         let now = self.tick;
-        let who = self.crowd.near(p, 13.0).into_iter().filter(|&(s, d)| d > 1.0 && self.people.at(s as usize).is_some_and(|q| q.party.none() && !matches!(q.plan, Plan::Douse | Plan::Fight | Plan::Flee | Plan::Party) && q.age(now) > 13.0 && !q.is(tr::TIMID))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let who = self.crowd.near(p, 13.0).into_iter().filter(|&(s, d)| d > 1.0 && self.people.at(s as usize).is_some_and(|q| q.party.none() && !matches!(q.plan, Plan::Douse | Plan::Fight | Plan::Flee | Plan::Party) && !self.aboard(q) && q.age(now) > 13.0 && !q.is(tr::TIMID))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         let Some(id) = who.and_then(|w| self.people.id_at(w.0 as usize)) else { return };
         let from = self.people[id].pos;
         let spot = p + (from - p).normalize_or(Vec2::X) * 1.6;
@@ -805,14 +864,14 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let here = map.cell(p.pos);
     let last = p.path.len() == 1;
     // Everyone keeps to a slightly different line, so that crowds do not merge into one figure. A bridge is narrow, though.
-    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if map.road[c] != 0 && map.depth(c) > SHALLOW { 0.24 } else { 0.55 };
+    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if map.road[c] != 0 && crate::bridge::over_water(map, c) { 0.24 } else { 0.55 };
     let aim = off(next);
     let d = aim - p.pos;
     let l = d.length();
     let bridge = map.on_road(p.pos);
     let wet = if bridge { 0.0 } else { map.depth(here) };
-    // Boats of traders wait on rivers and seas, and they pass below bridges; everybody else has to swim.
-    let sails = p.plan == Plan::Trade && map.water[here] - map.height[here] > FORD && (!bridge || p.act == Act::Sail && map.road[next] == 0);
+    // Boats of traders and fishers wait on rivers and seas, and they pass below bridges; everybody else has to swim.
+    let sails = matches!(p.plan, Plan::Trade | Plan::Net) && map.water[here] - map.height[here] > FORD && (!bridge || p.act == Act::Sail && map.road[next] == 0);
     let mut v = PACE * p.culture.traits().walk;
     v *= match map.road[here] { 0 => if map.tree[here] != 0 { 0.82 } else { 0.95 }, 1 => 1.12, 2 => 1.28, _ => 1.5 };
     if sails { v *= 1.35; } else if wet > FORD { v *= 0.42; } else if wet > 0.1 { v *= 0.6; }
@@ -835,7 +894,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     p.act = if sails { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
     let c = map.cell(p.pos);
     if c != here {
-        if map.depth(c) > FORD + 0.35 && !matches!(p.plan, Plan::Trade | Plan::Swim) && map.depth(here) <= FORD && !map.on_road(p.pos) { p.pos = p.prev; p.path.clear(); return true; }
+        if map.depth(c) > FORD + 0.35 && !matches!(p.plan, Plan::Trade | Plan::Net | Plan::Swim) && map.depth(here) <= FORD && !map.on_road(p.pos) { p.pos = p.prev; p.path.clear(); return true; }
         if map.depth(c) <= 0.05 && map.occ[c] == 0 && map.crop[c] == 0 {
             let w = map.wear[c];
             map.wear[c] = w.saturating_add(if w > 120 { 1 } else { 2 });

@@ -1,4 +1,5 @@
 //! A* over cells. Prefers roads, avoids water, cliffs, fire and other people's houses.
+use crate::bridge::bridged;
 use crate::map::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -13,7 +14,7 @@ pub const SWUM: usize = 14;
 /// Nobody lays a road up anything steeper, in height per cell.
 pub const PITCH: f32 = 1.25;
 /// Slabs lie where a cart could be drawn up. On steeper ground a road stays a trodden path.
-pub const PAVED: f32 = 0.90;
+pub const PAVED: f32 = 0.70;
 
 /// What a search knows about a cell; small enough that a neighbour costs one look into memory.
 #[derive(Clone, Copy, Default)]
@@ -40,11 +41,11 @@ pub enum Way { Foot, Sail, Build, Swim }
 pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let road = map.road[c];
     let deep = map.depth(c);
-    if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < 1.9 => 7.0, Way::Swim => 9.0, _ => BLOCKED }; }
+    if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < crate::bridge::PILES => 7.0, Way::Swim => 9.0, _ => BLOCKED }; }
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.
-        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 6.0 + deep * 12.0 }; }
+        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 8.0 + deep * 14.0 }; }
         k += match map.biome(c) { Biome::Swamp => 0.9, Biome::Snow => 0.7, Biome::Rock => 0.6, Biome::Desert | Biome::Beach => 0.2, _ => 0.0 };
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;
@@ -112,7 +113,9 @@ impl Pather {
                 if steep > if way == Way::Build { PITCH } else { 2.3 } && map.road[i] == 0 { continue; }
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
-                let g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 6.0) * long;
+                let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 6.0) * long;
+                // A bridge is worth a long way round, and it runs straight from one bank to the other.
+                if way == Way::Build { g += match (map.road[c] == 0 && bridged(map, c), map.road[i] == 0 && bridged(map, i)) { (false, true) => 14.0, (true, _) if here.mark & 15 != k as u32 => 7.0, _ => 0.0 }; }
                 if g < to.g - 1e-4 {
                     self.node[i].g = g;
                     self.node[i].mark = tag | k as u32;

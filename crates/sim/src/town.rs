@@ -4,6 +4,7 @@ use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
 use crate::path::{PAVED, PITCH, SHALLOW, Way};
+use crate::streets::paved_by;
 use crate::people::RATION;
 use crate::util::*;
 use crate::world::World;
@@ -91,8 +92,7 @@ impl World {
         town
     }
     pub fn new_town(&mut self, culture: Culture, state: Id, pos: Vec2, folk: Vec<Id>, colony: bool) -> Id {
-        let mut name = String::new();
-        for _ in 0..12 { name = culture.place_name(self.rng.next() as u32); if !self.towns.iter().any(|(_, t)| t.name == name) { break; } }
+        let name = self.new_name(culture);
         let angle = self.rng.range(0.0, std::f32::consts::TAU);
         let epoch = self.states.get(state).map_or(0, |s| s.epoch);
         let id = self.towns.add(Town {
@@ -152,18 +152,20 @@ impl World {
             self.map.owner[c] = slot;
             self.map.mark(c, DIRTY_GROUND);
         }
-        let cells = self.map.disc(pos, r + 12.0);
-        let (mut shore, mut quarry) = (vec![], vec![]);
+        // Nobody goes to the far end of the land for what lies at the door: the nearest banks and rocks come first.
+        let mut cells = self.map.disc(pos, r + 12.0);
+        cells.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let (mut shore, mut stone, mut ore) = (vec![], vec![], vec![]);
         let home = self.land[self.map.cell(pos)];
         for (c, _) in cells {
             if self.map.depth(c) > 0.4 || self.land[c] != home { continue; }
-            if shore.len() < 40 && self.map.neighbors4(c).any(|n| self.map.depth(n) > 0.35 && self.map.biome(n).water()) { shore.push(c as u32); }
-            let ore = self.map.ore[c] != 0 && self.map.ore_left[c] > 0;
-            if (ore || self.map.biome(c) == Biome::Rock) && quarry.len() < 60 && self.map.occ[c] == 0 { quarry.push(c as u32); if ore { quarry.push(c as u32); } }
+            if shore.len() < 80 && self.map.neighbors4(c).any(|n| self.map.depth(n) > 0.35 && self.map.biome(n).water()) { shore.push(c as u32); }
+            if self.map.occ[c] != 0 { continue; }
+            if self.map.ore[c] != 0 && self.map.ore_left[c] > 0 { if ore.len() < 24 { ore.push(c as u32); } } else if self.map.biome(c) == Biome::Rock && stone.len() < 24 { stone.push(c as u32); }
         }
         let t = &mut self.towns[id];
-        t.shore = shore;
-        t.quarry = quarry;
+        t.shore = { let k = if shore.len() > 40 { 2 } else { 1 }; shore.into_iter().step_by(k).collect() };
+        t.quarry = stone.into_iter().chain(ore).collect();
     }
 
     // ---- the regular council -----------------------------------------------------------------------------
@@ -279,11 +281,15 @@ impl World {
             let hands = (t.fields.len() as f32 / 1.30).max(1.0);
             give(Job::Farmer, hands, land as f32 * 3.0 * (known.farm() + tools * 0.3) / hands, &mut want);
         }
-        give(Job::Fisher, (t.shore.len() as f32 / 4.0).min(n * 0.25), 30.0 * good, &mut want);
+        // Boats find more room on the water than people with rods on the bank.
+        let boats = 1.0 + [Tech::Sailing, Tech::Navigation, Tech::Steam].iter().filter(|&&k| known.has(k)).count() as f32 * 0.6;
+        let nets = (t.shore.len() as f32 / 4.0 * boats).min(n * (0.18 + 0.06 * boats));
+        give(Job::Fisher, nets, known.catch() * 1.3 * good, &mut want);
         let game = self.herd.near(t.pos, t.radius + 22.0).iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.town.none())).count() as f32;
         give(Job::Hunter, (game / 5.0).min(n * if t.culture == Culture::Yrven { 0.22 } else { 0.12 }), 26.0, &mut want);
-        give(Job::Forager, n, 25.0 * good, &mut want);
+        give(Job::Forager, n, 25.0 * good * if t.culture == Culture::Yrven { 1.0 } else { known.orchard() }, &mut want);
 
+        let threat = self.states.get(t.state).map_or(0.0f32, |s| { let war = self.wars.iter().any(|w| w.a == t.state || w.b == t.state); let foe = s.relations.iter().map(|r| -r.opinion).fold(0.0, f32::max); (if war { 0.7 } else { 0.0 }) + (foe / 160.0).max(0.0) });
         let sites = t.buildings.iter().filter(|&&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 || b.hp < 0.8)).count() as f32;
         let great = t.buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Wonder && b.done < 1.0));
         want[Job::Builder as usize] = (1.0 + sites * 1.3 + if great { 5.0 } else { 0.0 }).min(1.0 + n * 0.18);
@@ -291,7 +297,9 @@ impl World {
         want[Job::Woodcutter as usize] = if wood < 14.0 + pop * 0.35 { 1.0 + n * 0.13 } else if wood < 40.0 + pop { n * 0.06 } else { 0.0 };
         if !t.quarry.is_empty() {
             let (stone, ore) = (t.stock[Good::Stone as usize], t.stock[Good::Ore as usize]);
-            let (short, plenty) = (stone < 12.0 + pop * 0.35 || ore < 5.0 + pop * 0.12, stone > 60.0 + pop * 2.0 && ore > 8.0 + pop * 0.25);
+            // A wall swallows more stone than all the houses of the town.
+            let wall = if !t.ring.is_empty() || !t.walled && matches!(t.culture, Culture::Skarn | Culture::Halmar) && known.has(Tech::Masonry) && pop > 80.0 && threat > 0.15 { pop * 1.2 } else { 0.0 };
+            let (short, plenty) = (stone < 12.0 + pop * 0.35 + wall || ore < 5.0 + pop * 0.12, stone > 60.0 + pop * 2.0 && ore > 8.0 + pop * 0.25);
             want[Job::Miner as usize] = n * if t.culture == Culture::Skarn { 0.15 } else { 0.05 } * if short { 1.3 } else if plenty { 0.15 } else { 0.4 };
         }
         if known.has(Tech::Bronze) { want[Job::Smith as usize] = ((count(Kind::Smithy) + count(Kind::Factory)) * 3.0).min(t.stock[Good::Ore as usize] / 2.0).min(n * 0.12); }
@@ -299,7 +307,6 @@ impl World {
         want[Job::Trader as usize] = if known.has(Tech::Wheel) || count(Kind::Market) > 0.0 { (0.8 + pop / 42.0) * (1.0 + 0.5 * count(Kind::Market)).min(2.0) } else if pop > 45.0 || (t.culture == Culture::Skarn && pop > 20.0) { 1.0 } else { 0.0 };
         want[Job::Scholar as usize] = if count(Kind::School) > 0.0 { (n * 0.05).max(1.0) * if t.culture == Culture::Yrven { 1.3 } else { 1.0 } } else if pop > 26.0 { 1.0 } else { 0.0 };
         if known.has(Tech::Healing) { want[Job::Healer as usize] = pop / 55.0 + if t.sick > 2 { 1.0 } else { 0.0 }; }
-        let threat = self.states.get(t.state).map_or(0.0f32, |s| { let war = self.wars.iter().any(|w| w.a == t.state || w.b == t.state); let foe = s.relations.iter().map(|r| -r.opinion).fold(0.0, f32::max); (if war { 0.7 } else { 0.0 }) + (foe / 160.0).max(0.0) });
         if pop > 18.0 { want[Job::Soldier as usize] = n * (0.025 + 0.10 * threat.min(1.0)) * t.culture.traits().aggression.max(0.8); }
 
         // Food first; the other trades share what is left.
@@ -316,8 +323,11 @@ impl World {
             let spare = room - rest;
             let wild = [0.55, 0.50, 0.36, 0.20, 0.10][known.epoch() as usize];
             let shops = count(Kind::Craft) + count(Kind::Factory) * 2.0;
-            let craft = if shops > 0.0 { ((0.70 - wild) * spare).min(shops * 5.0) } else { 0.0 };
-            want[Job::Woodcutter as usize] += spare * 0.12; want[Job::Builder as usize] += spare * 0.13; want[Job::Artisan as usize] += craft; want[Job::Forager as usize] += spare * 0.70 - craft;
+            let craft = if shops > 0.0 { ((0.70 - wild) * spare).min(shops * 6.0) } else { 0.0 };
+            // By the sea half of them would rather fish.
+            let idle = spare * 0.70 - craft;
+            let afloat = (nets - want[Job::Fisher as usize]).clamp(0.0, idle * if boats > 1.0 { 0.5 } else { 0.2 });
+            want[Job::Woodcutter as usize] += spare * 0.12; want[Job::Builder as usize] += spare * 0.13; want[Job::Artisan as usize] += craft; want[Job::Fisher as usize] += afloat; want[Job::Forager as usize] += idle - afloat;
         }
 
         let mut have = [0i32; JOBS];
@@ -429,8 +439,8 @@ impl World {
     fn new_field(&mut self, id: Id) {
         let t = &self.towns[id];
         let (pos, r, slot, yrven, epoch) = (t.pos, t.radius, id.slot() as u16, t.culture == Culture::Yrven, t.epoch);
-        // Mountain folk lay their fields in terraces.
-        let steep = if t.culture == Culture::Skarn { 0.95 } else { 0.62 };
+        // Mountain folk lay their fields in terraces. Others learn it when the good land runs out.
+        let steep = if t.culture == Culture::Skarn { 0.95 } else { 0.62 + 0.06 * epoch as f32 };
         let mut best = (0.10, 0usize);
         for _ in 0..26 {
             let a = self.rng.f() * std::f32::consts::TAU;
@@ -504,7 +514,7 @@ impl World {
         if n(Kind::Granary) < (pop / 85.0).floor() + (pop > 22.0) as i32 as f32 && (known.has(Tech::Pottery) || pop > 40.0) { list.push((if years > 0.6 { 2.8 } else { 1.6 }, Kind::Granary)); }
         if known.has(Tech::Bronze) && n(Kind::Smithy) < (pop / 130.0).ceil() && !t.quarry.is_empty() && pop > 24.0 { list.push((2.2, Kind::Smithy)); }
         if known.has(Tech::Bronze) && n(Kind::Mine) < 1.0 && t.quarry.iter().any(|&c| self.map.ore[c as usize] != 0) && pop > 30.0 { list.push((2.1, Kind::Mine)); }
-        if pop > 34.0 && n(Kind::Craft) < (pop / 120.0).ceil() { list.push((1.5, Kind::Craft)); }
+        if pop > 34.0 && n(Kind::Craft) < (pop / (120.0 - 12.0 * known.epoch() as f32)).ceil() { list.push((1.5, Kind::Craft)); }
         if pop > 46.0 && n(Kind::Market) < (pop / 260.0).ceil() { list.push((1.7, Kind::Market)); }
         if pop > 38.0 + t.dread * -14.0 && n(Kind::Shrine) < (pop / 220.0).ceil() { list.push((1.3 + t.awe + t.dread, Kind::Shrine)); }
         if known.has(Tech::Writing) && pop > 52.0 && n(Kind::School) < (pop / 230.0).ceil() { list.push((1.6, Kind::School)); }
@@ -529,10 +539,11 @@ impl World {
         }
         self.great_work(id, years);
         let t = &self.towns[id];
-        let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] > 30.0;
-        if fortify { self.plan_walls(id); }
+        let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] + t.spare_timber() > 60.0;
+        if fortify && self.rng.chance(0.3) { self.plan_walls(id); }
         let t = &self.towns[id];
         if t.walled && self.rng.chance(0.08) { self.strike_walls(id); self.mend_walls(id); }
+        if self.towns[id].walled && self.rng.chance(0.015) { self.renew_walls(id); }
         for _ in 0..4 {
             let t = &mut self.towns[id];
             let Some(&(p, a, k)) = t.ring.last() else { break };
@@ -540,7 +551,10 @@ impl World {
             // Beams for the parapet; where the woods are gone, it is built of stone as well.
             let lack = (w - t.stock[Good::Wood as usize]).max(0.0);
             let (w, s) = (w - lack, s + lack * 2.5);
-            if t.stock[Good::Stone as usize] < s + 6.0 { break; }
+            // Where stone is short, earth and beams fill the core.
+            let core = (s + 6.0 - t.stock[Good::Stone as usize]).clamp(0.0, s).min(t.spare_timber());
+            let (w, s) = (w + core * 0.8, s - core);
+            if t.stock[Good::Stone as usize] < s || t.stock[Good::Stone as usize] < s + 6.0 && core == 0.0 || t.stock[Good::Wood as usize] < w { break; }
             t.ring.pop();
             t.stock[Good::Stone as usize] -= s; t.stock[Good::Wood as usize] -= w;
             let (epoch, culture) = (t.epoch, t.culture);
@@ -605,7 +619,9 @@ impl World {
             if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
             lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
         }
-        if kind == Kind::Dock { wet > 0 && self.moors(p) } else { hi - lo < 1.5 }
+        if !(if kind == Kind::Dock { wet > 0 && self.moors(p) } else { hi - lo < 1.5 }) { return false; }
+        // Nor does anybody build where the wall runs, even if that piece of it is missing just now.
+        !self.in_wall_line(town, p, h)
     }
     /// Which way a building may face so that its door opens into the open, the wish first. Nothing if it would stand before
     /// the door of a neighbour.
@@ -732,11 +748,12 @@ impl World {
         let t = &self.towns[id];
         let (pos, r) = (t.pos, t.radius);
         if level > 1 && t.stock[Good::Stone as usize] > 14.0 {
-            for _ in 0..10 {
+            // Slab by slab along the streets, from the middle outwards.
+            for _ in 0..30 {
                 let q = pos + self.in_disc(r * 0.8);
                 if !self.map.inside(q) { continue; }
                 let c = self.map.cell(q);
-                if self.map.road[c] >= 1 && self.map.road[c] < level && self.map.wear[c] > 85 && self.map.pitch(c) < PAVED { self.map.road[c] = level; self.towns[id].stock[Good::Stone as usize] -= 0.25; self.map.mark(c, DIRTY_GROUND); }
+                if self.map.road[c] >= 1 && self.map.road[c] < level && self.map.wear[c] > 70 && self.map.pitch(c) < PAVED && (q.distance_squared(pos) < 25.0 || paved_by(&self.map, c, level)) { self.map.road[c] = level; self.towns[id].stock[Good::Stone as usize] -= 0.25; self.map.mark(c, DIRTY_GROUND); }
             }
         }
         // Towns of one state are joined by proper roads, with bridges over rivers.
@@ -756,18 +773,19 @@ impl World {
         let (x, y) = map.xy(c);
         let mut best: Option<(f32, Vec<usize>)> = None;
         for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
-            let (mut way, mut banks) = (vec![c], 0);
+            let (mut way, mut banks) = (vec![c], vec![]);
             for side in [1, -1] {
                 for k in 1..=5 {
                     let Some(n) = map.idx(x + dx * k * side, y + dy * k * side) else { break };
                     if map.depth(n) > 0.12 { if map.depth(n) > 1.9 { break; } way.push(n); continue; }
                     // The planks may end at the edge of a field, but they do not cover it.
-                    if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 { banks += 1; if map.crop[n] == 0 { way.push(n); } }
+                    if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 { banks.push(n); if map.crop[n] == 0 { way.push(n); } }
                     break;
                 }
             }
             let long = way.len() as f32 * if dx != 0 && dy != 0 { 1.414 } else { 1.0 };
-            if banks == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) { best = Some((long, way)); }
+            // Whoever fishes in the surf wants no planks: there is dry sand from one end to the other.
+            if banks.len() == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) && !crate::bridge::ashore(map, banks[0], banks[1], (long * 2.2 + 8.0) as usize) { best = Some((long, way)); }
         }
         // One bridge over a river serves everybody around, and a brook has one every few steps. Side by side they would grow
         // together into squares of planks.
@@ -781,7 +799,7 @@ impl World {
             map.mark(n, DIRTY_GROUND | DIRTY_TREES);
         }
     }
-    /// Cells for a road to another town. Rivers up to four cells wide are bridged where they are not too deep for piles.
+    /// Cells for a road to another town. Rivers up to five cells wide are bridged where they are not too deep for piles.
     fn road_plan(&mut self, a: Id, b: Id) -> Option<Vec<u32>> {
         let (pa, pb) = (self.towns[a].pos, self.towns[b].pos);
         if pa.distance(pb) > 75.0 { return None; }
@@ -789,7 +807,7 @@ impl World {
         let mut run = 0;
         for &c in &path {
             let d = self.map.depth(c as usize);
-            if d > SHALLOW { run += 1; if run > 4 { return None; } } else { run = 0; }
+            if d > SHALLOW { run += 1; if run > crate::bridge::SPAN { return None; } } else { run = 0; }
         }
         Some(path)
     }

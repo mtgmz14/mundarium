@@ -44,8 +44,6 @@ impl Rng {
     #[inline] pub fn below(&mut self, n: usize) -> usize { ((self.next() >> 32).wrapping_mul(n as u64) >> 32) as usize }
     #[inline] pub fn int(&mut self, a: i32, b: i32) -> i32 { a + self.below((b - a + 1).max(1) as usize) as i32 }
     #[inline] pub fn chance(&mut self, p: f32) -> bool { self.f() < p }
-    /// Roughly normal, mean 0, deviation 1.
-    pub fn gauss(&mut self) -> f32 { (0..6).map(|_| self.f()).sum::<f32>() * std::f32::consts::SQRT_2 - 3.0 * std::f32::consts::SQRT_2 }
     /// Rounds to a neighbouring integer so that the average is preserved.
     pub fn round(&mut self, x: f32) -> i32 { let b = x.floor(); b as i32 + (self.f() < x - b) as i32 }
 }

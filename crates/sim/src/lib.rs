@@ -1,5 +1,6 @@
 //! The living world of Mundarium: terrain, nature, peoples and states. Knows nothing about pictures or sound.
 //! Given the same settings and the same commands it always produces the same history.
+pub mod bridge;
 pub mod calamity;
 pub mod chronicle;
 pub mod culture;
@@ -13,6 +14,7 @@ pub mod people;
 pub mod power;
 pub mod save;
 pub mod state;
+pub mod streets;
 pub mod town;
 pub mod util;
 pub mod view;

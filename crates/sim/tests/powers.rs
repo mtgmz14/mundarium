@@ -139,11 +139,31 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
     assert!(gone * 5 >= all, "only {gone} of {all} buildings gave way");
     assert!(fresh * 4 >= gone && fresh >= 12 && later * 3 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
 }
+/// Whoever lights a fire that cannot last is told why.
+#[test]
+fn a_fire_that_goes_out_has_a_reason() {
+    let mut w = empty(3, 192);
+    let mild = |w: &World, c: usize| w.map.height[c] > 1.0 && !w.map.is_water(c) && w.map.water[c] < w.map.height[c] && w.map.grass[c] > 90 && w.celsius_now(c) > 5.0;
+    let p = place(&w, 5.0, mild);
+    assert_eq!(w.cast(Power::Fire, p, p, 1), Ok(()));
+    let q = place(&w, 5.0, |w, c| mild(w, c) && w.map.center(c).distance(p) > 30.0);
+    for (c, _) in w.map.disc(q, 9.0) { w.map.grass[c] = 0; w.map.tree[c] = 0; w.map.crop[c] = 0; }
+    assert_eq!(w.cast(Power::Fire, q, q, 1), Err(Refusal::Bare));
+    let r = place(&w, 5.0, |w, c| mild(w, c) && w.map.center(c).distance(p) > 30.0 && w.map.center(c).distance(q) > 30.0);
+    w.cast(Power::Rain, r, r, 1).unwrap();
+    run(&mut w, 60);
+    assert_eq!(w.cast(Power::Fire, r, r, 1), Err(Refusal::Rain));
+    let sea = place(&w, 4.0, |w, c| w.map.is_water(c));
+    assert_eq!(w.cast(Power::Fire, sea, sea, 1), Err(Refusal::Water));
+    for (c, _) in w.map.disc(p, 9.0) { w.map.temp[c] = 0; }
+    assert_eq!(w.cast(Power::Fire, p, p, 1), Err(Refusal::Snow));
+}
 /// What a bomb has brought down lies there as rubble, black from the fire. Survivors stay away from the poisoned middle of
 /// their town.
 #[test]
 fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     let (mut idle, mut all) = (0, 0);
+    let (mut stood, mut left) = (0, 0);
     for seed in [16, 21, 9] {
         let (mut w, id, p) = settled(seed, 70);
         // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
@@ -156,7 +176,10 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         let ruins = near(&w, 15.0) - before;
         println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
         assert!(stand(&w) * 3 <= houses * 2, "{} of {houses} buildings still stand", stand(&w));
-        assert!(ruins * 5 >= houses && ruins >= 8, "{ruins} ruins of {houses} buildings");
+        // How many it is in one town is a matter of luck: of twenty-four towns every second house lay in ruins, but in one
+        // of them only every seventh. So there must be some everywhere, and many in all of them together.
+        assert!(ruins * 8 >= houses && ruins >= 5, "{ruins} ruins of {houses} buildings");
+        (stood, left) = (stood + houses, left + ruins);
         assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
         // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.
         for (i, b) in w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 15.0) {
@@ -171,6 +194,7 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         }
         println!("{idle} of {all} idle in the crater so far");
     }
+    assert!(left * 3 >= stood, "{left} ruins of {stood} buildings in all");
     assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }
 #[test]

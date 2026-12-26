@@ -11,9 +11,11 @@ const TOUCH: f32 = 0.35;
 /// How far a piece may stand beside the line, to go around a house.
 const ASIDE: [f32; 10] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5];
 /// Fewer pieces than this protect nobody.
-const SCRAP: usize = 4;
+const SCRAP: usize = 5;
 /// Rock as steep as this is a wall by itself.
-const CLIFF: f32 = 1.9;
+const CLIFF: f32 = 1.35;
+/// Over a gap wider than this nobody guesses where the wall once ran.
+const GAP: f32 = 40.0;
 
 pub fn is_wall(k: Kind) -> bool { matches!(k, Kind::Wall | Kind::Tower | Kind::Gate) }
 
@@ -25,8 +27,12 @@ fn between(a: f32, b: f32) -> f32 { (a - b + PI).rem_euclid(TAU) - PI }
 /// Around a corner one piece does not reach the next: one more stands between them.
 fn corner(a: Vec2, b: Vec2) -> Option<(Vec2, f32, Kind)> { (1.3..2.4).contains(&a.distance(b)).then(|| ((a + b) * 0.5, m::atan2(b.y - a.y, b.x - a.x), Kind::Wall)) }
 
+/// A wall on paper: its pieces, and the share of the way around the town on which nothing would stand in the way of strangers.
+struct Draft { ring: Vec<(Vec2, f32, Kind)>, open: f32 }
+impl Draft { fn shuts(&self) -> bool { self.ring.len() >= SCRAP * 3 && self.open < 0.12 } }
+
 /// What a wall has to keep away from.
-struct Limits { middle: Vec2, r: f32, doors: Vec<Vec2>, /** Places and sizes of the towns around. */ towns: Vec<(Vec2, f32)>, /** Pieces of their walls. */ walls: Vec<Vec2> }
+struct Limits { town: Id, middle: Vec2, r: f32, doors: Vec<Vec2>, /** Places and sizes of the towns around. */ towns: Vec<(Vec2, f32)>, /** Pieces of their walls. */ walls: Vec<Vec2>, /** What stands around and is no wall. */ houses: Vec<(Vec2, f32)>, /** The old wall of the town makes room for the new one. */ anew: bool }
 impl Limits {
     /// How much farther inside the land of another town a place lies than in that of this one: over one it is theirs.
     fn foreign(&self, p: Vec2) -> f32 { let own = p.distance(self.middle) / self.r; self.towns.iter().map(|&(q, r)| own / (p.distance(q) / r).max(0.01)).fold(0.0, f32::max) }
@@ -38,24 +44,48 @@ impl World {
         let t = &self.towns[id];
         t.buildings.iter().filter_map(|&b| self.buildings.get(b).filter(|x| is_wall(x.kind)).map(|x| (b, x))).map(|(b, x)| { let d = x.pos - t.pos; Part { id: b, at: x.pos, half: x.kind.half(), kind: x.kind, turn: m::atan2(d.y, d.x), far: d.length().max(1.0) } }).collect()
     }
-    fn limits(&self, id: Id) -> Limits {
+    fn limits(&self, id: Id, anew: bool) -> Limits {
         let t = &self.towns[id];
         let near: Vec<&Town> = self.towns.iter().filter(|(i, u)| *i != id && !u.moving && u.pos.distance(t.pos) < (t.radius + u.radius) * 1.3 + 6.0).map(|x| x.1).collect();
         let walls = near.iter().flat_map(|u| u.buildings.iter()).filter_map(|&b| self.buildings.get(b)).filter(|b| is_wall(b.kind)).map(|b| b.pos).chain(near.iter().flat_map(|u| u.ring.iter().map(|p| p.0)));
         // Where people go in and out no wall belongs.
         let doors = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| !is_wall(b.kind))).filter_map(|b| self.door(b)).collect();
-        Limits { middle: t.pos, r: t.radius.max(1.0), doors, walls: walls.collect(), towns: near.iter().map(|u| (u.pos, u.radius.max(1.0))).collect() }
+        let houses = std::iter::once(t).chain(near.iter().copied()).flat_map(|u| u.buildings.iter()).filter_map(|&b| self.buildings.get(b)).filter(|b| !is_wall(b.kind) && b.pos.distance(t.pos) < t.radius * 1.5 + 8.0).map(|b| (b.pos, b.kind.half()));
+        Limits { town: id, middle: t.pos, r: t.radius.max(1.0), doors, walls: walls.collect(), towns: near.iter().map(|u| (u.pos, u.radius.max(1.0))).collect(), houses: houses.collect(), anew }
     }
-    /// Dry and free ground on this side of the border, not before a door and not beside a wall of the neighbours.
+    /// Dry and free ground on this side of the border, not before a door, not against a house and not beside a wall of the
+    /// neighbours. On a spit between two waters there is nothing to protect.
     fn room_for_wall(&self, l: &Limits, p: Vec2) -> bool {
         if !self.map.inside(p) { return false; }
         let c = self.map.cell(p);
-        self.map.depth(c) < 0.05 && self.map.occ[c] == 0 && self.map.pitch(c) < CLIFF && l.doors.iter().all(|x| x.distance_squared(p) > 0.8) && l.foreign(p) < 1.0 && !l.beside(p, 2.2)
+        let free = self.map.occ[c] == 0 || l.anew && self.buildings.at(self.map.occ[c] as usize).is_some_and(|b| is_wall(b.kind) && b.town == l.town);
+        free && self.map.depth(c) < 0.05 && self.map.shores(c) <= 3 && self.map.pitch(c) < CLIFF && l.doors.iter().all(|x| x.distance_squared(p) > 0.8) && l.houses.iter().all(|&(q, h)| q.distance_squared(p) > (h + 0.55).powi(2)) && l.foreign(p) < 1.0 && !l.beside(p, 2.2)
+    }
+    /// Whether something of this size would stand in the line of the wall of its town: against a piece of it, where one is
+    /// still to be built, or in a breach.
+    pub(crate) fn in_wall_line(&self, id: Id, p: Vec2, half: f32) -> bool {
+        let t = &self.towns[id];
+        if !t.walled { return false; }
+        let away = half * 1.15 + 0.70;
+        let d = p - t.pos;
+        let (turn, far) = (m::atan2(d.y, d.x), d.length().max(1.0));
+        // The pieces next to this direction on either side: how far they are turned away and how far out they stand.
+        let (mut left, mut right) = ((-TAU, 0.0f32), (TAU, 0.0f32));
+        let there = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| is_wall(b.kind)).map(|b| b.pos);
+        for q in there.chain(t.ring.iter().map(|r| r.0)) {
+            if q.distance_squared(p) < away * away { return true; }
+            let e = q - t.pos;
+            let (a, r) = (between(m::atan2(e.y, e.x), turn), e.length());
+            if a <= 0.0 { if a > left.0 { left = (a, r); } } else if a < right.0 { right = (a, r); }
+        }
+        let open = right.0 - left.0;
+        if open > PI || open * (left.1 + right.1) * 0.5 > GAP { return false; }
+        (far - lerp(left.1, right.1, -left.0 / open.max(1e-3))).abs() < away
     }
     /// The planned pieces for which there is no longer any room, because another town has grown or built its own wall there.
     pub(crate) fn strike_walls(&mut self, id: Id) {
         if self.towns[id].ring.is_empty() { return; }
-        let l = self.limits(id);
+        let l = self.limits(id, false);
         self.towns[id].ring.retain(|p| l.foreign(p.0) < 1.12 && !l.beside(p.0, 1.6));
     }
     /// Places for pieces along a line of points a step apart. Where a house is in the way they turn aside in good time instead of
@@ -70,6 +100,7 @@ impl World {
             line[i] + vec2(d.y, -d.x) * ASIDE[k]
         };
         let free: Vec<[bool; K]> = (0..n).map(|i| std::array::from_fn(|k| self.room_for_wall(l, at(i, k)))).collect();
+        let high: Vec<[f32; K]> = (0..n).map(|i| std::array::from_fn(|k| if free[i][k] { self.map.ground(at(i, k)) } else { 0.0 })).collect();
         // A closed line is best cut where nothing can stand anyway.
         let cut = if round { (0..n).find(|&i| !free[i].contains(&true)).or((0..n).find(|&i| free[i][4])).unwrap_or(0) } else { 0 };
         let mut best = vec![[(f32::MAX, 0u8); K]; n];
@@ -77,7 +108,10 @@ impl World {
             let i = (cut + j) % n;
             for k in (0..K).filter(|&k| free[i][k]) {
                 let own = ASIDE[k].abs() * 0.3;
-                let from = if j == 0 { None } else { (0..K).filter(|&q| best[j - 1][q].0 < f32::MAX).map(|q| (best[j - 1][q].0 + (ASIDE[k] - ASIDE[q]).powi(2) * 2.0, q as u8)).min_by(|a, b| a.0.total_cmp(&b.0)) };
+                // The way along the slope is worth a little detour: a wall that climbs in leaps falls apart into blocks.
+                let before = (i + n - 1) % n;
+                let climb = |q: usize| { let d = (high[i][k] - high[before][q]).abs(); d * d * 0.8 + (d - 0.8).max(0.0) * 6.0 };
+                let from = if j == 0 { None } else { (0..K).filter(|&q| best[j - 1][q].0 < f32::MAX).map(|q| (best[j - 1][q].0 + (ASIDE[k] - ASIDE[q]).powi(2) * 2.0 + climb(q), q as u8)).min_by(|a, b| a.0.total_cmp(&b.0)) };
                 best[j][k] = from.map_or((own, k as u8), |(c, q)| (c + own, q));
             }
         }
@@ -93,10 +127,43 @@ impl World {
         out
     }
 
-    /// Draws a wall around everything that stands, with gates where the paths lead out.
-    pub(crate) fn plan_walls(&mut self, id: Id) {
+    /// Begins a wall once there is stone for the better part of it: half a wall protects nobody, and it looks like it.
+    pub(crate) fn plan_walls(&mut self, id: Id) { let plan = self.draw_walls(id); self.begin_walls(id, plan); }
+    fn begin_walls(&mut self, id: Id, plan: Draft) {
+        let old = self.parts(id);
+        let t = &self.towns[id];
+        let stone = |k: Kind| k.cost(t.epoch).1;
+        let price = plan.ring.iter().map(|r| stone(r.2)).sum::<f32>();
+        let back = old.iter().map(|p| stone(p.kind) * 0.5).sum::<f32>();
+        if !plan.shuts() || t.stock[Good::Stone as usize] + t.spare_timber() + back < price * 0.55 { return; }
         // What is left of an older one would only be in the way.
-        for p in self.parts(id) { self.pull_down(id, p.id); }
+        for p in old { self.pull_down(id, p.id); }
+        let t = &mut self.towns[id];
+        t.ring = plan.ring;
+        t.walled = true;
+    }
+    /// A wall that has more holes than anybody could mend, or that stands in the middle of a town that has long outgrown it,
+    /// makes way for a new one.
+    pub(crate) fn renew_walls(&mut self, id: Id) {
+        const N: usize = 90;
+        let t = &self.towns[id];
+        if !t.ring.is_empty() { return; }
+        // How far out something stands in every direction.
+        let around = |parts: &mut dyn Iterator<Item = (Vec2, f32)>| { let mut far = [0.0f32; N]; for (at, half) in parts { let d = at - t.pos; let r = d.length().max(1.0); let (a, wide) = (m::atan2(d.y, d.x).rem_euclid(TAU) / TAU * N as f32, (half + TOUCH) / r / TAU * N as f32); for k in (a - wide).ceil() as i32..=(a + wide).floor() as i32 { let f = &mut far[k.rem_euclid(N as i32) as usize]; *f = f.max(r); } } far };
+        let old = self.parts(id);
+        let now = around(&mut old.iter().map(|p| (p.at, p.half)));
+        let plan = self.draw_walls(id);
+        let new = around(&mut plan.ring.iter().map(|r| (r.0, r.2.half())));
+        let whole = |f: &[f32; N]| f.iter().filter(|f| **f > 0.0).count();
+        let (houses, out) = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| !is_wall(b.kind)).fold((0, 0), |(n, o), b| { let d = b.pos - t.pos; let k = (m::atan2(d.y, d.x).rem_euclid(TAU) / TAU * N as f32) as usize % N; (n + 1, o + (now[k] > 0.0 && d.length() > now[k]) as usize) });
+        if !plan.shuts() {
+            // Two towns have grown together, or the sea has come nearer: what stands there still shuts nobody out.
+            if whole(&now) * 3 < N * 2 { for p in old { self.pull_down(id, p.id); } self.towns[id].walled = false; }
+        }
+        else if whole(&new) > whole(&now) + N / 9 || out * 2 > houses && whole(&new) + N / 20 > whole(&now) { self.begin_walls(id, plan); }
+    }
+    /// Where a wall around everything that stands would run, with gates where the paths lead out.
+    fn draw_walls(&self, id: Id) -> Draft {
         let t = &self.towns[id];
         let c = t.pos;
         const N: usize = 48;
@@ -121,28 +188,30 @@ impl World {
         }
         // The last point may lie on the first one.
         if line.len() > 2 && line[0].distance(line[line.len() - 1]) < 0.6 { line.pop(); }
-        let way = self.trace(&self.limits(id), &line, true);
+        let way = self.trace(&self.limits(id, true), &line, true);
         // A stretch ends in a tower, by the water or against a cliff; scraps of two or three pieces protect nobody.
         let n = way.len();
         let mut ring = vec![];
         let mut since_gate = 9;
+        let mut open = 0;
         for i in 0..n {
-            let Some(at) = way[i] else { continue };
             let run = |step: usize| (1..SCRAP).take_while(|k| way[(i + k * step) % n].is_some()).count();
             let (ahead, behind) = (run(1), run(n - 1));
-            if ahead + behind + 1 < SCRAP { continue; }
+            let Some(at) = way[i].filter(|_| ahead + behind + 1 >= SCRAP) else {
+                // Water and rock keep strangers out as well.
+                if self.map.inside(line[i]) && !self.map.disc(line[i], 2.6).iter().any(|&(c, _)| self.map.depth(c) > 0.05 || self.map.pitch(c) > CLIFF) { open += 1; }
+                continue;
+            };
             let c = self.map.cell(at);
             since_gate += 1;
             let end = ahead == 0 || behind == 0;
             let gate = !end && (since_gate > 14 && (self.map.road[c] != 0 || self.map.wear[c] > 45) || since_gate > 34);
-            let kind = if gate { since_gate = 0; Kind::Gate } else if end || i % 8 == 0 { Kind::Tower } else { Kind::Wall };
+            let kind = if gate { since_gate = 0; Kind::Gate } else if end || i % 8 == 0 && ahead > 2 && behind > 2 { Kind::Tower } else { Kind::Wall };
             let (a, b) = (way[(i + n - 1) % n].unwrap_or(at), way[(i + 1) % n].unwrap_or(at));
             ring.push((at, m::atan2(b.y - a.y, b.x - a.x), kind));
             ring.extend(corner(at, b));
         }
-        let t = &mut self.towns[id];
-        t.ring = ring;
-        t.walled = true;
+        Draft { ring, open: open as f32 / n.max(1) as f32 }
     }
     /// Half of the stone of a piece that is taken down can be used again.
     fn pull_down(&mut self, town: Id, piece: Id) {
@@ -170,7 +239,7 @@ impl World {
             for k in a..=b { let f = &mut far[k.rem_euclid(n as i32) as usize]; *f = f.max(p.far); }
         }
         let Some(first) = far.iter().position(|f| *f > 0.0) else { return };
-        let limits = self.limits(id);
+        let limits = self.limits(id, false);
         let mut ring: Vec<(Vec2, f32, Kind)> = vec![];
         let mut j = 0;
         while j < n {
@@ -182,7 +251,7 @@ impl World {
             // What is open between the last pieces on both sides, whose edges count as covered.
             let long = vec2(hole as f32 / n as f32 * TAU * (ra + rb) * 0.5, ra - rb).length() + TOUCH * 2.0;
             j += hole;
-            if !(0.7..12.0).contains(&long) { continue; }
+            if !(0.7..GAP).contains(&long) { continue; }
             let count = (long + 0.4).max(1.0) as usize;
             let line: Vec<Vec2> = (0..count).map(|k| { let f = (k as f32 + 0.5) / count as f32; let (a, r) = (turn(f), lerp(ra, rb, f)); c + vec2(m::cos(a), m::sin(a)) * r }).collect();
             let wet = line.iter().any(|&p| self.map.depth(self.map.cell(p)) >= 0.05);
@@ -205,7 +274,7 @@ impl World {
     fn tidy_walls(&mut self, id: Id) {
         let mut parts = self.parts(id);
         let building = !self.towns[id].ring.is_empty();
-        let l = self.limits(id);
+        let l = self.limits(id, false);
         let mut gone: Vec<Id> = vec![];
         let drop = |parts: &mut Vec<Part>, gone: &mut Vec<Id>, bad: &dyn Fn(&Part) -> bool| parts.retain(|p| { let b = bad(p); if b { gone.push(p.id); } !b });
         // Borders move a little as towns grow, so there is some leeway. Of two walls side by side the one deeper in the land of the

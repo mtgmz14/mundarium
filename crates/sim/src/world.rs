@@ -369,7 +369,7 @@ impl World {
         for (s, _) in self.crowd.near(from, r) {
             let Some(id) = self.people.id_at(s as usize) else { continue };
             let p = &self.people[id];
-            if p.party.some() || matches!(p.plan, Plan::Fight | Plan::Douse) || (p.plan == Plan::Flee && p.until > self.tick) { continue; }
+            if p.party.some() || matches!(p.plan, Plan::Fight | Plan::Douse) || (p.plan == Plan::Flee && p.until > self.tick) || self.aboard(p) { continue; }
             self.flee(id, from, ticks);
         }
         for (s, _) in self.herd.near(from, r) {

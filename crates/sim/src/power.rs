@@ -25,7 +25,7 @@ pub enum Group { Land, Life, Favour, Curse, Element, Weapon }
 
 /// Why nothing happened; the interface tells the player.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Refusal { Water, NeedsLand, Crowded, Nobody, NoWay, Enough }
+pub enum Refusal { Water, NeedsLand, Crowded, Nobody, NoWay, Enough, /** Fire that will not last in the rain, in the snow, or on bare ground. */ Rain, Snow, Bare }
 
 impl Power {
     pub const ALL: [Power; 33] = [
@@ -212,7 +212,16 @@ impl World {
                 self.clouds.push(Cloud { kind, pos, vel: self.wind * 0.12, r, power: if power == Power::Storm { 0.9 } else { 1.0 }, age: 0, life: 520 + size as u32 * 160, divine: true });
             }
             Power::Lightning => self.lightning(pos, true),
-            Power::Fire => { let mut any = false; for (c, _) in self.map.disc(pos, r) { if self.rng.chance(0.6) { any |= self.ignite(c, 1.2); } } if !any && self.map.is_water(c) { return Err(Refusal::Water); } }
+            Power::Fire => {
+                let mut cells = self.map.disc(pos, r);
+                if cells.is_empty() { cells.push((c, 0.0)); }
+                for &(c, _) in &cells { if self.rng.chance(0.6) { self.ignite(c, 1.2); } }
+                // It may catch all the same, but whoever lit it should know why it goes out so soon.
+                if cells.iter().all(|&(c, _)| self.map.is_water(c)) { return Err(Refusal::Water); }
+                if self.rain_at(pos) > 0.12 { return Err(Refusal::Rain); }
+                if self.celsius_now(c) < -1.0 { return Err(Refusal::Snow); }
+                if cells.iter().all(|&(c, _)| self.map.fire[c] == 0 && self.fuel(c) <= 0.02) { return Err(Refusal::Bare); }
+            }
             Power::Flood => { for (c, d) in self.map.disc(pos, r) { self.add_flood(c, 0.25 * smooth(r, r * 0.4, d)); } self.sign(Fx::Splash(pos, 1.0)); }
             Power::Tornado => self.start_tornado(pos, if to.distance(pos) > 1.0 { to - pos } else { self.wind }, k),
             Power::Quake => { let a = if to.distance(pos) > 1.0 { to - pos } else { self.in_disc(1.0) }; self.start_quake(pos, a, 0.35 + 0.49 * size as f32); }

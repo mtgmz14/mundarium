@@ -43,7 +43,7 @@ impl Good { pub const ALL: [Good; GOODS] = [Good::Food, Good::Wood, Good::Stone,
 
 /// The errand a person is currently on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim }
+pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim, /** Fishing out on the water, from a boat. */ Net }
 
 /// Lines of a personal life story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -247,6 +247,10 @@ pub struct Town {
     pub stats_dead: u32,
     /// The whole camp is on its way to a new place.
     pub moving: bool,
+}
+impl Town {
+    /// Timber that may go into a wall in place of stone: all of it where there are no rocks, elsewhere what is left over.
+    pub fn spare_timber(&self) -> f32 { let wood = self.stock[Good::Wood as usize]; if self.quarry.is_empty() { wood } else { (wood - 40.0 - self.people.len() as f32 * 0.5).max(0.0) } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

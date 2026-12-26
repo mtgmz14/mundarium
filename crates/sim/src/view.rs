@@ -224,17 +224,4 @@ impl Map {
         } }
         o
     }
-    /// Writes a chunk into a mirror of the map.
-    pub fn apply(&mut self, k: &Chunk) {
-        let cols = self.w.div_ceil(CHUNK);
-        let (cx, cy) = (k.index as usize % cols * CHUNK, k.index as usize / cols * CHUNK);
-        let mut i = 0;
-        for y in cy..(cy + CHUNK).min(self.h) { for x in cx..(cx + CHUNK).min(self.w) {
-            let c = y * self.w + x;
-            let ([h, w], b) = (k.shape[i], k.bytes[i]);
-            self.height[c] = h; self.water[c] = w; self.flow[c] = k.flow[i]; self.owner[c] = k.owner[i];
-            self.biome[c] = b[0]; self.temp[c] = b[1]; self.moist[c] = b[2]; self.fert[c] = b[3]; self.grass[c] = b[4]; self.tree[c] = b[5]; self.tree_size[c] = b[6]; self.ore[c] = b[7]; self.wear[c] = b[8]; self.road[c] = b[9]; self.scorch[c] = b[10]; self.rad[c] = b[11]; self.crop[c] = b[12]; self.plot[c] = b[13];
-            i += 1;
-        } }
-    }
 }

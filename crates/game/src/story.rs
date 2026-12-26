@@ -97,7 +97,7 @@ pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
         return if d.age < 2.0 { t("Pod opieką rodziny", "In the family's care") } else { t("Bawi się", "Playing") };
     }
     match d.plan {
-        Plan::Flee => t("Ucieka", "Running for their life"), Plan::Fight => t("Walczy", "Fighting"), Plan::Douse => t("Gasi pożar", "Putting out a fire"), Plan::Sleep => t("Śpi", "Asleep"), Plan::Swim => t("Przepływa rzekę", "Swimming across a river"), Plan::Haul => t("Niesie ładunek", "Carrying a load"), Plan::Trade => t("W drodze z towarem", "Travelling with goods"),
+        Plan::Flee => t("Ucieka", "Running for their life"), Plan::Fight => t("Walczy", "Fighting"), Plan::Douse => t("Gasi pożar", "Putting out a fire"), Plan::Sleep => t("Śpi", "Asleep"), Plan::Swim => t("Przepływa rzekę", "Swimming across a river"), Plan::Haul => t("Niesie ładunek", "Carrying a load"), Plan::Trade => t("W drodze z towarem", "Travelling with goods"), Plan::Net => t("Łowi na morzu", "Fishing at sea"),
         Plan::Meet => t("Rozmawia", "Talking"), Plan::Pray => t("Modli się", "Praying"), Plan::Stroll => t("Spaceruje", "Taking a walk"), Plan::Party | Plan::Join => t("W drodze", "On the way"),
         Plan::Work => match (d.task, d.job) {
             (0, _) => t("Pracuje w polu", "Working in the field"),
@@ -322,7 +322,8 @@ pub fn group(g: Group) -> (&'static str, Icon, Col) {
 pub const GROUPS: [Group; 6] = [Group::Land, Group::Life, Group::Favour, Group::Curse, Group::Element, Group::Weapon];
 pub fn refusal(p: Power, r: Refusal) -> String {
     let n = power(p).0;
-    let why = match r { Refusal::Water => t("tu jest woda", "there is water here"), Refusal::NeedsLand => t("potrzebny jest suchy ląd", "it needs dry land"), Refusal::Crowded => t("za blisko czegoś, co już tu jest", "too close to something already here"), Refusal::Nobody => t("nikogo tu nie ma", "there is nobody here"), Refusal::NoWay => t("tu się nie da", "it cannot be done here"), Refusal::Enough => t("świat nie zniesie więcej", "the world cannot bear any more") };
+    let why = match r { Refusal::Water => t("tu jest woda", "there is water here"), Refusal::NeedsLand => t("potrzebny jest suchy ląd", "it needs dry land"), Refusal::Crowded => t("za blisko czegoś, co już tu jest", "too close to something already here"), Refusal::Nobody => t("nikogo tu nie ma", "there is nobody here"), Refusal::NoWay => t("tu się nie da", "it cannot be done here"), Refusal::Enough => t("świat nie zniesie więcej", "the world cannot bear any more"),
+        Refusal::Rain => t("w deszczu zaraz gaśnie", "it soon goes out in the rain"), Refusal::Snow => t("na mrozie i śniegu zaraz gaśnie", "it soon goes out in frost and snow"), Refusal::Bare => t("nie ma się tu co palić", "there is nothing here to burn") };
     format!("{n}: {why}")
 }
 

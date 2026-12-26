@@ -670,3 +670,46 @@ bardziej grzbiet odchyla się od oka, tym więcej go widać. Udział nieba w bar
 1,13·t³ − 0,04, gdzie t = 1 − sinus kąta patrzenia + nachylenie fali, a sinus kąta to wysokość oka podzielona przez odległość.
 Tak liczy teraz procesor. Fale mają trzecią, najmniejszą tablicę dla dalekich ujęć, a piana zanika później niż one. Zwykła woda
 kosztuje tyle co przedtem (13 ns na punkt), woda przy brzegu o 5 ns więcej; nad samym morzem gra trzyma 59,5 kl./s jak przedtem.
+
+## D104. Obserwator obchodzi domy
+Kamera umiała już ominąć górę, która zasłania pokazywane miejsce, ale nie dom. Policzone dla wszystkich ludzi na dworze w czterech
+światach: co siódmy portret zaczynał się za dachem (7–18 %). Teraz z siedmiu kierunków wygrywa ten, z którego nie zasłania ani
+góra, ani dach, i zostaje 0,1–0,4 %. Gdy ktoś wejdzie za dom w trakcie ujęcia, kamera powoli obchodzi budynek krótszą stroną.
+
+## D105. Wiek rodzenia idzie za długością życia
+Yrvenowie żyją 84 lata, ale rodzili dzieci tylko do 44. roku życia, jak wszyscy. W seriach po 400 lat nic to nie znaczyło, w
+seriach po 1000 lat (24 światy) ich udział spadał z 25 do 6 %. Teraz każdy lud ma własny kres wieku rodzenia (Yrvenowie 50 lat),
+a ich płodność ustawiłem na 0,86 po porównaniu trzech wariantów: po tysiącu lat udziały wynoszą 30/13/29/28 % i wszystkie cztery
+ludy żyją w każdym ze światów.
+
+## D106. Mur, który niczego nie zamyka, nie powstaje
+Miasta zaczynały mury na raty i zostawiały na lata pojedyncze baszty w polu, a nowe domy stawały w ich linii. Teraz osada sprawdza
+najpierw, czy planowany pierścień razem z wodą i urwiskami naprawdę ją zamknie, zaczyna budowę dopiero, gdy ma ponad połowę
+kamienia (albo zapas drewna, z którego powstają brakujące odcinki), trzyma linię muru wolną od domów i rozbiera kikuty. Po
+dwudziestu latach gry zamkniętych jest 84–97 % pierścieni zamiast 77–88 %.
+
+## D107. Most prowadzi z brzegu na brzeg
+Pomosty powstawały pole po polu tam, gdzie ktoś brodził, więc mosty kończyły się na mieliźnie, zakręcały i zlewały w ośmiokątne
+platformy. Teraz jest jedna definicja wody, przez którą trzeba przejść (także mielizna między dwiema głębiami), osada planuje cały
+most do pięciu pól, niedokończony się rozpada, a na obrazie deski biegną jedną linią między najbardziej przeciwległymi brzegami.
+
+## D108. Ulica jest linią, a bruk rośnie od środka
+Kamienne płyty pojawiały się na każdym udeptanym polu, więc miasto wyglądało jak podwórko w łaty. Ścieżka zostaje tylko tam, gdzie
+dokądś prowadzi, zbędne pola zarastają, bruk kładzie się od ratusza na zewnątrz i nie wchodzi na strome stoki, a pod wodą nie
+maluje się go wcale.
+
+## D109. Późne miasta żyją z pól, sadów, warsztatów i morza
+W epokach prochu i pary co trzeci mieszkaniec dalej zbierał jagody, bo osada nie miała już wolnej ziemi pod pola. Teraz pola
+wchodzą na łagodne stoki, zbieracze zmieniają się w sadowników i dają więcej, wolne ręce idą do warsztatów, a osady nad morzem
+wysyłają łodzie z sieciami. Zbieraczy ubyło: u Tazgarów z 37 do 9 %, u Halmarów w epoce prochu z 42 do 21 %. Morze przestało też
+być puste.
+
+## D110. Nazwy, których nikt nie pomyli
+W jednym świecie istniały obok siebie nazwy, które różniły się jedną literą. Teraz każdy lud ma większy zapas sylab, a nowa osada
+lub państwo szuka nazwy, która od wszystkich używanych różni się co najmniej trzema literami i inaczej się zaczyna. Dopiero gdy
+długo takiej nie znajdzie, wystarcza jej coraz mniejsza różnica.
+
+## D111. Domy stoją na fundamentach, a mur idzie za stokiem
+Na stromej skale rogi domów wisiały w powietrzu. Zamiast zabraniać budowy na stokach (górskie miasta straciłyby urok) każda
+pionowa krawędź przy ziemi ciągnie się teraz ponad komórkę w dół, a namiot stoi na usypanej ziemi. Odcinek muru pochyla się
+razem z gruntem między swoimi końcami, więc mury nie są już schodkami z dziurami.

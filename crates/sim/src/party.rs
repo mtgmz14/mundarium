@@ -3,7 +3,7 @@ use crate::chronicle::{Cause, Fact, Fate};
 use crate::culture::*;
 
 use crate::model::*;
-use crate::path::{FORD, Way, enter};
+use crate::path::{FORD, SHALLOW, Way, enter};
 use crate::state::WEAPON;
 use crate::util::*;
 use crate::world::World;
@@ -57,6 +57,8 @@ impl World {
         let at = self.map.cell(pos);
         let year = self.year();
         for m in men {
+            // Who is out on the water brings the boat home first.
+            if self.aboard(&self.people[m]) { self.people[m].party = pid; continue; }
             let p = &mut self.people[m];
             p.party = pid; p.load = None; p.inside = false; p.goal = Id::NONE;
             if matches!(errand, Errand::Conquer | Errand::Defend) && !p.story.iter().any(|s| s.0 == year && s.1 == Life::Fought) { p.story.push((year, Life::Fought)); }
@@ -191,7 +193,9 @@ impl World {
             let c = self.map.cell(to);
             // Bridges and gates squeeze the ranks together; only in a ford everyone gets wet.
             if !afloat && (self.map.occ[c] != 0 || if ford { self.map.depth(c) > FORD + 0.15 } else { self.wet(to) }) {
-                to = pos + dir * o.x * 0.2 + side * (o.y * 0.15).clamp(-0.22, 0.22);
+                // Two abreast, one pair behind the other.
+                let pair = pos - dir * (i / 2) as f32 * 0.42 + side * if i % 2 == 0 { 0.17 } else { -0.17 };
+                to = if self.map.inside(pair) && !self.wet(pair) && self.map.occ[self.map.cell(pair)] == 0 { pair } else { pos + dir * o.x * 0.2 + side * (o.y * 0.15).clamp(-0.22, 0.22) };
                 if !ford && self.wet(to) { to = pos; }
             }
             let far = q.pos.distance(to);
@@ -208,10 +212,13 @@ impl World {
         let from = self.people[id].pos;
         if self.dry_shod(from, to) { self.people[id].path.clear(); return to; }
         if self.people[id].path.is_empty() {
-            let c = self.map.cell(to);
+            // Whoever is in the water already leaves it by the shortest way; the others wait on the bank for a while.
+            let stay = if self.wet(from) { to } else { from };
+            let (c, wide) = (self.map.cell(to), (self.tick + id.slot() as u64).is_multiple_of(48));
             // One search for each place: if there is no way, there will be none in the next moment either.
-            if std::mem::replace(&mut self.people[id].cell, c as u32) == c as u32 { return to; }
-            let Some(way) = self.route(from, c, false, false) else { return to };
+            if std::mem::replace(&mut self.people[id].cell, c as u32) == c as u32 && !wide { return stay; }
+            let way = self.route(from, c, false, wide);
+            let Some(way) = way else { return if wide { to } else { stay } };
             self.people[id].path = way;
         }
         let way = &mut self.people[id].path;
@@ -233,7 +240,9 @@ impl World {
             let p = from + k * v.min(l);
             if !self.map.inside(p) { continue; }
             let i = self.map.cell(p);
-            if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > FORD + 0.5 && self.map.depth(here) <= FORD + 0.5 && !self.map.on_road(p)) { continue; }
+            // On the way past a house nobody steps into a river.
+            let most = if turn == 0.0 { FORD + 0.5 } else { SHALLOW };
+            if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > most && self.map.depth(here) <= most && !self.map.on_road(p)) { continue; }
             let q = &mut self.people[id];
             q.pos = p; q.dir = q.dir.lerp(k, 0.4).normalize_or(k); q.act = act;
             return;

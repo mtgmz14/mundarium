@@ -30,8 +30,10 @@ pub struct Traits {
     pub layout: Layout,
     /// Expected span of life in years.
     pub lifespan: f32,
-    /// Children per couple relative to the average.
+    /// Children per couple and year relative to the average.
     pub fertility: f32,
+    /// Age of a mother at her last child. Those who live long have children less often, but for many more years.
+    pub bears: f32,
     /// Share of yearly opinion that is forgotten. Low values mean long grudges.
     pub forget: f32,
     /// Inclination to attack when a reason exists.
@@ -54,13 +56,13 @@ impl Culture {
     pub fn traits(self) -> &'static Traits {
         match self {
             // Farmers of the river plains: many children, granaries, roads, wars over land.
-            Culture::Halmar => &Traits { rule: Rule::Dynasty, layout: Layout::Streets, lifespan: 58.0, fertility: 1.04, forget: 0.055, aggression: 0.85, reach: 9.0, learning: 1.0, spacing: 24.0, walk: 1.0, melee: 1.0, ranged: 0.9 },
+            Culture::Halmar => &Traits { rule: Rule::Dynasty, layout: Layout::Streets, lifespan: 58.0, fertility: 1.04, bears: 44.0, forget: 0.055, aggression: 0.85, reach: 9.0, learning: 1.0, spacing: 24.0, walk: 1.0, melee: 1.0, ranged: 0.9 },
             // Herders of the steppe: move when the grass is gone, raid when they are hungry.
-            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.02, forget: 0.09, aggression: 1.45, reach: 5.5, learning: 0.80, spacing: 25.0, walk: 1.45, melee: 1.08, ranged: 1.15 },
+            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.02, bears: 44.0, forget: 0.09, aggression: 1.45, reach: 5.5, learning: 0.80, spacing: 25.0, walk: 1.45, melee: 1.08, ranged: 1.15 },
             // Keepers of the forest: few, long-lived, never fell a living grove, never forgive those who do.
-            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.88, forget: 0.03, aggression: 0.60, reach: 7.0, learning: 0.94, spacing: 23.0, walk: 1.08, melee: 0.95, ranged: 1.55 },
+            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.86, bears: 50.0, forget: 0.03, aggression: 0.60, reach: 7.0, learning: 0.94, spacing: 23.0, walk: 1.08, melee: 0.95, ranged: 1.55 },
             // Smiths of the mountains: hungry, walled in, rich in metal, with a long memory.
-            Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 1.06, forget: 0.018, aggression: 0.80, reach: 6.0, learning: 1.12, spacing: 23.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
+            Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 1.06, bears: 44.0, forget: 0.018, aggression: 0.80, reach: 6.0, learning: 1.12, spacing: 23.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
         }
     }
 
@@ -106,13 +108,29 @@ impl Culture {
     pub fn place_name(self, seed: u32) -> String {
         let mut r = Rng::new(seed as u64 ^ 0x77aa);
         let (a, m, b): (&[&str], &[&str], &[&str]) = match self {
-            Culture::Halmar => (&["Alder", "Bel", "Cor", "Dal", "Ember", "Hal", "Jor", "Lin", "Mel", "Nor", "Ol", "Pel", "Ros", "Sel", "Tor", "Ul", "Ves", "Wil"], &["", "", "a", "e", "i", "en"], &["ford", "mar", "ton", "wick", "holm", "by", "sted", "dale", "mere"]),
-            Culture::Tazgar => (&["Ak", "Bar", "Dzun", "Gur", "Kar", "Khur", "Or", "Sar", "Tab", "Tar", "Tog", "Ur", "Yar", "Zam"], &["", "a", "u", "o"], &["dai", "gan", "khot", "gur", "tash", "zar", "bulak", "tai"]),
-            Culture::Yrven => (&["Ael", "Bryn", "Cael", "Eir", "Fen", "Gwyl", "Isil", "Lor", "Myr", "Nim", "Oth", "Rhos", "Sil", "Tal", "Yth"], &["", "a", "e", "ia", "y"], &["dwen", "lith", "mor", "ros", "thel", "vanna", "wyn", "nor"]),
-            Culture::Skarn => (&["Bal", "Brak", "Dun", "Garn", "Hrod", "Kald", "Krag", "Mol", "Orn", "Rok", "Skar", "Stal", "Thrum", "Vard"], &["", "", "a", "u"], &["berg", "dal", "fast", "gard", "heim", "holt", "nir", "stad", "tind"]),
+            Culture::Halmar => (&["Alder", "Ash", "Bel", "Bram", "Cor", "Cress", "Dal", "Elm", "Ember", "Fal", "Hal", "Hart", "Jor", "Kes", "Lark", "Lin", "Marl", "Mel", "Nor", "Ol", "Pel", "Quill", "Ros", "Sel", "Stan", "Thorn", "Tor", "Ul", "Ves", "Wex", "Wil"], &["", "", "a", "e", "i", "en"],
+                &["ford", "mar", "ton", "wick", "holm", "by", "sted", "dale", "mere", "bridge", "field", "haven", "hurst", "stow", "worth", "well"]),
+            Culture::Tazgar => (&["Ak", "Alt", "Bar", "Bek", "Chag", "Dar", "Dzun", "Erd", "Gur", "Ils", "Jal", "Kar", "Kesh", "Khur", "Kyz", "Nog", "Oi", "Or", "Qad", "Sar", "Sham", "Tab", "Tar", "Tem", "Tog", "Ul", "Ur", "Yar", "Zam"], &["", "a", "u", "o"],
+                &["dai", "gan", "khot", "gur", "tash", "zar", "bulak", "tai", "bash", "kent", "kul", "mir", "sarai", "tau"]),
+            Culture::Yrven => (&["Ael", "Bryn", "Cael", "Cer", "Dyf", "Eir", "Elw", "Fael", "Fen", "Glyn", "Gwyl", "Hel", "Ilm", "Llyr", "Lor", "Myr", "Naer", "Nim", "Orl", "Oth", "Pen", "Rhos", "Sil", "Tal", "Ven", "Yth"], &["", "a", "e", "ia", "y"],
+                &["dwen", "lith", "mor", "ros", "thel", "vanna", "wyn", "nor", "gwen", "loth", "meth", "nael", "rhil", "saen", "veth"]),
+            Culture::Skarn => (&["Bal", "Bolm", "Brak", "Drav", "Dun", "Eld", "Fjal", "Garn", "Grim", "Ham", "Hrod", "Jarn", "Kald", "Kol", "Krag", "Lund", "Mol", "Orn", "Rand", "Rok", "Skar", "Stal", "Steg", "Thrum", "Ulv", "Vard"], &["", "", "a", "u"],
+                &["berg", "dal", "fast", "gard", "heim", "holt", "nir", "stad", "tind", "borg", "fell", "haug", "mark", "ness", "skog", "vik", "voll"]),
         };
         format!("{}{}{}", a[r.below(a.len())], m[r.below(m.len())], b[r.below(b.len())])
     }
+}
+
+/// How easily two names are mixed up: 0 not at all, 1 when they begin alike, 2 when no more than two letters set them apart,
+/// 3 when they are the same.
+pub fn alike(a: &str, b: &str) -> u8 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut slant = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() { let old = row[j + 1]; row[j + 1] = (old + 1).min(row[j] + 1).min(slant + (x != y) as usize); slant = old; }
+    }
+    match row[b.len()] { 0 => 3, 1 | 2 => 2, _ => (a.len() > 2 && b.len() > 2 && a[..3] == b[..3]) as u8 }
 }
 
 /// Ages of a civilisation. A people can fall back when too few remain to keep the knowledge alive.
@@ -147,7 +165,11 @@ impl Known {
     pub fn drop(&mut self, t: Tech) { self.0 &= !(1 << t as u32); }
     pub fn count(self, epoch: u8) -> usize { TECHS.iter().filter(|i| i.epoch == epoch && self.has(i.tech)).count() }
     /// How much more a field gives than in the first age.
-    pub fn farm(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.25 } else { 0.0 } + if self.has(Tech::Rotation) { 0.22 } else { 0.0 } + if self.has(Tech::Iron) { 0.12 } else { 0.0 } + if self.has(Tech::Steam) { 0.55 } else { 0.0 } + if self.has(Tech::Fertiliser) { 1.25 } else { 0.0 } }
+    pub fn farm(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.25 } else { 0.0 } + if self.has(Tech::Rotation) { 0.22 } else { 0.0 } + if self.has(Tech::Iron) { 0.12 } else { 0.0 } + /* Seeds from beyond the sea. */ if self.has(Tech::Navigation) { 0.28 } else { 0.0 } + if self.has(Tech::Steam) { 0.55 } else { 0.0 } + if self.has(Tech::Fertiliser) { 1.25 } else { 0.0 } }
+    /// How much more there is to pick around a town that has learned to graft, to keep bees and to plant hedges.
+    pub fn orchard(self) -> f32 { 1.0 + if self.has(Tech::Rotation) { 0.12 } else { 0.0 } + if self.has(Tech::Printing) { 0.16 } else { 0.0 } + if self.has(Tech::Fertiliser) { 0.30 } else { 0.0 } }
+    /// What a fisher brings home from the bank; a boat brings more.
+    pub fn catch(self) -> f32 { 23.0 + if self.has(Tech::Sailing) { 4.0 } else { 0.0 } + if self.has(Tech::Navigation) { 6.0 } else { 0.0 } + if self.has(Tech::Steam) { 12.0 } else { 0.0 } }
     /// How much more a forest feeds those who tend it instead of ploughing: the same discoveries that help fields, used under trees.
     pub fn garden(self) -> f32 { 1.0 + if self.has(Tech::Mills) { 0.12 } else { 0.0 } + if self.has(Tech::Rotation) { 0.18 } else { 0.0 } + if self.has(Tech::Fertiliser) { 0.35 } else { 0.0 } }
     /// An age begins once most of the previous one is understood.
@@ -161,6 +183,10 @@ impl Known {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn names_that_sound_alike_are_told_apart() {
+        for (a, b, k) in [("Karugan", "Karagur", 1), ("Dunudal", "Dununir", 1), ("Tarabulak", "Sarobulak", 2), ("Orgur", "Urgur", 2), ("Belby", "Belby", 3), ("Karugan", "Zamabulak", 0), ("Haliholm", "Emberford", 0), ("Brakgard", "Garnufast", 0)] { assert_eq!(alike(a, b), k, "{a} and {b}"); }
+    }
     #[test]
     fn epochs_need_foundations() {
         let mut k = Known::default();
