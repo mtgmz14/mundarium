@@ -232,7 +232,7 @@ fn rotunda(b: &mut Builder, e: u8, q: Body, way: Way) {
     let (feet, ring) = (round(at, r * 0.90, n), round(at, r * 0.84, n));
     let len = (ring[1] - ring[0]).length();
     if way == Up {
-        b.col(k.trim); for p in &feet { b.beam(*p, *p + Vec3::Y * (lift + h), 0.06); }
+        b.col(k.trim); for p in &feet { b.beam(*p - Vec3::Y * DEEP, *p + Vec3::Y * (lift + h), 0.06); }
         b.col(k.wall2).cyl(at + Vec3::Y * lift, r * 1.02, r * 1.02, 0.05, n);
         let y = Vec3::Y * (lift + 0.05);
         for i in 0..n { let s = if i == 0 { vec![(0.0, len * 0.5 - 0.13, h, h), (len * 0.5 + 0.13, len, h, h)] } else { vec![(0.0, len, h, h)] }; wall(b, ring[i] + y, ring[(i + 1) % n] + y, 0.06, &s, k.wall, dim(k.wall, 0.86)); if i % 2 == 0 && i != 0 { let a = i as f32 / n as f32 * TAU; hole(b, at + vec3(a.cos(), 0.0, a.sin()) * r * 0.84 * (PI / n as f32).cos() + Vec3::Y * (lift + h * 0.36), a, 0.18, h * 0.34, 0.06); } }
@@ -421,6 +421,7 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
             }
             Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
+        root(b, kind, c, e);
     })
 }
 /// A ruin seen from afar, one unit from its middle to its side.
@@ -433,5 +434,6 @@ pub fn ruin_far(c: Culture, e: u8) -> Mesh {
         let t = [0.86, 0.40, 0.66, 0.12];
         for i in 0..4 { let len = [1.55, 1.35, 1.55, 1.35][i]; wall(b, p[i], p[(i + 1) % 4], 0.13, &[(0.0, len * 0.5, t[i], t[i] * 0.5), (len * 0.5, len, t[(i + 1) % 4] * 0.4, t[(i + 1) % 4])], out, inn); }
         b.col(dim(k.roof, 0.72)).block(vec3(-0.2, 0.05, 0.2), vec3(0.62, 0.20, 0.70), vec2(0.5, 0.5));
+        b.rooted(DEEP, 0.04, None);
     })
 }

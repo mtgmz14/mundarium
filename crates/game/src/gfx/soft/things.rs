@@ -306,7 +306,8 @@ impl Sun<'_> {
         let n = m.sizes.partition_point(|s| s * size * self.view.fine > 1.9).max(m.sizes.partition_point(|s| *s >= m.sizes[0] * 0.999));
         let at = Vec3::from_array(k.pos);
         let turn = Affine3A::from_cols(vec3a(k.rot[0], 0.0, k.rot[1]), Vec3A::Y, vec3a(-k.rot[1], 0.0, k.rot[0]), Vec3A::from(at));
-        let world = turn * Affine3A::from_scale(Vec3::splat(k.scale));
+        let slant = Affine3A::from_cols(vec3a(k.rot[0], k.lean(), k.rot[1]), turn.matrix3.y_axis, turn.matrix3.z_axis, turn.translation);
+        let world = slant * Affine3A::from_scale(Vec3::splat(k.scale));
         let clip: Mat4 = self.view.vp * Mat4::from(world);
         let sun_l = turn.matrix3.transpose() * Vec3A::from(e.sun);
         let wind = e.wind.length();

@@ -85,6 +85,8 @@ fn thing(v: Thing) -> ThingV {
     q.p += vec3(sin(ph), 0.0, cos(ph * 0.83)) * k + vec3(sin(ph * 3.1 + v.pos.x * 9.0), 0.0, cos(ph * 2.7 + v.pos.z * 9.0)) * k * 0.25;
   }
   q.p.y = min(q.p.y, v.rot.z / v.at.w);
+  // A piece of a wall leans with the ground: its phase says how steeply.
+  if ((v.anim.w & 64u) != 0u) { q.p.y += q.p.x * v.rot.w; }
   let c = v.rot.x; let s = v.rot.y;
   let l = q.p * v.at.w;
   var o: ThingV;

@@ -2,7 +2,7 @@
 //! mixture of materials in every cell. Both renderers draw from these tables and objects stand on the same surface.
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::*;
-use mundarium_sim::path::SHALLOW;
+use mundarium_sim::bridge::over_water;
 use mundarium_sim::util::{hash01, lerp, sat, smooth};
 use mundarium_sim::view::Chunk;
 
@@ -391,7 +391,7 @@ impl Ground {
     #[inline]
     pub fn here(&self, p: Vec2) -> Here {
         let (land, (level, deep)) = (self.height(p), self.water(p));
-        Here { land, level, deep, deck: deep > 0.0 && self.map.depth(self.map.cell(p)) > SHALLOW && self.map.on_road(p) }
+        Here { land, level, deep, deck: deep > 0.0 && self.map.on_road(p) && over_water(&self.map, self.map.cell(p)) }
     }
     /// Where feet or keels rest: ground, water or the deck of a bridge.
     pub fn surface(&self, p: Vec2) -> f32 { self.here(p).surface() }

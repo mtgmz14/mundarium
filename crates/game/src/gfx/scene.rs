@@ -12,12 +12,45 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::{Culture, EPOCHS};
 use mundarium_sim::map::*;
-use mundarium_sim::path::SHALLOW;
+use mundarium_sim::bridge::over_water;
 use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
 use mundarium_sim::util::{hash01, smooth};
 use mundarium_sim::view::*;
 use std::sync::Mutex;
+
+/// The cells round a cell, in turn.
+const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+/// What a pier has beside it: another pier, a road on the bank, a bank where the road has long been overgrown, or nothing it
+/// could be joined to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bank { Pier, Road, Dry, None }
+/// Which ways the decks lead from a pier, one bit for each. All piers beside each other are joined, but only one deck leads to
+/// the bank: the one that goes on straightest. So a bridge is a line and not a star.
+fn decks(near: impl Fn(usize) -> Bank) -> u8 {
+    let at = |k: usize| near(k % 8);
+    let piers: Vec<usize> = (0..8).filter(|&k| at(k) == Bank::Pier && (k % 2 == 0 || at(k + 1) != Bank::Pier && at(k + 7) != Bank::Pier)).collect();
+    let sum = |l: &[usize]| l.iter().fold(0u8, |s, k| s | 1 << (k % 8));
+    // Straight on first, then ever more to the side; a bank without a road will do if there is no other.
+    let onward = |from: usize, turns: &[usize]| [Bank::Road, Bank::Dry].into_iter().find_map(|b| turns.iter().map(|t| (from + t) % 8).find(|&k| at(k) == b));
+    match piers[..] {
+        [] => {
+            let roads: Vec<usize> = (0..8).filter(|&k| at(k) == Bank::Road).collect();
+            // Of two ways the one along the sides is a little better than the one across the corners.
+            let apart = |a: usize, b: usize| { let d = a.abs_diff(b); d.min(8 - d) * 4 - (a % 2) - (b % 2) };
+            let pair = roads.iter().enumerate().flat_map(|(i, &a)| roads[i + 1..].iter().map(move |&b| (a, b))).max_by_key(|&(a, b)| (apart(a, b), 8 - a));
+            match (pair, roads.first()) {
+                (Some((a, b)), _) if apart(a, b) >= 6 => sum(&[a, b]),
+                (_, Some(&a)) => sum(&[a, onward(a, &[4, 3, 5]).unwrap_or(a)]),
+                _ => 0,
+            }
+        }
+        [p] => sum(&[p, onward(p, &[4, 3, 5, 2, 6]).unwrap_or(p)]),
+        _ => sum(&piers),
+    }
+}
+/// Half the length of a piece of wall.
+const WALL: f32 = 0.52;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -32,7 +65,11 @@ pub struct Inst {
     /// char, second random number, autumn, for people the epoch and in the fourth bit whether it is a woman
     pub extra: [u8; 4],
 }
-pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; }
+impl Inst {
+    /// How much a thing rises along its own length.
+    #[inline] pub fn lean(&self) -> f32 { if self.anim[3] & fl::LEAN != 0 { self.phase } else { 0.0 } }
+}
+pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; /** Leans along the ground; the phase says how steeply. */ pub const LEAN: u8 = 64; }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -325,27 +362,19 @@ impl Part {
                 list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
             }
             if g.map.road[c] > 0 {
-                // A deck joins every two neighbouring cells of a road if one of them is too deep to wade through.
-                let wet = |c: usize| g.map.depth(c) > SHALLOW;
-                let near = |dx: i32, dy: i32| g.map.idx(x as i32 + dx, y as i32 + dy).filter(|&n| g.map.road[n] > 0);
+                let wet = |c: usize| over_water(&g.map, c);
                 let high = |c: usize| g.level[c].max(g.map.water[c]) + 0.16;
                 let mut put = |m: Misc, dx: f32, dy: f32, y0: f32| bridges.push((m, Inst { pos: [x as f32 + 0.5 + dx * 0.5, y0, y as f32 + 0.5 + dy * 0.5], scale: 1.0, rot: if m == Misc::Pier { [1.0, 0.0] } else { let l = dx.hypot(dy); [dx / l, dy / l] }, cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] }));
                 if wet(c) {
-                    put(Misc::Pier, 0.0, 0.0, high(c));
-                    // Where the road on the bank has long been overgrown, the bridge still reaches it.
-                    const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
-                    let mut ways = (0..8).filter(|&k| near(RING[k].0, RING[k].1).is_some());
-                    if let (first, None) = (ways.next(), ways.next()) {
-                        let bank = [4, 3, 5, 2, 6].map(|k| RING[(first.unwrap_or(0) + k) % 8]).into_iter().find(|&(dx, dy)| g.map.idx(x as i32 + dx, y as i32 + dy).is_some_and(|n| !wet(n)));
-                        if let Some((dx, dy)) = bank { put(if dx != 0 && dy != 0 { Misc::BridgeLong } else { Misc::Bridge }, dx as f32, dy as f32, high(c)); }
+                    let near = |k: usize| g.map.idx(x as i32 + RING[k].0, y as i32 + RING[k].1);
+                    let decks = decks(|k| near(k).map_or(Bank::None, |n| match (g.map.road[n] > 0, wet(n)) { (true, true) => Bank::Pier, (true, _) => Bank::Road, (_, true) => Bank::None, _ => Bank::Dry }));
+                    if decks != 0 { put(Misc::Pier, 0.0, 0.0, high(c)); }
+                    for k in (0..8).filter(|k| decks >> k & 1 != 0) {
+                        let Some(n) = near(k) else { continue };
+                        // Two piers share the deck between them.
+                        if wet(n) && k >= 4 { continue; }
+                        put(if k % 2 == 1 { Misc::BridgeLong } else { Misc::Bridge }, RING[k].0 as f32, RING[k].1 as f32, if wet(n) { (high(c) + high(n)) * 0.5 } else { high(c) });
                     }
-                }
-                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
-                    let Some(n) = near(dx, dy) else { continue };
-                    let slant = dx != 0 && dy != 0;
-                    if !(wet(c) || wet(n)) || slant && (near(dx, 0).is_some() || near(0, dy).is_some()) { continue; }
-                    let top = match (wet(c), wet(n)) { (true, true) => (high(c) + high(n)) * 0.5, (true, _) => high(c), _ => high(n) };
-                    put(if slant { Misc::BridgeLong } else { Misc::Bridge }, dx as f32, dy as f32, top);
                 }
             }
         } }
@@ -457,7 +486,14 @@ impl Part {
             if b.ruin > 3 { flags |= fl::RUIN; }
             if s.focus == Focus::Building(b.id) { flags |= fl::PICKED; }
             let deck = if b.kind == Kind::Dock { s.ground.water(b.pos).0.max(y) } else { y };
-            self.lists[id].push(Inst { pos: [p.x, deck - 0.02 - sunk, p.z], scale, rot: [b.angle.cos(), b.angle.sin()], cut, phase: s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 30.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
+            let (dir, mut deck, mut phase) = (vec2(b.angle.cos(), b.angle.sin()), deck, s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32);
+            if b.kind == Kind::Wall {
+                // Its ends stand where those of the next pieces stand, so that a wall goes down a slope in one line.
+                let (h0, h1) = (s.ground.height(b.pos - dir * WALL), s.ground.height(b.pos + dir * WALL));
+                (deck, phase) = ((h0 + h1) * 0.5, ((h1 - h0) / (WALL * 2.0)).clamp(-1.2, 1.2));
+                flags |= fl::LEAN;
+            }
+            self.lists[id].push(Inst { pos: [p.x, deck - 0.02 - sunk, p.z], scale, rot: [dir.x, dir.y], cut, phase, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 30.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
             if b.done < 1.0 && b.ruin == 0 && px > 12.0 && !matches!(b.kind, Kind::Wall | Kind::Gate | Kind::Monument) && (b.kind != Kind::Wonder || b.culture != Culture::Yrven) {
                 // Around a great work the scaffold grows storey by storey with the walls.
                 let great = b.kind == Kind::Wonder;
@@ -495,7 +531,8 @@ impl Part {
             let size = grow * if child { 0.45 + 0.04 * p.age as f32 } else { 0.94 + (seed % 13) as f32 * 0.010 };
             let r = (seed >> 9 & 1023) as f32 * 0.0123;
             let mut swims = false;
-            if p.act == Act::Sail { at.y = here.afloat(); } else { (at.y, swims) = here.footing(0.27 * size); if swims { at.y = here.afloat() - 0.015 * size; } }
+            let boat = p.act == Act::Sail || p.act == Act::Fish && p.plan == Plan::Net;
+            if boat { at.y = here.afloat(); } else { (at.y, swims) = here.footing(0.27 * size); if swims { at.y = here.afloat() - 0.015 * size; } }
             let moving = p.pos.distance_squared(p.prev) > 1e-6;
             let (act, rate) = match p.act {
                 Act::Walk | Act::Carry | Act::Run if !moving => (Act::Stand, 1.4),
@@ -515,8 +552,8 @@ impl Part {
             if p.flags & pf::OLD != 0 { flags |= fl::OLD; }
             if s.focus == Focus::Person(p.id) { flags |= fl::PICKED; }
             let d = p.dir.normalize_or(Vec2::X);
-            if act == Act::Sail { let boat = s.lib.misc(Misc::Boat); self.lists[boat].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
-            self.lists[id].push(Inst { pos: [at.x, at.y + if act == Act::Sail { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [if swims { SWIM } else { act as u8 }, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, p.epoch.min(4) | (p.flags & pf::FEMALE != 0) as u8 * 8] });
+            if boat { let hull = s.lib.misc(Misc::Boat); self.lists[hull].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
+            self.lists[id].push(Inst { pos: [at.x, at.y + if boat { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [if swims { SWIM } else { act as u8 }, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, p.epoch.min(4) | (p.flags & pf::FEMALE != 0) as u8 * 8] });
             if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             if s.env.night > 0.1 && px > 5.0 && torch(p) && !swims {
                 let up = at + Vec3::Y * (0.56 * size) + vec3(-d.y, 0.0, d.x) * (0.11 * size);
@@ -534,7 +571,7 @@ impl Part {
                     if moving { for i in 0..3 { let k = 0.26 + i as f32 * 0.20; self.sprites.push(Sprite::new(at + Vec3::new(-d.x * k, 0.02, -d.y * k) * size, (0.13 + 0.05 * i as f32) * size, light, 0.34 - 0.09 * i as f32, Pic::Mist).flat()); } }
                 }
             }
-            else if px > 9.0 && s.over && act != Act::Sail { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
+            else if px > 9.0 && s.over && !boat { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.17 * size, 0.62 * size, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
             else if px > 9.0 && px < 60.0 { self.sprites.push(Sprite::new(at + Vec3::Y * 0.02, 0.17 * size, Vec3::ZERO, 0.34 * (1.0 - s.env.night * 0.6), Pic::Shadow).laid(s.ground)); }
             self.drawn.people += 1;
         }
@@ -596,4 +633,33 @@ impl Part {
         }
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Decks of a pier whose neighbours are written down from the east round by the south.
+    fn ways(ring: &str) -> Vec<usize> {
+        let b: Vec<Bank> = ring.bytes().map(|c| match c { b'p' => Bank::Pier, b'r' => Bank::Road, b'.' => Bank::Dry, _ => Bank::None }).collect();
+        let d = decks(|k| b[k]);
+        (0..8).filter(|k| d >> k & 1 != 0).collect()
+    }
+    #[test]
+    fn a_bridge_is_a_line_from_bank_to_bank() {
+        // In the middle of the water a deck leads to the pier before and to the one behind.
+        assert_eq!(ways("p~~~p~~~"), [0, 4]);
+        assert_eq!(ways("~p~~~p~~"), [1, 5]);
+        // At the end it goes straight on, however many roads there are on the bank.
+        assert_eq!(ways("prrrrrrr"), [0, 4]);
+        assert_eq!(ways("p~~r~~r~"), [0, 3]);
+        // Where the road has been overgrown, or was never there, it still reaches the bank.
+        assert_eq!(ways("p~~~.~~~"), [0, 4]);
+        assert_eq!(ways("p~~~~~~~"), [0]);
+        // A brook one step wide: the two banks that lie opposite.
+        assert_eq!(ways("rr~~rr~~"), [0, 4]);
+        assert_eq!(ways("r~~~.~~~"), [0, 4]);
+        // Three piers at a corner are joined along the sides and not across.
+        assert_eq!(ways("ppp~~~~~"), [0, 2]);
+        assert_eq!(ways("........"), Vec::<usize>::new());
+    }
 }

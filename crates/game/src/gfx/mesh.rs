@@ -89,6 +89,30 @@ impl Builder {
             .quad(b(-1., 1.), b(1., 1.), t(1., 1.), t(-1., 1.)).quad(b(1., -1.), b(-1., -1.), t(-1., -1.), t(1., -1.)).quad(t(-1., 1.), t(1., 1.), t(1., -1.), t(-1., -1.))
     }
     pub fn boxy(&mut self, c: Vec3, size: Vec3) -> &mut Self { self.block(c, size, Vec2::ONE) }
+    /// Whatever stands on the ground goes on below it, for on a slope the ground falls away under one side of a house. The foot
+    /// of a wall spreads by `flare` on the way down; `earth` gives it a colour of its own.
+    pub fn rooted(&mut self, deep: f32, flare: f32, earth: Option<u32>) -> &mut Self {
+        for i in 0..self.tris.len() {
+            let t = self.tris[i];
+            let p = t.map(|v| Vec3::from_array(v.pos));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+            if n.y.abs() > 0.6 { continue; }
+            for k in 0..3 {
+                let (a, b) = (k, (k + 1) % 3);
+                // Barrels and fences may do without.
+                if p[a].y.abs() > 0.015 || p[b].y.abs() > 0.015 || p[a].distance(p[b]) < 0.19 { continue; }
+                let out = vec3(n.x, 0.0, n.z).normalize_or(Vec3::X) * flare - Vec3::Y * deep;
+                let mut foot = [t[b], t[a], t[a], t[b]];
+                for (v, q) in foot.iter_mut().zip([p[b], p[a], p[a] + out, p[b] + out]) {
+                    v.pos = q.to_array();
+                    if let Some(c) = earth { v.color = [(c >> 16) as u8, (c >> 8) as u8, c as u8, mat::PLAIN]; }
+                }
+                self.tris.push([foot[0], foot[1], foot[2]]);
+                self.tris.push([foot[0], foot[2], foot[3]]);
+            }
+        }
+        self
+    }
     /// Leaves out those surfaces made by `f` that lie above `y` as a whole, because something else covers them.
     pub fn below(&mut self, y: f32, f: impl FnOnce(&mut Self)) -> &mut Self {
         let from = self.tris.len();
@@ -127,6 +151,14 @@ impl Builder {
         if l < 1e-4 { return self; }
         let m = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a) * Affine3A::from_scale(vec3(1.0, 1.0, flat));
         self.with(m, |s| { s.lathe(Vec3::ZERO, n, &[(r0 * 0.75, -r0 * 0.35), (r0, 0.0), (r1, l), (r1 * 0.6, l + r1 * 0.45), (0.0, l + r1 * 0.6)], true); })
+    }
+    /// The same in one straight piece with open ends, for what begins and ends inside something else.
+    pub fn pipe(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, flat: f32, n: usize) -> &mut Self {
+        let d = b - a;
+        let l = d.length();
+        if l < 1e-4 { return self; }
+        let m = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a) * Affine3A::from_scale(vec3(1.0, 1.0, flat));
+        self.with(m, |s| { s.lathe(Vec3::ZERO, n, &[(r0, 0.0), (r1, l)], true); })
     }
     /// Roof with a ridge along z. The gable ends are filled with `wall`.
     pub fn gable(&mut self, c: Vec3, w: f32, l: f32, h: f32, eave: f32, roof: impl Paint, wall: impl Paint) -> &mut Self {

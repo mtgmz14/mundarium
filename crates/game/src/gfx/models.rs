@@ -5,6 +5,7 @@ use glam::{Vec3, vec2, vec3};
 use mundarium_sim::culture::Culture;
 use mundarium_sim::map::Tree;
 use mundarium_sim::model::{Beast, Kind};
+use mundarium_sim::util::hash01;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub(super) const WOOD: u32 = 0x7a5a3a; pub(super) const DARKWOOD: u32 = 0x4f3823; pub(super) const PALEWOOD: u32 = 0xa07d52; pub(super) const STONE: u32 = 0x99917f; pub(super) const DARKSTONE: u32 = 0x5f5d5e; pub(super) const IRON: u32 = 0x4c5056; pub(super) const GLASS: u32 = 0x31414f; pub(super) const DOOR: u32 = 0x4a3222; pub(super) const FLAME: u32 = 0xff9a3c; pub(super) const BANNER: u32 = 0xe8e8e8;
@@ -151,6 +152,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 // Lodge of poles and leaves reaching to the ground.
                 let rh = w * 0.95 + if grand { 0.35 } else { 0.0 };
                 let (x, z) = (w * 0.5, l * 0.5);
+                b.col(0x6b5a40).boxy(at - Vec3::Y * DEEP, vec3(w * 0.92, DEEP, l * 0.92));
                 b.col(k.wall2).tri(at + vec3(-x * 0.86, 0., z * 0.9), at + vec3(x * 0.86, 0., z * 0.9), at + vec3(0., rh * 0.93, z * 0.9)).tri(at + vec3(x * 0.86, 0., -z * 0.9), at + vec3(-x * 0.86, 0., -z * 0.9), at + vec3(0., rh * 0.93, -z * 0.9));
                 b.gable(at + Vec3::Y * 0.02, w, l, rh, 0.03, if v % 2 == 0 { k.roof } else { k.roof2 }, k.wall2);
                 b.col(k.trim); for s in [1.0f32, -1.0] { for zz in [-1.0f32, 1.0] { b.beam(at + vec3(s * x * 1.04, 0.0, zz * z * 1.05), at + vec3(-s * 0.12, rh * 1.14, zz * z * 1.05), 0.055); } }
@@ -164,7 +166,7 @@ fn body(b: &mut Builder, c: Culture, e: u8, at: Vec3, w: f32, l: f32, h: f32, se
                 let r = w.min(l) * 0.5;
                 let lift = [0.0, 0.16, 0.26, 0.20, 0.12][e as usize];
                 let h = wall_height(c, e, h);
-                b.col(k.trim); for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + d * r * 0.86, at + d * r * 0.86 + Vec3::Y * (lift + h), 0.06); }
+                b.col(k.trim); for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); b.beam(at + d * r * 0.86 - Vec3::Y * DEEP, at + d * r * 0.86 + Vec3::Y * (lift + h), 0.06); }
                 b.col(k.wall2).cyl(at + Vec3::Y * lift, r * 1.02, r * 1.02, 0.06, n);
                 b.col(k.wall).lathe(at + Vec3::Y * (lift + 0.06), n, &[(r * 0.82, 0.0), (r * 0.84, h)], false);
                 for i in 0..n { let a = (i as f32 + 0.5) / n as f32 * TAU; if i == 0 || i == n - 1 { continue; } if e >= 3 || i % 2 == 0 { let d = vec3(a.cos(), 0.0, a.sin()); window(b, at + d * (r * 0.775) + Vec3::Y * (lift + h * 0.34), a, if e >= 3 { 0.24 } else { 0.16 }, h * if e >= 3 { 0.50 } else { 0.32 }, k.trim); } }
@@ -259,7 +261,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             }
             Kind::Granary => match c {
                 Culture::Halmar if e < 4 => {
-                    for (x, z) in [(0.42, 0.52), (0.42, -0.52), (-0.42, 0.52), (-0.42, -0.52)] { b.col(STONE).block(vec3(x, 0.0, z), vec3(0.16, 0.22, 0.16), vec2(0.6, 0.6)).cyl(vec3(x, 0.22, z), 0.12, 0.12, 0.04, 6); }
+                    for (x, z) in [(0.42, 0.52), (0.42, -0.52), (-0.42, 0.52), (-0.42, -0.52)] { b.col(STONE).boxy(vec3(x, -DEEP, z), vec3(0.16, DEEP, 0.16)).block(vec3(x, 0.0, z), vec3(0.16, 0.22, 0.16), vec2(0.6, 0.6)).cyl(vec3(x, 0.22, z), 0.12, 0.12, 0.04, 6); }
                     b.col(k.wall).boxy(vec3(0.0, 0.26, 0.0), vec3(1.15, 0.80, 1.40)); b.col(k.trim); for i in 0..5 { b.boxy(vec3(0.58, 0.26, -0.6 + i as f32 * 0.3), vec3(0.03, 0.80, 0.05)); } for i in 0..3 { b.boxy(vec3(0.0, 0.40 + i as f32 * 0.24, 0.705), vec3(1.15, 0.04, 0.02)).boxy(vec3(0.0, 0.40 + i as f32 * 0.24, -0.705), vec3(1.15, 0.04, 0.02)); }
                     b.gable(vec3(0.0, 1.06, 0.0), 1.15, 1.40, 0.66, 0.16, k.roof, k.wall2); door(b, vec3(0.60, 0.30, 0.0), 0.0, 0.34, 0.52, k.trim); sheaf(b, vec3(0.86, 0.0, 0.46)); sheaf(b, vec3(0.92, 0.0, 0.24));
                 }
@@ -346,7 +348,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             }
             Kind::Tower => {
                 let h = 1.55 + e as f32 * 0.10;
-                if c == Culture::Yrven || c == Culture::Tazgar && e < 2 { for (x, z) in [(0.3, 0.3), (0.3, -0.3), (-0.3, 0.3), (-0.3, -0.3)] { b.col(DARKWOOD).beam(vec3(x * 1.2, 0.0, z * 1.2), vec3(x, h, z), 0.07); } b.col(PALEWOOD).boxy(vec3(0.0, h * 0.82, 0.0), vec3(0.86, 0.05, 0.86)).boxy(vec3(0.0, h * 0.82, 0.42), vec3(0.86, 0.20, 0.03)).boxy(vec3(0.0, h * 0.82, -0.42), vec3(0.86, 0.20, 0.03)).boxy(vec3(0.42, h * 0.82, 0.0), vec3(0.03, 0.20, 0.86)).col(k.roof).hip(vec3(0.0, h + 0.10, 0.0), 1.05, 1.05, 0.52, 0.02); }
+                if c == Culture::Yrven || c == Culture::Tazgar && e < 2 { for (x, z) in [(0.3, 0.3), (0.3, -0.3), (-0.3, 0.3), (-0.3, -0.3)] { b.col(DARKWOOD).beam(vec3(x * (1.2 + 0.2 * DEEP / h), -DEEP, z * (1.2 + 0.2 * DEEP / h)), vec3(x, h, z), 0.07); } b.col(PALEWOOD).boxy(vec3(0.0, h * 0.82, 0.0), vec3(0.86, 0.05, 0.86)).boxy(vec3(0.0, h * 0.82, 0.42), vec3(0.86, 0.20, 0.03)).boxy(vec3(0.0, h * 0.82, -0.42), vec3(0.86, 0.20, 0.03)).boxy(vec3(0.42, h * 0.82, 0.0), vec3(0.03, 0.20, 0.86)).col(k.roof).hip(vec3(0.0, h + 0.10, 0.0), 1.05, 1.05, 0.52, 0.02); }
                 else { b.col(k.wall2).block(Vec3::ZERO, vec3(1.02, 0.20, 1.02), vec2(0.95, 0.95)).col(k.wall).block(Vec3::Y * 0.20, vec3(0.92, h - 0.20, 0.92), vec2(0.90, 0.90)).col(k.wall2).boxy(Vec3::Y * h, vec3(0.98, 0.10, 0.98)); for i in 0..4 { let a = i as f32 * FRAC_PI_2; for s in [-0.33f32, 0.0, 0.33] { b.at(Vec3::Y * (h + 0.10), a, |q| { q.col(k.wall2).boxy(vec3(0.44, 0.0, s), vec3(0.10, 0.15, 0.17)); }); } window(b, vec3(a.cos() * 0.435, h * 0.60, a.sin() * 0.435), a, 0.08, 0.24, k.wall2); } if c == Culture::Halmar { b.col(k.roof).hip(Vec3::Y * (h + 0.22), 0.80, 0.80, 0.50, 0.02); } }
             }
             // The slimmer core reaches into the next piece where the line bends, and down into the slope.
@@ -369,7 +371,16 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             }
             Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
+        root(b, kind, c, e);
     })
+}
+/// How far the foot of a house reaches into the ground.
+pub(super) const DEEP: f32 = 1.1;
+/// Gives a building something to stand on where the land falls away under it: masonry, or a mound of earth below a tent.
+pub(super) fn root(b: &mut Builder, kind: Kind, c: Culture, e: u8) {
+    if matches!(kind, Kind::Mine | Kind::Dock | Kind::Wonder) { return; }
+    let tent = c == Culture::Tazgar && e < 2 && !matches!(kind, Kind::Market | Kind::Shrine | Kind::Monument);
+    if tent { b.rooted(DEEP, 0.42, Some(0x74643f)); } else { b.rooted(DEEP, 0.04, None); }
 }
 
 /// Far-away stand-in: a few boxes in the right colours.
@@ -378,7 +389,7 @@ pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
     let k = kit(c, e);
     let near = building(kind, c, e, 0);
     let (r, h) = (near.radius.min(kind.half() * 1.15), near.height);
-    mesh(|b| match kind {
+    mesh(|b| { match kind {
         // From above mostly the walk along the top is seen, and it has another colour than the sides.
         Kind::Wall => { b.col(k.wall).boxy(Vec3::Y * -1.2, vec3(1.32, 2.06, 0.5)).col(k.wall2).boxy(Vec3::Y * 0.86, vec3(1.32, 0.10, 0.5)); }
         Kind::Tower | Kind::Gate => { b.col(k.wall).boxy(Vec3::ZERO, vec3(0.95, h * 0.85, 0.8)).col(k.roof).hip(Vec3::Y * h * 0.85, 0.95, 0.8, h * 0.2, 0.1); }
@@ -399,7 +410,7 @@ pub fn building_far(kind: Kind, c: Culture, e: u8) -> Mesh {
             else if c == Culture::Tazgar { let r = s * 0.29; let wall = (h - 0.30 - r * 1.25).max(h * 0.4); b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)).col(k.trim).boxy(Vec3::Y * (wall - 0.13), vec3(s * 0.93, 0.07, s * 1.01)).col(k.wall2).boxy(Vec3::Y * wall, vec3(s * 0.80, 0.06, s * 0.88)).col(if e == 2 { k.roof } else { k.roof2 }).lathe(Vec3::Y * (wall + 0.06), 8, &[(r * 1.05, 0.0), (r * 0.88, r * 0.68), (r * 0.42, r * 1.02), (0.03, r * 1.28)], true); }
             else { b.col(k.wall).boxy(Vec3::ZERO, vec3(s * 0.92, wall, s)); b.col(k.roof); if c == Culture::Halmar { b.hip(Vec3::Y * wall, s * 1.02, s * 1.1, h - wall, s * 0.95); } else { b.hip(Vec3::Y * wall, s * 1.02, s * 1.08, (h - wall) * if c == Culture::Skarn { 0.7 } else { 1.0 }, s * 0.12); } }
         }
-    })
+    } root(b, kind, c, e); })
 }
 /// Poles and planks around a construction site.
 pub fn scaffold() -> Mesh {
@@ -523,9 +534,12 @@ pub fn beast(k: Beast, simple: bool) -> Mesh {
     mesh_for(simple, |b| {
         let leg = h * 0.62;
         let dark = 0x2a211b;
-        for (x, z, bn) in [(l * 0.34, 1.0f32, bone::FORE_L), (l * 0.34, -1.0, bone::FORE_R), (-l * 0.36, 1.0, bone::HIND_L), (-l * 0.36, -1.0, bone::HIND_R)] {
-            let t = thigh * if x < 0.0 { 1.12 } else { 0.95 };
-            b.bone(bn, vec3(x, leg + g * 0.25, z * g * 0.46)).col(if k == Beast::Sheep { second } else { coat }).block(vec3(x, 0.0, z * g * 0.46), vec3(hoof, leg + g * 0.40, hoof), vec2(t / hoof, t * 0.85 / hoof));
+        let back = l * if matches!(k, Beast::Bison | Beast::Bear) { 0.29 } else { 0.35 };
+        for (x, z, bn) in [(l * 0.34, 1.0f32, bone::FORE_L), (l * 0.34, -1.0, bone::FORE_R), (-back, 1.0, bone::HIND_L), (-back, -1.0, bone::HIND_R)] {
+            let (t, z0) = (thigh * if x < 0.0 { 0.66 } else { 0.55 }, z * g * 0.46);
+            // A leg bends in the middle: forwards a little at the knee, and far back at the hock.
+            let (foot, joint, top) = (vec3(x, 0.0, z0), vec3(x + if x < 0.0 { -0.115 * leg } else { 0.03 * leg }, leg * 0.50, z0), vec3(x + if x < 0.0 { 0.12 * leg } else { -0.03 * leg }, leg + g * 0.60, z0 * 0.66));
+            b.bone(bn, vec3(x, leg + g * 0.25, z0)).col(if k == Beast::Sheep { second } else { coat }).pipe(foot, joint, hoof * 0.50, hoof * 0.48, 0.92, 5).pipe(joint, top, hoof * 0.56, t, 0.78, 5);
             if matches!(k, Beast::Horse | Beast::Deer | Beast::Cattle | Beast::Goat) && !simple { b.col(dark).block(vec3(x, -0.002, z * g * 0.46), vec3(hoof * 1.18, 0.035, hoof * 1.18), vec2(0.96, 0.96)); }
         }
         b.rest().col(coat);
@@ -599,22 +613,50 @@ pub fn tree(t: Tree, v: u32, far: bool) -> Mesh {
             Tree::Oak | Tree::Birch => {
                 let birch = t == Tree::Birch;
                 trunk(b, if birch { 0.04 } else { 0.065 }, 0.75, if birch { 0xd9d4c6 } else { 0x5f4830 });
-                // Branches carry the crown and stay when the leaves are gone.
-                if !far { for i in 0..9 { let a = i as f32 * 2.4 + v as f32 * 0.7; let y = 0.55 + i as f32 * 0.055; let (r, up) = if birch { (0.20, 0.34) } else { (0.36, 0.30) }; let (p, q) = (vec3(0.0, y, 0.0), vec3(a.cos() * r, y + up, a.sin() * r)); let bark = if birch { 0x8a8274 } else { 0x5f4a35 }; b.col(bark).beam(p, q, 0.030); b.beam(q, q + vec3((a + 0.7).cos() * 0.15, 0.20, (a + 0.7).sin() * 0.15), 0.017).beam(q, q + vec3((a - 0.8).cos() * 0.17, 0.13, (a - 0.8).sin() * 0.17), 0.015); } }
                 let col = if birch { 0x86a04a } else { [0x5f7f36, 0x688a3c, 0x587733][v as usize % 3] };
-                if far { b.col(col).mat(mat::LEAF).blob(vec3(0.0, 1.0, 0.0), if birch { vec3(0.34, 0.60, 0.34) } else { vec3(0.55, 0.52, 0.55) }, rings, n, 0.2); }
-                else if birch { b.col(col).mat(mat::LEAF).blob(vec3(0.0, 1.12, 0.0), vec3(0.32, 0.55, 0.32), rings, n, 0.25).blob(vec3(0.12, 0.82, 0.10), vec3(0.24, 0.32, 0.24), 4, 7, 0.25).blob(vec3(-0.12, 0.90, -0.08), vec3(0.22, 0.30, 0.22), 4, 7, 0.25); }
-                else { for i in 0..5 { let a = i as f32 * 2.4 + v as f32; let (r, s) = if i == 0 { (0.0, 0.46) } else { (0.27, 0.32) }; let y = if i == 0 { 1.18 } else { 0.92 + (i % 3) as f32 * 0.09 }; b.col(col).mat(mat::LEAF).blob(vec3(a.cos() * r, y, a.sin() * r), vec3(s, s * 0.80, s), rings, n, 0.24); } }
+                if far { b.col(col).mat(mat::LEAF).blob(vec3(0.0, 1.0, 0.0), if birch { vec3(0.34, 0.60, 0.34) } else { vec3(0.55, 0.52, 0.55) }, rings, n, 0.2); return; }
+                // The crown is made of a few lumps: middle and size.
+                let crown: Vec<(Vec3, Vec3)> = if birch {
+                    vec![(vec3(0.0, 1.12, 0.0), vec3(0.32, 0.55, 0.32)), (vec3(0.12, 0.82, 0.10), vec3(0.24, 0.32, 0.24)), (vec3(-0.12, 0.90, -0.08), vec3(0.22, 0.30, 0.22))]
+                } else {
+                    (0..5).map(|i| { let a = i as f32 * 2.4 + v as f32; let (r, s) = if i == 0 { (0.0, 0.46) } else { (0.27, 0.32) }; (vec3(a.cos() * r, if i == 0 { 1.18 } else { 0.92 + (i % 3) as f32 * 0.09 }, a.sin() * r), vec3(s, s * 0.80, s)) }).collect()
+                };
+                // Branches carry it and stay when the leaves are gone. Each ends inside a lump, so that none sticks out of the leaves.
+                let bark = if birch { 0x8a8274 } else { 0x5f4a35 };
+                let limbs = if birch { 10 } else { 11 };
+                for i in 0..limbs {
+                    let (c, r) = crown[if i < crown.len() * 2 - 2 { 1 + i % (crown.len() - 1) } else { 0 }];
+                    let r = r * 0.80;
+                    let within = |p: Vec3| { let d = (p - c) / r; let l = d.length(); if l > 1.0 { c + (p - c) / l } else { p } };
+                    let (a, f) = (i as f32 * 2.4 + v as f32 * 0.7, i as f32 / limbs as f32);
+                    let from = Vec3::Y * (0.46 + f * 0.40);
+                    let q = within(c + vec3(a.cos() * r.x * 0.62, r.y * (f - 0.35) * 0.9, a.sin() * r.z * 0.62));
+                    b.col(bark).beam(from, q, 0.030);
+                    for (turn, up, l, w) in [(0.7f32, 0.22, 0.17f32, 0.017), (-0.8, 0.13, 0.19, 0.015)] {
+                        b.beam(q, within(q + vec3((a + turn).cos() * l, up, (a + turn).sin() * l)), w);
+                    }
+                }
+                for (i, (c, r)) in crown.into_iter().enumerate() { b.col(col).mat(mat::LEAF); if birch && i > 0 { b.blob(c, r, 4, 7, 0.25); } else { b.blob(c, r, rings, n, 0.24); } }
             }
             Tree::Palm => { for i in 0..4 { let f = i as f32 * 0.25; b.col(0x8a6c48).beam(vec3(f * f * 0.28, f * 1.15, 0.0), vec3((f + 0.25).powi(2) * 0.28, (f + 0.25) * 1.15, 0.0), 0.085 - f * 0.03); } let top = vec3(0.28, 1.15, 0.0); let k = if far { 5 } else { 9 }; for i in 0..k { let a = i as f32 / k as f32 * TAU + v as f32; let d = vec3(a.cos(), 0.0, a.sin()); let s = vec3(-a.sin(), 0.0, a.cos()) * 0.09; let (m, e) = (top + d * 0.30 + Vec3::Y * 0.12, top + d * 0.58 - Vec3::Y * 0.12); b.col(if i % 2 == 0 { 0x6d8f3c } else { 0x5e8034 }).mat(mat::NEEDLE).tri(top, m + s, m - s).tri(top, m - s, m + s).tri(m + s, e, m - s).tri(m - s, e, m + s); } }
             Tree::Acacia => { trunk(b, 0.05, 0.75, 0x6d5238); for i in 0..3 { let a = i as f32 * 2.1 + v as f32; b.col(0x6d5238).beam(vec3(0., 0.55, 0.), vec3(a.cos() * 0.30, 0.96, a.sin() * 0.30), 0.04); } b.col(0x7f8f42).mat(mat::EVER).blob(vec3(0.0, 1.04, 0.0), vec3(0.66, 0.17, 0.66), if far { 3 } else { 4 }, if far { 6 } else { 9 }, 0.22); if !far { b.col(0x879848).mat(mat::EVER).blob(vec3(0.12, 1.18, 0.05), vec3(0.42, 0.13, 0.40), 4, 8, 0.22); } }
             Tree::Jungle => { trunk(b, 0.07, 1.15, 0x66503a); let k = if far { 1 } else { 4 }; for i in 0..k { let a = i as f32 * 2.0 + v as f32; let r = if i == 0 { 0.0 } else { 0.30 }; b.col([0x3f7434, 0x47803a, 0x386a30, 0x528a3e][i % 4]).mat(mat::EVER).blob(vec3(a.cos() * r, 1.42 - (i % 2) as f32 * 0.22, a.sin() * r), vec3(0.46, 0.36, 0.46) * if i == 0 { 1.15 } else { 0.85 }, rings, n, 0.26); } }
             Tree::Willow => {
                 trunk(b, 0.07, 0.72, 0x5d4a33);
-                if !far { for i in 0..7 { let a = i as f32 * 0.9 + v as f32; let q = vec3(a.cos() * 0.34, 1.05, a.sin() * 0.34); b.col(0x5d4a33).beam(vec3(0.0, 0.66, 0.0), q, 0.030).beam(q, vec3(q.x * 1.55, 0.62, q.z * 1.55), 0.013); } }
-                b.col(0x7f9a48).mat(mat::LEAF).blob(vec3(0.0, 1.02, 0.0), vec3(0.50, 0.36, 0.50), rings, n, 0.18);
-                let k = if far { 4 } else { 11 };
-                for i in 0..k { let a = i as f32 / k as f32 * TAU; let d = vec3(a.cos(), 0.0, a.sin()); let s = vec3(-a.sin(), 0.0, a.cos()) * if far { 0.22 } else { 0.13 }; let y = 0.24 + (i % 3) as f32 * 0.09; let (t, m, e) = (d * 0.36 + Vec3::Y * 1.12, d * 0.56 + Vec3::Y * 0.78, d * 0.58 + Vec3::Y * y); b.col(if i % 2 == 0 { 0x86a24c } else { 0x769040 }).mat(mat::LEAF).tri(t - s, m + s, m - s).tri(t - s, t + s, m + s).tri(m - s, m + s, e).tri(m + s, m - s, e); }
+                let side = |a: f32| (vec3(a.cos(), 0.0, a.sin()), vec3(-a.sin(), 0.0, a.cos()));
+                // Rods hang down all round, each to a height of its own, and close up into a curtain.
+                let k = if far { 7 } else { 19 };
+                let rod = |i: usize| { let r = hash01(i as i32, v as i32, 77); let (a, out) = ((i as f32 + 0.5 * r) / k as f32 * TAU, 0.49 + 0.05 * (i % 3) as f32); let d = side(a); (d.0, d.1, out, 0.26 + 0.34 * r) };
+                if !far { for i in 0..7 { let d = side(i as f32 * 0.9 + v as f32).0; let q = d * 0.32 + Vec3::Y * 1.08; b.col(0x5d4a33).beam(vec3(0.0, 0.62, 0.0), q, 0.030); }
+                    for i in (0..k).step_by(2) { let (d, _, out, low) = rod(i); b.col(0x6d6238).beam(d * 0.34 + Vec3::Y * 1.10, d * (out - 0.02) + Vec3::Y * 0.80, 0.012).beam(d * (out - 0.02) + Vec3::Y * 0.80, d * out + Vec3::Y * (low + 0.06), 0.009); } }
+                b.col(0x7f9a48).mat(mat::LEAF).blob(vec3(0.0, 1.02, 0.0), vec3(0.52, 0.37, 0.52), rings, n, 0.18);
+                for i in 0..k {
+                    let (d, s, out, low) = rod(i);
+                    let wide = if far { 0.24 } else { 0.088 };
+                    let (t, m, e) = (d * 0.40 + Vec3::Y * 1.12, d * out + Vec3::Y * 0.80, d * (out + 0.015) + Vec3::Y * low);
+                    let (s0, s1, s2) = (s * wide, s * wide * 0.92, s * wide * 0.42);
+                    b.col([0x86a24c, 0x769040, 0x7f9a46][i % 3]).mat(mat::LEAF).quad(m + s1, m - s1, t - s0, t + s0).quad(m - s1, m + s1, t + s0, t - s0).quad(e + s2, e - s2, m - s1, m + s1).quad(e - s2, e + s2, m + s1, m - s1);
+                }
             }
             Tree::Cactus => { b.col(0x5f8a4c).mat(mat::PLAIN).lathe(Vec3::ZERO, 7, &[(0.085, 0.0), (0.095, 0.55), (0.06, 0.70), (0.0, 0.74)], true); if !far { for s in [1.0f32, -1.0] { let y = 0.32 + (v % 3) as f32 * 0.05 * s; b.beam(vec3(0., y, 0.), vec3(0., y, s * 0.19), 0.075).lathe(vec3(0., y - 0.02, s * 0.20), 6, &[(0.05, 0.0), (0.05, 0.22), (0.0, 0.28)], true); } } }
             Tree::Dead | Tree::None => { trunk(b, 0.05, 0.85, 0x4b4038); let k = if far { 2 } else { 5 }; for i in 0..k { let a = i as f32 * 2.2 + v as f32; let y = 0.36 + i as f32 * 0.10; b.col(0x4b4038).beam(vec3(0., y, 0.), vec3(a.cos() * 0.30, y + 0.24, a.sin() * 0.30), 0.032); } }
@@ -707,7 +749,8 @@ pub fn pier() -> Mesh {
     mesh(|b| {
         b.col(0x7a5c3a);
         for (x, z) in [(0.27f32, 0.27f32), (-0.27, 0.27), (0.27, -0.27), (-0.27, -0.27)] { b.beam(vec3(x * 1.25, -1.3, z * 1.25), vec3(x, 0.05, z), 0.09); }
-        b.col(0x8d6d48).lathe(vec3(0., 0.05, 0.), 8, &[(0.0, 0.0), (0.45, 0.0), (0.45, 0.062), (0.0, 0.062)], true);
+        // It lies under the planks and only shows where two decks meet at an angle.
+        b.col(0x86683f).lathe(vec3(0., 0.05, 0.), 8, &[(0.0, 0.0), (0.44, 0.0), (0.44, 0.036), (0.0, 0.036)], false);
     })
 }
 pub const VARIANTS: usize = 3;

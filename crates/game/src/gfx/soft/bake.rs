@@ -360,7 +360,8 @@ impl Painter<'_> {
                         let tint = [1.0 + 0.05 * warm, 1.0, 1.0 - 0.10 * warm];
                         for s in 0..3 { let (a, b) = (self.pal[11][s] * dirt, self.pal[12][s] * sett * tint[s]); c[s][q] = a + (b - a) * k; }
                     }
-                    way = F4::read(&on);
+                    // Under water nobody sees whether the ground was paved.
+                    way = F4::read(&on) * (F4::all(1.0) - sm(0.02, 0.16, depth));
                     if way.lt(F4::all(0.001)).bits() != 15 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], way); }
                 }
                 if scars {
