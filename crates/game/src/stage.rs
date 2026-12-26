@@ -138,7 +138,7 @@ impl Flight {
         Flight { a, b, t: 0.0, time: ((s * 1.45 + turn).max(0.6) / pace).clamp(0.5, 9.0), r0, s }
     }
     /// The view at the end, and how much of the way is still to go.
-    fn goal(&self) -> (Camera, f32) { (self.b, 1.0 - (self.t / self.time).clamp(0.0, 1.0)) }
+    pub fn goal(&self) -> (Camera, f32) { (self.b, 1.0 - (self.t / self.time).clamp(0.0, 1.0)) }
     /// The view so many seconds later, and how it moves there, see `Stage::motion`.
     fn soon(&self, later: f32) -> (Camera, [f32; 4]) {
         let at = |t: f32| Flight { t: self.t + t, ..*self }.at();

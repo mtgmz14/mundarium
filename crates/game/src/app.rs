@@ -494,6 +494,7 @@ impl App {
         let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
         if (speed - self.sent).abs() > 0.02 || (speed == 0.0) != (self.sent == 0.0) { self.sent = speed; self.link.send(Cmd::Speed(speed)); }
         self.stage.busy = self.canvas.as_ref().is_some_and(Canvas::busy);
+        self.director.aside = if self.playing { 0.0 } else { (self.ui.u(crate::menu::PANEL) / self.ui.size.x.max(1.0) * 0.5).min(0.25) };
         if self.stage.follow(&self.link, dt, speed) { self.hud.feed(&self.stage); if self.stage.fresh == 1 { self.first_look(); } }
         // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
@@ -513,7 +514,8 @@ impl App {
         let c = &mut self.stage.cam;
         c.at = c.size * 0.5; c.dist = c.farthest() * 0.72;
         self.stage.want = self.stage.cam;
-        if !self.observer && self.playing { self.stage.fly(p, if tick < 100 { 58.0 } else { 74.0 }, 0.0, 0.75); }
+        if !self.playing { self.director.open(&mut self.stage); }
+        else if !self.observer { self.stage.fly(p, if tick < 100 { 58.0 } else { 74.0 }, 0.0, 0.75); }
     }
 
     /// Builds the interface and draws the picture. Returns false if the last picture is still right.

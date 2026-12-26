@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use winit::keyboard::KeyCode;
 
+/// Width of the title on the left side of the window.
+pub const PANEL: f32 = 430.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen { Title, Pause, New, Load, Settings, About }
 
@@ -86,7 +89,7 @@ impl Menu {
     }
 
     fn title(&mut self, u: &mut Ui, store: &Store, facts: &Facts) -> Option<Order> {
-        let w = u.u(430.0);
+        let w = u.u(PANEL);
         let r = rect(0.0, 0.0, w, u.size.y);
         u.p.shadow(r, 0.0, u.u(40.0), [0, 0, 0, 150], r);
         u.p.grade(r, 0.0, [30, 32, 39, 238], [17, 18, 22, 246]);

@@ -28,6 +28,10 @@ const GROUP: usize = 8;
 const EDGE: usize = 16;
 /// Rows of cells in a band. Slow changes of light are averaged over such cells, each as wide as a group.
 const CELLS: usize = 3;
+/// Where points were drawn at different times, edges look dotted. The dots are taken off in cells of so many columns and rows,
+/// and for as many pictures after the last change there.
+const WARM: (usize, usize) = (32, 8);
+const HOT: u8 = 12;
 /// A change by the whole brightness as a number: a sudden one around a point, and a slow one of a whole cell.
 const UNIT: f32 = 8192.0;
 const SLOW: f32 = 131072.0;
@@ -187,6 +191,8 @@ pub struct Loom {
     seam: Vec<u32>,
     /// How the light changes in every cell of every band.
     tones: Vec<Tone>,
+    /// How lately something has changed in every warm cell of every band.
+    heat: Vec<u8>,
     /// How the last picture was looked at; nothing if there is none that fits.
     view: Option<View>,
     /// How far what lies in the middle of the window has glided so far, in points, and its inverse distance.
@@ -299,6 +305,9 @@ impl Loom {
         let cols = lw.div_ceil(GROUP);
         if self.tones.len() != bands * CELLS * cols || matches!(drift, Drift::New) { self.tones.clear(); self.tones.resize(bands * CELLS * cols, Tone::default()); }
         let tones = Split::new(&mut self.tones);
+        let wide = w.div_ceil(WARM.0);
+        if self.heat.len() != h.div_ceil(BAND) * (BAND / WARM.1) * wide { self.heat.clear(); self.heat.resize(bands * (BAND / WARM.1) * wide, HOT); }
+        let heats = Split::new(&mut self.heat);
         let runs = Runs::new(bands, pool.hands(), pool.size());
         pool.run(pool.hands(), |id, _| ROOM.with_borrow_mut(|r| {
             let spent = unsafe { clock.at(id) };
@@ -463,23 +472,42 @@ impl Loom {
                     }
                 }
                 mark(2);
-                let done = &mut old[(y0 - base) * w..][..(y1 - y0) * w];
-                let to = unsafe { out.range(y0 * w, (y1 - y0) * w) };
+                let done = &old[(y0 - base) * w..][..(y1 - y0) * w];
+                r.band.resize(BAND * w, 0);
+                let band = &mut r.band[..(y1 - y0) * w];
+                let heat = unsafe { heats.range(b * (BAND / WARM.1) * wide, BAND / WARM.1 * wide) };
                 if still {
-                    r.band.resize(BAND * w, 0);
-                    let band = &mut r.band[..(y1 - y0) * w];
                     band.copy_from_slice(done);
-                    mark(3);
-                    then(id, b, band, &under);
-                    mark(4);
-                    super::finish::copy(to, band);
+                    for v in heat.iter_mut() { *v = v.saturating_sub(1); }
+                    for y in first..end {
+                        for g in (0..groups).filter(|g| r.busy[(y - first) * groups + g]) {
+                            // Everything between this group and its neighbours on all sides.
+                            let (x, y) = ((g * GROUP * n + at.0).saturating_sub(n), (y * n + at.1).saturating_sub(n).max(y0));
+                            let (x1, y1) = ((x + GROUP * n).min(w - 1), (y + 2 * n - 1).min(y1 - 1));
+                            for k in (y - y0) / WARM.1..=(y1.max(y) - y0) / WARM.1 { heat[k * wide + x / WARM.0..=k * wide + x1 / WARM.0].fill(HOT); }
+                        }
+                    }
                 } else {
                     super::finish::copy(unsafe { next.range(y0 * w, (y1 - y0) * w) }, done);
-                    mark(3);
-                    then(id, b, done, &under);
-                    mark(4);
-                    super::finish::copy(to, done);
+                    heat.fill(HOT);
                 }
+                // The old picture keeps its dots: they are all true, only not of the same moment.
+                for (i, to) in band.chunks_exact_mut(w).enumerate() {
+                    // The rows beside the band belong to somebody else, so the one on the other side has to do.
+                    let row = |i: usize| &done[i * w..][..w];
+                    let (above, below) = (if i > 0 { i - 1 } else { 1.min(y1 - y0 - 1) }, if i + 1 < y1 - y0 { i + 1 } else { i.max(1) - 1 });
+                    let cells = &heat[i / WARM.1 * wide..][..wide];
+                    let mut c = 0;
+                    while c < wide {
+                        let (from, v) = (c, cells[c]);
+                        while c < wide && cells[c] == v { c += 1; }
+                        if v > 0 { calm([row(above), row(i), row(below)], to, (from * WARM.0, (c * WARM.0).min(w)), (HOT - v) * 10); }
+                    }
+                }
+                mark(3);
+                then(id, b, band, &under);
+                mark(4);
+                super::finish::copy(unsafe { out.range(y0 * w, (y1 - y0) * w) }, band);
                 mark(3);
             }
         }));
@@ -494,6 +522,56 @@ impl Loom {
     }
     /// The woven picture without anything laid over it.
     pub fn picture(&self) -> &[u32] { &self.last }
+}
+
+/// Takes the dots off a row of the picture, between the rows above and below it. A point that differs from both its neighbours
+/// along an edge, or from all four, goes half way towards them. Straight lines and corners stay. The larger `less`, the less happens.
+fn calm(rows: [&[u32]; 3], to: &mut [u32], (a, b): (usize, usize), less: u8) {
+    let w = to.len();
+    assert!(rows.iter().all(|r| r.len() == w) && b <= w);
+    let mut x = a;
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        if x == 0 && b > 0 { calm_plain(rows, to, (0, 1), less); x = 1; }
+        let (ease, colour, none) = (_mm_set1_epi8(GRAINY.saturating_add(less) as i8), _mm_set1_epi32(0xffffff), _mm_setzero_si128());
+        let (up, mid, low) = (rows[0].as_ptr(), rows[1].as_ptr(), rows[2].as_ptr());
+        while x + 4 < w && x + 4 <= b {
+            let get = |r: *const u32| _mm_loadu_si128(r.add(x) as *const __m128i);
+            let (p, u, d) = (get(mid), get(up), get(low));
+            let (l, r) = (_mm_loadu_si128(mid.add(x - 1) as *const _), _mm_loadu_si128(mid.add(x + 1) as *const _));
+            let (v0, v1, h0, h1) = (_mm_min_epu8(u, d), _mm_max_epu8(u, d), _mm_min_epu8(l, r), _mm_max_epu8(l, r));
+            let (v, h) = (_mm_subs_epu8(v1, v0), _mm_subs_epu8(h1, h0));
+            // By how much the neighbours above and below, or on both sides, are brighter or darker.
+            let (vb, vd) = (_mm_subs_epu8(v0, p), _mm_subs_epu8(p, v1));
+            let (hb, hd) = (_mm_subs_epu8(h0, p), _mm_subs_epu8(p, h1));
+            let push = |vert: __m128i, hor: __m128i| {
+                let most = _mm_max_epu8(_mm_max_epu8(_mm_min_epu8(vert, h), _mm_min_epu8(hor, v)), _mm_min_epu8(vert, hor));
+                _mm_and_si128(_mm_avg_epu8(_mm_subs_epu8(most, ease), none), colour)
+            };
+            _mm_storeu_si128(to.as_mut_ptr().add(x) as *mut _, _mm_subs_epu8(_mm_adds_epu8(p, push(vb, hb)), push(vd, hd)));
+            x += 4;
+        }
+    }
+    calm_plain(rows, to, (x, b), less);
+}
+/// So much a point may differ from its neighbours without being changed: ground and roofs keep their grain.
+const GRAINY: u8 = 5;
+fn calm_plain(rows: [&[u32]; 3], to: &mut [u32], (a, b): (usize, usize), less: u8) {
+    for x in a..b {
+        let p = rows[1][x];
+        if x == 0 || x + 1 >= to.len() { to[x] = p; continue; }
+        let mut c = p & 0xff00_0000;
+        for s in [0, 8, 16] {
+            let of = |v: u32| (v >> s) as u8;
+            let (p, u, d, l, r) = (of(p), of(rows[0][x]), of(rows[2][x]), of(rows[1][x - 1]), of(rows[1][x + 1]));
+            let push = |vert: u8, hor: u8| vert.min(l.abs_diff(r)).max(hor.min(u.abs_diff(d))).max(vert.min(hor)).saturating_sub(GRAINY.saturating_add(less)).div_ceil(2);
+            let brighter = push(u.min(d).saturating_sub(p), l.min(r).saturating_sub(p));
+            let darker = push(p.saturating_sub(u.max(d)), p.saturating_sub(l.max(r)));
+            c |= (p.saturating_add(brighter).saturating_sub(darker) as u32) << s;
+        }
+        to[x] = c;
+    }
 }
 
 #[derive(Default)]
@@ -1263,6 +1341,34 @@ mod tests {
         }
     }
     /// Evening falls slowly: nowhere may the points drawn just now stand out from those drawn before.
+    /// What the edge of a wall looks like in a picture whose points were drawn at different times, and what must not change.
+    #[test]
+    fn dots_go_and_lines_stay() {
+        let (dark, light) = (0x14283c_u32, 0xc8b4a0_u32);
+        let half = |s: u32| ((dark >> s & 255) + (light >> s & 255)) as i32 / 2;
+        let show = |f: &dyn Fn(usize, usize) -> bool| {
+            let rows: Vec<Vec<u32>> = (0..5).map(|y| (0..24).map(|x| if f(x, y) { light } else { dark } | 0x7f00_0000).collect()).collect();
+            let mut to = vec![0; 24];
+            calm([&rows[1], &rows[2], &rows[3]], &mut to, (0, 24), 0);
+            (rows[2].clone(), to)
+        };
+        let middling = |c: u32| [0, 8, 16].iter().all(|s| ((c >> s & 255) as i32 - half(*s)).abs() < 8);
+        // Every other row of the edge shows the wall, or every point of a cloud belongs to another moment.
+        for y in [0, 1] {
+            let (_, to) = show(&|x, r| x > 12 || x == 12 && (r + y) % 2 == 0);
+            assert!(middling(to[12]) && to[11] == dark | 0x7f00_0000 && to[13] == light | 0x7f00_0000, "an edge stays dotted: {:06x} {:06x} {:06x}", to[11], to[12], to[13]);
+            let (_, to) = show(&|x, r| (x + r + y) % 2 == 0);
+            assert!(to[1..23].iter().all(|c| middling(*c)), "a chessboard stays: {:06x} {:06x}", to[7], to[8]);
+        }
+        for (name, f) in [("a level line", (&|_: usize, y: usize| y == 2) as &dyn Fn(usize, usize) -> bool), ("an upright one", &|x, _| x == 9), ("an edge", &|x, _| x > 9), ("a step", &|x, y| x > 9 + 5 * (y / 3)), ("a corner", &|x, y| x > 9 && y >= 2)] {
+            let (was, to) = show(f);
+            assert!(was == to, "{name} has changed");
+        }
+        // A line that climbs by one point at a time gets weaker, but it is still there.
+        let (_, to) = show(&|x, y| x == y + 8);
+        assert!(middling(to[10]) && to[9] == dark | 0x7f00_0000, "a slanted line is gone: {:06x}", to[10]);
+    }
+
     #[test]
     fn slow_changes_of_light_leave_no_pattern() {
         let size = (256, 160);
@@ -1395,6 +1501,13 @@ mod tests {
             let all = |s: &[Sum]| -> [i32; 8] { std::array::from_fn(|i| { let k = i % 4 + i / 4 * 8; s.iter().map(|s| s[k] as i32 + s[k + 4] as i32).sum() }) };
             assert_eq!(all(&p), all(&q), "light, one of {n}");
             if round % 10 == 2 { assert!(all(&p)[3] > w as i32 / 2, "hardly any point counts: {:?} of {w}", all(&p)); }
+            // Dots taken off a part of a row, in half of the rounds from rows that differ little.
+            let near = [0, 2].map(|i| if round % 2 == 0 { rows[1].iter().zip(&rows[i]).map(|(a, b)| a ^ b & 0x1f1f1f).collect::<Vec<_>>() } else { rows[i].clone() });
+            let (part, less) = ((round % 5, w - round % 3), (round % 13) as u8 * 10);
+            let (mut p, mut q) = (rows[0].clone(), rows[0].clone());
+            calm([&near[0], &rows[1], &near[1]], &mut p, part, less);
+            calm_plain([&near[0], &rows[1], &near[1]], &mut q, part, less);
+            assert_eq!(p, q, "dots, round {round}");
             // Light given to a row: from an odd place on, and once in a row so short that nothing goes four at a time.
             let by: Vec<[i16; 4]> = some(6).iter().map(|c| [(c & 4095) as i16 - 2048, (c >> 12) as i16 - 2048, 300, 0]).collect();
             let start = seen.iter().take(90).map(|c| c & 0xffffff).collect::<Vec<_>>();
@@ -1546,6 +1659,22 @@ mod tests {
         }
     }
     /// How long it takes to move a picture of full HD. Run with `cargo test --profile fast -p mundarium --lib speed_of_sliding -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures time"]
+    fn speed_of_calming() {
+        let (w, h) = (1920, BAND);
+        let mut rng = Rng::new(3);
+        let rows: Vec<u32> = (0..w * h).map(|_| rng.below(1 << 24) as u32).collect();
+        let mut out = vec![0u32; w * h];
+        let mut best = f64::MAX;
+        for _ in 0..200 {
+            let t = std::time::Instant::now();
+            for (y, to) in out.chunks_exact_mut(w).enumerate() { let row = |y: usize| &rows[y * w..][..w]; calm([row(y.max(1) - 1), row(y), row((y + 1).min(h - 1))], to, (0, w), 0); }
+            best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("{:.2} ms for 1920 x 1080", best * 1080.0 / BAND as f64);
+    }
+
     #[test]
     #[ignore]
     fn speed_of_sliding() {

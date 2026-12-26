@@ -1,7 +1,7 @@
 //! The whole way from the simulation to the picture, without a window: worlds of different sizes follow one another on the
 //! same table, as when a player goes from one to the next.
 use glam::{Vec2, vec2, vec3};
-use mundarium::{canvas::{Canvas, Craft}, link::{Cmd, Link, Note}, stage::{Layer, Stage}, store::Renderer, ui::paint::Paint};
+use mundarium::{canvas::{Canvas, Craft}, director::Director, link::{Cmd, Link, Note}, stage::{Layer, Stage}, store::Renderer, ui::paint::Paint};
 use mundarium_sim::{map::MapCfg, model::Fx, power::Power, view::Focus, world::WorldCfg};
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,40 @@ fn another_world_may_be_smaller_or_larger() {
         let p = t.picture();
         let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
         assert!(bright > dark + 140, "world {i} shows nothing but one colour ({dark} to {bright})");
+    }
+}
+
+/// Whoever starts the game sees a great town at once, beside the title and not under it. When the title goes, the town moves
+/// to the middle.
+#[test]
+fn the_title_opens_on_a_great_town() {
+    let (mut stage, link) = (Stage::new(), Link::start());
+    link.send(Cmd::Open(include_bytes!("../assets/demo.mun")));
+    loop { if let Note::Ready { era, w, h, cfg, .. } = link.notes.recv_timeout(Duration::from_secs(60)).unwrap() { stage.open(era, w, h, *cfg); break; } }
+    let size = vec2(1920.0, 1080.0);
+    let look = |s: &mut Stage| s.look(size, false, &|_| mundarium::gfx::soft::loom::Grain::ALL, false);
+    look(&mut stage);
+    while !stage.follow(&link, 0.016, 1.0) { std::thread::sleep(Duration::from_millis(2)); }
+    let most = stage.frame().unwrap().towns.iter().map(|t| t.people).max().unwrap();
+    for seed in 0..12 {
+        let mut d = Director::new(seed);
+        d.aside = 0.12;
+        d.open(&mut stage);
+        assert!(stage.flight.is_none(), "the first picture is still on its way");
+        // Where in the window the town stands, from 0 to 1.
+        let place = |s: &Stage, p: Vec2| { let q = s.view.vp.project_point3(s.ground.place(p)); vec2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5) };
+        look(&mut stage);
+        let want = vec2(0.62, 0.5);
+        let t = stage.frame().unwrap().towns.iter().min_by(|a, b| place(&stage, a.pos).distance(want).total_cmp(&place(&stage, b.pos).distance(want))).unwrap();
+        let (at, people) = (t.pos, t.people);
+        assert!(people * 3 > most, "a village of {people} is shown first, though a town has {most}");
+        assert!(place(&stage, at).distance(want) < 0.09, "the town stands at {}", place(&stage, at));
+        for (aside, want) in [(0.12, want), (0.0, vec2(0.5, 0.5))] {
+            d.aside = aside;
+            for _ in 0..300 { d.step(&mut stage, 0.016, false, 1.0); stage.move_camera(0.016); }
+            look(&mut stage);
+            assert!(place(&stage, at).distance(want) < 0.10, "later the town stands at {} instead of {want}", place(&stage, at));
+        }
     }
 }
 

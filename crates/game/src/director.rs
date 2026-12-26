@@ -79,15 +79,39 @@ pub struct Director {
     pub tempo: f32,
     /// The camera has arrived, and the line under the picture speaks about what is in it.
     there: bool, since: f32,
+    /// How far to the right of the middle things are shown, as a part of the width of the window: the title covers the left side.
+    pub aside: f32,
 }
 
 fn key(a: u64, b: u64) -> u64 { a << 40 ^ b.wrapping_mul(0x9e37_79b9) }
 fn place_key(p: Vec2) -> u64 { key(1, (p.x / 14.0) as u64 * 1000 + (p.y / 14.0) as u64) }
 
 impl Director {
-    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, since: 0.0 } }
+    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, since: 0.0, aside: 0.0 } }
     /// Starts from the present view when the player hands the camera over.
     pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; }
+    /// The first picture behind the title: a great town at once, without a flight from far away. The largest one is not taken
+    /// every time, or every evening would begin the same way.
+    pub fn open(&mut self, s: &mut Stage) {
+        self.begin(s);
+        let all = self.weigh(s);
+        let Some(f) = s.frame() else { return };
+        let g = &s.ground.map;
+        let charm = |k: &Shot, luck: f32| {
+            let Some(t) = f.towns.iter().find(|t| k.subject == Subject::Town(t.id)) else { return f32::MIN };
+            // A shore or a river belongs to the picture, but not a sea around a few huts, nor a wood that hides them.
+            let share = |r: f32, is: &dyn Fn(usize) -> bool| { let d = g.disc(t.pos, r); d.iter().filter(|c| is(c.0)).count() as f32 / d.len().max(1) as f32 };
+            let (wet, wood) = (share(t.radius * 1.7 + 6.0, &|c| g.depth(c) > 0.3), share(t.radius, &|c| g.tree[c] != 0));
+            (t.people as f32).max(1.0).ln() * 5.0 + smooth(0.02, 0.22, wet) * 5.0 - smooth(0.45, 0.75, wet) * 5.0 - smooth(0.12, 0.40, wood) * 8.0 + luck * 6.0
+        };
+        let scored: Vec<(f32, Shot)> = all.into_iter().map(|k| (charm(&k, self.rng.f()), k)).collect();
+        let Some((v, k)) = scored.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)) else { return };
+        if v == f32::MIN { return; }
+        self.cut_to(s, Shot { time: 24.0, ..k });
+        if let Some(f) = s.flight.take() { s.cam = f.goal().0; s.want = s.cam; }
+    }
+    /// Where the camera has to look so that `at` stands in the middle of what is free of the title.
+    fn aim(&self, s: &Stage, at: Vec2, dist: f32, yaw: f32) -> Vec2 { at - vec2(yaw.cos(), yaw.sin()) * self.aside * dist * s.view.size.x / s.view.scale }
     /// Nothing while the camera is on its way: a line about one place under a picture of another would be a lie.
     pub fn caption(&self) -> Option<&Caption> { self.shot.as_ref().filter(|_| self.there).map(|s| &s.caption) }
     /// Who is meant by the line under the picture, as long as anybody is there to be pointed at.
@@ -175,13 +199,17 @@ impl Director {
         };
         let yaw = yaw + [0.0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4].into_iter().min_by(|a, b| blind(*a).total_cmp(&blind(*b))).unwrap_or(0.0);
         self.there = false;
-        s.fly_over(k.at, k.dist, yaw, k.tilt, k.tall * 0.44, k.pace);
+        s.fly_over(self.aim(s, k.at, k.dist, yaw), k.dist, yaw, k.tilt, k.tall * 0.44, k.pace);
         self.shot = Some(k);
     }
 
     /// Slow movement that keeps a still picture alive.
     fn lead(&mut self, s: &mut Stage, dt: f32) {
-        let Some(k) = &mut self.shot else { return };
+        let Some(mut k) = self.shot.take() else { return };
+        self.stay(s, &mut k, dt);
+        self.shot = Some(k);
+    }
+    fn stay(&self, s: &mut Stage, k: &mut Shot, dt: f32) {
         // The way there is a part of the picture, but the place itself should be seen long enough.
         k.age += dt * if s.flight.is_some() { 0.6 } else { 1.0 };
         let at = match k.subject {
@@ -200,7 +228,7 @@ impl Director {
         }
         // The line about a person follows what the person does.
         if let (Subject::Person(i), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if d.id == i { k.caption = portrait(d, k.at); } }
-        if let Some(f) = &mut s.flight { f.follow(k.at); return; }
+        if let Some(c) = s.flight.as_ref().map(|f| f.goal().0) { let p = self.aim(s, k.at, c.dist, c.yaw); if let Some(f) = &mut s.flight { f.follow(p); } return; }
         let ease = smooth(0.0, 2.5, k.age);
         if let Subject::Person(_) = k.subject {
             k.way.look -= dt;
@@ -214,18 +242,20 @@ impl Director {
             }
             k.way.go += (k.way.want - k.way.go) * (1.0 - (-dt * 1.4).exp());
         }
+        let at = self.aim(s, k.at, s.want.dist, s.want.yaw);
         let w = &mut s.want;
         // Whoever walks through the picture should stay in the middle of it.
         let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Tornado) { 2.8 } else { 1.2 };
-        w.at = w.at.lerp(k.at, 1.0 - (-dt * keen).exp());
+        w.at = w.at.lerp(at, 1.0 - (-dt * keen).exp());
         w.yaw += (k.turn + k.way.go) * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
         w.tilt += (k.tilt - w.tilt) * (dt * 0.5).min(1.0);
     }
 
+    fn choose(&mut self, s: &Stage) -> Option<Shot> { self.weigh(s).into_iter().max_by(|a, b| a.weight.total_cmp(&b.weight)) }
     /// Weighs everything that could be shown now.
-    fn choose(&mut self, s: &Stage) -> Option<Shot> {
-        let f = s.frame()?;
+    fn weigh(&mut self, s: &Stage) -> Vec<Shot> {
+        let Some(f) = s.frame() else { return vec![] };
         let mut all: Vec<Shot> = vec![];
         let r = &mut self.rng;
         let big = s.cam.size.max_element();
@@ -369,7 +399,7 @@ impl Director {
             // Near and far pictures should take turns.
             if k.wide == self.last_wide && k.weight < 30.0 { k.weight -= 5.0; }
         }
-        all.into_iter().max_by(|a, b| a.weight.total_cmp(&b.weight))
+        all
     }
 }
 fn herd(b: Beast, n: usize) -> String {

@@ -16,17 +16,20 @@ pub fn save_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
 }
 
 pub fn world() -> World {
-    if let Some(p) = arg("--load") { return save::read(&mut std::io::BufReader::new(std::fs::File::open(p).unwrap())).unwrap_or_else(|_| panic!("damaged save")).1; }
-    let mut c = WorldCfg { map: MapCfg { seed: num("--seed", 1), size: num("--size", 384), shape: Shape::ALL[num("--shape", 0usize) % 5], ..Default::default() }, ..Default::default() };
-    if let Some(t) = arg("--tribes") { for (i, v) in t.split(',').enumerate() { c.tribes[i] = v.parse().unwrap(); } }
-    let mut w = World::new(c);
-    for _ in 0..num("--years", 40u64) * YEAR { w.tick(); w.fx.clear(); }
+    let mut w = if let Some(p) = arg("--load") { save::read(&mut std::io::BufReader::new(std::fs::File::open(p).unwrap())).unwrap_or_else(|_| panic!("damaged save")).1 } else { grown() };
     if let Some(p) = arg("--store") {
         // Whoever opens it finds it on a summer morning.
         while !((0.27..0.29).contains(&w.day) && (0.10..0.30).contains(&w.season())) { w.tick(); w.fx.clear(); }
         let h = save::header_of(&w); save::write(&w, &h, &mut std::fs::File::create(p).unwrap()).unwrap_or_else(|_| panic!("cannot store"));
         println!("stored in year {} with {} people", w.tick / YEAR, w.people.len());
     }
+    w
+}
+fn grown() -> World {
+    let mut c = WorldCfg { map: MapCfg { seed: num("--seed", 1), size: num("--size", 384), shape: Shape::ALL[num("--shape", 0usize) % 5], ..Default::default() }, ..Default::default() };
+    if let Some(t) = arg("--tribes") { for (i, v) in t.split(',').enumerate() { c.tribes[i] = v.parse().unwrap(); } }
+    let mut w = World::new(c);
+    for _ in 0..num("--years", 40u64) * YEAR { w.tick(); w.fx.clear(); }
     w
 }
 
