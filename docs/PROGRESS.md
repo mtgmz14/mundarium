@@ -1,16 +1,20 @@
 # Postęp
 
 ## Teraz
-Etap 5. Rundy krytyki 1, 2, 3 i 4 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 4 i
-to, co znalazłem sam (D104–D126), są w wydaniu 0.9.0-beta.5, sprawdzonym po publikacji na dwóch Windowsach, dwóch Ubuntu i macOS.
-Na nim trwa runda 5. Od tego wydania naprawione: jeziora, które wysychały po zapadnięciu się brzegu, i rzeki na groblach (D127).
+Etap 5. Runda krytyki 5 (beta 5, ponad trzy godziny gry) nie znalazła poważnych problemów. Jej uwagi są naprawione w `main`
+(D126–D144: mury, mosty, drogi, woda, bitwy, koleje, skutki wszystkich wynalazków), ale sama runda nie jest jeszcze opisana w
+`CRITIQUE.md`. Od zmian po becie 5 nikt z zewnątrz nie oceniał gry.
 
-Pięć godzin na Windowsie na becie 4 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51865815390)): bez błędu, 60,0
-kl./s w każdej godzinie, pamięć 455, 466, 460, 458 i 449 MB, najwyżej 525 MB. Dawniej rosła bez końca, bo zostawały obrazki dawno
-niewidzianych rzeczy (D100).
+Niedokończone, na gałęzi `bal-air`, nie w `main`: trzy ostatnie wynalazki, czyli telegraf (słupy i druty wzdłuż torów), elektryczność
+(latarnie na ulicach) i sterowce (budowa, loty, naloty, pożary, karta, śledzenie, dźwięk). Format zapisu rośnie tam do 4.
+Sprawdzone: pięć testów `crates/sim/tests/air.rs` przechodzi, zrzuty w dzień i w nocy obejrzane, karta i śledzenie działają w
+grze. Niesprawdzone: pełny zestaw testów, obraz na karcie graficznej, pożar i nalot na zrzutach, dźwięk silników, ujęcia
+obserwatora, wydajność. Seria 400 lat z tej gałęzi: [zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51987756158); ma pokazać, kiedy te wynalazki
+pojawiają się w zwykłych światach i czy balans się trzyma.
 
-Symulacja jest gotowa. Serie 24 światów po 400 i po 1000 lat pokazały, że Tazgarzy z czasem zanikają; poprawka jest w D125. Z
-ostatnich serii powstaje `BALANCE.md`.
+Ostatnie wyniki: testy `3f0c45a` przeszły na wszystkich systemach ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51983519915)). Seria 400 lat z
+kolejami ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51983544570)): udziały ludów 28/21/28/23 %, żaden nie zanikł, najdłuższa cisza 4 lata. Pięć godzin
+bety 5 na Windowsie bez błędu, 60,0 kl./s (`PERFORMANCE.md`).
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.
@@ -28,10 +32,12 @@ ostatnich serii powstaje `BALANCE.md`.
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Końcowa seria światów po zamrożeniu symulacji i raport z balansu.
-- Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`); beta 2 i 3 przeszły go na Windowsie.
-- Co najmniej pięć rund krytyki przez osobnego subagenta.
-- Świeże zrzuty do README, budowanie z czystego klona, wydanie 1.0.0 i sprawdzenie jego instalatora.
+- Dokończyć i sprawdzić gałąź `bal-air` (albo ją jawnie wyciąć), D145, wpis w CHANGELOG, dane testowe formatu 3 i 4, pełny zestaw testów.
+- Opisać rundę 5 w `CRITIQUE.md` i zlecić kolejną rundę osobnemu subagentowi na nowej wersji.
+- Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md`.
+- Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego.
+- Świeże zrzuty i tekst README, budowanie z czystego klona, przegląd historii pod kątem prywatnych danych, wydanie 1.0.0 i
+  sprawdzenie jego instalatora.
 
 ## Znane problemy
 - Bez karty graficznej w oknie 4K jest 34–48 kl./s, w 1080p około 58–60.
