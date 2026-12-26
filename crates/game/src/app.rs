@@ -590,6 +590,7 @@ impl App {
         if self.failed.replace(Instant::now()).is_some_and(|t| t.elapsed().as_secs() < 300) { self.refused = Some(e.clone()); }
         self.open_canvas()?;
         let back = self.canvas.as_ref().is_some_and(|c| c.card());
+        if self.script.is_some() { println!("card lost ({e}), {}", if back { "opened again" } else { "the processor goes on" }); }
         self.hud.say(if back { t("Sterownik karty graficznej zaczął od nowa, gra idzie dalej", "The graphics driver started anew, the game goes on").into() } else { say!("Karta graficzna zawiodła, rysuje procesor: {e}", "The graphics card failed, the processor draws now: {e}") }, Icon::Warn);
         Ok(())
     }
@@ -779,6 +780,7 @@ impl App {
             // A world opened with a pause stays exactly as it was saved.
             "load" => { self.order(Order::Load(PathBuf::from(word(1)))); self.paused = word(2) == "paused"; }
             "lose" => if let Some(c) = &self.canvas { c.lose(); },
+            "waste" => if let Some(c) = &mut self.canvas { c.waste(); },
             "crash" => panic!("on purpose"),
             "print" => self.link.send(Cmd::Print),
             "day" => self.link.send(Cmd::Day(num(1).unwrap_or(0.5))),

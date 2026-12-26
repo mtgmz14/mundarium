@@ -76,9 +76,10 @@ $after = ($said | Where-Object { $_ -match "^world tick" } | Select-Object -Firs
 Need ($after -eq $before) "the loaded world is the same in every detail: $after"
 
 Say "With the graphics card (here Windows' own software driver), whose driver then starts anew"
-$said = Play $exe "card" @("--gpu", "--size", "960x540", "--load", $world) @("wait 8", "town 0 40", "wait 8", "say", "lose", "wait 12", "say", "shot $Out\10-card.png", "quit") 10
-$told = @($said | Where-Object { $_ -match "^year" })
-Need ($told.Count -eq 2 -and $told[0] -ne $told[1]) "the game goes on without the lost card"
+$said = Play $exe "card" @("--gpu", "--size", "960x540", "--load", $world) @("wait 8", "town 0 40", "wait 8", "say", "lose", "wait 12", "say", "waste", "wait 8", "say", "shot $Out\10-card.png", "quit") 10
+$told = @($said | Where-Object { $_ -match "^year" } | Select-Object -Unique)
+Need ($told.Count -eq 3) "the game goes on without the lost card"
+Need (@($said | Where-Object { $_ -match "threw a picture away" }).Count -ge 1) "a picture the card has thrown away is noticed"
 Need ((Get-Item "$Out\10-card.png").Length -gt 30000) "and still draws"
 
 Say "A crash on purpose"

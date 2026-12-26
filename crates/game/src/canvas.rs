@@ -86,6 +86,8 @@ impl Canvas {
     pub fn ready(&mut self) { if let Back::Card(g) = &mut self.back { g.ready(); } }
     /// Takes the graphics card away, as a driver does that starts anew.
     pub fn lose(&self) { if let Back::Card(g) = &self.back { g.lose(); } }
+    /// Lets the next picture of the card get lost without a word, as a busy one may do.
+    pub fn waste(&mut self) { if let Back::Card(g) = &mut self.back { g.waste(); } }
     /// Draws the world and the interface over it, and tells whether there was room for a picture. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
     /// copy of the picture for [`Canvas::shot`], with or without the interface. `world` is false while there is nothing to show.
     pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<bool, String> {
@@ -98,7 +100,7 @@ impl Canvas {
             Back::Card(g) => {
                 if let Some(e) = self.broken.take() { return Err(e); }
                 if !guarded(|| g.draw((w, h), &s.ground, &s.scene, &s.lib, &s.env, &s.drawn, zoom, s.veil_on, world, Some(ui), snap))? { return Ok(false); }
-                if snap.is_some() { self.shot = Some((w, h, g.pixels())); }
+                if snap.is_some() { self.shot = Some((w, h, g.pixels()?)); }
             }
             Back::Mill { soft, easel, keep, cloth, layers } => {
                 let n = (w * h) as usize;

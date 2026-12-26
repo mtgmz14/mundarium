@@ -127,7 +127,7 @@ pub fn run() {
             let gpu = gpu.as_mut().unwrap();
             gpu.sync(&mut ground, &mut scene, None);
             gpu.draw((sw, sh), &ground, &scene, &lib, &env, &view, cam.zoom(), 0.0, true, None, None).unwrap();
-            gpu.pixels()
+            gpu.pixels().unwrap()
         };
         println!("{i} {v} at {:.0},{:.0}: scene {:.1} ms, all {:.0} ms, {:?}", cam.at.x, cam.at.y, t1.as_secs_f32() * 1000.0, t.elapsed().as_secs_f32() * 1000.0, scene.drawn);
         if grid > 0 { cells.push(px); } else { save_png(&format!("{out}/{i:02}.png"), sw, sh, &px); }
@@ -293,7 +293,7 @@ fn sheet(lib: &Library, gpu: &mut Gpu, epoch: u8, path: &str, size: (u32, u32), 
     }
     gpu.sync(&mut g, &mut s, None);
     gpu.draw(size, &g, &s, lib, &env, &view, 0.1, 0.0, true, None, None).unwrap();
-    save_png(path, size.0, size.1, &gpu.pixels());
+    save_png(path, size.0, size.1, &gpu.pixels().unwrap());
 }
 
 /// All icons in two sizes, coats of arms and samples of text.

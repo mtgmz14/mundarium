@@ -12,7 +12,7 @@ use glam::{Mat4, Vec3, vec2, vec3};
 use mundarium_sim::map::CHUNK;
 use mundarium_sim::util::smooth;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicU8, Ordering}};
 use std::time::Duration;
 use wgpu::util::DeviceExt;
 
@@ -47,6 +47,48 @@ fn filled(dev: &wgpu::Device, q: &wgpu::Queue, data: &[u8], usage: wgpu::BufferU
     b
 }
 
+/// Every picture ends with its number being copied from one place in the memory of the card to another. When the number does not
+/// arrive, the card has thrown the picture away, and with it the land that was sent along. Metal does so to a card with too much
+/// to do, and tells nobody.
+struct Pulse { from: wgpu::Buffer, to: Vec<Beat>, n: u32 }
+struct Beat { buf: wgpu::Buffer, state: Arc<AtomicU8>, n: u32 }
+const FREE: u8 = 0;
+const SENT: u8 = 1;
+const HERE: u8 = 2;
+impl Pulse {
+    fn new(dev: &wgpu::Device) -> Pulse {
+        let make = |usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some("pulse"), size: 4, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        Pulse { from: make(wgpu::BufferUsages::COPY_SRC), to: (0..4).map(|_| Beat { buf: make(wgpu::BufferUsages::MAP_READ), state: Arc::new(AtomicU8::new(FREE)), n: 0 }).collect(), n: 0 }
+    }
+    /// Adds the next number to the end of a picture.
+    fn beat(&mut self, q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder) -> Option<usize> {
+        let i = self.to.iter().position(|b| b.state.load(Ordering::Acquire) == FREE)?;
+        self.n = self.n % 0xffff_fff0 + 1;
+        q.write_buffer(&self.from, 0, &self.n.to_ne_bytes());
+        enc.copy_buffer_to_buffer(&self.from, 0, &self.to[i].buf, 0, 4);
+        self.to[i].n = self.n;
+        Some(i)
+    }
+    /// Asks for the number once the picture has been sent off.
+    fn listen(&self, i: Option<usize>) {
+        let Some(b) = i.map(|i| &self.to[i]) else { return };
+        b.state.store(SENT, Ordering::Release);
+        let s = b.state.clone();
+        // Without an answer the whole card is gone, and that is told in another way.
+        b.buf.map_async(wgpu::MapMode::Read, .., move |r| if r.is_ok() { s.store(HERE, Ordering::Release); });
+    }
+    /// Whether every number that has come back is the right one.
+    fn sound(&self) -> bool {
+        let mut good = true;
+        for b in self.to.iter().filter(|b| b.state.load(Ordering::Acquire) == HERE) {
+            good &= b.buf.get_mapped_range(..).is_ok_and(|d| d[..] == b.n.to_ne_bytes());
+            b.buf.unmap();
+            b.state.store(FREE, Ordering::Release);
+        }
+        good
+    }
+}
+
 /// Textures describing one world.
 struct Land { w: u32, h: u32, height: wgpu::Texture, wet: wgpu::Texture, norm: wgpu::Texture, mats: [wgpu::Texture; 3], cell: wgpu::Texture, road: wgpu::Texture, light: wgpu::Texture, over: wgpu::Texture, bind: wgpu::BindGroup, solids: wgpu::Buffer, solid_n: u32, /** Number of the picture whose lamps it has. */ glow: u32 }
 struct Targets { size: (u32, u32), inner: (u32, u32), msaa: u32, colour: Option<wgpu::TextureView>, depth: wgpu::TextureView, hdr: wgpu::TextureView, bloom: Vec<wgpu::TextureView>, binds: Vec<wgpu::BindGroup>, looks: Vec<wgpu::Buffer>, out: wgpu::Texture }
@@ -71,6 +113,8 @@ pub struct Gpu {
     land: Option<Land>, targets: Option<Targets>, ui: Board,
     /// Pictures the card may still be at work on, the oldest first.
     flying: VecDeque<wgpu::SubmissionIndex>,
+    pulse: Pulse,
+    /** The next picture is to get lost. */ waste: bool,
     /// What the driver had to say when something went wrong. It speaks whenever it likes, on any thread.
     trouble: Arc<Mutex<Option<String>>>,
 }
@@ -173,7 +217,7 @@ impl Gpu {
         let (_, no_shadow) = Self::shadow_map(&dev, &shade, 16);
         let vtx = wgpu::BufferUsages::VERTEX;
         let ui = Board::new(&dev, out_fmt, &s_lin);
-        let gpu = Gpu { ui, lines: false, flying: VecDeque::new(), trouble, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None };
+        let gpu = Gpu { ui, lines: false, flying: VecDeque::new(), pulse: Pulse::new(&dev), waste: false, trouble, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None };
         gpu.trouble()?;
         Ok(gpu)
     }
@@ -322,9 +366,20 @@ impl Gpu {
     /// the player sees what happened long ago, and every one of them takes memory.
     pub fn ready(&mut self) {
         while self.flying.len() > 1 { let _ = self.dev.poll(wgpu::PollType::Wait { submission_index: self.flying.pop_front(), timeout: Some(Duration::from_secs(5)) }); }
+        self.hear();
+    }
+    /// Notices pictures that never came to be.
+    fn hear(&self) { if !self.pulse.sound() { self.trouble.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert("the card threw a picture away".into()); } }
+    fn send(&mut self, mut enc: wgpu::CommandEncoder) {
+        let beat = self.pulse.beat(&self.queue, &mut enc);
+        let done = enc.finish();
+        if std::mem::take(&mut self.waste) { drop(done); } else { self.flying.extend(self.queue.submit([done])); }
+        self.pulse.listen(beat);
     }
     /// Takes the card away, as a driver does that starts anew.
     pub fn lose(&self) { self.dev.destroy(); }
+    /// Lets the next picture get lost without a word, as Metal does.
+    pub fn waste(&mut self) { self.waste = true; }
     fn trouble(&self) -> Result<(), String> { match self.trouble.lock().unwrap_or_else(|e| e.into_inner()).take() { Some(e) => Err(e.lines().next().unwrap_or_default().to_string()), None => Ok(()) } }
 
     /// Draws one picture and tells whether it was made at all: a window may have no room for it yet. `veil` is the strength of the map laid over the land; without a `world` only the
@@ -357,7 +412,7 @@ impl Gpu {
                 drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("empty"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: out, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.039, g: 0.027, b: 0.024, a: 1.0 }), store: wgpu::StoreOp::Store } })], ..Default::default() }));
                 if *with_ui && ui.is_some() { self.ui.draw(&mut enc, out); }
             }
-            self.flying.extend(self.queue.submit([enc.finish()]));
+            self.send(enc);
             if let Some(f) = frame { self.queue.present(f); }
             return self.trouble().map(|()| true);
         };
@@ -456,27 +511,29 @@ impl Gpu {
         }
         for (out, _) in &outs { full(out, &self.grade, &t.binds[0], false); }
         if ui.is_some() { for (out, _) in outs.iter().filter(|o| o.1) { self.ui.draw(&mut enc, out); } }
-        self.flying.extend(self.queue.submit([enc.finish()]));
+        self.send(enc);
         if let Some(f) = frame { self.queue.present(f); }
         self.trouble().map(|()| true)
     }
 
     /// Reads the last off-screen picture back as RGBA.
-    pub fn pixels(&self) -> Vec<u8> {
-        let Some(t) = &self.targets else { return vec![] };
+    pub fn pixels(&mut self) -> Result<Vec<u8>, String> {
+        let Some(t) = &self.targets else { return Ok(vec![]) };
         let (w, h) = t.size;
         let row = (w * 4).next_multiple_of(256);
         let b = self.dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut e = self.dev.create_command_encoder(&Default::default());
         e.copy_texture_to_buffer(t.out.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &b, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        self.queue.submit([e.finish()]);
+        self.send(e);
         b.map_async(wgpu::MapMode::Read, .., |_| {});
         let _ = self.dev.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        let Ok(d) = b.get_mapped_range(..) else { return vec![] };
+        self.hear();
+        self.trouble()?;
+        let Ok(d) = b.get_mapped_range(..) else { return Err("the picture cannot be read back".into()) };
         let mut o = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h { o.extend_from_slice(&d[(y * row) as usize..(y * row + w * 4) as usize]); }
         if self.out_fmt == wgpu::TextureFormat::Bgra8Unorm { for p in o.chunks_exact_mut(4) { p.swap(0, 2); } }
-        o
+        Ok(o)
     }
 }
 

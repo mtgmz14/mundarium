@@ -840,3 +840,11 @@ Znalazłem to na zdjęciu świata po 75 latach. Teraz:
 - to, co ktoś wykopie tuż przy rzece, wypełnia się wodą;
 - rzeka, która trafia na suchą nieckę poniżej poziomu morza, spływa na dno i ją napełnia, a nie idzie przez nią groblą;
 - do pustego koryta poniżej poziomu morza wchodzi morze.
+
+## D128. Puls karty graficznej
+Test na wirtualnym Macu raz na dziewięć przebiegów dostał od karty czarny obraz. W źródłach wgpu widać, że na macOS nikt nie
+sprawdza, czy karta wykonała zleconą pracę: gdy Metal ją odrzuci, obraz zostaje czarny, a wysłany razem z nim teren przepada bez
+komunikatu. Gracz zobaczyłby czarne okno albo dziurę w świecie, a gra nie wiedziałaby, że coś jest nie tak. Dlatego każdy obraz
+kończy się skopiowaniem jego numeru w pamięci karty, a gra odczytuje te numery z opóźnieniem jednej lub dwóch klatek. Gdy numer
+nie dotrze, karta jest otwierana od nowa razem z całym światem, tak samo jak po utracie sterownika, a przy drugim razie w ciągu
+pięciu minut dalej rysuje procesor. Kosztuje to cztery bajty na klatkę. Test gubi obraz celowo i sprawdza, czy gra to zauważy.

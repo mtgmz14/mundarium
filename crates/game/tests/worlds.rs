@@ -19,25 +19,26 @@ impl Table {
     }
     /// One picture, made just as the game makes it: the time that has really passed counts, however slow the computer is.
     /// `aim` is the time it may take.
-    fn turn(&mut self, at: Vec2, dist: f32, aim: f32) -> bool {
+    fn turn(&mut self, at: Vec2, dist: f32, aim: f32) -> bool { self.attempt(at, dist, aim).unwrap() }
+    /// The same, when the picture may fail.
+    fn attempt(&mut self, at: Vec2, dist: f32, aim: f32) -> Result<bool, String> {
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
         self.stage.follow(&self.link, dt, 1.0);
-        if self.stage.parcel.is_none() { std::thread::sleep(Duration::from_millis(2)); return false; }
+        if self.stage.parcel.is_none() { std::thread::sleep(Duration::from_millis(2)); return Ok(false); }
         (self.stage.want.at, self.stage.want.dist) = (at, dist);
         self.stage.cam = self.stage.want;
         self.stage.move_camera(0.016);
-        self.draw(aim);
-        true
+        self.draw(aim).map(|()| true)
     }
-    fn draw(&mut self, aim: f32) {
+    fn draw(&mut self, aim: f32) -> Result<(), String> {
         let (w, h) = self.canvas.size();
         let canvas = &self.canvas;
         self.stage.look(vec2(w as f32, h as f32), canvas.half(), &|v| canvas.grain(v), true);
         let veil = self.stage.lay(0.016);
         self.stage.compose(Focus::None, 0.6, self.canvas.halo(), !self.canvas.card(), self.canvas.pool());
         self.canvas.sync(&mut self.stage, veil);
-        self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).unwrap();
+        self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).map(|_| ())
     }
     fn picture(&mut self) -> Vec<u8> { self.canvas.shot().unwrap().2 }
 }
@@ -104,7 +105,7 @@ fn a_large_window_gets_all_its_ground() {
     for (at, dist) in [(vec2(275.0, 270.0), 40.0), (vec2(160.0, 200.0), 24.0)] {
         while !t.turn(at, dist, 0.0) {}
         let mut n = 0;
-        while { t.draw(0.0); t.canvas.missing() > 0 } { n += 1; assert!(n < 50, "{} pictures still missing at {at}", t.canvas.missing()); }
+        while { t.draw(0.0).unwrap(); t.canvas.missing() > 0 } { n += 1; assert!(n < 50, "{} pictures still missing at {at}", t.canvas.missing()); }
         println!("complete after {n} more pictures");
     }
 }
@@ -132,7 +133,7 @@ fn a_still_picture_does_not_depend_on_how_it_is_made() {
     let mut see = |w: u32, sharpness: f32, half: bool| {
         t.canvas.resize(w, w * 9 / 16);
         t.canvas.set(Craft { quality: 1, sharpness, half, vsync: false });
-        for _ in 0..t.canvas.whole() + 3 { t.draw(0.0); }
+        for _ in 0..t.canvas.whole() + 3 { t.draw(0.0).unwrap(); }
         t.picture()
     };
     let first = see(480, 1.0, false);
@@ -244,21 +245,34 @@ fn a_lost_card_is_noticed_and_opened_again() {
     let mut t = Table::by(Renderer::Card);
     if !t.canvas.card() { println!("no graphics driver here: {:?}", t.canvas.why); return; }
     let craft = t.canvas.craft();
-    t.begin(5, 128);
-    for round in 0..2 {
-        let mut n = 0;
-        while n < 4 { t.canvas.ready(); if t.turn(Vec2::splat(64.0), 40.0, 0.0) { n += 1; } }
-        let p = t.picture();
-        let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
-        assert!(bright > dark + 60, "round {round}: the card shows nothing ({dark} to {bright})");
-        t.canvas.lose();
-        t.canvas.ready();
-        let e = t.canvas.draw(&t.stage, true, &mut t.paint, 0.0, Some(false)).expect_err("nobody noticed");
-        assert!(!e.is_empty());
+    let again = |t: &mut Table| {
         t.canvas = Canvas::open(None, (480, 270), Renderer::Card, craft, &t.stage, 2).unwrap();
         assert!(t.canvas.card(), "{:?}", t.canvas.why);
         t.stage.ground.renew();
+    };
+    t.begin(5, 128);
+    let mut failed = vec![];
+    for round in 0..3 {
+        // A virtual card throws a picture away now and then. The game opens it again, and so does this.
+        let mut n = 0;
+        while n < 4 {
+            t.canvas.ready();
+            match t.attempt(Vec2::splat(64.0), 40.0, 0.0) {
+                Ok(drawn) => n += drawn as i32,
+                Err(e) => { failed.push(e); assert!(failed.len() < 4, "the card fails again and again: {failed:?}"); again(&mut t); n = 0; }
+            }
+        }
+        let p = t.picture();
+        let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
+        assert!(bright > dark + 60, "round {round}: the card shows nothing ({dark} to {bright}), {failed:?}");
+        // Once the whole card goes, once a single picture gets lost, about which the driver says nothing.
+        let told = if round != 1 { t.canvas.lose(); 1 } else { t.canvas.waste(); 4 };
+        let e = (0..told).find_map(|_| { t.canvas.ready(); t.canvas.draw(&t.stage, true, &mut t.paint, 0.0, None).err() }).unwrap_or_else(|| panic!("round {round}: nobody noticed"));
+        println!("round {round}: {e}");
+        assert!(!e.is_empty());
+        again(&mut t);
     }
+    if !failed.is_empty() { println!("the card failed by itself: {failed:?}"); }
 }
 /// When the game breaks down, the world is saved first, and the next start finds it.
 #[test]

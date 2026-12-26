@@ -56,13 +56,17 @@ say
 lose
 wait 12
 say
+waste
+wait 8
+say
 shot $OUT/4-observer.png
 save
 wait 2
 quit" --size 1024x640
 A="$(print_of "$OUT/first.out.txt" tail)"; B="$(print_of "$OUT/second.out.txt" head)"
 need "the loaded world is the same in every detail: $B" test "$A" = "$B"
-need "the game went on after the card was lost" test "$(grep '^year' "$OUT/second.out.txt" | sort -u | wc -l | tr -d ' ')" = 2
+need "the game went on after the card was lost" test "$(grep '^year' "$OUT/second.out.txt" | sort -u | wc -l | tr -d ' ')" = 3
+need "a picture the card has thrown away is noticed" grep -q "threw a picture away" "$OUT/second.out.txt"
 need "without --data worlds go to the usual place" test -d "$(dirname "$WORLD")"
 play processor "wait 3
 town 0 40

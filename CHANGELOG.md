@@ -9,6 +9,9 @@
   groblami.
 - The damp earth along rivers fades into dry land and no longer ends in a row of little steps. / Wilgotna ziemia przy rzekach
   łagodnie przechodzi w suchą i nie kończy się już rzędem ząbków.
+- When a graphics card silently throws a picture away, as Metal may do, the game notices and opens the card again instead of
+  showing a black window. / Gdy karta graficzna po cichu odrzuci obraz, co na macOS się zdarza, gra to zauważa i otwiera kartę
+  od nowa, zamiast pokazywać czarne okno.
 
 ## 0.9.0-beta.5
 
