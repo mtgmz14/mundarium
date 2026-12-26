@@ -129,6 +129,8 @@ pub struct Land {
     born: Instant, clock: f32,
     /// Since when the world rushes past without a pause, if it does.
     rushing: Option<f32>,
+    /// What the eye looks at and from how far, and whether it stays there.
+    eye: (Vec2, f32), still: bool,
     now: Option<Moment>, /** Its light. */ shine: Shine,
     next: Option<Moment>,
     next_id: u32,
@@ -246,7 +248,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, eye: (Vec2::ZERO, 0.0), still: false, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -715,10 +717,14 @@ impl Land {
 
     /// Whether the eye is on a way that will soon be over.
     fn hurries(&self) -> bool { self.rushing.is_some_and(|t| self.clock - t < 6.0) }
+    /// Whether the eye now sees things which it did not see when these shadows were laid.
+    fn left(&self, c: &Shades) -> bool { self.eye.0.distance(c.eye.0) > c.eye.1 * 0.40 + 9.0 || self.eye.1 > c.eye.1 * 1.5 + 6.0 }
     /// Whether the light is worth laying anew. Colours follow the hour on their own; this is about where shadows fall.
     fn due(&self, env: &Env, over: f32) -> bool {
         let Some(now) = &self.now else { return true };
         let (l, since) = (&now.light, self.turned.elapsed().as_secs_f32());
+        // The eye has come to another place, and there are trees and houses that nobody had seen.
+        if self.still && since > 0.35 && !self.hurries() && self.left(&l.cast) { return true; }
         if self.asked || (l.over - over).abs() > 0.01 { return true; }
         if self.shifted && since > if self.hurries() { 3.0 } else { 0.25 } { return true; }
         let e = &l.env;
@@ -752,13 +758,13 @@ impl Land {
         // Large tables of the moments gone by are used again.
         let mut lamps = old.map(|m| m.light.lamps).unwrap_or_default();
         // Years may fly past, but the sun creeps, and with it all shadows: for a while those of now are as good as new ones.
-        let same = self.now.as_ref().map(|n| &n.light.cast).filter(|c| self.swift && !self.heaved && !self.leap && self.clock - c.laid < 3.0 && c.wide.sun.dot(env.sun) > 0.998).cloned();
+        let same = self.now.as_ref().map(|n| &n.light.cast).filter(|c| self.swift && !self.heaved && !self.leap && self.clock - c.laid < 3.0 && c.wide.sun.dot(env.sun) > 0.998 && !self.left(c)).cloned();
         let ready = same.is_some();
         let cast = same.unwrap_or_else(|| {
             self.shifted = false;
             let size = vec2(g.map.w as f32, g.map.h as f32);
             let mut c = self.room.take().unwrap_or_default();
-            (c.laid, c.last) = (self.clock, 0);
+            (c.laid, c.last, c.eye) = (self.clock, 0, self.eye);
             // Coarse enough to be made at once.
             c.hills.begin(Vec2::ZERO, size, 0.5, env.sun, 0.0);
             c.hills.land(g, 0, c.hills.h);
@@ -784,6 +790,8 @@ impl Land {
         let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], rows: [0; 2], fresh: false, both: false, twin: false, table: None, ms: 0.0 };
         if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
         if self.now.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.hasty = true; }
+        self.still = focus.distance(self.eye.0) < dist * 0.0015;
+        self.eye = (focus, dist);
         let stead = Self::stead(g, view, focus, dist);
         // A new light would have to be laid on everything that flies past. As long as the old one will do, it waits until the
         // eye has arrived.

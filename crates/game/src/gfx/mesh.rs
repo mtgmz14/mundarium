@@ -38,6 +38,8 @@ pub mod bone {
     pub const AXE: u8 = 6; pub const HOE: u8 = 7; pub const HAMMER: u8 = 8; pub const BLADE: u8 = 9; pub const BOW: u8 = 10; pub const GUN: u8 = 11; pub const ROD: u8 = 12; pub const SACK: u8 = 13; pub const STAFF: u8 = 14;
     pub const SAILS: u8 = 16;
     pub const FORE_L: u8 = 17; pub const FORE_R: u8 = 18; pub const HIND_L: u8 = 19; pub const HIND_R: u8 = 20; pub const NECK: u8 = 21;
+    /// A wheel on an axle along z, and what goes round with its pin without turning. Which way it stands is told instead of a tool.
+    pub const WHEEL: u8 = 22; pub const CRANK: u8 = 23;
 }
 
 #[repr(C)]

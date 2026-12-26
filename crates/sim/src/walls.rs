@@ -36,8 +36,9 @@ fn stretches(parts: &[Part]) -> (Vec<usize>, Option<usize>) {
     let largest = (0..n).filter(|&i| of[i] == i).max_by_key(|&r| (size[r], std::cmp::Reverse(r)));
     (of, largest)
 }
-/// The pieces that make the best wall: the line once around the town with the smallest gaps that has the most room inside.
-fn outline(parts: &[Part], middle: Vec2) -> Vec<bool> {
+/// The pieces that make the best wall: the line once around the town with the smallest gaps that has the most room and the most
+/// houses inside.
+fn outline(parts: &[Part], middle: Vec2, houses: &[Vec2]) -> Vec<bool> {
     let n = parts.len();
     if n < 3 { return vec![true; n]; }
     // What lies inside is worth as much as a wall without a gap on two thirds of the way. So a small ring in the middle of the
@@ -45,14 +46,26 @@ fn outline(parts: &[Part], middle: Vec2) -> Vec<bool> {
     let mut far: Vec<f32> = parts.iter().map(|p| p.far).collect();
     far.sort_by(|a, b| a.total_cmp(b));
     let worth = 0.65 / far[n * 3 / 4];
-    // What it costs to go from one piece to another that is turned this far away. Over half of the way around nothing is near.
-    let way = |a: &Part, b: &Part, turn: f32| {
+    // Houses in the order in which they are seen from the middle, and where to begin among them for every direction.
+    let mut list: Vec<(f32, Vec2)> = houses.iter().map(|&p| { let d = p - middle; (m::atan2(d.y, d.x).rem_euclid(TAU), p) }).collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // What it costs to go from one piece to another, on around the town. Over half of the way around nothing is near.
+    let way: Vec<f32> = (0..n * n).map(|k| {
+        let (a, b) = (&parts[k / n], &parts[k % n]);
+        let turn = (b.turn - a.turn).rem_euclid(TAU);
         let (gap, room) = if turn < PI { (a.gap(b), (a.at - middle).perp_dot(b.at - middle)) } else { (turn * (a.far + b.far) * 0.5, 0.0) };
-        (gap - TOUCH).max(0.0) + 0.02 - worth * room
-    };
-    // The line goes through one of the pieces in the direction in which the fewest stand.
+        // Every house that would be left outside counts as much as an opening of this width.
+        let from = a.turn.rem_euclid(TAU);
+        let first = list.partition_point(|h| h.0 < from);
+        let left = (0..list.len()).map(|k| list[(first + k) % list.len()]).take_while(|h| (h.0 - from).rem_euclid(TAU) < turn).filter(|h| turn >= PI || (b.at - a.at).perp_dot(h.1 - a.at) < 0.0).count();
+        (gap - TOUCH).max(0.0) + 0.02 - worth * room + left as f32 * 0.8
+    }).collect();
+    // The line goes through one of the pieces in the direction in which the fewest stand, unless it has an opening there and
+    // nothing but rubble farther in. So the outermost pieces all around are tried as well.
     let there = |a: f32| (0..n).filter(|&i| between(parts[i].turn, a).abs() * parts[i].far < parts[i].half + 0.2).collect::<Vec<_>>();
-    let starts = (0..72).map(|k| there(k as f32 / 72.0 * TAU)).filter(|v| !v.is_empty()).min_by_key(|v| v.len()).unwrap_or_default();
+    let mut starts = (0..72).map(|k| there(k as f32 / 72.0 * TAU)).filter(|v| !v.is_empty()).min_by_key(|v| v.len()).unwrap_or_default();
+    starts.truncate(6);
+    for k in 0..6 { if let Some(i) = there(k as f32 / 6.0 * TAU).into_iter().max_by(|&i, &j| parts[i].far.total_cmp(&parts[j].far)) && !starts.contains(&i) { starts.push(i); } }
     let mut best: (f32, Vec<usize>) = (f32::MAX, (0..n).collect());
     for s in starts {
         let mut order: Vec<(f32, usize)> = (0..n).filter(|&i| i != s).map(|i| ((parts[i].turn - parts[s].turn).rem_euclid(TAU), i)).collect();
@@ -60,8 +73,10 @@ fn outline(parts: &[Part], middle: Vec2) -> Vec<bool> {
         order.insert(0, (0.0, s));
         // The best way to every piece, and the piece before it.
         let mut to = vec![(0.0f32, 0usize); n];
-        for j in 1..n { to[j] = (0..j).map(|i| (to[i].0 + way(&parts[order[i].1], &parts[order[j].1], order[j].0 - order[i].0), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); }
-        let (cost, mut j) = (1..n).map(|i| (to[i].0 + way(&parts[order[i].1], &parts[s], TAU - order[i].0), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        for j in 1..n { to[j] = (0..j).map(|i| (to[i].0 + way[order[i].1 * n + order[j].1], i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); }
+        // Back to the beginning. A piece that stands right behind it has gone nowhere yet: from there it is the whole way around.
+        let back = |i: usize| { let turn = TAU - order[i].0; if turn < PI { way[order[i].1 * n + s] } else { turn * (parts[order[i].1].far + parts[s].far) * 0.5 + list.len() as f32 * 0.8 } };
+        let (cost, mut j) = (1..n).map(|i| (to[i].0 + back(i), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         if cost >= best.0 { continue; }
         let mut line = vec![s];
         while j > 0 { line.push(order[j].1); j = to[j].1; }
@@ -117,7 +132,7 @@ impl World {
         if !self.map.inside(p) { return false; }
         let c = self.map.cell(p);
         let free = self.map.occ[c] == 0 || l.anew && self.buildings.at(self.map.occ[c] as usize).is_some_and(|b| is_wall(b.kind) && b.town == l.town);
-        free && self.map.depth(c) < 0.05 && self.map.shores(c) <= 3 && self.map.pitch(c) < CLIFF && l.doors.iter().all(|x| x.distance_squared(p) > 0.8) && l.houses.iter().all(|&(q, h)| q.distance_squared(p) > (h + 0.55).powi(2)) && l.foreign(p) < 1.0 && !l.beside(p, 2.2)
+        free && self.map.rail[c] == 0 && self.map.depth(c) < 0.05 && self.map.shores(c) <= 3 && self.map.pitch(c) < CLIFF && l.doors.iter().all(|x| x.distance_squared(p) > 0.8) && l.houses.iter().all(|&(q, h)| q.distance_squared(p) > (h + 0.55).powi(2)) && l.foreign(p) < 1.0 && !l.beside(p, 2.2)
     }
     /// Whether something of this size would stand in the line of the wall of its town: against a piece of it, where one is
     /// still to be built, or in a breach.
@@ -205,7 +220,8 @@ impl World {
     pub(crate) fn renew_walls(&mut self, id: Id) {
         const N: usize = 90;
         let t = &self.towns[id];
-        if !t.ring.is_empty() { return; }
+        // A handful of people who are left in a great town do not begin another one.
+        if !t.ring.is_empty() || t.people.len() < 40 { return; }
         // How far out something stands in every direction.
         let around = |parts: &mut dyn Iterator<Item = (Vec2, f32)>| { let mut far = [0.0f32; N]; for (at, half) in parts { let d = at - t.pos; let r = d.length().max(1.0); let (a, wide) = (m::atan2(d.y, d.x).rem_euclid(TAU) / TAU * N as f32, (half + TOUCH) / r / TAU * N as f32); for k in (a - wide).ceil() as i32..=(a + wide).floor() as i32 { let f = &mut far[k.rem_euclid(N as i32) as usize]; *f = f.max(r); } } far };
         let old = self.parts(id);
@@ -339,7 +355,8 @@ impl World {
         // other town goes.
         drop(&mut parts, &mut gone, &|p| { let f = l.foreign(p.at); f > 1.25 || f > 1.0 && l.beside(p.at, 1.6) || self.map.pitch(self.map.cell(p.at)) > CLIFF + 0.3 });
         // Everything that is not part of the line around the town goes.
-        let line = outline(&parts, self.towns[id].pos);
+        let homes: Vec<Vec2> = self.towns[id].buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| !is_wall(b.kind) && b.ruin == 0).map(|b| b.pos).collect();
+        let line = outline(&parts, self.towns[id].pos, &homes);
         let mut k = 0;
         parts.retain(|p| { k += 1; if !line[k - 1] { gone.push(p.id); } line[k - 1] });
         // Stretches that are too short, or that stand behind a longer one all the way.

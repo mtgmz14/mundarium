@@ -276,6 +276,7 @@ pub(super) fn arch(b: &mut Builder, c: Vec3, yaw: f32, w: f32, h: f32, frame: im
 
 pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
     if kind == Kind::Wonder { return super::wonders::wonder(c, super::wonders::Look::Whole); }
+    if kind == Kind::Station { return super::trains::station(c, super::trains::Look::Whole); }
     let k = kit(c, e);
     mesh(|b| {
         b.seed(v * 977 + kind as u32 * 131 + 7);
@@ -409,7 +410,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
                     Culture::Halmar => { b.col(0xd8cfb8).lathe(Vec3::Y * 0.3, 4, &[(0.26, 0.0), (0.17, 1.55), (0.0, 1.80)], false).col(0xd9b557).mat(mat::METAL).lathe(Vec3::Y * 1.86, 4, &[(0.17, 0.0), (0.0, 0.27)], false); } }
                 b.col(FLAME).mat(mat::GLOW).blob(vec3(0.62, 0.16, 0.0), vec3(0.05, 0.09, 0.05), 3, 5, 0.3);
             }
-            Kind::Wonder => unreachable!("great works have a workshop of their own"),
+            Kind::Wonder | Kind::Station => unreachable!("they have a workshop of their own"),
         }
         root(b, kind, c, e);
     })

@@ -5,12 +5,14 @@ use crate::chronicle::{Cause, Entry, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
+use crate::rail::{Track, TrainView};
 use crate::util::*;
 use crate::world::{Tally, World, YearStat};
 use glam::{Vec2, vec2};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
-pub struct PersonView { pub id: Id, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub seed: u32, pub culture: Culture, pub epoch: u8, pub hue: u8, pub job: Job, pub act: Act, pub plan: Plan, pub load: u8, pub flags: u16, pub age: u8, pub hp: u8 }
+pub struct PersonView { pub id: Id, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub seed: u32, pub culture: Culture, pub epoch: u8, /** The age of their weapons: without gunpowder nobody has a gun. */ pub arms: u8, pub hue: u8, pub job: Job, pub act: Act, pub plan: Plan, pub load: u8, pub flags: u16, pub age: u8, pub hp: u8 }
 pub mod pf { pub const FEMALE: u16 = 1; pub const CHILD: u16 = 2; pub const SICK: u16 = 4; pub const LEADER: u16 = 8; pub const FAVOURITE: u16 = 16; pub const PARTY: u16 = 32; pub const OLD: u16 = 64; pub const AFLOAT: u16 = 128; pub const GLOW: u16 = 256; pub const FIGHTER: u16 = 512; pub const INSIDE: u16 = 1024; /** Carries the banner of a troop. */ pub const BEARER: u16 = 2048; }
 
 #[derive(Clone, Copy, Debug)]
@@ -29,7 +31,7 @@ pub struct PartyView { pub id: Id, pub errand: Errand, /** Head of the column. *
 pub struct Chunk { pub index: u32, pub what: u8, pub shape: Vec<[f32; 2]>, pub flow: Vec<[i8; 2]>, pub owner: Vec<u16>, pub bytes: Vec<[u8; 14]> }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Focus { #[default] None, Person(Id), Town(Id), State(Id), Building(Id), Beast(Id) }
+pub enum Focus { #[default] None, Person(Id), Town(Id), State(Id), Building(Id), Beast(Id), /** A railway and its train. */ Line(Id) }
 
 #[derive(Clone, Debug)]
 pub struct Kin { pub id: Id, pub name: String, pub alive: bool }
@@ -45,7 +47,7 @@ pub struct PersonDetail {
 #[derive(Clone, Debug)]
 pub struct TownDetail {
     pub id: Id, pub name: String, pub culture: Culture, pub state: Id, pub state_name: String, /** The people that rules here; its own may be another. */ pub state_culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub capital: bool, pub people: u32, pub children: u32, pub mix: [u32; 4], pub jobs: [u16; JOBS], pub stock: [f32; GOODS], pub years_of_food: f32,
-    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, /** Finished buildings of each kind, people and epoch, and how many there are. */ pub buildings: Vec<(Kind, Culture, u8, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool, /** See `PersonDetail`. */ pub orchards: bool,
+    pub food_in: f32, pub food_out: f32, pub mood: f32, pub unrest: f32, pub hunger: f32, pub dread: f32, pub awe: f32, pub scar: Option<Peril>, pub sick: u16, pub walled: bool, pub herd: u16, pub houses: u32, pub rooms: i32, /** Finished buildings of each kind, people and epoch, and how many there are. */ pub buildings: Vec<(Kind, Culture, u8, u16)>, pub blessed: bool, pub inspired: bool, pub discord: bool, pub siege: bool, pub wealth: f32, pub famine: bool, /** See `PersonDetail`. */ pub orchards: bool, /** Railways that stop here. */ pub lines: Vec<(Id, String)>,
 }
 #[derive(Clone, Debug)]
 pub struct Tie { pub id: Id, pub name: String, pub hue: u8, pub emblem: u16, pub culture: Culture, pub opinion: f32, pub pact: Pact, pub war: bool, pub cause: Option<(Cause, f32)>, pub trade: bool }
@@ -54,16 +56,25 @@ pub struct StateDetail {
     pub id: Id, pub name: String, pub culture: Culture, pub hue: u8, pub emblem: u16, pub epoch: u8, pub founded: u32, pub people: u32, pub leader: Option<(Id, String, u16, u16, bool)>, pub reign: u32, pub towns: Vec<(Id, String, u32, bool)>, pub known: Known, pub learning: Option<(Tech, f32)>, pub ties: Vec<Tie>, pub weariness: f32, pub stability: f32, pub horror: f32,
 }
 #[derive(Clone, Debug)]
-pub struct BuildingDetail { pub id: Id, pub kind: Kind, pub culture: Culture, pub epoch: u8, pub town: Option<(Id, String)>, pub hp: f32, pub done: f32, pub ruin: u8, pub tenants: Vec<Kin>, pub since: u32, pub room: u8 }
+pub struct BuildingDetail { pub id: Id, pub kind: Kind, pub culture: Culture, pub epoch: u8, pub town: Option<(Id, String)>, pub hp: f32, pub done: f32, pub ruin: u8, pub tenants: Vec<Kin>, /** Railways that stop here. */ pub lines: Vec<(Id, String)>, pub since: u32, pub room: u8 }
 #[derive(Clone, Debug)]
 pub struct BeastDetail { pub id: Id, pub kind: Beast, pub age: f32, pub food: f32, pub hp: f32, pub owner: Option<(Id, String)>, pub herd: u32 }
+/// A railway line: its towns in turn, and whether a train has ever been there; how long it is and how much of it is missing.
+#[derive(Clone, Debug)]
+pub struct LineDetail {
+    pub id: Id, pub culture: Culture, /** With the colours, the emblem and the people that rules it. */ pub state: Option<(Id, String, u8, u16, Culture)>, pub stops: Vec<(Id, String, bool)>,
+    pub long: u32, pub missing: u32, pub since: u32, pub train: Option<TrainDetail>,
+}
+#[derive(Clone, Debug)]
+pub struct TrainDetail { /** Its next stop among those of the line, or the one where it stands. */ pub next: usize, pub stands: bool, pub load: Vec<(Good, f32)>, /** Who sits in it, and where they want to go. */ pub riders: Vec<(Kin, String)>, pub trips: u32 }
 #[derive(Clone, Debug, Default)]
-pub enum Detail { #[default] None, Person(Box<PersonDetail>), Town(Box<TownDetail>), State(Box<StateDetail>), Building(Box<BuildingDetail>), Beast(Box<BeastDetail>), Gone }
+pub enum Detail { #[default] None, Person(Box<PersonDetail>), Town(Box<TownDetail>), State(Box<StateDetail>), Building(Box<BuildingDetail>), Beast(Box<BeastDetail>), Line(Box<LineDetail>), Gone }
 
 #[derive(Clone, Default)]
 pub struct Frame {
     pub tick: u64, pub day: f32, pub season: f32, pub heat: f32, pub night: f32, pub wind: Vec2, pub warm: f32, pub wet: f32, pub gloom: f32,
     pub people: Vec<PersonView>, pub beasts: Vec<BeastView>, pub buildings: Vec<BuildingView>, pub towns: Vec<TownView>, pub states: Vec<StateView>, pub parties: Vec<PartyView>,
+    pub tracks: Vec<Arc<Track>>, pub trains: Vec<TrainView>,
     pub clouds: Vec<Cloud>, pub hazards: Vec<Hazard>, pub fx: Vec<Fx>, pub fires: Vec<(u32, u8)>, pub gas: Vec<(u32, f32)>, pub lava: Vec<(u32, f32)>, pub chunks: Vec<Chunk>,
     pub news: Vec<Entry>, pub news_count: u64, pub detail: Detail, pub total: u32, pub inside: u32, pub wars: Vec<(Id, Id)>, pub plague: bool, pub epoch: u8,
 }
@@ -136,9 +147,9 @@ impl World {
         out.tick = self.tick; out.day = self.day; out.season = self.season(); out.heat = self.season_heat(); out.night = self.night();
         out.wind = self.wind; out.warm = self.warm; out.wet = self.wet; out.gloom = self.gloom; out.epoch = self.best_epoch;
         let now = self.tick;
-        let look = |t: Id| self.towns.get(t).and_then(|t| self.states.get(t.state)).map_or((0, 0), |s| (s.hue, s.epoch));
+        let look = |t: Id| self.towns.get(t).and_then(|t| self.states.get(t.state)).map_or((0, 0, 0), |s| (s.hue, s.epoch, s.arms()));
         // Resolve colours per town once; most people live in a few dozen towns.
-        let looks: Vec<(u8, u8)> = (0..self.towns.slots()).map(|s| self.towns.id_at(s).map_or((255, 0), look)).collect();
+        let looks: Vec<(u8, u8, u8)> = (0..self.towns.slots()).map(|s| self.towns.id_at(s).map_or((255, 0, 0), look)).collect();
         let bearers = self.bearers();
         out.people.clear();
         out.inside = 0;
@@ -150,7 +161,7 @@ impl World {
             // A person who was out of sight appears on the spot; nobody slides across half the map.
             let prev = if p.seen == Vec2::ZERO || p.seen.distance_squared(pos) > 64.0 { pos } else { p.seen };
             p.seen = pos;
-            let (mut hue, epoch) = if self.towns.has(p.town) { looks[p.town.slot()] } else { (255, 0) };
+            let (mut hue, mut epoch, mut arms) = if self.towns.has(p.town) { looks[p.town.slot()] } else { (255, 0, 0) };
             let age = p.age(now);
             let mut f = 0u16;
             if p.female { f |= pf::FEMALE; }
@@ -160,16 +171,15 @@ impl World {
             if p.job == Job::Leader { f |= pf::LEADER; }
             if p.favourite { f |= pf::FAVOURITE; }
             if p.dose > 0.5 { f |= pf::GLOW; }
-            let mut epoch = epoch;
             if let Some(q) = self.parties.get(p.party) {
                 f |= pf::PARTY;
                 if q.afloat && matches!(p.plan, Plan::Party | Plan::Fight) && self.map.depth(self.map.cell(p.pos)) > crate::path::SHALLOW { f |= pf::AFLOAT; }
                 if matches!(q.errand, Errand::Conquer | Errand::Raid | Errand::Defend) || (q.errand == Errand::Home && p.job == Job::Soldier) { f |= pf::FIGHTER; }
-                if let Some(s) = self.states.get(q.state) { hue = s.hue; epoch = s.epoch; }
+                if let Some(s) = self.states.get(q.state) { (hue, epoch, arms) = (s.hue, s.epoch, s.arms()); }
                 if bearers.binary_search(&id.slot()).is_ok() { f |= pf::BEARER; }
             }
             if p.job == Job::Soldier { f |= pf::FIGHTER; }
-            out.people.push(PersonView { id, pos, prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
+            out.people.push(PersonView { id, pos, prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, arms, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
         }
         out.total = self.people.len() as u32;
         out.beasts.clear();
@@ -197,6 +207,7 @@ impl World {
             let close = men.iter().filter(|q| q.distance_squared(heart) < 64.0).count() as u16;
             let s = self.states.get(p.state);
             PartyView { id, errand: p.errand, pos: p.pos, dir: p.dir, n: p.men.len() as u16, heart, close, state: p.state, hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), culture: s.map_or(Culture::Halmar, |s| s.culture), epoch: s.map_or(0, |s| s.epoch), afloat: p.afloat, fighting: p.fighting > 0, ready: p.mustered, loot: p.loot > 1.0 } }));
+        self.show_rails(&mut out.tracks, &mut out.trains);
         out.clouds.clone_from(&self.clouds);
         out.hazards.clone_from(&self.hazards);
         out.fx.append(&mut self.fx);
@@ -244,7 +255,7 @@ impl World {
                 Detail::Town(Box::new(TownDetail {
                     id, name: t.name.clone(), culture: t.culture, state: t.state, state_name: s.map(|s| s.name.clone()).unwrap_or_default(), state_culture: s.map_or(t.culture, |s| s.culture), hue: s.map_or(255, |s| s.hue), emblem: s.map_or(0, |s| s.emblem), epoch: t.epoch, founded: year(t.founded), capital: s.is_some_and(|s| s.capital == id), people: t.people.len() as u32, children, mix, jobs: t.jobs, stock: t.stock,
                     years_of_food: t.stock[0] / (t.people.len().max(1) as f32 * crate::people::RATION), food_in: t.food_in[1], food_out: t.food_out[1], mood: t.mood, unrest: t.unrest, hunger: t.hunger, dread: t.dread, awe: t.awe, scar: t.scar, sick: t.sick, walled: t.walled, herd: t.herd, houses: kinds.iter().filter(|k| k.0 == Kind::House).map(|k| k.3 as u32).sum(), rooms: self.free_rooms(id),
-                    buildings: kinds, blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine, orchards: s.is_some_and(|s| s.known.orchard() > 1.0),
+                    buildings: kinds, blessed: t.blessed > now, inspired: t.inspired > now, discord: t.discord > now, siege: t.held > 0, wealth: t.wealth, famine: t.famine, orchards: s.is_some_and(|s| s.known.orchard() > 1.0), lines: self.lines_at(|s| s.town == id),
                 }))
             }
             Focus::State(id) => {
@@ -262,13 +273,29 @@ impl World {
                 let Some(b) = self.buildings.get(id) else { return Detail::Gone };
                 let t = self.towns.get(b.town);
                 let tenants = t.map(|t| t.people.iter().filter(|&&p| self.people.get(p).is_some_and(|p| p.home == id)).filter_map(|&p| self.kin(p)).collect()).unwrap_or_default();
-                Detail::Building(Box::new(BuildingDetail { id, kind: b.kind, culture: b.culture, epoch: b.epoch, town: t.map(|t| (b.town, t.name.clone())), hp: b.hp, done: b.done, ruin: b.ruin, tenants, since: year(b.since), room: b.room() }))
+                Detail::Building(Box::new(BuildingDetail { id, kind: b.kind, culture: b.culture, epoch: b.epoch, town: t.map(|t| (b.town, t.name.clone())), hp: b.hp, done: b.done, ruin: b.ruin, tenants, lines: self.lines_at(|s| s.house == id), since: year(b.since), room: b.room() }))
             }
             Focus::Beast(id) => {
                 let Some(a) = self.beasts.get(id) else { return Detail::Gone };
                 Detail::Beast(Box::new(BeastDetail { id, kind: a.kind, age: (now as i64 - a.born) as f32 / YEAR as f32, food: a.food, hp: a.hp, owner: self.towns.get(a.town).map(|t| (a.town, t.name.clone())), herd: a.herd }))
             }
+            Focus::Line(id) => {
+                let Some(l) = self.rails.lines.get(id).filter(|l| !l.stops.is_empty()) else { return Detail::Gone };
+                Detail::Line(Box::new(LineDetail {
+                    id, culture: l.culture, state: self.states.get(l.state).map(|s| (l.state, s.name.clone(), s.hue, s.emblem, s.culture)), stops: l.stops.iter().map(|s| (s.town, self.town_name(s.town), s.reached)).collect(),
+                    long: l.laid.len() as u32, missing: l.missing() as u32, since: year(l.since),
+                    train: l.train.as_ref().map(|t| TrainDetail {
+                        next: t.next as usize, stands: now < t.until, trips: t.trips,
+                        load: Good::ALL.iter().filter_map(|&g| { let n: f32 = t.freight.iter().filter(|f| f.good == g).map(|f| f.n).sum(); (n > 0.0).then_some((g, n)) }).collect(),
+                        riders: t.riders.iter().filter_map(|r| Some((self.kin(r.who)?, self.town_name(r.to)))).collect(),
+                    }),
+                }))
+            }
         }
+    }
+    /// The lines with a stop like this, and what they are called.
+    fn lines_at(&self, here: impl Fn(&crate::rail::Stop) -> bool) -> Vec<(Id, String)> {
+        self.rails.lines.iter().filter(|(_, l)| l.stops.iter().any(&here)).map(|(i, l)| (i, format!("{} – {}", self.town_name(l.stops[0].town), self.town_name(l.stops[l.stops.len() - 1].town)))).collect()
     }
     pub fn records(&self) -> Records { Records { years: self.years.clone(), tally: self.tally.clone() } }
 }

@@ -43,7 +43,7 @@ impl Good { pub const ALL: [Good; GOODS] = [Good::Food, Good::Wood, Good::Stone,
 
 /// The errand a person is currently on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim, /** Fishing out on the water, from a boat. */ Net }
+pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim, /** Fishing out on the water, from a boat. */ Net, /** By train to another town and back, see [`crate::rail::ride`]. */ Ride }
 
 /// Lines of a personal life story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -139,15 +139,15 @@ pub struct Animal {
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub enum Kind { Hall, House, Granary, Smithy, Craft, Market, Barracks, Shrine, School, Dock, Mine, Mill, Tower, Wall, Gate, Factory, Monument, /** The great work of a people. There is one of each in the world at most. */ Wonder }
+pub enum Kind { Hall, House, Granary, Smithy, Craft, Market, Barracks, Shrine, School, Dock, Mine, Mill, Tower, Wall, Gate, Factory, Monument, /** The great work of a people. There is one of each in the world at most. */ Wonder, /** Beside the tracks. */ Station }
 impl Kind {
-    pub const ALL: [Kind; 18] = [Kind::Hall, Kind::House, Kind::Granary, Kind::Smithy, Kind::Craft, Kind::Market, Kind::Barracks, Kind::Shrine, Kind::School,
-        Kind::Dock, Kind::Mine, Kind::Mill, Kind::Tower, Kind::Wall, Kind::Gate, Kind::Factory, Kind::Monument, Kind::Wonder];
+    pub const ALL: [Kind; 19] = [Kind::Hall, Kind::House, Kind::Granary, Kind::Smithy, Kind::Craft, Kind::Market, Kind::Barracks, Kind::Shrine, Kind::School,
+        Kind::Dock, Kind::Mine, Kind::Mill, Kind::Tower, Kind::Wall, Kind::Gate, Kind::Factory, Kind::Monument, Kind::Wonder, Kind::Station];
     /// Pieces of a town wall.
     pub fn barrier(self) -> bool { matches!(self, Kind::Wall | Kind::Tower | Kind::Gate) }
     /// Half of the ground side, in cells.
     pub fn half(self) -> f32 {
-        match self { Kind::Hall => 1.5, Kind::House => 0.95, Kind::Granary | Kind::Smithy | Kind::Craft | Kind::Shrine | Kind::Mill | Kind::Mine | Kind::Dock => 1.05, Kind::Market | Kind::Barracks | Kind::School => 1.4,
+        match self { Kind::Hall => 1.5, Kind::House => 0.95, Kind::Granary | Kind::Smithy | Kind::Craft | Kind::Shrine | Kind::Mill | Kind::Mine | Kind::Dock | Kind::Station => 1.05, Kind::Market | Kind::Barracks | Kind::School => 1.4,
             Kind::Factory => 1.6, Kind::Tower => 0.6, Kind::Wall | Kind::Gate => 0.5, Kind::Monument => 0.9, Kind::Wonder => 2.4 }
     }
     /// Walls of a finished building as seen from above: how far their middle lies before that of its ground, and half their depth
@@ -156,7 +156,7 @@ impl Kind {
         Some(match self {
             Kind::House => (-0.06, vec2(0.65, 0.77)), Kind::Hall => (-0.12, vec2(1.01, 1.15)), Kind::Granary => (0.0, vec2(0.66, 0.74)), Kind::Smithy => (-0.30, vec2(0.51, 0.75)), Kind::Craft => (-0.18, vec2(0.60, 0.80)),
             Kind::Barracks => (-0.50, vec2(0.55, 1.20)), Kind::Shrine => (-0.25, vec2(0.48, 0.65)), Kind::School => (-0.25, vec2(0.78, 1.05)), Kind::Mine => (-0.35, vec2(0.66, 0.90)), Kind::Mill => (0.0, vec2(0.50, 0.50)),
-            Kind::Tower => (0.0, vec2(0.48, 0.48)), Kind::Factory => (-0.15, vec2(0.98, 1.23)), Kind::Monument => (0.0, vec2(0.53, 0.53)),
+            Kind::Tower => (0.0, vec2(0.48, 0.48)), Kind::Factory => (-0.15, vec2(0.98, 1.23)), Kind::Monument => (0.0, vec2(0.53, 0.53)), Kind::Station => (-0.30, vec2(0.52, 1.00)),
             Kind::Market | Kind::Dock | Kind::Wall | Kind::Gate | Kind::Wonder => return None,
         })
     }
@@ -169,7 +169,7 @@ impl Kind {
             Kind::Hall => (18.0, 8.0, 420.0), Kind::House => (8.0, 1.5, 200.0), Kind::Granary => (11.0, 4.0, 240.0), Kind::Smithy => (8.0, 9.0, 260.0), Kind::Craft => (11.0, 3.0, 250.0),
             Kind::Market => (12.0, 6.0, 280.0), Kind::Barracks => (13.0, 9.0, 320.0), Kind::Shrine => (7.0, 11.0, 320.0), Kind::School => (11.0, 11.0, 360.0), Kind::Dock => (15.0, 2.0, 240.0),
             Kind::Mine => (9.0, 2.0, 220.0), Kind::Mill => (13.0, 6.0, 280.0), Kind::Tower => (3.0, 10.0, 220.0), Kind::Wall => (0.5, 3.0, 60.0), Kind::Gate => (3.0, 5.0, 110.0),
-            Kind::Factory => (14.0, 24.0, 460.0), Kind::Monument => (2.0, 18.0, 520.0), Kind::Wonder => (60.0, 70.0, 17000.0),
+            Kind::Factory => (14.0, 24.0, 460.0), Kind::Monument => (2.0, 18.0, 520.0), Kind::Wonder => (60.0, 70.0, 17000.0), Kind::Station => (12.0, 12.0, 300.0),
         };
         // Brick, iron and concrete take over from timber.
         (w * [1.0, 1.1, 1.0, 0.7, 0.5][epoch.min(4) as usize], s * (0.35 + e * 0.45), l * (1.0 + e * 0.12))
@@ -317,6 +317,10 @@ pub struct State {
     /// Most towns it ever held; tells how great a fall is.
     pub peak: u16,
 }
+impl State {
+    /// The age their weapons come from. Whoever has never heard of gunpowder goes to war with bows and swords, even with steam at home.
+    pub fn arms(&self) -> u8 { if self.epoch >= 3 && !self.known.has(Tech::Powder) { 2 } else { self.epoch } }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct War { pub a: Id, pub b: Id, pub since: u64, pub cause: Cause, pub over: Id, pub score: f32, pub dead: [u32; 2], pub calm: u64 }
@@ -392,5 +396,5 @@ impl Hazard {
 pub enum Fx {
     Hit(Vec2), Arrow(Vec2, Vec2), Shot(Vec2, Vec2), Cannon(Vec2, Vec2), Built(Vec2, f32), Fell(Vec2, u8), Splash(Vec2, f32), Lightning(Vec2), Ignite(Vec2),
     Steam(Vec2), Crash(Vec2, f32), Impact(Vec2, f32), Flash(Vec2, f32), Atom(Vec2, f32), Bless(Vec2, f32, u8), Curse(Vec2, f32, u8), Birth(Vec2), Death(Vec2), Cheer(Vec2), LavaBomb(Vec2, Vec2),
-    Tremor(Vec2, f32), Coin(Vec2), Wed(Vec2), Epoch(Vec2, u8), Whirl(Vec2),
+    Tremor(Vec2, f32), Coin(Vec2), Wed(Vec2), Epoch(Vec2, u8), Whirl(Vec2), /** Sleepers and rails are laid. */ Rail(Vec2),
 }

@@ -13,6 +13,7 @@ pub mod party;
 pub mod path;
 pub mod people;
 pub mod power;
+pub mod rail;
 pub mod save;
 pub mod state;
 pub mod streets;

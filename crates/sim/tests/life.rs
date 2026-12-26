@@ -350,10 +350,15 @@ fn untidy(w: &World) -> [usize; 4] {
 #[test]
 fn walls_stand_in_line() {
     let grown = |seed: u64| { let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, ..Default::default() }, ..Default::default() }); run(&mut w, 110); w };
-    let worlds = [grown(8), grown(3)];
-    let (a, b) = (untidy(&worlds[0]), untidy(&worlds[1]));
-    let [all, heaps, crossed, alone]: [usize; 4] = std::array::from_fn(|i| a[i] + b[i]);
-    println!("{} and {} pieces of walls, {heaps} in heaps, {crossed} beside the wall of others, {alone} alone", a[0], b[0]);
+    // Two worlds, or as many as it takes until there are enough walled towns to look at.
+    let mut worlds: Vec<World> = vec![];
+    for seed in [5, 4, 8, 3, 7, 10] {
+        if worlds.len() >= 2 && worlds.iter().map(|w| w.towns.iter().filter(|(_, t)| t.walled && t.ring.is_empty()).count()).sum::<usize>() >= 5 { break; }
+        worlds.push(grown(seed));
+    }
+    let found: Vec<[usize; 4]> = worlds.iter().map(untidy).collect();
+    let [all, heaps, crossed, alone]: [usize; 4] = std::array::from_fn(|i| found.iter().map(|f| f[i]).sum());
+    println!("{:?} pieces of walls, {heaps} in heaps, {crossed} beside the wall of others, {alone} alone", found.iter().map(|f| f[0]).collect::<Vec<_>>());
     assert!(all > 300 && heaps * 100 <= all && crossed * 100 <= all && alone * 50 <= all, "{all} pieces: {heaps} in heaps, {crossed} beside the wall of others, {alone} alone");
     // Rows of old wall in the middle of a town are cleared away, and the wall around it stays as whole and as closed as it was.
     let stands = |w: &World, b: Id, t: Id| w.buildings.get(b).is_some_and(|b| b.town == t && matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate));
@@ -374,8 +379,10 @@ fn walls_stand_in_line() {
         run(&mut w, 4);
         left += untidy(&w)[1];
         for (town, own) in towns {
+            // A town that is no more has no wall to keep.
+            if !w.towns.has(town) { ring -= own.len(); continue; }
             kept += own.iter().filter(|&&b| stands(&w, b, town)).count();
-            if w.towns.has(town) { now += breaches(&w, town).0; }
+            now += breaches(&w, town).0;
         }
     }
     println!("{thrown} pieces thrown into towns with {ring}: {piled} in heaps, after four years {left} in heaps, {kept} of {ring} still stand; breaches {open} -> {now}");

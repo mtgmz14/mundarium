@@ -246,6 +246,17 @@ Wersja 0.9.0-beta.4, Windows Server 2025 bez karty graficznej, okno 1000×640, �
 | pamięć, godzina po godzinie | 455, 466, 460, 458, 449 MB, najwyżej 525 MB |
 | najdłuższe klatki | 371–424 ms, po jednej przy każdym z 20 wczytań świata; poza nimi najwyżej 79 ms |
 
+To samo z wersją 0.9.0-beta.5, lata 126–869 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51942728925)):
+
+| | |
+|---|---|
+| czas pomiaru | 296,2 minuty, wyjście bez błędu |
+| mieszkańcy | od 5007 do 11 543 |
+| klatki na sekundę | w każdej godzinie średnio 60,0; najgorsza dwudziesta część 60,0, najgorsze 10 s 58,0 |
+| 99 % klatek | do 17,2 ms |
+| pamięć, godzina po godzinie | 466, 478, 468, 477, 469 MB, najwyżej 538 MB; po pierwszych dziesięciu minutach trend −0,1 MB na godzinę |
+| najdłuższe klatki | 277–344 ms przy starcie i przy wczytaniach świata; poza nimi najwyżej 69 ms |
+
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).
 

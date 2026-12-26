@@ -7,6 +7,7 @@ use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
 use super::shells::{self, Way};
+use super::trains;
 use super::walls::{self, Walls};
 use crate::pool::{Pool, Split};
 use bytemuck::{Pod, Zeroable};
@@ -120,28 +121,28 @@ impl Sprite {
 // ---- library of meshes -------------------------------------------------------------------------------------
 
 #[derive(Default)]
-pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: usize, ruins_far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize }
+pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: usize, ruins_far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize, rails: usize }
 /// What a mesh of the library shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding, Boulder }
-/// Great works are kept under this age only.
-const GREAT: u8 = 2;
+/// The age under which a building is kept: great works look the same in all of them, and stations are built in the last one.
+fn era(k: Kind, e: u8) -> u8 { match k { Kind::Wonder => 2, Kind::Station => EPOCHS as u8 - 1, _ => e } }
 /// Where a building is found among those of its sort: the houses with all their variants first, then everything else.
 fn place(k: Kind, c: Culture, e: u8, v: u16) -> usize {
     if k == Kind::House { return (c as usize * EPOCHS + e as usize) * models::VARIANTS + v as usize % models::VARIANTS; }
-    4 * EPOCHS * models::VARIANTS + (k as usize * 4 + c as usize) * EPOCHS + if k == Kind::Wonder { GREAT } else { e } as usize
+    4 * EPOCHS * models::VARIANTS + (k as usize * 4 + c as usize) * EPOCHS + era(k, e) as usize
 }
 const PLACES: usize = 4 * EPOCHS * (models::VARIANTS + Kind::ALL.len());
 /// Posture of somebody in deep water, beside those that the simulation knows.
 pub const SWIM: u8 = 17;
 impl Library {
     pub fn new() -> Library {
-        // Only houses come in several variants, and great works look the same in every age; see `place`.
+        // Only houses come in several variants; see `place`.
         let mut plan: Vec<Option<(Kind, Culture, u8, u32)>> = vec![];
         for c in Culture::ALL { for e in 0..EPOCHS as u8 { for v in 0..models::VARIANTS as u32 { plan.push(Some((Kind::House, c, e, v))); } } }
-        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { plan.push((kind != Kind::House && (kind != Kind::Wonder || e == GREAT)).then_some((kind, c, e, 0))); } } }
+        for kind in Kind::ALL { for c in Culture::ALL { for e in 0..EPOCHS as u8 { plan.push((kind != Kind::House && era(kind, e) == e).then_some((kind, c, e, 0))); } } }
         // First the list of what there is, then all threads build it.
         let mut m: Vec<Box<dyn Fn() -> Mesh + Send + Sync>> = vec![];
         let house = m.len();
@@ -168,10 +169,12 @@ impl Library {
         for e in 0..EPOCHS as u8 { m.push(Box::new(move || models::ship(e))); }
         let misc = m.len();
         for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding, models::boulder] { m.push(Box::new(f)); }
+        let rails = m.len();
+        for p in trains::Piece::ALL { m.push(Box::new(move || p.model())); }
         let mut meshes: Vec<Mesh> = (0..m.len()).map(|_| Mesh::default()).collect();
         let pool = Pool::new(std::thread::available_parallelism().map_or(2, |n| n.get()).min(8));
         { let s = Split::new(&mut meshes); pool.run(m.len(), |_, i| unsafe { *s.at(i) = m[i]() }); }
-        Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc }
+        Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc, rails }
     }
     pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { self.house + place(k, c, e, v) }
     /// The same building before it is finished or after its end.
@@ -199,6 +202,7 @@ impl Library {
     pub fn tuft(&self, k: usize) -> usize { self.tufts + k % 5 }
     pub fn ship(&self, e: u8) -> usize { self.ships + e as usize }
     pub fn misc(&self, m: Misc) -> usize { self.misc + m as usize }
+    pub fn rail(&self, p: trains::Piece) -> usize { self.rails + p.place() }
     pub fn sort(&self, id: usize) -> Sort {
         match id {
             i if i < self.far => Sort::House, i if i < self.people => Sort::HouseFar, i if i < self.people_far => Sort::Person, i if i < self.beasts => Sort::PersonFar, i if i < self.trees => Sort::Beast,
@@ -312,7 +316,7 @@ impl Scene {
         let job = |k: usize| match k {
             0 => { let (part, trees, bridges, walls) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); walls.follow(&s.frame.buildings); part.houses(s, open, walls); }
             1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
-            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); }
+            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); part.tracks(s, open); part.trains(s); }
             _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }
@@ -494,7 +498,7 @@ impl Part {
                 let kind = if r(1) < 0.06 { 2 } else if r(1) < 0.13 && lush > 0.45 { 3 } else if r(1) < 0.17 && lush > 0.5 { 4 } else { (r(2) * 2.0) as usize };
                 if kind != 2 && lush < 0.12 { continue; }
                 let p = vec2(x as f32 + r(3), y as f32 + r(4));
-                if g.water(p).1 > -0.02 { continue; }
+                if g.water(p).1 > -0.02 || g.bare(p) { continue; }
                 let a = r(5) * std::f32::consts::TAU;
                 self.lists[s.lib.tuft(kind)].push(Inst { pos: [p.x, g.height(p) - 0.01, p.y], scale: (0.75 + 0.7 * r(6)) * fade * if kind < 2 { 0.75 + lush * 0.5 } else { 1.0 }, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow.snow(g.map.celsius(c)) * 255.0) as u8], anim: [0, 0, (r(7) * 255.0) as u8, 0], extra: [0, (r(8) * 255.0) as u8, (snow.autumn() * 120.0) as u8, 0] });
             }
@@ -548,7 +552,7 @@ impl Part {
                 let scaffold = s.lib.misc(if great { Misc::Scaffolding } else { Misc::Scaffold });
                 for i in 0..storeys { self.lists[scaffold].push(Inst { pos: [p.x, y + i as f32 * 2.2, p.z], scale: r, rot: [b.angle.cos(), b.angle.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             }
-            if b.lit && s.over && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary) {
+            if b.lit && s.over && s.env.night > 0.05 && px > 3.0 && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary | Kind::Station) {
                 let late = hash01(b.seed as i32, 3, 8);
                 let on = smooth(late * 0.5, late * 0.5 + 0.12, s.env.night);
                 let d = vec2(b.angle.cos(), b.angle.sin()) * b.kind.half() * 0.8;
@@ -597,8 +601,8 @@ impl Part {
             let tool = match act {
                 _ if swims => 0,
                 Act::Chop => bone::AXE, Act::Dig | Act::Hoe => bone::HOE, Act::Hammer => bone::HAMMER, Act::Fish => bone::ROD, Act::Carry => bone::SACK,
-                _ if fighter && !child => match arm_of(p.culture, p.epoch, seed) { Arm::Blade => bone::BLADE, Arm::Bow => bone::BOW, Arm::Gun | Arm::Cannon => bone::GUN },
-                Act::Shoot => if p.epoch >= 3 { bone::GUN } else { bone::BOW }, _ if p.flags & pf::LEADER != 0 => bone::STAFF, _ => 0,
+                _ if fighter && !child => match arm_of(p.culture, p.arms, seed) { Arm::Blade => bone::BLADE, Arm::Bow => bone::BOW, Arm::Gun | Arm::Cannon => bone::GUN },
+                Act::Shoot => if p.arms >= 3 { bone::GUN } else { bone::BOW }, _ if p.flags & pf::LEADER != 0 => bone::STAFF, _ => 0,
             };
             let k = hue(p.hue);
             let mut flags = 0;
@@ -609,7 +613,7 @@ impl Part {
             let d = p.dir.normalize_or(Vec2::X);
             if boat { let hull = s.lib.misc(Misc::Boat); self.lists[hull].push(Inst { pos: [at.x, at.y - 0.01, at.z], scale: 1.15 * grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [k[0], k[1], k[2], 0], anim: [0, 0, seed as u8, 0], extra: [0; 4] }); }
             self.lists[id].push(Inst { pos: [at.x, at.y + if boat { 0.04 } else { 0.0 }, at.z], scale: size, rot: [d.x, d.y], cut: 1e6, phase: clock * rate * if child { 1.35 } else { 1.0 } + r, tint: [k[0], k[1], k[2], 0], anim: [if swims { SWIM } else { act as u8 }, tool, (seed >> 3) as u8, flags], extra: [0, (seed >> 13) as u8, 0, p.epoch.min(4) | (p.flags & pf::FEMALE != 0) as u8 * 8] });
-            if fighter && !child && p.epoch >= 3 && arm_of(p.culture, p.epoch, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
+            if fighter && !child && arm_of(p.culture, p.arms, seed) == Arm::Cannon && p.flags & pf::PARTY != 0 && px > 8.0 { let c = s.lib.misc(Misc::Cannon); let f = q + d * 0.34; self.lists[c].push(Inst { pos: [f.x, s.ground.surface(f), f.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0; 4], extra: [0; 4] }); }
             if s.env.night > 0.1 && px > 5.0 && torch(p) && !swims {
                 let up = at + Vec3::Y * (0.56 * size) + vec3(-d.y, 0.0, d.x) * (0.11 * size);
                 let k = s.env.night * (0.85 + 0.15 * (clock * 9.0 + r * 40.0).sin());

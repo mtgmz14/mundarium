@@ -21,6 +21,8 @@ fn plan(kind: Kind, v: u32) -> Option<Plan> {
         Kind::Barracks => p(-0.50, 1.10, 2.40, 0.80, 0, false),
         Kind::Shrine => p(-0.25, 0.96, 1.30, 0.86, 1, false),
         Kind::School => p(-0.25, 1.55, 2.10, 0.92, 1, true),
+        // Made elsewhere, but it stands where it should.
+        Kind::Station => p(-0.30, 1.04, 2.0, 0.70, 0, false),
         Kind::Dock => Some(Plan { at: vec3(-0.62, 0.0, -0.66), w: 0.80, l: 0.86, h: 0.58, v: 1, grand: false }),
         _ => None,
     }
@@ -28,6 +30,7 @@ fn plan(kind: Kind, v: u32) -> Option<Plan> {
 
 pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
     if kind == Kind::Wonder { return super::wonders::wonder(c, super::wonders::Look::Far); }
+    if kind == Kind::Station { return super::trains::station(c, super::trains::Look::Far); }
     let k = kit(c, e);
     mesh(|b| {
         match kind {

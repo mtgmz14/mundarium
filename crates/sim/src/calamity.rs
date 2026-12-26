@@ -206,7 +206,9 @@ impl World {
             if self.map.crop[c] != 0 && self.rng.chance(0.25 * near) { self.unplough(c); }
             if !self.map.is_water(c) && self.map.scorch[c] < 60 && self.rng.chance(0.3 * near) { self.map.scorch[c] = 60; self.map.grass[c] /= 2; self.map.mark(c, DIRTY_GROUND); }
             if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[b].epoch as usize; let soft = [2.0, 1.45, 1.1, 0.95, 0.8][e & 7]; self.damage(b, force * near * soft); }
+            if self.map.rail[c] != 0 && self.rng.chance(0.008 * near) { self.tear_rails(c); }
         }
+        self.catch_train(*pos, q);
         for (s, d) in self.crowd.near(*pos, q) {
             let Some(id) = self.people.id_at(s as usize) else { continue };
             // Those caught are lifted, spun and dropped.
@@ -258,6 +260,7 @@ impl World {
                 self.set_height(c, h);
                 moved.push(c);
                 if crack && !self.map.is_water(c) {
+                    self.tear_rails(c);
                     self.map.scorch[c] = 150; self.map.grass[c] = 0; self.map.road[c] = 0; self.map.wear[c] = 0;
                     if self.map.tree[c] != 0 { self.map.tree[c] = 0; }
                     self.break_building_at(c);
@@ -316,6 +319,7 @@ impl World {
                     moved.push(c);
                     if self.map.occ[c] != 0 && *age > 12 { self.break_building_at(c); }
                     if self.map.crop[c] != 0 { self.unplough(c); }
+                    if *age > 12 { self.tear_rails(c); }
                     self.map.road[c] = 0; self.map.wear[c] = 0;
                     if *age == 40 { self.map.tree[c] = 0; self.map.grass[c] /= 3; self.map.scorch[c] = self.map.scorch[c].max(140); }
                 }
@@ -372,6 +376,7 @@ impl World {
             let dh = if x < 1.0 { -deep * (1.0 - x * x) + 0.16 * deep * smooth(0.75, 1.0, x) } else { deep * 0.24 * smooth(1.5, 1.0, x) };
             if self.map.occ[c] != 0 { self.break_building_at(c); }
             if self.map.crop[c] != 0 { self.unplough(c); }
+            self.tear_rails(c);
             let h = self.map.height[c] + dh;
             self.set_height(c, h);
             // A river that ran here is gone in an instant.
@@ -440,6 +445,7 @@ impl World {
             }
             if self.map.crop[c] != 0 && self.rng.chance(k * 1.2) { self.unplough(c); }
             if self.map.gas[c] > 0.0 { self.map.gas[c] *= 0.3; }
+            if k > 0.45 { self.tear_rails(c); }
             if k > 0.25 && !self.map.is_water(c) { self.map.scorch[c] = self.map.scorch[c].max((k * 230.0) as u8); self.map.mark(c, DIRTY_GROUND); }
         }
         if f <= r {
@@ -485,6 +491,7 @@ impl World {
             self.add_flood(c, w.min(2.6));
             if self.map.tree[c] != 0 && self.rng.chance(w * 0.35) { self.map.tree[c] = 0; self.map.mark(c, DIRTY_TREES); }
             if let Some(h) = self.buildings.id_at(self.map.occ[c] as usize) { let e = self.buildings[h].epoch as usize; self.damage(h, w * 0.34 * SHAKY[e & 7]); }
+            if self.map.rail[c] != 0 && w > 0.4 && self.rng.chance(w * 0.25) { self.tear_rails(c); }
             self.map.soil[c] = self.map.soil[c].saturating_sub(6);
             let push = (p - pos).normalize_or(Vec2::X) * 0.6;
             for (s, _) in self.crowd.near(p, 0.75) { if let Some(id) = self.people.id_at(s as usize) { let to = self.people[id].pos + push; if self.map.inside(to) { self.people[id].pos = to; } self.hurt(id, 34.0 * w.min(2.0), Fate::Peril(Peril::Tsunami)); } }
@@ -510,6 +517,7 @@ impl World {
             if d < 1.15 {
                 self.map.tree[c] = 0; self.map.grass[c] = 0; self.map.road[c] = 0; self.map.scorch[c] = 255; self.map.fert[c] /= 2;
                 if self.map.crop[c] != 0 { self.unplough(c); }
+                self.tear_rails(c);
                 if self.map.lava[c] < 0.16 { self.add_lava(c, 0.055); }
                 let h = self.map.height[c] - 0.014;
                 self.set_height(c, h);

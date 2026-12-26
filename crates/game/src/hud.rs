@@ -624,7 +624,7 @@ impl Hud {
     // Left: the card of the chosen thing
     fn card(&mut self, u: &mut Ui, s: &Stage, n: &Now, w: &mut Vec<Wish>) {
         let Some(f) = s.frame() else { return };
-        let fresh = match (&f.detail, self.focus) { (Detail::Person(d), Focus::Person(i)) => d.id == i, (Detail::Town(d), Focus::Town(i)) => d.id == i, (Detail::State(d), Focus::State(i)) => d.id == i, (Detail::Building(d), Focus::Building(i)) => d.id == i, (Detail::Beast(d), Focus::Beast(i)) => d.id == i, _ => false };
+        let fresh = match (&f.detail, self.focus) { (Detail::Person(d), Focus::Person(i)) => d.id == i, (Detail::Town(d), Focus::Town(i)) => d.id == i, (Detail::State(d), Focus::State(i)) => d.id == i, (Detail::Building(d), Focus::Building(i)) => d.id == i, (Detail::Beast(d), Focus::Beast(i)) => d.id == i, (Detail::Line(d), Focus::Line(i)) => d.id == i, _ => false };
         if matches!(f.detail, Detail::Gone) && self.focus != Focus::None { self.past.retain(|p| *p != self.focus); self.focus = self.past.pop().unwrap_or_default(); w.push(Wish::Select(self.focus)); return; }
         if !fresh && self.ground.is_none() { return; }
         let cw = u.u(330.0);
@@ -639,14 +639,14 @@ impl Hud {
         let y0 = u.begin_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)));
         let mut c = Card { x: inner.x, w: inner.w, y: y0 + pad - u.u(4.0), jump: None };
         if let Some(p) = self.ground.filter(|_| self.focus == Focus::None) { ground_card(u, s, &mut c, p); }
-        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, &mut c, d), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), _ => {} } }
+        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, &mut c, d), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), Detail::Line(d) => line_card(u, &mut c, d, n, w), _ => {} } }
         self.card_h = c.y - y0 + pad + u.u(4.0);
         u.end_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)), c.y + pad - u.u(4.0));
         // Back and close
         let b = u.u(26.0);
         if u.icon_button(id("card close", 0), rect(r.right() - b - u.u(8.0), r.y + u.u(8.0), b, b), Icon::Close, false, t("Zamknij", "Close"), "") { self.select(Focus::None); w.push(Wish::Select(Focus::None)); }
         else if !self.past.is_empty() && u.icon_button(id("card back", 0), rect(r.right() - 2.0 * b - u.u(10.0), r.y + u.u(8.0), b, b), Icon::Back, false, t("Poprzednia karta", "Previous card"), "") { self.focus = self.past.pop().unwrap(); w.push(Wish::Select(self.focus)); }
-        if let Some(j) = c.jump { u.ticks.push(Tick::Press); u.forget(scroll); self.select(j); w.push(Wish::Select(j)); if let Some(p) = s.place(j) { let d = match j { Focus::Person(_) | Focus::Beast(_) => 14.0, Focus::Building(_) => 20.0, Focus::State(_) => 90.0, _ => 42.0 }; w.push(Wish::Go(p, d)); } }
+        if let Some(j) = c.jump { u.ticks.push(Tick::Press); u.forget(scroll); self.select(j); w.push(Wish::Select(j)); if let Some(p) = s.place(j) { let d = match j { Focus::Person(_) | Focus::Beast(_) => 14.0, Focus::Building(_) => 20.0, Focus::State(_) => 90.0, Focus::Line(_) => 26.0, _ => 42.0 }; w.push(Wish::Go(p, d)); } }
     }
 
     /// One piece of advice at a time, gone as soon as it is followed.
@@ -813,7 +813,7 @@ impl Card {
     /// Line leading to another card.
     fn link(&mut self, u: &mut Ui, icon: Icon, a: &str, b: &str, to: Focus, sign: Option<(u8, u16)>) {
         let r = self.row(u.u(24.0));
-        let key = match to { Focus::Person(i) => i.0 as u64, Focus::Town(i) => 1 << 40 | i.0 as u64, Focus::State(i) => 2 << 40 | i.0 as u64, Focus::Building(i) => 3 << 40 | i.0 as u64, Focus::Beast(i) => 4 << 40 | i.0 as u64, Focus::None => 0 };
+        let key = match to { Focus::Person(i) => i.0 as u64, Focus::Town(i) => 1 << 40 | i.0 as u64, Focus::State(i) => 2 << 40 | i.0 as u64, Focus::Building(i) => 3 << 40 | i.0 as u64, Focus::Beast(i) => 4 << 40 | i.0 as u64, Focus::Line(i) => 5 << 40 | i.0 as u64, Focus::None => 0 };
         let h = u.touch(id("link", key ^ (self.y as u64) << 45), r.inset(-u.u(6.0), 0.0));
         if h.warm > 0.0 { u.p.fill(r.inset(-u.u(6.0), 0.0), u.u(4.0), alpha(BRASS, 0.14 * h.warm)); }
         if let Some((hue, e)) = sign { arms(u, rect(r.x - u.u(1.0), r.y + u.u(3.0), u.u(18.0), u.u(18.0)), hue, e); } else { u.p.icon(icon, rect(r.x, r.y + u.u(4.0), u.u(16.0), u.u(16.0)), MUTED, BRASS); }
@@ -855,6 +855,13 @@ impl Card {
             x += w + u.u(5.0);
         }
         self.y += h + u.u(4.0);
+    }
+    /// A name with a sentence about it below, set in from the icons.
+    fn note(&mut self, u: &mut Ui, name: &str, s: &str) {
+        let x = u.u(24.0);
+        if !name.is_empty() { let r = self.row(u.u(20.0)); u.write(rect(r.x + x, r.y, r.w - x, r.h), Face::Text, 13.0, rgb(0xd0c7b3), Align::Left, name); }
+        let h = u.para(rect(self.x + x, self.y, self.w - x, 0.0), Face::Text, 12.0, MUTED, s);
+        self.y += h + u.u(3.0);
     }
     fn text(&mut self, u: &mut Ui, f: Face, c: Col, s: &str) { let h = u.para(rect(self.x, self.y, self.w, 0.0), f, 13.0, c, s); self.y += h; }
 }
@@ -956,6 +963,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
         let text: Vec<String> = l.iter().map(|b| if b.1 > 1 { format!("{} ×{}", b.0, b.1) } else { b.0.to_string() }).collect();
         c.text(u, Face::Text, rgb(0xd0c7b3), &text.join(", "));
     }
+    rail_links(u, c, &d.lines);
 }
 fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     c.title(u, &realm(d.culture, &d.name), &format!("{} · {}", story::culture(d.culture), epoch(d.epoch)), Some((d.hue, d.emblem)), Icon::Banner);
@@ -967,9 +975,7 @@ fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     c.y += u.u(4.0);
     c.bar(u, Icon::Wall, t("Stabilność", "Stability"), d.stability, true, "");
     if d.weariness > 0.05 { c.bar(u, Icon::Swords, t("Zmęczenie wojną", "War weariness"), d.weariness, false, ""); }
-    if let Some((k, v)) = d.learning { c.head(u, t("Wiedza", "Knowledge")); let v = v.clamp(0.0, 1.0); c.bar(u, Icon::Skill, story::tech(k), v, true, &format!("{}%", round(v * 100.0))); }
-    let known: Vec<&str> = Tech::ALL.iter().copied().filter(|k| d.known.has(*k)).map(story::tech).collect();
-    if !known.is_empty() { let tail = known[known.len().saturating_sub(4)..].join(", "); c.text(u, Face::Text, MUTED, &say!("Ostatnio poznane: {tail}", "Learnt lately: {tail}")); }
+    lore(u, c, d);
     if !d.ties.is_empty() {
         c.head(u, t("Sąsiedzi", "Neighbours"));
         let mut l: Vec<&Tie> = d.ties.iter().collect();
@@ -984,6 +990,28 @@ fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     l.sort_by_key(|t| std::cmp::Reverse(t.2));
     for x in l.into_iter().take(12) { c.link(u, if x.3 { Icon::Crown } else { Icon::Town }, &x.1, &number(x.2 as u64), Focus::Town(x.0), None); }
 }
+/// What a state knows, what it is about to learn and what that is good for.
+fn lore(u: &mut Ui, c: &mut Card, d: &StateDetail) {
+    let (known, lacks): (Vec<Tech>, Vec<Tech>) = Tech::ALL.iter().partition(|k| d.known.has(**k));
+    c.head(u, t("Wiedza", "Knowledge"));
+    let (n, all) = (known.len(), Tech::ALL.len());
+    let r = rect(c.x, c.y, c.w, u.u(22.0));
+    c.line(u, Icon::Skill, t("Poznane wynalazki", "Inventions known"), &say!("{n} z {all}", "{n} of {all}"));
+    if u.touch(id("lore", 0), r).hover {
+        let list = |l: &[Tech]| story::upper(&l.iter().map(|&k| story::lower(story::tech(k))).collect::<Vec<_>>().join(", "));
+        let mut s = format!("{}.", list(&known));
+        if known.is_empty() { s = t("Jeszcze żadnych.", "None yet.").into(); }
+        if !lacks.is_empty() { let l = story::lower(&list(&lacks)); s += &say!("\nJeszcze nieznane: {l}.", "\nNot yet known: {l}."); }
+        u.tip(id("lore", 0), r, t("Poznane wynalazki", "Inventions known"), &s, true);
+    }
+    if let Some((k, v)) = d.learning {
+        let v = v.clamp(0.0, 1.0);
+        c.bar(u, Icon::Clock, story::tech(k), v, true, &format!("{}%", round(v * 100.0)));
+        c.note(u, "", story::gives(k));
+    }
+    // The newest ones; the rest is in the tooltip.
+    for &k in known.iter().rev().take(if d.learning.is_some() { 2 } else { 3 }) { c.note(u, story::tech(k), story::gives(k)); }
+}
 fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
     let sub = if d.ruin > 0 {
         let (n, y) = (d.ruin, years(d.ruin as u64));
@@ -991,10 +1019,48 @@ fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
         // Collapsed in a disaster, or left to the weather.
         if d.hp < 0.7 { say!("W gruzach od {pl}", "In rubble for {y}") } else { say!("W ruinie od {pl}", "In ruins for {y}") }
     } else if d.done < 1.0 { let p = round(d.done * 100.0); say!("W budowie, {p}%", "Under construction, {p}%") } else { let y = d.since + 1; say!("Od roku {y}", "Since year {y}") };
-    c.title(u, story::building(d.kind, d.culture, d.epoch), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Wonder => Icon::Wonder, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
+    c.title(u, story::building(d.kind, d.culture, d.epoch), &sub, None, match d.kind { Kind::House => Icon::Town, Kind::Wonder => Icon::Wonder, Kind::Smithy => Icon::Tools, Kind::Market => Icon::Wares, Kind::Barracks | Kind::Tower => Icon::Swords, Kind::Granary | Kind::Mill => Icon::Food, Kind::Mine => Icon::Ore, Kind::Dock => Icon::Boat, Kind::Station => Icon::Train, Kind::School => Icon::Book, Kind::Shrine => Icon::Favour, Kind::Monument => Icon::Grave, Kind::Wall | Kind::Gate => Icon::Wall, _ => Icon::Town });
     if let Some((i, name)) = &d.town { c.link(u, Icon::Town, name, "", Focus::Town(*i), None); }
     if d.ruin == 0 { c.bar(u, Icon::Wall, t("Stan", "Condition"), d.hp, true, ""); }
     if !d.tenants.is_empty() { c.head(u, t("Mieszkają tu", "Living here")); for k in d.tenants.iter().take(8) { c.link(u, Icon::Person, &k.name, "", Focus::Person(k.id), None); } }
+    rail_links(u, c, &d.lines);
+}
+/// Railways that stop here.
+fn rail_links(u: &mut Ui, c: &mut Card, l: &[(Id, String)]) {
+    if l.is_empty() { return; }
+    c.head(u, t("Kolej", "Railways"));
+    for (i, name) in l { c.link(u, Icon::Train, name, "", Focus::Line(*i), None); }
+}
+fn line_card(u: &mut Ui, c: &mut Card, d: &LineDetail, n: &Now, w: &mut Vec<Wish>) {
+    let (Some(a), Some(b)) = (d.stops.first(), d.stops.last()) else { return };
+    let y = d.since + 1;
+    c.title(u, &format!("{} – {}", a.1, b.1), &say!("Linia kolejowa · od roku {y}", "Railway line · since year {y}"), d.state.as_ref().map(|s| (s.2, s.3)), Icon::Train);
+    let to = d.train.as_ref().and_then(|t| d.stops.get(t.next)).map_or("", |s| &s.1);
+    let doing = match &d.train {
+        Some(t_) if t_.stands => say!("Pociąg stoi na stacji {to}", "The train stands at {to}"),
+        Some(_) => say!("Pociąg jedzie na stację {to}", "The train is on its way to {to}"),
+        None if d.missing > 0 => t("Robotnicy układają tory", "Workers are laying the track").into(),
+        None => t("Linia czeka na pociąg", "The line is waiting for a train").into(),
+    };
+    c.text(u, Face::Slant, rgb(0xe3cf9f), &doing);
+    c.y += u.u(4.0);
+    if d.missing > 0 && d.long > 0 { let v = 1.0 - d.missing as f32 / d.long as f32; c.bar(u, Icon::Tools, t("Ułożone tory", "Track laid"), v, true, &format!("{}%", (v * 100.0).floor())); }
+    if let Some((i, name, h, e, cu)) = &d.state { c.link(u, Icon::Banner, &realm(*cu, name), "", Focus::State(*i), Some((*h, *e))); }
+    c.head(u, t("Przystanki", "Stops"));
+    for (i, (id, name, reached)) in d.stops.iter().enumerate() {
+        let what = match &d.train { _ if !reached => t("w budowie", "being built"), Some(t_) if t_.next == i => if t_.stands { t("pociąg", "train") } else { t("następna", "next") }, _ => "" };
+        c.link(u, Icon::Town, name, what, Focus::Town(*id), None);
+    }
+    let Some(tr) = &d.train else { return };
+    c.head(u, t("W wagonach", "In the wagons"));
+    if tr.load.is_empty() && tr.riders.is_empty() { c.text(u, Face::Text, MUTED, t("Pusto", "Nothing")); }
+    for &(g, n) in &tr.load { let (name, icon) = story::good(g); c.line(u, icon, name, &number(round(n).max(1) as u64)); }
+    for (k, to) in tr.riders.iter().take(8) { c.link(u, Icon::Person, &k.name, &say!("jedzie do: {to}", "bound for {to}"), Focus::Person(k.id), None); }
+    c.line(u, Icon::Clock, t("Przejechane odcinki", "Runs so far"), &number(tr.trips as u64));
+    c.y += u.u(10.0);
+    let r = c.row(u.u(32.0));
+    let on = n.following;
+    if u.button(id("follow", 0), r, if on { Look::Brass } else { Look::Plain }, Some(Icon::Target), if on { t("Śledzę", "Following") } else { t("Śledź", "Follow") }) { w.push(Wish::Follow(!on)); }
 }
 fn beast_card(u: &mut Ui, c: &mut Card, d: &BeastDetail) {
     let sub = match &d.owner { Some((_, n)) => say!("Należy do osady {n}", "Belongs to {n}"), None => t("Dzikie zwierzę", "Wild animal").into() };

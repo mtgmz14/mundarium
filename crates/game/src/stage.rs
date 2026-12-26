@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use mundarium_sim::chronicle::Entry;
 use mundarium_sim::map::*;
 use mundarium_sim::model::*;
+use mundarium_sim::rail::along;
 use mundarium_sim::util::{Id, lerp, smooth};
 use mundarium_sim::view::*;
 use mundarium_sim::world::WorldCfg;
@@ -90,7 +91,7 @@ pub struct Stage {
     /// Share of the way between the last two pictures.
     pub alpha: f32,
     clock: f32,
-    day: f32, day_step: f32, /** Years that pass in a second. */ pace: f32,
+    day: f32, day_step: f32, /** Years that pass in a second. */ pub pace: f32,
     pub news: Vec<Entry>,
     /// The land that is shown keeps still while its pictures are being painted. What changes meanwhile waits here.
     pub busy: bool, kept: BTreeMap<u32, Chunk>,
@@ -222,6 +223,7 @@ impl Stage {
             for mut c in p.frame.chunks.drain(..) { if let Some(old) = self.kept.get(&c.index) { c.what |= old.what; } self.kept.insert(c.index, c); }
         } else { self.ground.update(&p.frame.chunks); }
         self.ground.molten(&p.frame.lava);
+        self.ground.lay(&p.frame.tracks);
         self.fresh += 1;
         self.parcel = Some(p);
         true
@@ -428,6 +430,8 @@ impl Stage {
             for p in &f.people { test(p.prev.lerp(p.pos, a), 0.6, 0.5, 13.0, 0.6, Focus::Person(p.id)); }
             for b in &f.beasts { test(b.prev.lerp(b.pos, a), 0.5, 0.5, 12.0, 0.8, Focus::Beast(b.id)); }
         }
+        // A train is long, and every part of it will do.
+        if self.cam.dist < 420.0 { for (t, on) in f.trains.iter().filter_map(|t| Some((t, f.tracks.get(t.track as usize)?))) { for k in -3..=3 { test(along(&on.course, t.prev + (t.at - t.prev) * a + k as f32 * 1.2).0, 0.6, 0.7, 10.0, 0.7, Focus::Line(t.line)); } } }
         if self.cam.dist < 170.0 { for b in &f.buildings { if !matches!(b.kind, Kind::Wall) { test(b.pos, 1.0, b.kind.half() * 1.15, 9.0, 1.0, Focus::Building(b.id)); } } }
         best.1
     }
@@ -441,9 +445,16 @@ impl Stage {
             Focus::Beast(i) => f.beasts.iter().find(|p| p.id == i).map(|p| p.prev.lerp(p.pos, a)),
             Focus::Building(i) => f.buildings.iter().find(|p| p.id == i).map(|p| p.pos),
             Focus::Town(i) => f.towns.iter().find(|p| p.id == i).map(|p| p.pos),
+            // Where the train is, or if there is none, the middle of the line.
+            Focus::Line(i) => {
+                let on = f.tracks.iter().find(|t| t.id == i)?;
+                Some(along(&on.course, f.trains.iter().find(|t| t.line == i).map_or(on.course.len() as f32 * 0.5, |t| t.prev + (t.at - t.prev) * a)).0)
+            }
             Focus::State(i) => f.states.iter().find(|s| s.id == i).and_then(|s| f.towns.iter().find(|t| t.id == s.capital)).map(|t| t.pos),
         }
     }
+    /// The same for what the eye can follow: a line without a train lies still.
+    pub fn goes(&self, what: Focus) -> Option<Vec2> { if let Focus::Line(i) = what && !self.frame()?.trains.iter().any(|t| t.line == i) { None } else { self.place(what) } }
     pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
     pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
     /// The town whose land this is, or the closest one within `r`.

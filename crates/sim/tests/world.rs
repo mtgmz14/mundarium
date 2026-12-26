@@ -111,7 +111,7 @@ fn stored_names_keep_their_numbers() {
         (0..100).map_while(one).map(|v| { let s = format!("{v:?}"); s[..s.find([' ', '(']).unwrap_or(s.len())].to_string() }).collect::<Vec<_>>().join(" ")
     }
     let list = [
-        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned ClimeBegan ClimeEnded DroughtBegan DroughtEnded FamineEnded First FirstChild FirstHarvest Grown Crowd Waned WonderBegun WonderDone WonderLost"),
+        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned ClimeBegan ClimeEnded DroughtBegan DroughtEnded FamineEnded First FirstChild FirstHarvest Grown Crowd Waned WonderBegun WonderDone WonderLost SeatMoved Seceded RailOpened TrainLost"),
         ("cause", names::<Cause>(), "Border Raid Forest Hunger Conquest Betrayal Liberation Revenge Ore Discord Slain Alliance"),
         ("peril", names::<Peril>(), "Fire Flood Tsunami Storm Tornado Quake Volcano Meteor Plague Famine Bomb Atom Beam Gas Radiation Frost War Drought"),
         ("clime", names::<Clime>(), "Cold Warm Dry Wet"),
@@ -126,10 +126,10 @@ fn stored_names_keep_their_numbers() {
         ("job", names::<Job>(), "None Farmer Forager Hunter Fisher Herder Woodcutter Miner Builder Smith Artisan Trader Scholar Healer Soldier Leader"),
         ("act", names::<Act>(), "Stand Walk Run Carry Chop Dig Hammer Hoe Fish Talk Pray Fight Shoot Sail Fall Graze Lie"),
         ("good", names::<Good>(), "Food Wood Stone Ore Tools Wares"),
-        ("plan", names::<Plan>(), "None Stroll Sleep Work Haul Fight Flee Party Join Trade Meet Pray Douse"),
+        ("plan", names::<Plan>(), "None Stroll Sleep Work Haul Fight Flee Party Join Trade Meet Pray Douse Swim Net Ride"),
         ("life", names::<Life>(), "Born Married Child Moved Founded Crowned Fought Slew Survived Widowed Genius Healed"),
         ("beast", names::<Beast>(), "Deer Bison Goat Boar Wolf Bear Sheep Cattle Horse"),
-        ("kind", names::<Kind>(), "Hall House Granary Smithy Craft Market Barracks Shrine School Dock Mine Mill Tower Wall Gate Factory Monument Wonder"),
+        ("kind", names::<Kind>(), "Hall House Granary Smithy Craft Market Barracks Shrine School Dock Mine Mill Tower Wall Gate Factory Monument Wonder Station"),
         ("pact", names::<Pact>(), "None Truce Trade Ally"),
         ("errand", names::<Errand>(), "Conquer Raid Defend Settle Move Refuge Home Scout"),
         ("sky", names::<Sky>(), "Rain Storm Snow Ash"),

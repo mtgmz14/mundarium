@@ -13,8 +13,8 @@ use glam::{Vec2, vec2};
 use mixer::{Air, Chime, Levels, Mixer, Msg};
 use mundarium_sim::chronicle::Fact;
 use mundarium_sim::map::{Biome, Tree};
-use mundarium_sim::model::{Fx, Hazard, Sky};
-use mundarium_sim::util::{lerp, sat, smooth};
+use mundarium_sim::model::{Fx, Hazard, Sky, YEAR};
+use mundarium_sim::util::{Id, lerp, sat, smooth};
 use mundarium_sim::view::Frame;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -52,6 +52,8 @@ pub struct Sound {
     /// Seconds until a sound may be heard again.
     rest: [f32; SOUNDS], news_rest: f32,
     era: u32, fresh: u32, beams: usize,
+    /// Trains that stood still in the last picture, and how far the pistons of the nearest one have got.
+    stood: Vec<Id>, puff: f32,
     tape: Option<look::Wav>, owed: f64,
 }
 impl Sound {
@@ -71,7 +73,7 @@ impl Sound {
         let bank = Arc::new(OnceLock::new());
         if !quiet { let b = bank.clone(); std::thread::Builder::new().name("sounds".into()).spawn(move || { let _ = b.set(Bank::new()); }).ok(); } else { let _ = bank.set(Bank::new()); }
         let zero = Levels { all: -1.0, music: 0.0, air: 0.0, fx: 0.0 };
-        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
+        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, stood: vec![], puff: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
     }
     /// True when something would be heard.
     pub fn alive(&self) -> bool { self.on.load(Ordering::Relaxed) }
@@ -102,6 +104,7 @@ impl Sound {
                     if stage.era == self.era && stage.fresh > 1 { self.events(&ear, f); self.news(f); }
                     self.era = stage.era; self.fresh = stage.fresh;
                 }
+                if !now.paused { self.engines(&ear, stage, f, dt); }
                 self.since += dt;
                 if self.since > 0.15 { self.since = 0.0; let a = surroundings(&ear, stage, f, now.paused); if a != self.air { self.air = a; self.send(Msg::Air(a)); } }
             }
@@ -109,6 +112,16 @@ impl Sound {
         if self.tape.is_some() { self.owed += dt as f64 * synth::RATE as f64; let n = self.owed as usize; self.owed -= n as f64; let mut b = vec![0.0; n * 2]; self.mixer.lock().unwrap().render(&mut b); if let Some(t) = &mut self.tape { t.add(&b); } }
     }
 
+    /// Engines at work: the nearest one puffs with every stroke, and each whistles when it sets off.
+    fn engines(&mut self, ear: &Ear, stage: &Stage, f: &Frame, dt: f32) {
+        for t in &f.trains { if !t.stands && self.stood.contains(&t.line) { self.from(ear, t.pos, 85.0, Snd::Whistle, 0.24, 0.94 + 0.05 * (t.culture as u8 as f32), 0.0, 5.0); } }
+        self.stood.clear();
+        self.stood.extend(f.trains.iter().filter(|t| t.stands).map(|t| t.line));
+        let Some(t) = f.trains.iter().filter(|t| t.speed > 0.01).min_by(|a, b| a.pos.distance_squared(ear.at).total_cmp(&b.pos.distance_squared(ear.at))) else { return };
+        // In fast time the strokes would run into one another.
+        self.puff += (t.speed * stage.pace * YEAR as f32 * 0.9).min(6.5) * dt;
+        if self.puff >= 1.0 { self.puff %= 1.0; self.from(ear, t.pos, 30.0, Snd::Chuff, 0.20 + 0.10 * smooth(0.42, 0.05, t.speed), 0.88 + 0.5 * t.speed, 0.0, 0.0); }
+    }
     fn events(&mut self, ear: &Ear, f: &Frame) {
         let mut spread = 0.0f32;
         // Many things of one picture must not fall on the same instant.
@@ -121,6 +134,7 @@ impl Sound {
                 Fx::Cannon(p, _) => self.from(ear, p, 130.0, Snd::Cannon, 0.62, 1.0, next(), 0.10),
                 Fx::Built(p, s) => { let w = next(); for i in 0..3 { if i > 0 { self.rest[Snd::Hammer as usize] = 0.0; } self.from(ear, p, 30.0, Snd::Hammer, 0.20 + 0.05 * s, 1.0, w + i as f32 * 0.19, 0.6); } }
                 Fx::Fell(p, _) => self.from(ear, p, 34.0, Snd::Fall, 0.26, 1.0, next(), 0.5),
+                Fx::Rail(p) => self.from(ear, p, 46.0, Snd::Hammer, 0.24, 1.35, next(), 0.3),
                 Fx::Splash(p, s) => self.from(ear, p, 24.0 + 20.0 * s, Snd::Splash, (0.12 + 0.25 * s).min(0.6), (1.15 - 0.2 * s).max(0.7), next(), 0.22),
                 Fx::Lightning(p) => if let Some((near, far, pan)) = ear.hear(p, 260.0) { let d = p.distance(ear.at).max(ear.dist * 0.5); self.play(Snd::Thunder, 0.46 * near, pan * 0.6, far * 0.9, 1.0, (d * 0.013).min(2.8), 1.5); },
                 Fx::Steam(p) => self.from(ear, p, 34.0, Snd::Steam, 0.22, 1.0, next(), 0.35),
@@ -166,8 +180,8 @@ impl Sound {
         let c = match &e.fact {
             Fact::War { .. } => Chime::War,
             Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::Miracle { .. } => Chime::Peace,
-            Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::DarkAge { .. } | Fact::PlagueBegan { .. } => Chime::Loss,
-            Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Arrival { .. } | Fact::TownFounded { .. } => Chime::Rise,
+            Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::DarkAge { .. } | Fact::PlagueBegan { .. } | Fact::TrainLost { .. } => Chime::Loss,
+            Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::RailOpened { .. } => Chime::Rise,
             _ => return,
         };
         self.news_rest = 9.0;

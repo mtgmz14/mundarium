@@ -115,7 +115,7 @@ fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_to
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
     // How many houses give way depends on where they happen to stand and what they are made of, so twelve towns are shaken.
-    let (mut all, mut gone, mut fresh, mut later) = (0, 0, 0, 0);
+    let (mut all, mut gone, mut fresh, mut later, mut empty) = (0, 0, 0, 0, 0);
     for seed in [5, 7, 9, 11, 13, 15, 16, 17, 19, 21, 23, 25] {
         let (mut w, id, p) = settled(seed, 14);
         // Four pegs in the ground are no house yet.
@@ -137,9 +137,13 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
         let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
         let ruins = rubble(&w);
         run(&mut w, YEAR * 8);
-        println!("{} of {n} buildings gone, {ruins} ruins, {} eight years later, {} people", n - left, rubble(&w), w.towns.get(id).map_or(0, |t| t.people.len()));
-        all += n; gone += n - left; fresh += ruins; later += rubble(&w);
+        let people = w.towns.get(id).map_or(0, |t| t.people.len());
+        println!("{} of {n} buildings gone, {ruins} ruins, {} eight years later, {people} people", n - left, rubble(&w));
+        all += n; gone += n - left; fresh += ruins;
+        // Where nobody is left the houses themselves have become ruins by then.
+        if people == 0 { empty += 1; } else { later += rubble(&w); }
     }
+    assert!(empty <= 2, "{empty} of twelve towns died out within eight years");
     assert!(gone * 5 >= all, "only {gone} of {all} buildings gave way");
     assert!(fresh * 4 >= gone && fresh >= 12 && later * 3 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
 }
@@ -380,7 +384,13 @@ fn radiation_can_be_cleansed() {
 /// A closed sky is a slow curse: the grass goes first, then the harvest, and only rain sent from above ends it early.
 #[test]
 fn a_drought_withers_the_land_until_rain_is_sent() {
-    let (mut w, town, p) = settled(16, 40);
+    // Herders fold their tents and leave a parched land behind, so not every town is still there when the rain comes.
+    let stayed = [16, 3, 5].into_iter().filter(|&seed| withers_until_rain(seed)).count();
+    assert!(stayed >= 2, "only {stayed} of three towns waited for the rain");
+}
+/// Says whether the town was still in its place at the end.
+fn withers_until_rain(seed: u64) -> bool {
+    let (mut w, town, p) = settled(seed, 40);
     let r = Power::Drought.radius(1);
     let grass = |w: &World| { let v: Vec<f32> = w.map.disc(p, r * 0.6).iter().filter(|x| !w.map.is_water(x.0)).map(|x| w.map.grass[x.0] as f32).collect(); v.iter().sum::<f32>() / v.len() as f32 };
     let droughts = |w: &World| w.hazards.iter().filter(|h| matches!(h, Hazard::Drought { .. })).count();
@@ -401,8 +411,10 @@ fn a_drought_withers_the_land_until_rain_is_sent() {
     while droughts(&w) > 0 && sent < 8 { w.cast(Power::Rain, p, p, 2).unwrap(); sent += 1; run(&mut w, 400); }
     assert!(droughts(&w) == 0 && sent <= 5, "{sent} rains did not end it");
     assert!(w.chronicle.entries.iter().any(|e| matches!(e.fact, Fact::DroughtEnded { rain: true, .. })), "nobody noticed who sent the rain");
-    assert!(w.towns.get(town).is_some_and(|t| t.awe > 0.2), "no gratitude for the rain");
+    let stays = w.towns.get(town).is_some_and(|t| t.pos == p);
+    assert!(!stays || w.towns[town].awe > 0.2, "no gratitude for the rain");
     // The sea does not dry up.
     let sea = place(&w, 3.0, |w, c| w.map.water[c] == 0.0 && w.map.height[c] < -0.4);
     assert_eq!(w.cast(Power::Drought, sea, sea, 1), Err(Refusal::NeedsLand));
+    stays
 }

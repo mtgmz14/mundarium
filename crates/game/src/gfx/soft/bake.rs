@@ -42,6 +42,8 @@ pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub 
 pub struct Shades {
     pub wide: Shade, /** Sharp shadows around the eye, and around the place where it was before or will be soon. */ pub near: [Shade; 2], /** Which of the two came last. */ pub last: usize,
     /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** When they were begun, in seconds. */ pub laid: f32,
+    /// What the eye looked at then, and from how far. Things that it did not see throw no shadow.
+    pub eye: (Vec2, f32),
 }
 impl Shades {
     /// Memory in use, in bytes.
@@ -148,6 +150,8 @@ impl Row {
 }
 impl Default for Row { fn default() -> Self { Row::new() } }
 
+/// Broken stone under rails; the shader has the same numbers.
+const GRAVEL: [f32; 3] = [0.235, 0.208, 0.170];
 /// Height of the crowns painted on the ground.
 const CROWN: f32 = 1.7;
 /// How much of the woodland is painted instead of planted: closed canopies when seen from afar.
@@ -218,6 +222,7 @@ impl Painter<'_> {
             v + (green[i] * 0.78 - v) * edge
         }))
     }
+    /// How much of a road is here, and its sign, see `KINDS` in `ground.rs`.
     fn road(&self, x: f32, z: f32) -> (f32, f32) {
         let w = self.g.map.w * ROAD;
         let h = self.g.map.h * ROAD;
@@ -249,8 +254,8 @@ impl Painter<'_> {
         let (cx0, cz0) = ((ox as usize).saturating_sub(2), (oz as usize).saturating_sub(2));
         let (cx1, cz1) = ((ox as usize + span(lv) + 3).min(w), (oz as usize + span(lv) + 3).min(h));
         let (mut farms, mut roads, mut lava, mut scars) = (false, false, false, false);
-        for z in cz0..cz1 { for c in z * w + cx0..z * w + cx1 { farms |= g.map.crop[c] > 0; roads |= g.map.road[c] > 0; lava |= g.cell[c][3] > 0; scars |= g.map.scorch[c] > 8 || g.map.rad[c] > 0 || g.mats[2][c][3] > 0; } }
-        let (mut tilth, mut ways) = (Near::new(&g.map.crop, w, h, farms), Near::new(&g.map.road, w, h, roads));
+        for z in cz0..cz1 { for c in z * w + cx0..z * w + cx1 { farms |= g.map.crop[c] > 0; roads |= g.ways[c] > 0; lava |= g.cell[c][3] > 0; scars |= g.map.scorch[c] > 8 || g.map.rad[c] > 0 || g.mats[2][c][3] > 0; } }
+        let (mut tilth, mut ways) = (Near::new(&g.map.crop, w, h, farms), Near::new(&g.ways, w, h, roads));
         let green0: [f32; 3] = std::array::from_fn(|i| self.pal[2][i] * 0.6 + self.pal[3][i] * 0.4);
         let mut row = Row::new();
         for j in r[1]..r[3].min(LAND) {
@@ -340,6 +345,8 @@ impl Painter<'_> {
                         let (px, pz) = (xs[q], z);
                         let (rr, rg) = self.road(px + (fa[q] - 0.5) * 0.10, pz + (fb[q] - 0.5) * 0.10);
                         if rr <= 0.0 { continue; }
+                        // Broken stone under rails, trodden earth, paving: see `KINDS`.
+                        let (stones, rg) = (smf(0.28, 0.08, rg), ((rg - 0.353) * 1.9).clamp(0.0, 1.0));
                         on[q] = smf(0.30, 0.62, rr + (gr[q] * 0.5 + cl[q] * 0.25) * (1.0 - rg * 0.7));
                         if on[q] <= 0.0 { continue; }
                         let ruts = 1.0 - 0.16 * smf(0.55, 0.75, rr) * smf(0.98, 0.80, rr);
@@ -367,6 +374,12 @@ impl Painter<'_> {
                         let k = smf(0.35, 0.65, rg);
                         let tint = [1.0 + 0.05 * warm, 1.0, 1.0 - 0.10 * warm];
                         for s in 0..3 { let (a, b) = (self.pal[11][s] * dirt, self.pal[12][s] * sett * tint[s]); c[s][q] = a + (b - a) * k; }
+                        if stones > 0.0 {
+                            let one = if lv >= 4 { hash2((px * 12.0 + mg[q]).floor(), (pz * 12.0 + ma_[q]).floor()) } else { 0.5 };
+                            // Oil and rust between the rails.
+                            let v = (0.62 + 0.42 * one + gr[q] * 0.55) * (1.0 - 0.22 * smf(0.80, 1.0, rr));
+                            for s in 0..3 { c[s][q] += (GRAVEL[s] * v - c[s][q]) * stones; }
+                        }
                     }
                     // Under water nobody sees whether the ground was paved.
                     way = F4::read(&on) * (F4::all(1.0) - sm(0.02, 0.16, depth));

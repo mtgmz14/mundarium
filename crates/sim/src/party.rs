@@ -14,10 +14,11 @@ const ARMOUR: [f32; EPOCHS] = [1.0, 1.15, 1.40, 1.30, 1.25];
 /// What a fighter carries. Decided by age, people and the person's own seed, so the picture always agrees with the fight.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arm { Blade, Bow, Gun, Cannon }
-pub fn arm_of(culture: Culture, epoch: u8, seed: u32) -> Arm {
+/// `arms` is the age their weapons come from, see `State::arms`.
+pub fn arm_of(culture: Culture, arms: u8, seed: u32) -> Arm {
     let k = (seed >> 7) % 100;
-    if epoch >= 3 && (seed >> 16) % 14 == 0 { return Arm::Cannon; }
-    match epoch { 0..=2 => if (k as f32) < 27.0 * culture.traits().ranged { Arm::Bow } else { Arm::Blade }, 3 => if k < 62 { Arm::Gun } else { Arm::Blade }, _ => if k < 96 { Arm::Gun } else { Arm::Blade } }
+    if arms >= 3 && (seed >> 16) % 14 == 0 { return Arm::Cannon; }
+    match arms { 0..=2 => if (k as f32) < 27.0 * culture.traits().ranged { Arm::Bow } else { Arm::Blade }, 3 => if k < 62 { Arm::Gun } else { Arm::Blade }, _ => if k < 96 { Arm::Gun } else { Arm::Blade } }
 }
 impl Arm {
     /// Range, ticks between blows, damage and chance to hit.
@@ -264,6 +265,7 @@ impl World {
             let p = from + k * v.min(l);
             if !self.map.inside(p) { continue; }
             let i = self.map.cell(p);
+            if self.map.train_comes(from, p) { self.people[id].act = Act::Stand; return; }
             // On the way past a house nobody steps into a river.
             let most = if turn == 0.0 { FORD + 0.5 } else { SHALLOW };
             if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > most && self.map.depth(here) <= most && !self.map.on_road(p)) { continue; }
@@ -303,7 +305,7 @@ impl World {
     fn battle(&mut self, id: Id, me: &Party, foes: &[Id]) {
         let now = self.tick;
         let state = &self.states[me.state];
-        let (epoch, culture) = (state.epoch, state.culture);
+        let (epoch, arms, culture) = (state.epoch, state.arms(), state.culture);
         let t = culture.traits();
         let enemy = foes.iter().map(|&f| self.parties[f].pos).min_by(|a, b| a.distance_squared(me.pos).total_cmp(&b.distance_squared(me.pos))).unwrap();
         { let p = &mut self.parties[id]; p.dir = p.dir.lerp((enemy - me.pos).normalize_or(p.dir), 0.08).normalize_or(Vec2::X); if me.errand != Errand::Defend && me.pos.distance(enemy) > 5.0 { p.pos += p.dir * 0.07; p.afloat &= self.map.depth(self.map.cell(p.pos)) > FORD; } }
@@ -314,8 +316,8 @@ impl World {
             let Some(q) = self.people.get(m) else { continue };
             if !matches!(q.plan, Plan::Party | Plan::Fight) { if q.pos.distance(enemy) < 11.0 && q.plan == Plan::Join { let q = &mut self.people[m]; q.plan = Plan::Fight; q.path.clear(); } else { continue; } }
             let (pos, mut foe, until, seed, traits, own) = { let q = &mut self.people[m]; if q.plan == Plan::Party { q.plan = Plan::Fight; q.path.clear(); } (q.pos, q.goal, q.until, q.seed, q.traits, q.culture) };
-            let arm = arm_of(own, epoch, seed);
-            let (range, pause, base_dmg, aim) = arm.stats(epoch);
+            let arm = arm_of(own, arms, seed);
+            let (range, pause, base_dmg, aim) = arm.stats(arms);
             let valid = |w: &World, f: Id| w.people.get(f).is_some_and(|x| foes.contains(&x.party) && x.pos.distance_squared(pos) < 225.0);
             if !valid(self, foe) || (now + m.slot() as u64) % 40 == 0 {
                 foe = Id::NONE;
@@ -357,11 +359,13 @@ impl World {
         let (party, pos, vs) = (v.party, v.pos, self.state_of(v));
         let e = self.states.get(vs).map_or(0, |s| s.epoch);
         let behind_walls = self.parties.get(party).is_some_and(|p| p.errand == Errand::Defend && self.towns.get(p.town).is_some_and(|t| t.walled && t.ring.is_empty()));
+        // Nobody comes near a bastion without being shot at from two sides.
+        let wall = if !behind_walls { 1.0 } else if self.knows(vs, Tech::Bastions) { 0.46 } else { 0.62 };
         // The forest hides its own people, and in the mountains every rock is a wall to those who live there.
         let c = self.map.cell(pos);
         let hidden = match v.culture { Culture::Yrven => self.map.tree[c] != 0, Culture::Skarn => self.map.height[c] > 4.5, _ => false };
         let folk = v.culture;
-        if !self.hurt(victim, dmg / ARMOUR[e as usize] * if behind_walls { 0.62 } else { 1.0 } * if hidden { 0.70 } else { 1.0 }, Fate::Battle) { return; }
+        if !self.hurt(victim, dmg / ARMOUR[e as usize] * wall * if hidden { 0.70 } else { 1.0 }, Fate::Battle) { return; }
         self.tally.slain[folk as usize] += 1;
         let year = self.year();
         let killer = self.people.get(by).map_or(Id::NONE, |p| self.state_of(p));

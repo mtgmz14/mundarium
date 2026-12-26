@@ -19,6 +19,7 @@ use super::Overlay;
 use super::env::Env;
 use super::ground::Ground;
 use super::scene::{Library, Misc, Scene, Sort, Sprite};
+use super::trains::Piece;
 use crate::pool::{Pool, Split};
 use art::*;
 use blaze::Blaze;
@@ -78,7 +79,7 @@ impl Soft {
         let n = lib.meshes.len();
         let sorts: Vec<Sort> = (0..n).map(|i| lib.sort(i)).collect();
         let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb, Misc::Rock].map(|m| lib.misc(m));
-        let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i)).collect();
+        let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i) || Piece::ALL.iter().any(|p| p.rolls() && lib.rail(*p) == i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();

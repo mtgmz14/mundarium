@@ -250,6 +250,8 @@ fn tool(act: u8, ph: f32, b: u8) -> f32 {
     match b { 11 => return if act == 12 || act == 11 { -0.12 } else { 0.95 }, 10 | 14 => return -0.05, 12 => return 0.0, _ => {} }
     match act { 4 => -0.75 + 1.05 * s, 5 => -2.55 + 0.30 * s, 6 => -0.70 + 0.90 * s, 7 => -1.75 + 0.55 * s, 11 => -0.70 + 0.95 * s, _ => -0.22 }
 }
+/// How far the pin of a wheel is from its axle; the same number stands in the shader.
+const CRANK: f32 = 0.055;
 /// Movement of one bone, or `None` if the part is not shown.
 pub(super) fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3A> {
     let around = |a: f32| Affine3A::from_translation(j) * Affine3A::from_quat(Quat::from_rotation_z(a)) * Affine3A::from_translation(-j);
@@ -272,6 +274,8 @@ pub(super) fn pose(b: u8, j: Vec3, act: u8, held: u8, ph: f32) -> Option<Affine3
         16 => Affine3A::from_translation(j) * Affine3A::from_quat(Quat::from_rotation_x(ph)) * Affine3A::from_translation(-j),
         17..=20 => { let side = if b == 17 || b == 20 { 1.0 } else { -1.0 }; around(if act == 1 { 0.45 * s * side } else if act == 2 { 0.85 * s * side } else { 0.0 }) }
         21 => around(if act == 15 { -1.15 + 0.07 * s } else if act == 2 { -0.18 + 0.08 * s } else { 0.06 * (ph * 0.6).sin() }),
+        22 => around(-(held as f32) / 256.0 * std::f32::consts::TAU),
+        23 => { let (s, c) = (-(held as f32) / 256.0 * std::f32::consts::TAU).sin_cos(); Affine3A::from_translation(vec3(c, s, 0.0) * CRANK) }
         _ => Affine3A::IDENTITY,
     };
     // The dead and the sleeping lie on their backs.
@@ -391,7 +395,8 @@ impl Sun<'_> {
             let ao = m.ao[i];
             let h = ny * 0.5 + 0.5;
             let sun = d.sun * (spot.sun[0] + (spot.sun[1] - spot.sun[0]) * (p.y.min(cut) * d.rise).clamp(0.0, 1.0));
-            let light = sun * nn.dot(b.sun).max(0.0) + (d.low + (d.sky - d.low) * h) * ao + d.bounce * ((1.0 - ny * 0.6) * ao) + spot.lamps * ((0.55 + 0.45 * ao) * (1.0 - 0.72 * smooth(0.05, 0.75, ny)));
+            // Lamps shine from the side: they light walls more than roofs, but also what lies low, like the boards of a platform.
+            let light = sun * nn.dot(b.sun).max(0.0) + (d.low + (d.sky - d.low) * h) * ao + d.bounce * ((1.0 - ny * 0.6) * ao) + spot.lamps * ((0.55 + 0.45 * ao) * (1.0 - 0.72 * smooth(0.05, 0.75, ny) * smooth(0.15, 0.55, m.pos[i].y)));
             let mut v = col * light + col * d.glow[mt];
             if mt == mat::WINDOW as usize && d.on > 0.0 { let h = hash01((m.pos[i].z * 3.0).floor() as i32, (m.pos[i].y * 3.0).floor() as i32, k.anim[2] as u32); v += vec3a(2.6, 1.35, 0.48) * (d.on * if h > 0.28 { 0.75 + h * 0.5 } else { 0.2 }); }
             if mt == mat::METAL as usize { v += (d.sky * 0.18 + sun * 0.10) * (col + 0.3); }

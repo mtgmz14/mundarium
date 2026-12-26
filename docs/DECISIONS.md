@@ -922,3 +922,38 @@ czwarte pole dojrzewało i gniło, bo rolnicy nie zdążali przed mrozem. Teraz 
 kupiec, łowca i rybak idzie najpierw do dojrzałego zboża, a niedojrzałe ratuje się wcześniej, nie w ostatniej chwili. Kto nie
 znajdzie drogi na pole, od razu zostawia je komuś z drugiego brzegu. W 32 młodych światach do stodół trafia 63 % pól zamiast 57 %,
 a z głodu umiera o jedną ósmą mniej ludzi.
+
+## D140. Kolej to prawdziwe tory, a nie ozdoba dróg
+Krytyk zauważył, że wynalazek „koleje” niczego nie zmienia. Teraz państwo, które go zna, wybiera dwa swoje (lub zaprzyjaźnione)
+miasta, wytycza trasę i układa ją odcinek po odcinku z drewna i żelaza. Zasady, które dają prawdopodobny obraz:
+- Trasa to napięta wstęga po najtańszych kratkach, z ograniczonym łukiem i spadkiem. Omija domy, miejsca zaplanowane na mury i
+  drzwi. Nad wodą i wąwozami idzie wiaduktem, a przy stacji jest prosta i pozioma.
+- Pociąg wiezie towar tam, gdzie jest droższy, i zabiera pasażerów z peronu. Bezdomny może zostać w mieście, do którego dojechał.
+- Nikt nie wchodzi pod pociąg. Pierwsza wersja zatrzymywała ludzi na granicy kratki, a kto stał na jej skraju, i tak wchodził pod
+  koła. Teraz liczy się odległość od osi toru: kto jest obok, czeka, a kto jest między szynami, ucieka na bok.
+- Tory pękają od bomb, trzęsień, lawy i powodzi, rozbiera je wrogie wojsko, a potem ekipa je naprawia lub prowadzi inną drogą.
+- Sieć nie zapisuje się w mapie, tylko w liniach, z których mapa jest odtwarzana. Format zapisu ma numer 3, a starsze zapisy
+  otwierają się bez kolei.
+
+## D141. Każdy wynalazek coś robi i gra mówi co
+Przejrzałem wszystkie 25 wynalazków. Trzy (ciesielstwo, bankowość, bastiony) tylko liczyły się do epoki, czyli były atrapami.
+Dostały skutki: budowa idzie szybciej do 30 %, kupiec zabiera 1,6 raza większy ładunek, a obrońcy za murem tracą o ćwierć
+mniej zdrowia niż dotąd. Strzelby wymagają teraz prochu, a nie samej epoki. Panel państwa pokazuje, czego państwo się uczy i co mu to da.
+
+## D142. Po skoku kamery cienie liczone są od nowa
+Ostre cienie drzew i domów liczy się tylko w okolicy kamery. Po skoku w inne miejsce część obrazu zostawała bez cieni, z prostą
+krawędzią, aż do następnej zmiany światła, a w czasie pauzy na stałe. Teraz gra pamięta, dla jakiego miejsca policzyła cienie, i gdy
+kamera stanie gdzie indziej, liczy je od nowa. Widać to przez najwyżej sekundę.
+
+## D143. Zwierzęta obchodzą domy
+Przy testach kolei wyszło, że zwierzę idzie do celu tylko po prostej. Niedźwiedź, który gonił kogoś za domem, stał przed ścianą
+aż do śmierci głodowej. Teraz zwierzęta idą wzdłuż ściany, a drapieżnik nie poluje na to, co pasie się za rzeką. Na ośmiu seedach
+po 160 lat liczba zwierząt się nie zmieniła: średnio 83 roślinożerców i 4 drapieżniki na mapie 256 × 256.
+
+## D144. Zostaje ten mur, który chroni domy
+Pełny sprawdzian po dodaniu kolei wykrył błąd starszy niż ona. Miasto porządkuje swoje mury: zostawia jedną linię wokół siebie, a
+resztę rozbiera. Gdy mur miał szeroki otwór od strony wody, a w środku stały resztki starego, gra uznawała czasem te resztki za
+lepszy mur i rozbierała prawdziwy (zostawało 16 z 54 elementów). Teraz każdy dom pozostawiony na zewnątrz liczy się tak jak dziura,
+a początek linii szukany jest też wśród elementów najbardziej wysuniętych. W dwunastu światach, do których wrzuciłem po kilkadziesiąt
+zbędnych kawałków muru na miasto, zostaje 98,8 % właściwych elementów (przedtem 91,6 %). Osada, w której mieszka mniej niż 40 osób,
+nie zaczyna już budować muru od nowa. Trzy testy szukają teraz światów, na których naprawdę mają co sprawdzić, zamiast polegać na dwóch wybranych.

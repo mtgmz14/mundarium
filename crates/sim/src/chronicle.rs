@@ -89,6 +89,10 @@ pub enum Fact {
     SeatMoved { state: String, from: String, to: String },
     /// Settlers far from home choose a head of their own.
     Seceded { town: String, state: String, from: String },
+    /// The first train runs between two towns, or the first one of all.
+    RailOpened { from: String, to: String, state: String, first: bool },
+    /// A train on the line between two towns has met with a calamity.
+    TrainLost { from: String, to: String, near: String, dead: u32, peril: Option<Peril> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

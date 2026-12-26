@@ -115,8 +115,9 @@ pub struct World {
     pub land_stale: bool,
     pub routes: BTreeMap<(u32, u32, bool), (u64, Vec<u32>)>,
     pub scars: Vec<(Vec2, f32, u64)>,
-    /// Always the last of the stored fields, see [`crate::save`].
     pub lore: crate::lore::Lore,
+    /// Always the last of the stored fields, see [`crate::save`].
+    pub rails: crate::rail::Rails,
     #[serde(skip)]
     pub pather: Pather,
     #[serde(skip)]
@@ -146,7 +147,7 @@ pub struct Plague { pub since: u64, pub dead: u32, pub deadly: f32, pub catch: f
 #[cfg(feature = "laps")]
 pub mod laps {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "rivers", "- think", "- act", "- crowding", "- routes", ""];
+    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "rivers", "- think", "- act", "- crowding", "- routes", "railways"];
     pub static T: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
     pub fn add(i: usize, t: std::time::Instant) { T[i].fetch_add(t.elapsed().as_nanos() as u64, Relaxed); }
     pub fn take() -> [f64; 16] { std::array::from_fn(|i| T[i].swap(0, Relaxed) as f64 / 1e6) }
@@ -163,7 +164,7 @@ impl World {
             rng: Rng::new(cfg.map.seed ^ 0x005e_ed0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
-            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![], lore: Default::default(),
+            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![], lore: Default::default(), rails: Default::default(),
             pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, shaped: 0, map, cfg,
         };
         w.land = label_land(&w.map);
@@ -183,6 +184,7 @@ impl World {
         let mut tilled = vec![false; self.map.len()];
         for (_, f) in self.fields.iter() { for &c in &f.cells { tilled[c as usize] = true; } }
         for (crop, tilled) in self.map.crop.iter_mut().zip(tilled) { if !tilled { *crop = 0; } }
+        self.claim_strips();
         self.index();
     }
 
@@ -214,6 +216,7 @@ impl World {
         lap!(7, self.party_step());
         lap!(8, self.town_step());
         lap!(9, self.state_step());
+        lap!(15, self.rail_step());
         if self.land_stale && self.tick % 64 == 0 { self.land = label_land(&self.map); self.land_stale = false; self.routes.clear(); }
         if self.tick % YEAR == 0 { self.record_year(); }
         if self.fx.len() > 4000 { self.fx.drain(..2000); }
@@ -594,9 +597,9 @@ impl World {
     pub fn door(&self, id: Id) -> Option<Vec2> {
         use std::f32::consts::{FRAC_PI_2, PI};
         let b = self.buildings.get(id)?;
-        // A landing stage faces the water; its builders and porters come from behind.
-        let (far, front) = (b.kind.half() + 0.75, if b.kind == Kind::Dock { b.angle + PI } else { b.angle });
-        let free = |p: &Vec2| self.map.inside(*p) && { let c = self.map.cell(*p); (self.map.occ[c] == 0 || self.map.occ[c] == id.slot() as u32) && self.map.depth(c) < 0.3 };
+        // A landing stage faces the water and a station the rails; builders and porters come from behind.
+        let (far, front) = (b.kind.half() + 0.75, if matches!(b.kind, Kind::Dock | Kind::Station) { b.angle + PI } else { b.angle });
+        let free = |p: &Vec2| self.map.inside(*p) && { let c = self.map.cell(*p); (self.map.occ[c] == 0 || self.map.occ[c] == id.slot() as u32) && self.map.rail[c] == 0 && self.map.depth(c) < 0.3 };
         Some([0.0, FRAC_PI_2, -FRAC_PI_2, PI].into_iter().map(|a| b.pos + vec2(m::cos(front + a), m::sin(front + a)) * far).find(free).unwrap_or(b.pos))
     }
 

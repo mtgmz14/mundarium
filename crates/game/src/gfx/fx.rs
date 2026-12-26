@@ -57,7 +57,7 @@ impl Fx {
                 Event::Hit(_) => 0.35, Event::Arrow(..) => 0.45, Event::Shot(..) => 0.9, Event::Cannon(..) => 2.4, Event::Built(..) => 1.1, Event::Fell(..) => 1.0, Event::Splash(..) => 0.9,
                 Event::Lightning(_) => 0.70, Event::Ignite(_) => 0.7, Event::Steam(_) => 1.7, Event::Crash(..) => 1.8, Event::Impact(..) => 12.0, Event::Flash(..) => 8.5, Event::Atom(..) => 36.0,
                 Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 3.4][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6, 5.2][*k as usize & 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
-                Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Whirl(_) => continue,
+                Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Rail(_) => 0.9, Event::Whirl(_) => continue,
             };
             match e {
                 Event::Tremor(p, k) => self.quakes.push((*p, *k, self.clock)),
@@ -1445,6 +1445,11 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
         Event::Built(p, r) => if near(b, p, 7.0).is_some() {
             b.dust(p, r * (0.7 + 0.7 * f), 0.22 + 0.40 * f, vec3(0.74, 0.66, 0.54), 0.42 * (1.0 - f), 9, seed, 0.0);
             for i in 0..7 { let a = h(seed, i, 681) * TAU; let q = b.land(p + vec2(a.cos(), a.sin()) * r * 0.9) + Vec3::Y * (0.4 + 1.6 * f); b.put(Sprite::new(q, 0.07, vec3(4.0, 3.0, 1.3), 0.8 * smooth(0.0, 0.2, f) * (1.0 - f), Pic::Star).light()); }
+        },
+        // Hammers on iron, and gravel that is shovelled between the sleepers.
+        Event::Rail(p) => if let Some(at) = near(b, p, 10.0) {
+            b.puff(at + Vec3::Y * 0.12, 0.22 + 0.42 * f, vec3(0.70, 0.64, 0.55), 0.36 * (1.0 - f), seed, f);
+            b.sparks(at + Vec3::Y * 0.10, 0.45, t, 0.4, 5, seed, vec3(6.0, 4.2, 1.8));
         },
         Event::Fell(p, kind) => if let Some(at) = near(b, p, 10.0) {
             let leaf = match Tree::from_u8(kind) { Tree::Pine => vec3(0.12, 0.20, 0.10), Tree::Dead => vec3(0.30, 0.24, 0.18), _ => vec3(0.24, 0.32, 0.10) };

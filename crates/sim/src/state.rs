@@ -130,6 +130,7 @@ impl World {
         self.judge(id);
         self.act(id);
         self.explore(id);
+        self.plan_rails(id);
     }
 
     // ---- rulers ------------------------------------------------------------------------------------------
@@ -588,7 +589,7 @@ impl World {
         let home = self.towns[from].pos;
         let more: Vec<Id> = self.states[id].towns.iter().copied().filter(|&t| t != from && self.towns[t].pos.distance(home) < 46.0 && !self.towns[t].moving).collect();
         for t in more { if men.len() < 70 { men.extend(self.levy(t, levy * 0.6, 20)); } }
-        let guard = { let u = &self.towns[target]; (u.jobs[Job::Soldier as usize] as f32 + u.people.len() as f32 * 0.16) * if u.walled { 1.35 } else { 1.0 } * WEAPON[self.states[u.state].epoch as usize] };
+        let guard = { let u = &self.towns[target]; (u.jobs[Job::Soldier as usize] as f32 + u.people.len() as f32 * 0.16) * if !u.walled { 1.0 } else if self.knows(u.state, Tech::Bastions) { 1.6 } else { 1.35 } * WEAPON[self.states[u.state].epoch as usize] };
         let force = men.len() as f32 * WEAPON[self.states[id].epoch as usize];
         if men.len() < 8 || force < guard * 0.72 / bold.clamp(0.8, 1.6) { return; }
         let cell = self.map.cell(self.towns[target].pos);

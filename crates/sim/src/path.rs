@@ -1,6 +1,8 @@
 //! A* over cells. Prefers roads, avoids water, cliffs, fire and other people's houses.
 use crate::bridge::bridged;
 use crate::map::*;
+use crate::util::m;
+use glam::Vec2;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -29,16 +31,17 @@ const START: u32 = 14;
 const UNREACHED: u32 = 15;
 
 #[derive(Default)]
-pub struct Pather { node: Vec<Node>, run: u32, heap: BinaryHeap<Reverse<u64>> }
+pub struct Pather { node: Vec<Node>, run: u32, heap: BinaryHeap<Reverse<u64>>, /** For rails: the directions of the first and the last step, in eighths of a turn. */ heading: (i32, i32) }
 
 /// Who looks for a way: people on foot, a ship, builders who plan a road and may put piles into water that is not too deep, or
-/// somebody cut off who would rather swim than stay where they are.
+/// somebody cut off who would rather swim than stay where they are. Rails go where a train can climb and turn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Way { Foot, Sail, Build, Swim }
+pub enum Way { Foot, Sail, Build, Swim, Rail }
 
 /// Cost of entering `c`, before slope.
 #[inline]
 pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
+    if way == Way::Rail { return crate::rail::toll(map, c); }
     let road = map.road[c];
     let deep = map.depth(c);
     if deep > FORD && road == 0 { return match way { Way::Sail => if map.flood[c] > 0.05 { 6.0 } else { 0.62 }, Way::Build if deep < crate::bridge::PILES => 7.0, Way::Swim => 9.0, _ => BLOCKED }; }
@@ -51,6 +54,8 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
         k -= (map.wear[c] as f32 / 255.0) * 0.3;
     }
     if map.occ[c] != 0 { k += 16.0; }
+    // Across the rails, not along them.
+    if map.rail[c] != 0 { k += if way == Way::Build { 3.0 } else { 0.5 }; }
     if map.fire[c] != 0 || map.lava[c] > 0.05 { k += 70.0; }
     if map.rad[c] > 40 { k += 5.0; }
     if map.gas[c] > 0.05 { k += 40.0; }
@@ -58,6 +63,12 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
 }
 
 impl Pather {
+    /// A way for rails that leaves in one direction and arrives in another, give or take an eighth of a turn.
+    pub fn find_rails(&mut self, map: &Map, from: usize, goal: usize, out: Vec2, on: Vec2, limit: usize) -> Option<Vec<u32>> {
+        let eighth = |d: Vec2| (m::atan2(d.y, d.x) / std::f32::consts::FRAC_PI_4).round() as i32;
+        self.heading = (eighth(out), eighth(on));
+        self.find(map, from, goal, Way::Rail, limit)
+    }
     /// Cells from start (exclusive) to goal (inclusive), reversed so that the next step is popped from the end.
     /// Searches with a low `limit` are for daily errands: those also give up when the way round gets too long.
     pub fn find(&mut self, map: &Map, from: usize, goal: usize, way: Way, limit: usize) -> Option<Vec<u32>> {
@@ -79,6 +90,8 @@ impl Pather {
         // East, west, south, north; then the diagonals with the two straight neighbours they squeeze between.
         let off = [1, -1, w, -w, w + 1, w - 1, 1 - w, -1 - w];
         const SIDES: [u32; 8] = [0, 0, 0, 0, 0b0101, 0b0110, 0b1001, 0b1010];
+        // The same directions in eighths of a turn.
+        const TURN: [i32; 8] = [0, 4, 2, 6, 1, 3, 7, 5];
         self.node[from] = Node { mark: tag | START, g: 0.0, cost: 0.0, level: map.height[from].max(map.water[from]) };
         self.heap.push(Reverse(((guess(from) * 32.0) as u64) << 32 | from as u64));
         let mut seen = 0;
@@ -110,6 +123,20 @@ impl Pather {
                 if k < 4 { open |= 1 << k; }
                 let rise = to.level - here.level;
                 let steep = rise.abs();
+                if way == Way::Rail {
+                    let from = here.mark & 15;
+                    let turn = |a: i32| { let d = (a - TURN[k]).rem_euclid(8); d.min(8 - d) };
+                    let bend = turn(if from == START { self.heading.0 } else { TURN[from as usize] });
+                    if bend > 1 || steep > crate::rail::CLIFF || i == goal && turn(self.heading.1) > 1 { continue; }
+                    let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
+                    let g = here.g + (to.cost + (steep / long - crate::rail::GRADE).max(0.0) * 9.0) * long + bend as f32 * 0.5;
+                    if g < to.g - 1e-4 {
+                        self.node[i].g = g;
+                        self.node[i].mark = tag | k as u32;
+                        self.heap.push(Reverse((((g + guess(i)) * 32.0) as u64) << 32 | i as u64));
+                    }
+                    continue;
+                }
                 if steep > if way == Way::Build { PITCH } else { 2.3 } && map.road[i] == 0 { continue; }
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };

@@ -68,6 +68,8 @@ fn pose(v: Thing) -> Posed {
   }
   else if (bone == 16u) { let d = v.pos - j; let c = cos(ph); let q = sin(ph); o.p = j + vec3(d.x, d.y * c - d.z * q, d.y * q + d.z * c); o.n = vec3(o.n.x, o.n.y * c - o.n.z * q, o.n.y * q + o.n.z * c); }
   else if (bone <= 20u) { let side = select(-1.0, 1.0, bone == 17u || bone == 20u); var a = 0.0; if (act == WALK) { a = 0.45 * s * side; } else if (act == RUN) { a = 0.85 * s * side; } o.p = j + turn(v.pos - j, a); }
+  else if (bone == 22u) { let a = -f32(v.anim.y) / 256.0 * 6.2831853; o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
+  else if (bone == 23u) { let a = -f32(v.anim.y) / 256.0 * 6.2831853; o.p += vec3(cos(a), sin(a), 0.0) * 0.055; }
   else if (bone == 21u) { var a = 0.06 * sin(ph * 0.6); if (act == GRAZE) { a = -1.15 + 0.07 * s; } else if (act == RUN) { a = -0.18 + 0.08 * s; } o.p = j + turn(v.pos - j, a); o.n = turn(o.n, a); }
   // The dead and the sleeping lie on their backs.
   if (act == FALL || act == LIE) { o.p = vec3(-o.p.y + 0.2, o.p.x + 0.07, o.p.z); o.n = vec3(-o.n.y, o.n.x, o.n.z); }
@@ -200,7 +202,8 @@ fn dye(seed: f32) -> vec3<f32> {
   let hold = select(0.0, mix(-0.15, -0.05, in.extra.w), mat == 8u);
   let bare = select(select(1.0, 0.62, mat == 15u), 1.0 - 0.7 * g.sun_col.w, mat == 3u);
   if (mat != 2u && mat != 4u) { col = mix(col, vec3(0.86, 0.90, 0.95), snow * bare * sm(0.30, 0.72, n.y + grain.r * 0.25 - 0.1 + hold)); }
-  var c = lit(col, n, in.pos, ao, 1.0 - 0.72 * sm(0.05, 0.75, n.y), snow);
+  // Lamps shine from the side: they light walls more than roofs, but also what lies low, like the boards of a platform.
+  var c = lit(col, n, in.pos, ao, 1.0 - 0.72 * sm(0.05, 0.75, n.y) * sm(0.15, 0.55, in.local.y), snow);
   let v = normalize(g.eye.xyz - in.pos);
   if (mat == 5u) { let h = normalize(v + g.sun.xyz); c += (g.sun_col.rgb * pow(max(dot(n, h), 0.0), 34.0) * 0.9 + g.sky.rgb * 0.25 * pw(1.0 - dot(n, v), 2.0)) * (0.5 + col); }
   if (mat == 3u || mat == 8u || mat == 15u) { c += col * g.sun_col.rgb * pow(max(dot(-v, g.sun.xyz), 0.0), 3.0) * 0.25; }

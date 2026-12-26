@@ -2,6 +2,18 @@
 
 ## Next / Następna
 
+- Railways: in the age of steam a state joins its towns with rails, viaducts and stations. Trains carry goods and passengers,
+  people wait at the crossing until they have passed, enemies tear up the track, and a bomb or a whirlwind can take a whole
+  train. Click on one to follow it. / Kolej: w Epoce Pary państwo łączy swoje miasta torami, wiaduktami i dworcami. Pociągi
+  wożą towary i pasażerów, ludzie czekają na przejeździe, aż przejadą, wróg rozbiera tory, a bomba albo tornado potrafi porwać
+  cały pociąg. Kliknięcie pozwala za nim podążać.
+- The panel of a state tells what it knows, what it is learning and what every invention is good for. Carpentry, banking and
+  bastions now do something, and nobody has guns without gunpowder. / Panel państwa mówi, co ono zna, czego się uczy i co daje
+  każdy wynalazek. Ciesielstwo, bankowość i bastiony mają teraz prawdziwe skutki, a bez prochu nikt nie ma strzelb.
+- Animals walk round houses instead of standing before them, and hunters no longer starve on a bank with their prey on the
+  other. / Zwierzęta obchodzą domy, zamiast przed nimi stać, a drapieżniki nie głodują już na brzegu, gdy zdobycz jest po
+  drugiej stronie.
+- After a jump of the camera shadows cover the whole picture. / Po skoku kamery cienie są na całym obrazie.
 - A lake no longer runs dry because a piece of its shore has sunk. Water fills what is dug beside it and runs out only as far
   down as it can get away. / Jezioro nie wysycha już dlatego, że zapadł się kawałek brzegu. Woda wypełnia to, co wykopie się
   obok, a wylewa się tylko do poziomu, z którego ma jak odpłynąć.
@@ -12,8 +24,9 @@
 - When a graphics card silently throws a picture away, as Metal may do, the game notices and opens the card again instead of
   showing a black window. / Gdy karta graficzna po cichu odrzuci obraz, co na macOS się zdarza, gra to zauważa i otwiera kartę
   od nowa, zamiast pokazywać czarne okno.
-- Town walls run as one line round every bend, from tower to tower. / Mury miast biegną na zakrętach jedną linią, od wieży do
-  wieży.
+- Town walls run as one line round every bend, from tower to tower. A town that clears away old rubble no longer pulls down the
+  wall that protects it. / Mury miast biegną na zakrętach jedną linią, od wieży do wieży. Miasto, które sprząta stare resztki,
+  nie rozbiera już muru, który je chroni.
 - Bridges are one step wide and join two real banks; a road nobody uses any more goes as a whole instead of in scraps. / Mosty
   są wąskie i łączą dwa prawdziwe brzegi, a nieużywana droga znika w całości, a nie po kawałku.
 - In battle men no longer stand inside each other, and every banner is carried by somebody. Nobody is drawn inside a wall or

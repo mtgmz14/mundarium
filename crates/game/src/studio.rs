@@ -75,6 +75,8 @@ pub fn run() {
         match kind {
             "town" => { let t = towns.get(n[0] as usize).copied().unwrap_or((0, size * 0.5)); cam.at = t.1; cam.dist = n[1]; cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             "at" => { cam.at = vec2(n[0], n[1]); cam.dist = n[2]; cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0); }
+            // train:index follows one of the trains
+            "train" => { w.frame(Focus::None, 0, &mut frame); let t = &frame.trains[n[0] as usize % frame.trains.len().max(1)]; (cam.at, cam.dist) = (t.pos, n[1]); cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             // power:index,size,ticks,distance uses a power next to the largest town
             "power" => { if std::env::args().any(|a| a == "--fresh") { w = world(); w.frame(Focus::None, 0, &mut frame); if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); } if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; } } let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); fx.clear(); if let Err(e) = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8) { println!("refused: {e:?}"); } fx.feed(&std::mem::take(&mut w.fx)); let p = Power::ALL[n[0] as usize]; for i in 0..n[2] as u32 { if p.brush() && i < 25 { let _ = w.cast(p, t, t, n[1] as u8); } w.tick(); fx.step(0.1, w.wind); fx.feed(&std::mem::take(&mut w.fx)); } /* What moves away is followed. */ cam.at = w.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None }).unwrap_or(t); cam.dist = n[3]; }
             // sheet:epoch shows every building of an age, people and animals on a bare plain
@@ -85,6 +87,7 @@ pub fn run() {
         ground.update(&frame.chunks);
         frame.chunks.clear();
         ground.molten(&frame.lava);
+        ground.lay(&frame.tracks);
         for _ in 0..60 { cam.settle(&ground, 0.2); }
         let time = w.tick as f32 * 0.1;
         let gloom = (frame.gloom + Fx::overcast(&frame.clouds, cam.at, cam.dist)).min(0.8);
@@ -97,7 +100,8 @@ pub fn run() {
         scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo, over: soft.is_some(), glade: None }, &fx, None);
         let t1 = t.elapsed();
         let px: Vec<u8> = if let Some(r) = &mut soft {
-            // Pictures of the ground arrive bit by bit; wait for the last one.
+            // Pictures of the ground arrive bit by bit; wait for the last one. Shadows laid for another view would lack things.
+            r.reset();
             let mut n = 0;
             let mut px = vec![0u32; (sw * sh) as usize];
             r.glare = Blaze::new(&lit, &view, &scene.lamps.glints).map(std::sync::Arc::new);
@@ -153,7 +157,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
     let (mut spent, mut weaving, mut parts) = (0.0, 0.0, [0.0f32; 5]);
     for i in 0..frames {
         // Ten steps of the world and sixty pictures a second.
-        if i % 6 == 0 { w.tick(); w.frame(Focus::None, 0, frame); ground.update(&frame.chunks); frame.chunks.clear(); ground.molten(&frame.lava); }
+        if i % 6 == 0 { w.tick(); w.frame(Focus::None, 0, frame); ground.update(&frame.chunks); frame.chunks.clear(); ground.molten(&frame.lava); ground.lay(&frame.tracks); }
         let t = start + i as f32 / 60.0;
         let env = Env::new(t, frame.day, frame.season, frame.heat, frame.warm, frame.gloom, frame.wind, fx.drift, fx.flash);
         cam.at += vec2(0.8, 0.6) * cam.dist / 60.0 * pan;

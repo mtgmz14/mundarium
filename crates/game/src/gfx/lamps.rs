@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::Culture;
 use mundarium_sim::map::{CHUNK, Map};
 use mundarium_sim::model::Kind;
+use mundarium_sim::rail::{along, track};
 use mundarium_sim::util::{hash01, sat, smooth};
 use mundarium_sim::view::*;
 use std::cell::Cell;
@@ -180,10 +181,15 @@ impl Lamps {
                 // Not everybody goes to bed at the same time.
                 let late = hash01(b.seed as i32, 3, 8);
                 let on = smooth(late * 0.5, late * 0.5 + 0.12, night);
-                let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
+                let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Station => (3.0, 0.30), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
                 if on > 0.0 { add(&mut self.lamps, (b.pos + vec2(b.angle.cos(), b.angle.sin()) * b.kind.half(), r, lamp_of(b) * k * on * (0.93 + stir * (t * 2.0 + b.seed as f32).sin()))); }
             }
         }
+        // Two lamps on every platform.
+        if night > 0.05 { for t in &f.tracks { for &(at, side) in &t.stops { for off in [-3.5f32, 3.5] {
+            let (p, on) = along(&t.course, at as f32 + off);
+            if t.laid.get((at as f32 + off) as usize) == Some(&track::GROUND) { add(&mut self.lamps, (p + on.perp() * side * 0.92, 3.6, vec3(1.0, 0.82, 0.52) * 1.15 * night)); }
+        } } } }
         // Armies and wanderers find their way by torches.
         if night > 0.1 { for p in &f.people { if torch(p) { add(&mut self.lamps, (p.prev.lerp(p.pos, alpha), 3.4, torch_light(p.epoch) * 0.62 * night)); } } }
         for &(c, f_) in &f.fires { let k = f_ as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || f.fires.len() < 400 { add(&mut self.fires, (map.center(c as usize), 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin()))); } }

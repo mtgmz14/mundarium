@@ -431,6 +431,16 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
                 if way == Up { b.boxy(Vec3::Y * 0.3, vec3(0.36, 1.2, 0.36)); }
                 else { b.boxy(Vec3::Y * 0.3, vec3(0.34, 0.46, 0.34)).boxy(vec3(0.06, 0.76, 0.03), vec3(0.18, 0.12, 0.22)).beam(vec3(0.42, 0.10, -0.55), vec3(0.74, 0.10, 0.28), 0.27); rubble(b, Vec3::ZERO, 1.9, 1.9, 6, [(STONE, 0), (0xc9c0aa, 0)]); }
             }
+            Kind::Station => {
+                walls(b, c, 4, Body { at: vec3(-0.30, 0.0, 0.0), w: 1.04, l: 2.0, h: 0.72 / wall_height(c, 4, 1.0), grand: false, v: 1 }, way);
+                // Posts for the roof over the platform.
+                for i in 0..4 {
+                    let z = (i as f32 - 1.5) * 0.70;
+                    if way == Up { b.col(DARKWOOD).beam(vec3(1.10, 0.0, z), vec3(1.10, 0.74, z), 0.045); if i > 0 { b.beam(vec3(1.10, 0.72, z - 0.70), vec3(1.10, 0.72, z), 0.04); } b.col(PALEWOOD).beam(vec3(0.24, 0.84, z), vec3(1.24, 0.72, z), 0.035); }
+                    else if i != 1 { b.col(CHAR).beam(vec3(1.10, 0.0, z), vec3(1.10 + (i as f32 - 1.0) * 0.12, [0.62, 0.0, 0.30, 0.48][i], z + 0.06), 0.045); }
+                }
+                if way == Down { b.col(CHAR).beam(vec3(0.40, 0.10, -0.80), vec3(1.22, 0.16, 0.12), 0.05); slab(b, vec3(0.34, 0.12, 0.45), vec3(1.10, 0.34, 0.62), 0.55, dim(k.roof2, 0.7)); }
+            }
             Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
         root(b, kind, c, e);

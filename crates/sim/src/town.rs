@@ -12,7 +12,7 @@ use glam::{Vec2, vec2};
 
 const PLAN: u64 = 40;
 /// Units of each good a person wants the town to keep.
-const KEEP: [f32; GOODS] = [9.0, 0.9, 0.6, 0.35, 0.40, 0.45];
+pub(crate) const KEEP: [f32; GOODS] = [9.0, 0.9, 0.6, 0.35, 0.40, 0.45];
 const VALUE: [f32; GOODS] = [1.0, 1.4, 1.6, 2.4, 5.0, 5.5];
 
 impl World {
@@ -425,7 +425,7 @@ impl World {
     }
     /// Good for a field: not built over, not too steep, not poisoned, and no sandbank that the next high water takes away.
     fn arable(&self, c: usize, slot: u16, steep: f32) -> bool {
-        self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.depth(c) <= 0.02 && self.map.shores(c) <= 3 && self.map.slope(c) < steep && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
+        self.map.owner[c] == slot && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.rail[c] == 0 && self.map.depth(c) <= 0.02 && self.map.shores(c) <= 3 && self.map.slope(c) < steep && self.map.rad[c] < 40 && self.map.lava[c] <= 0.0 && self.map.scorch[c] < 200
     }
     fn new_field(&mut self, id: Id) {
         let t = &self.towns[id];
@@ -552,7 +552,7 @@ impl World {
             // On a slanting line two pieces of a wall may share a cell.
             let c = self.map.cell(p);
             let free = self.map.occ[c] == 0 || self.buildings.id_at(self.map.occ[c] as usize).is_some_and(|b| self.buildings[b].town == id && matches!(self.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate));
-            if free && self.map.depth(c) < 0.05 { self.add_building(k, id, p, a, culture, epoch, 0.02); }
+            if free && self.map.rail[c] == 0 && self.map.depth(c) < 0.05 { self.add_building(k, id, p, a, culture, epoch, 0.02); }
         }
     }
 
@@ -615,7 +615,7 @@ impl World {
     }
 
     /// Is the ground free and level enough for a building?
-    fn fits(&self, town: Id, kind: Kind, p: Vec2) -> bool {
+    pub(crate) fn fits(&self, town: Id, kind: Kind, p: Vec2) -> bool {
         let h = kind.half();
         let edge = h + 2.0;
         if p.x < edge || p.y < edge || p.x > self.map.w as f32 - edge || p.y > self.map.h as f32 - edge { return false; }
@@ -626,8 +626,11 @@ impl World {
         for (c, d) in self.map.disc(p, h + 0.95) {
             // No house leans against a wall, whoever built it.
             if d > h + 0.45 { if matches!(self.map.occ[c], o if o != 0 && self.buildings.at(o as usize).is_some_and(|b| b.kind.barrier())) { return false; } continue; }
-            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] > 70 { return false; }
+            // The station of a town may lie on the land of the next one.
+            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0 && kind != Kind::Station) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] > 70 { return false; }
             if self.map.road[c] != 0 && d < h { return false; }
+            // Nobody lives on the tracks. A station has its platform there.
+            if self.map.rail[c] != 0 && kind != Kind::Station { return false; }
             if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
             lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
             rock |= matches!(self.map.biome(c), Biome::Rock | Biome::Snow) || self.map.slope(c) > 0.7;
@@ -644,7 +647,7 @@ impl World {
         let h = kind.half();
         let near = self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|x| x.pos.distance_squared(p) < (h + x.kind.half() + 1.7).powi(2) && !matches!(x.kind, Kind::Wall | Kind::Tower | Kind::Gate)));
         for b in near { if self.door(b).is_some_and(|d| d.distance_squared(p) < (h + 0.5).powi(2)) { return None; } }
-        let open = |a: &f32| { let q = p + vec2(m::cos(*a), m::sin(*a)) * (h + 0.75); self.map.inside(q) && { let c = self.map.cell(q); self.map.occ[c] == 0 && self.map.depth(c) < 0.1 } } && self.footed(kind, p, *a);
+        let open = |a: &f32| { let q = p + vec2(m::cos(*a), m::sin(*a)) * (h + 0.75); self.map.inside(q) && { let c = self.map.cell(q); self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.depth(c) < 0.1 } } && self.footed(kind, p, *a);
         [0.0, FRAC_PI_2, -FRAC_PI_2, PI].into_iter().map(|t| wish + t).find(open)
     }
     /// Whether all four corners of a building stand on dry ground.
@@ -865,7 +868,7 @@ impl World {
         let open = t.buildings.iter().filter(|&&b| self.buildings.get(b).is_some_and(|b| b.done < 1.0 && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Wonder))).count();
         if open > t.people.len() / 100 { return; }
         let e = t.epoch;
-        let old = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && b.epoch < e && !matches!(b.kind, Kind::Monument | Kind::Wonder))).min_by_key(|&b| (self.buildings[b].epoch, self.buildings[b].kind != Kind::Hall, b));
+        let old = t.buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && b.epoch < e && !matches!(b.kind, Kind::Monument | Kind::Wonder | Kind::Station))).min_by_key(|&b| (self.buildings[b].epoch, self.buildings[b].kind != Kind::Hall, b));
         let Some(b) = old else { return };
         let (w, s) = self.bill(id, self.buildings[b].kind, e, 0.6, 0.4);
         let t = &mut self.towns[id];
@@ -1049,6 +1052,8 @@ impl World {
         VALUE[g] * (want / (t.stock[g] + 1.0)).clamp(0.25, 5.0)
     }
     /// Loads a cart with whatever sells best in a neighbouring town.
+    /// With a letter of credit from a bank a merchant sets out with more than the purse would buy.
+    fn on_credit(&self, state: Id) -> f32 { if self.knows(state, Tech::Banking) { 1.6 } else { 1.0 } }
     pub(crate) fn start_trade(&mut self, id: Id, town: Id) -> bool {
         let t = &self.towns[town];
         if self.tick >= t.near_at {
@@ -1060,6 +1065,7 @@ impl World {
             t.near_at = now + YEAR * 3;
         }
         let t = &self.towns[town];
+        let most = self.on_credit(t.state);
         let mut best = (1.5, Id::NONE, 0usize, 0.0f32);
         for &o in &t.near {
             let Some(u) = self.towns.get(o) else { continue };
@@ -1068,7 +1074,7 @@ impl World {
             for g in 0..GOODS {
                 let spare = t.stock[g] - t.people.len() as f32 * KEEP[g] * 0.9;
                 if spare < 4.0 { continue; }
-                let n = spare.min(if g == 0 { 46.0 } else { 16.0 });
+                let n = spare.min(if g == 0 { 46.0 } else { 16.0 } * most);
                 let gain = (self.price(u, g) - self.price(t, g)) * n / (d + 25.0);
                 if gain > best.0 { best = (gain, o, g, n); }
             }
@@ -1117,8 +1123,9 @@ impl World {
             // Take back what is scarce at home.
             let mut back = None;
             if let (Some(h), Some(u)) = (self.towns.get(home), self.towns.get(dest)) {
+                let most = self.on_credit(h.state);
                 let mut best = 0.4;
-                for g in 0..GOODS { let spare = u.stock[g] - u.people.len() as f32 * KEEP[g]; if spare < 4.0 { continue; } let gain = self.price(h, g) - self.price(u, g); if gain > best { best = gain; back = Some((g, spare.min(if g == 0 { 46.0 } else { 16.0 }))); } }
+                for g in 0..GOODS { let spare = u.stock[g] - u.people.len() as f32 * KEEP[g]; if spare < 4.0 { continue; } let gain = self.price(h, g) - self.price(u, g); if gain > best { best = gain; back = Some((g, spare.min(if g == 0 { 46.0 } else { 16.0 } * most))); } }
             }
             if let Some((g, n)) = back { self.towns[dest].stock[g] -= n; }
             let sail = self.towns.get(home).is_some_and(|t| self.knows(t.state, Tech::Sailing));

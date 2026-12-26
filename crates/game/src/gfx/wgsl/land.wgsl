@@ -90,7 +90,9 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + clump * 0.2), worn * 0.88 * step(crop, 0.0) * (1.0 - rock * 0.75));
   let rd = textureSample(t_road, s_lin, (p + (vec2(fin.g, fin.a) - 0.5) * 0.10) * g.map.zw);
   // Under water nobody sees whether the ground was paved.
-  let way = sm(0.30, 0.62, rd.r + (grain * 0.5 + clump * 0.25) * (1.0 - rd.g * 0.7)) * (1.0 - sm(0.02, 0.16, depth));
+  // Broken stone under rails has 0, trodden earth 90, paving 190 or 255.
+  let stones = sm(0.28, 0.08, rd.g); let paved = clamp((rd.g - 0.353) * 1.9, 0.0, 1.0);
+  let way = sm(0.30, 0.62, rd.r + (grain * 0.5 + clump * 0.25) * (1.0 - paved * 0.7)) * (1.0 - sm(0.02, 0.16, depth));
   if (way > 0.0) {
     let ruts = 1.0 - 0.16 * sm(0.55, 0.75, rd.r) * sm(0.98, 0.80, rd.r);
     let dirt = g.pal[11].rgb * (0.92 + grain * 0.35) * ruts;
@@ -102,8 +104,11 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
     let stairs = sm(0.85, 0.72, n0.y); let tread = y * 4.6 + (mid.g - 0.5) * 0.7;
     let stone = mix((0.72 + 0.42 * hash(cc)) * (0.42 + 0.58 * joint), (0.80 + 0.26 * hash(vec2(floor(tread), 5.3))) * (0.40 + 0.60 * sm(0.0, 0.30, fract(tread))), stairs);
     let sett = g.pal[12].rgb * mix(0.86, stone, near) * (0.96 + grain * 0.22) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
-    let kerb = 1.0 - 0.28 * sm(0.62, 0.42, rd.r) * rd.g;
-    col = mix(col, mix(dirt, sett * kerb, sm(0.35, 0.65, rd.g)), way);
+    let kerb = 1.0 - 0.28 * sm(0.62, 0.42, rd.r) * paved;
+    let one = mix(0.5, hash(floor(p * 12.0 + vec2(mid.g, mid.a))), near);
+    // Oil and rust between the rails.
+    let gravel = vec3(0.235, 0.208, 0.170) * (0.62 + 0.42 * one + grain * 0.55) * (1.0 - 0.22 * sm(0.80, 1.0, rd.r));
+    col = mix(col, mix(mix(dirt, sett * kerb, sm(0.35, 0.65, paved)), gravel, stones), way);
   }
   // Scars: burnt ground, poisoned ground.
   let burn = sm(0.10, 0.75, b.a + clump * 0.4 + grain * 0.25);
@@ -125,7 +130,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let e = vec2(0.035, 0.0);
   let hx = textureSample(t_noise, s_rep, (p + e.xy) / 2.9 + 0.71).r - fin.r;
   let hz = textureSample(t_noise, s_rep, (p + e.yx) / 2.9 + 0.71).r - fin.r;
-  let k = bump * (0.16 + rock * 0.26 * (1.0 - steep) + worn * 0.10 - way * rd.g * 0.06);
+  let k = bump * (0.16 + rock * 0.26 * (1.0 - steep) + worn * 0.10 - way * paved * 0.06 + way * stones * 0.10);
   // The same for steep rock, along the face, mixed from the two sides it may be seen from.
   let dx = dpdx(vec3(p.x, y * 1.3, p.y)) / 8.6; let dy = dpdy(vec3(p.x, y * 1.3, p.y)) / 8.6;
   let rough = bump * rock * steep * 1.3;

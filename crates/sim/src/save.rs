@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 
 const MAGIC: [u8; 4] = *b"MUND";
 /// Raised whenever the stored data changes shape; [`read`] knows how to open every version up to this one.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Header {
@@ -79,8 +79,10 @@ pub fn read(r: &mut impl Read) -> Result<(Header, World), SaveError> {
     r.take(n as u64).read_to_end(&mut body)?;
     if body.len() != n || sum(&body) != want { return Err(SaveError::Broken); }
     let mut raw = lz4_flex::decompress_size_prepended(&body).map_err(|_| SaveError::Broken)?;
-    // Older worlds are converted here before they are used. The first format ended before the memory of the world.
+    // Older worlds are converted here before they are used. The first format ended before the memory of the world, the second
+    // one before the railways.
     if version < 2 { raw.extend(postcard::to_stdvec(&crate::lore::Lore::default()).map_err(|_| SaveError::Broken)?); }
+    if version < 3 { raw.extend(postcard::to_stdvec(&crate::rail::Rails::default()).map_err(|_| SaveError::Broken)?); }
     let mut w: World = postcard::from_bytes(&raw).map_err(|_| SaveError::Broken)?;
     w.after_load();
     if version < 2 { w.recall(); }

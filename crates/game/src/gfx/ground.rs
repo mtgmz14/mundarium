@@ -1,15 +1,22 @@
 //! The renderer's own copy of the land, with everything derived from it: smooth heights, water surface, roads and the
 //! mixture of materials in every cell. Both renderers draw from these tables and objects stand on the same surface.
+use super::trains::{EDGE, RISE, level};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::*;
 use mundarium_sim::bridge::{over_water, planked};
+use mundarium_sim::rail::{Track, YARD, track};
 use mundarium_sim::util::{hash01, lerp, sat, smooth};
 use mundarium_sim::view::Chunk;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Samples of the smooth surface per cell, along each axis.
 pub const FINE: usize = 2;
 /// Texels of the road picture per cell.
 pub const ROAD: usize = 4;
+/// Signs in the road picture for nothing, trodden earth and the two kinds of paving. The stones under rails have 0, so that
+/// everything between two signs is something between both. The painters know these numbers.
+const KINDS: [u8; 4] = [90, 90, 190, 255];
 /// Depth reported where there is no water at all.
 pub const DRY: f32 = -8.0;
 /// Greatest depth that is told apart when looking for deep water near a shore.
@@ -38,8 +45,10 @@ pub struct Ground {
     pub mats: [Vec<[u8; 4]>; 3],
     /// plot number, owner (low byte), ore, unused
     pub cell: Vec<[u8; 4]>,
-    /// Road profile (255 in the middle) and how paved it is.
+    /// Road profile (255 in the middle) and what it is made of, see [`KINDS`].
     pub road: Vec<[u8; 2]>,
+    /// Cells of the map with any of that.
+    pub ways: Vec<u8>,
     /// Changes whenever anything that can be seen in a chunk has changed.
     pub stamp: Vec<u32>,
     /// Chunks that look different since this list was last emptied, and which of their cells.
@@ -48,6 +57,10 @@ pub struct Ground {
     /// How they have changed, see [`HASTE`] and [`MOVED`].
     pub news: Vec<u8>,
     lava: Vec<(u32, u8)>,
+    /// The railways as they were painted last, their lengths on the ground by the cells they touch, and their platforms.
+    tracks: Vec<Arc<Track>>,
+    gravel: HashMap<u32, Vec<(Vec2, Vec2)>>,
+    decks: Vec<Deck>,
     clock: u32,
     /// Chunks that have come at least once.
     known: Vec<bool>,
@@ -91,6 +104,16 @@ fn lattice(x: f32, y: f32, s: u32) -> f32 {
     lerp(lerp(h(0, 0), h(1, 0), u), lerp(h(0, 1), h(1, 1), u), v)
 }
 
+/// A platform: its middle on the track, the way along it with its side on the left hand, and how high it is at both ends.
+#[derive(Clone, Copy, Debug)]
+struct Deck { mid: Vec2, along: Vec2, high: [f32; 2] }
+impl Deck {
+    /// How high it is under a point, if it reaches there.
+    fn at(&self, p: Vec2) -> Option<f32> {
+        let (u, v) = ((p - self.mid).dot(self.along) / YARD as f32, (p - self.mid).dot(self.along.perp()));
+        (u.abs() <= 1.0 && (EDGE[0]..=EDGE[1]).contains(&v)).then(|| lerp(self.high[0], self.high[1], u * 0.5 + 0.5))
+    }
+}
 /// How far above the water something has to grow. Depths of dry land are negative.
 const BANK: f32 = -0.05;
 /// What is found at one point of the land.
@@ -113,7 +136,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), decks: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -343,13 +366,53 @@ impl Ground {
         seen
     }
 
-    /// Paints the roads of one cell as smooth bands instead of squares. Returns true if they look different now.
+    /// Takes over the railways: broken stone lies under the rails, and there are platforms to walk on. Only what has changed is painted.
+    pub fn lay(&mut self, tracks: &[Arc<Track>]) {
+        if self.tracks.len() == tracks.len() && self.tracks.iter().zip(tracks).all(|(a, b)| Arc::ptr_eq(a, b)) { return; }
+        let old = std::mem::replace(&mut self.tracks, tracks.to_vec());
+        let lies = |l: u8| l == track::GROUND;
+        let mut near: Vec<u32> = vec![];
+        for (these, those) in [(&old[..], tracks), (tracks, &old[..])] {
+            for t in these.iter().filter(|t| !those.iter().any(|o| Arc::ptr_eq(o, t))) {
+                // Of a line that has only been built on, the greater part is as it was.
+                let twin = those.iter().find(|o| o.id == t.id && o.course == t.course);
+                for i in (0..t.laid.len()).filter(|&i| twin.is_none_or(|o| lies(o.laid[i]) != lies(t.laid[i]))) { near.extend(self.map.disc((t.course[i] + t.course[i + 1]) * 0.5, 1.6).iter().map(|c| c.0 as u32)); }
+            }
+        }
+        self.gravel.clear();
+        for c in self.decks.drain(..).flat_map(|d| [0.45, 0.9, 1.35].into_iter().flat_map(move |v| (-10..=10).map(move |u| d.mid + d.along * (u as f32 * 0.5) + d.along.perp() * v))) { if self.map.inside(c) { let c = self.map.cell(c); self.map.rail[c] = 0; } }
+        for t in tracks {
+            for i in (0..t.laid.len()).filter(|&i| lies(t.laid[i])) {
+                let (a, b) = (t.course[i], t.course[i + 1]);
+                for (c, _) in self.map.disc((a + b) * 0.5, 1.6) { self.gravel.entry(c as u32).or_default().push((a, b)); }
+            }
+            for &(at, side) in &t.stops {
+                let (a, b) = (at as usize - YARD, at as usize + YARD);
+                let high = [level(t, self, a) + RISE, level(t, self, b) + RISE];
+                let along = (t.course[b] - t.course[a]).normalize_or(Vec2::X) * side;
+                let d = Deck { mid: (t.course[a] + t.course[b]) * 0.5, along, high: if side < 0.0 { [high[1], high[0]] } else { high } };
+                self.decks.push(d);
+                let k = self.decks.len() as u16;
+                for v in [0.45, 0.9, 1.35] { for u in -10..=10 { let p = d.mid + d.along * (u as f32 * 0.5) + d.along.perp() * v; if self.map.inside(p) { let c = self.map.cell(p); self.map.rail[c] = k; } } }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        let cols = self.cols();
+        for c in near {
+            let (x, y) = (c as usize % self.map.w, c as usize / self.map.w);
+            // Trees and bridges are where they were.
+            if self.pave(x, y) { let i = y / CHUNK * cols + x / CHUNK; let t = self.stamp[i]; self.touch(i, cell(x % CHUNK, y % CHUNK), HASTE); self.stamp[i] = t; }
+        }
+    }
+    /// Paints the roads of one cell as smooth bands instead of squares, and the stones under rails. Returns true if they look different now.
     fn pave(&mut self, cx: usize, cy: usize) -> bool {
         let m = &self.map;
         let has = |x: i32, y: i32| m.idx(x, y).is_some_and(|c| m.road[c] > 0);
         // Centre of the way inside a cell, moved off the grid a little.
         let hub = |x: i32, y: i32| { let k = m.idx(x, y).map_or(0, |c| m.road[c]); let j = if k == 1 { 0.34 } else { 0.18 }; vec2(x as f32 + 0.5 + (hash01(x, y, 61) - 0.5) * j, y as f32 + 0.5 + (hash01(x, y, 62) - 0.5) * j) };
         let row = m.w * ROAD;
+        let stones = self.gravel.get(&((cy * m.w + cx) as u32));
         let (x, y) = (cx as i32, cy as i32);
         let mut new = false;
         {
@@ -382,10 +445,16 @@ impl Ground {
                 }
                 if full[(i * 2 / ROAD) + (j * 2 / ROAD) * 2] { best = -0.2; kind = m.road[y as usize * m.w + x as usize]; }
                 let c = (y as usize * ROAD + j) * row + x as usize * ROAD + i;
-                let v = [(sat(0.5 - best * 2.6) * 255.0) as u8, [0, 0, 190, 255][kind as usize & 3]];
+                let mut v = [(sat(0.5 - best * 2.6) * 255.0) as u8, KINDS[kind as usize & 3]];
+                if let Some(l) = stones {
+                    let far = l.iter().map(|&(a, b)| { let d = b - a; p.distance(a + d * sat((p - a).dot(d) / d.length_squared().max(1e-6))) }).fold(9.0, f32::min);
+                    let k = (sat(0.5 - (far - 0.42) * 2.6) * 255.0) as u8;
+                    if k >= v[0] { v = [k, 0]; }
+                }
                 new |= std::mem::replace(&mut self.road[c], v) != v;
             } }
         }
+        self.ways[cy * m.w + cx] = (m.road[cy * m.w + cx] > 0 || stones.is_some()) as u8;
         new
     }
 
@@ -437,6 +506,12 @@ impl Ground {
         let (deep, q) = near.map(|(dx, dy)| { let q = mid + vec2(dx, dy) * 0.42; (self.water(q).1, q) }).into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
         (deep < BANK).then_some(q)
     }
+    /// Whether nothing grows at a point: on a road, on the stones under rails, on a platform.
+    pub fn bare(&self, p: Vec2) -> bool {
+        let c = self.map.cell(p);
+        let (x, y) = (((p.x * ROAD as f32) as usize).min(self.map.w * ROAD - 1), ((p.y * ROAD as f32) as usize).min(self.map.h * ROAD - 1));
+        self.ways[c] != 0 && self.road[y * self.map.w * ROAD + x][0] > 80 || self.map.rail[c] != 0 && self.decks[self.map.rail[c] as usize - 1].at(p).is_some()
+    }
     /// Whether a road over this cell runs on planks. It may only cut a corner of the cell.
     pub fn planks(&self, c: usize) -> bool { over_water(&self.map, c) || planked(&self.map, c) || self.map.road[c] != 0 && self.sunk(c) }
     /// Whether the smoothed land lies under water in the middle of a cell: a strip between two arms of a river does.
@@ -445,6 +520,8 @@ impl Ground {
     #[inline]
     pub fn here(&self, p: Vec2) -> Here {
         let (land, (level, deep)) = (self.height(p), self.water(p));
+        // Whoever waits for a train stands on the platform.
+        if let k @ 1.. = self.map.rail[self.map.cell(p)] && let Some(y) = self.decks.get(k as usize - 1).and_then(|d| d.at(p)) { return Here { land: y, level, deep: DRY, deck: false }; }
         Here { land, level, deep, deck: deep > 0.0 && self.map.on_road(p) && self.planks(self.map.cell(p)) }
     }
     /// Where feet or keels rest: ground, water or the deck of a bridge.

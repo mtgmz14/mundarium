@@ -8,13 +8,14 @@ pub enum Snd {
     Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide,
     Tine, Glass, Harp, Strings, Flute,
     Crow, Flies, Shower, Wings,
+    Chuff, Whistle,
 }
 use Snd::*;
-pub const SOUNDS: usize = Wings as usize + 1;
+pub const SOUNDS: usize = Whistle as usize + 1;
 impl Snd {
-    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute, Crow, Flies, Shower, Wings];
+    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute, Crow, Flies, Shower, Wings, Chuff, Whistle];
     /// How many different versions there are. For instruments: how many notes.
-    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop | Crow => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise | Wings => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
+    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop | Crow | Chuff => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise | Wings | Whistle => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
     /// Lowest note and distance between the notes of an instrument.
     fn zone(self) -> Option<(f32, f32)> { match self { Tine => Some((67.0, 4.0)), Harp => Some((45.0, 5.0)), Glass => Some((60.0, 5.0)), Strings => Some((36.0, 4.0)), Flute => Some((60.0, 5.0)), _ => None } }
     /// Which take plays a note, and how much faster it has to run.
@@ -197,6 +198,30 @@ fn make(s: Snd, take: usize) -> Vec<i16> {
                 t.add(at, len, |x| g.run(n.n(), k, 0.9)[1] * blow((x * rate).fract() / rate, 0.012, 0.028) * (1.0 - x / len));
             }
             t.done(0.5, 0.6)
+        }
+        // One stroke of the pistons: steam is thrown up the chimney, and the engine gives a jerk.
+        Chuff => {
+            let mut t = Tape::new(0.42);
+            let k = r.range(0.90, 1.12);
+            t.add(0.0, 0.42, |x| f.run(n.n(), tune(980.0 * k * (1.0 - x * 0.9)), 0.75)[1] * blow(x, 0.012, 0.060) * 1.2 + q.run(n.n(), tune(3300.0), 0.6)[1] * blow(x, 0.016, 0.040) * 0.35);
+            let mut ph = 0.0f32;
+            t.add(0.0, 0.3, |x| { ph += (74.0 + 40.0 * (-x * 30.0).exp()) * k / SR; (ph * TAU).sin() * blow(x, 0.005, 0.045) * 0.55 });
+            t.done(0.55, 0.12)
+        }
+        // Three pipes in one bell, a little out of tune while the steam rises.
+        Whistle => {
+            let mut t = Tape::new(2.2);
+            let calls: &[(f32, f32)] = if take == 0 { &[(0.0, 1.25)] } else { &[(0.0, 0.26), (0.42, 0.95)] };
+            for &(at, len) in calls { for (hz, a) in [(466.2f32, 0.9), (587.3, 0.8), (698.5, 0.7)] {
+                let (mut ph, mut g, k) = (r.f(), Svf::default(), tune(hz * 1.01));
+                t.add(at, len, |x| {
+                    let e = (x / 0.07).min(1.0) * ((len - x) / 0.14).clamp(0.0, 1.0);
+                    ph = (ph + hz * (0.965 + 0.035 * (x / 0.10).min(1.0)) * (1.0 + 0.003 * (x * 37.0).sin()) / SR).fract();
+                    let w = ph * TAU;
+                    ((w.sin() + 0.28 * (2.0 * w).sin() + 0.12 * (3.0 * w).sin()) * a * 0.34 + g.run(n.n(), k, 0.10)[1] * 0.16) * e
+                });
+            } }
+            t.done(0.5, 0.7)
         }
         Gull => {
             let mut t = Tape::new(2.2);

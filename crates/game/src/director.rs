@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 /// What the camera keeps in the middle.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), Tornado }
+pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), /** The train of a line. */ Train(Id), Tornado }
 
 /// Label under the picture.
 #[derive(Clone, Debug)]
@@ -217,6 +217,7 @@ impl Director {
             Subject::Town(i) => s.town(i).map(|t| t.pos.lerp(k.at, 0.5)),
             Subject::Person(i) => s.place(Focus::Person(i)),
             Subject::Beast(i) => s.place(Focus::Beast(i)),
+            Subject::Train(i) => s.goes(Focus::Line(i)),
             Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.heart),
             Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
         };
@@ -245,7 +246,7 @@ impl Director {
         let at = self.aim(s, k.at, s.want.dist, s.want.yaw);
         let w = &mut s.want;
         // Whoever walks through the picture should stay in the middle of it.
-        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Tornado) { 2.8 } else { 1.2 };
+        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Train(_) | Subject::Tornado) { 2.8 } else { 1.2 };
         w.at = w.at.lerp(at, 1.0 - (-dt * keen).exp());
         w.yaw += (k.turn + k.way.go) * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
@@ -280,6 +281,8 @@ impl Director {
                 Fact::Crowned { .. } | Fact::LeaderDied { .. } | Fact::Genius { .. } | Fact::Miracle { .. } => (26.0, -4.0, false),
                 Fact::PlagueBegan { .. } | Fact::Famine { .. } | Fact::Exodus { .. } => (32.0, 4.0, false),
                 Fact::WonderDone { .. } => (19.0, 12.0, true),
+                Fact::RailOpened { .. } => (20.0, 12.0, true),
+                Fact::TrainLost { .. } => (22.0, 10.0, true),
                 Fact::WonderBegun { .. } | Fact::WonderLost { .. } => (21.0, 4.0, false),
                 Fact::First { .. } | Fact::FirstHarvest { .. } => (19.0, 4.0, false),
                 Fact::FirstChild { .. } => (15.0, 4.0, false),
@@ -363,6 +366,17 @@ impl Director {
             let p = (b.done * 100.0).round();
             let text = match (b.done < 1.0, town) { (true, Some(t)) => { let n = &t.name; say!("{n} · w budowie, {p}%", "{n} · under construction, {p}%") } (false, Some(t)) => t.name.clone(), (true, None) => say!("w budowie, {p}%", "under construction, {p}%"), _ => String::new() };
             all.push(Shot { subject: Subject::Spot(b.pos), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.5 + 4.0 * r.f(), tall: GIANT, turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
+        }
+        // Trains, best of all by day and with somebody in them.
+        for tr in &f.trains {
+            let load = tr.load.iter().filter(|l| **l > 0).count();
+            let mut line = vec![];
+            if tr.riders > 0 { line.push(count(tr.riders as u64, ["pasażer", "pasażerów", "pasażerów"], ["passenger", "passengers"])); }
+            if load > 0 { let mut l: Vec<String> = vec![]; for g in tr.load.iter().filter(|l| **l > 0) { let g = story::good(Good::ALL[*g as usize - 1]).0.to_lowercase(); if !l.contains(&g) { l.push(g); } } line.push(l.join(", ")); }
+            if line.is_empty() { line.push(t("puste wagony", "empty wagons").into()); }
+            let (a, b) = (s.town(tr.from).map_or("", |t| &t.name), s.town(tr.to).map_or("", |t| &t.name));
+            if a.is_empty() || b.is_empty() { continue; }
+            all.push(Shot { subject: Subject::Train(tr.line), key: key(11, tr.line.0 as u64), at: tr.pos, dist: 14.0 + 10.0 * r.f(), turn: swing(r, 0.030), time: 18.0, weight: 12.0 + r.f() * 9.0 + (tr.riders > 0) as u8 as f32 * 2.0 + load as f32 * 0.5 - if tr.stands { 5.0 } else { 0.0 } - f.night * 3.0, caption: Caption { icon: Icon::Train, title: say!("Pociąg {a} – {b}", "The {a} – {b} train"), text: line.join(" · "), arms: f.states.iter().find(|x| x.hue == tr.hue).map(|x| (x.hue, x.emblem)), place: tr.pos }, ..still.clone() });
         }
         // A few people taken at random, those with something to do first.
         if !f.people.is_empty() {

@@ -305,7 +305,7 @@ impl App {
             Wish::Close => self.leave(),
             Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); if f != Focus::None { self.learn(1); } }
             Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 2.0); }
-            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.place(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 2.1); } }
+            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.goes(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 2.1); } }
             Wish::Favourite(i, on) => self.link.send(Cmd::Favourite(i, on)),
             Wish::Records => self.link.send(Cmd::Records),
         }
@@ -523,8 +523,8 @@ impl App {
         // The curtain opens when the ground is painted, but nobody has to wait long for the last corner.
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
         if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0, SPEEDS[self.speed]); }
-        else { let of = if self.following { self.stage.place(self.hud.focus).map(|p| (p, 0.0)) } else { None }; self.stage.clear_view(of, dt); }
-        if self.following { match self.stage.place(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
+        else { let of = if self.following { self.stage.goes(self.hud.focus).map(|p| (p, 0.0)) } else { None }; self.stage.clear_view(of, dt); }
+        if self.following { match self.stage.goes(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
         if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); if !leads && focus != Focus::None { self.learn(1); } }
         self.steer(dt);

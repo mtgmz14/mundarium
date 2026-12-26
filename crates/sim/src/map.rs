@@ -58,6 +58,14 @@ impl Default for MapCfg {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct River { pub path: Vec<u32>, pub flow: f32 }
 
+/// Half of the width of a train, and how far from the middle of the rails people wait until it has passed.
+pub const CLEAR: f32 = 0.36;
+pub const APART: f32 = 0.55;
+/// A cell that a train is in or about to pass: a point of its rails near the middle of the cell, and the direction off them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Busy { pub cell: u32, pub at: Vec2, pub out: Vec2 }
+impl Busy { /** How far beside the middle of the rails a place is, on the one side or the other. */ pub fn off(&self, p: Vec2) -> f32 { (p - self.at).dot(self.out) } }
+
 pub const DIRTY_SHAPE: u8 = 1;
 pub const DIRTY_GROUND: u8 = 2;
 pub const DIRTY_TREES: u8 = 4;
@@ -106,6 +114,12 @@ pub struct Map {
     pub rivers: Vec<River>,
     #[serde(skip)]
     pub dirty: Vec<u8>,
+    /// Slot of the railway line whose strip the cell belongs to, 0 for none. Known from the lines themselves.
+    #[serde(skip)]
+    pub rail: Vec<u16>,
+    /// Cells where a train passes in this moment or in the next, in order.
+    #[serde(skip)]
+    pub busy: Vec<Busy>,
 }
 
 impl Map {
@@ -115,11 +129,17 @@ impl Map {
             w, h, height: vec![0.0; n], water: vec![NO_WATER; n], flood: vec![0.0; n], flow: vec![[0; 2]; n], biome: vec![0; n], temp: vec![0; n],
             moist: vec![0; n], fert: vec![0; n], soil: vec![0; n], grass: vec![0; n], tree: vec![0; n], tree_size: vec![0; n], ore: vec![0; n], ore_left: vec![0; n],
             wear: vec![0; n], road: vec![0; n], scorch: vec![0; n], rad: vec![0; n], fire: vec![0; n], lava: vec![0.0; n], gas: vec![0.0; n],
-            crop: vec![0; n], plot: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)],
+            crop: vec![0; n], plot: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)], rail: vec![0; n], busy: vec![],
         }
     }
+    /// Where the train runs that is in a cell or about to pass it.
+    pub fn train_at(&self, c: usize) -> Option<&Busy> { self.busy.binary_search_by_key(&(c as u32), |b| b.cell).ok().map(|i| &self.busy[i]) }
+    /// Whether somebody would step in front of a train. Who is between the rails already goes on.
+    pub fn train_comes(&self, from: Vec2, to: Vec2) -> bool {
+        self.train_at(self.cell(to)).is_some_and(|b| { let (was, is) = (b.off(from).abs(), b.off(to).abs()); is < was && is < APART && was >= CLEAR })
+    }
     /// Restores what is not stored in saves.
-    pub fn after_load(&mut self) { self.dirty = vec![0xff; self.w.div_ceil(CHUNK) * self.h.div_ceil(CHUNK)]; }
+    pub fn after_load(&mut self) { self.dirty = vec![0xff; self.w.div_ceil(CHUNK) * self.h.div_ceil(CHUNK)]; self.rail = vec![0; self.len()]; }
 
     #[inline] pub fn len(&self) -> usize { self.w * self.h }
     pub fn is_empty(&self) -> bool { self.len() == 0 }

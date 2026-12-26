@@ -21,6 +21,7 @@ impl World {
         let now = self.tick;
         let mut think = vec![];
         let mut care = vec![];
+        self.watch_trains();
         for slot in 1..self.people.slots() {
             let Some(p) = self.people.at_mut(slot) else { continue };
             p.prev = p.pos;
@@ -30,6 +31,7 @@ impl World {
                 if step(p, &mut self.map, next as usize) { think.push(slot); }
             } else if now >= p.until { think.push(slot); }
         }
+        self.clear_the_way();
         crate::lap!(11, for s in think { if let Some(id) = self.people.id_at(s) { self.think(id); } });
         for s in care { if let Some(id) = self.people.id_at(s) { self.care(id); } }
     }
@@ -281,6 +283,7 @@ impl World {
             Plan::Join => { let c = p.cell as usize; if !here && p.stage < 3 { let s = p.stage + 1; self.go(id, c, Plan::Join, s); } else { self.done(id); } }
             Plan::Trade => self.trade_on(id, here),
             Plan::Net => self.net_on(id),
+            Plan::Ride => self.ride_on(id, here),
         }
     }
     /// Puts what was carried into the store of the town.
@@ -294,6 +297,7 @@ impl World {
     }
     /// In a boat on the water: neither fear nor duty reaches anybody there before they are ashore again.
     pub(crate) fn aboard(&self, p: &Person) -> bool {
+        if p.plan == Plan::Ride { return p.inside; }
         matches!(p.plan, Plan::Trade | Plan::Net) && { let c = self.map.cell(p.pos); self.map.water[c] - self.map.height[c] > FORD && !self.map.on_road(p.pos) }
     }
     /// Puts out to where the water is wide and deep. Rivers and ponds are fished from the bank.
@@ -456,6 +460,7 @@ impl World {
                 let holy: Vec<Id> = self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.ready() && matches!(b.kind, Kind::Shrine | Kind::Monument | Kind::Wonder))).collect();
                 if !holy.is_empty() { let b = holy[self.rng.below(holy.len())]; self.go_to_building(id, b, Plan::Pray, 0); return; }
             }
+            if age > 16.0 && !matches!(job, Job::Leader | Job::Soldier) && self.rng.chance(if home.none() { 0.25 } else { 0.08 }) && self.go_by_rail(id, town) { return; }
             let q = heart + self.in_disc(4.0);
             let c = self.dry(q, heart);
             self.go(id, c, Plan::Meet, 0);
@@ -498,14 +503,14 @@ impl World {
     pub(crate) fn rally(&mut self, town: Id) {
         if !self.towns.has(town) { return; }
         let (at, now) = (self.square(town), self.tick);
-        let free = |p: &Person| p.party.none() && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Net | Plan::Join | Plan::Douse);
+        let free = |p: &Person| p.party.none() && p.sick == 0 && p.age(now) >= 12.0 && p.pos.distance(at) < 26.0 && !matches!(p.plan, Plan::Flee | Plan::Party | Plan::Fight | Plan::Trade | Plan::Net | Plan::Ride | Plan::Join | Plan::Douse);
         let folk: Vec<Id> = self.towns[town].people.iter().copied().filter(|&p| free(&self.people[p])).take(40).collect();
         for id in folk { let to = at + self.in_disc(3.2); let c = self.dry(to, at); self.people[id].goal = Id::NONE; self.go(id, c, Plan::Meet, 2); }
         self.fx.push(Fx::Cheer(at));
     }
     /// The closest place to `p` where one can stand without wet feet or falling ill. Far out in the water there is none: then `or`.
     pub fn dry(&self, p: Vec2, or: Vec2) -> usize {
-        let good = |c: usize| self.map.occ[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < 0.08 || self.map.road[c] != 0);
+        let good = |c: usize| self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < 0.08 || self.map.road[c] != 0);
         if !self.map.inside(p) { return self.map.cell(or); }
         let c = self.map.cell(p);
         if good(c) { return c; }
@@ -779,7 +784,7 @@ impl World {
                 } else { load = Some((Good::Stone, 3.4 * deep)); }
             }
             7 => {
-                let k = 1.0 + tools * 0.4 + if known.has(Tech::Steam) { 0.5 } else { 0.0 };
+                let k = 1.0 + tools * 0.4 + if known.has(Tech::Carpentry) { 0.3 } else { 0.0 } + if known.has(Tech::Steam) { 0.5 } else { 0.0 };
                 if let Some(b) = self.buildings.get_mut(goal) {
                     let (p, half) = (b.pos, b.kind.half());
                     if b.done < 1.0 {
@@ -886,6 +891,8 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     if p.load.is_some() { v *= 0.88; }
     if matches!(p.plan, Plan::Flee | Plan::Douse) { v *= 1.6; }
     if p.hp < 40.0 { v *= 0.75; }
+    // A train is coming.
+    if map.train_at(here).is_some_and(|b| b.off(p.pos).abs() < APART) { v *= 2.0; }
     // Corners are cut, but not through water.
     let turn = l <= 0.55 && !last && {
         let (from, to) = (p.pos, off(p.path[p.path.len() - 2] as usize));
@@ -900,6 +907,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     p.dir = d / l;
     p.pos += p.dir * v;
     p.act = if sails { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
+    if map.train_comes(p.prev, p.pos) { (p.pos, p.act) = (p.prev, Act::Stand); return false; }
     let c = map.cell(p.pos);
     if c != here {
         if map.depth(c) > FORD + 0.35 && !matches!(p.plan, Plan::Trade | Plan::Net | Plan::Swim) && map.depth(here) <= FORD && !map.on_road(p.pos) { p.pos = p.prev; p.path.clear(); return true; }
