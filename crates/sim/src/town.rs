@@ -134,24 +134,10 @@ impl World {
         if !quiet { self.tally.lost += 1; self.note(pos, 2, state, Fact::TownLost { town: name, peril }); }
     }
 
-    /// Redraws which cells belong to the town.
-    pub fn claim(&mut self, id: Id) {
+    /// Notes the banks and rocks that the people of a town work at.
+    pub(crate) fn survey(&mut self, id: Id) {
         let t = &self.towns[id];
-        let n = t.people.len() as f32;
-        let r = (6.5 + n.sqrt() * match t.culture { Culture::Tazgar => 1.35, Culture::Yrven => 1.30, _ => 1.12 })
-            // Carts, and later rails, bring the harvest in from farther away.
-            .min(27.0 + 3.0 * t.epoch.saturating_sub(1) as f32);
-        let (pos, slot) = (t.pos, id.slot() as u16);
-        self.towns[id].radius = r;
-        self.towns[id].claimed = self.tick;
-        for (c, d) in self.map.disc(pos, r + 4.0) {
-            let o = self.map.owner[c];
-            if d > r { if o == slot { self.map.owner[c] = 0; self.map.mark(c, DIRTY_GROUND); } continue; }
-            if o == slot || self.map.depth(c) > 1.2 { continue; }
-            if o != 0 && let Some(u) = self.towns.at(o as usize) && u.pos.distance(self.map.center(c)) / u.radius <= d / r { continue; }
-            self.map.owner[c] = slot;
-            self.map.mark(c, DIRTY_GROUND);
-        }
+        let (pos, r) = (t.pos, t.radius);
         // Nobody goes to the far end of the land for what lies at the door: the nearest banks and rocks come first.
         let mut cells = self.map.disc(pos, r + 12.0);
         cells.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));

@@ -8,10 +8,9 @@ use glam::Vec2;
 
 const PLAN: u64 = 60;
 const PER_YEAR: f32 = YEAR as f32 / PLAN as f32;
-/// Number of banner colours.
-/// Colours that states bear, as 0xRRGGBB. A state keeps the number of its colour for as long as it stands.
+/// Colours that states bear, as 0xRRGGBB, far enough from each other and from rock, sand and grass to be told apart on a map. A state keeps the number of its colour for as long as it stands.
 pub const COLOURS: [u32; 24] = [
-    0xb8372f, 0x2f6fa8, 0xd99a2b, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xe0763a, 0x5561c9, 0x8a5a34, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x7f8a94, 0xa39aee, 0x3a3f7a, 0xc9b48a, 0x7ae0b4,
+    0xb8372f, 0x2f6fa8, 0xd99a2b, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xe0763a, 0x5561c9, 0x1c8c24, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x5cd468, 0xa39aee, 0x3a3f7a, 0xc46ed6, 0x7ae0b4,
     0x9a2f6a,
 ];
 /// How different two of them look, from 0 for the same to several hundred. Below 120 they are hard to tell apart on a map.
