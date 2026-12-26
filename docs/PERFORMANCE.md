@@ -150,6 +150,26 @@ Przy prędkości 10× na krok jest 10 ms, więc każdy z tych światów nadąża
 W świecie z 39 obmurowanymi miastami (10,6 tys. mieszkańców) najdłuższe kroki brały się ze sprzątania murów. Po zmianie (D126) co
 setny krok trwa ponad 10,0 ms zamiast ponad 19,2, a najdłuższy z 3000 trwa 28 ms zamiast 49.
 
+Koleje, telegraf i sterowce porównałem z becią 5 na tym samym kontynencie (5,9–6,0 tys. mieszkańców), obie wersje na zmianę. Nowa
+malowała w tle za dużo terenu po każdym skoku kamery, co naprawia D146. Program z nowościami był tu zbudowany profilem `fast`, bez
+optymalizacji całości, a beta 5 profilem wydania:
+
+| Wersja | średnio | najgorsze 10 s | malowanie w tle, na sekundę |
+|---|---|---|---|
+| beta 5, trzy przebiegi | 58,0 / 57,4 / 57,2 kl./s | 53,5 / 52,6 / 52,4 | 256–275 ms pracy procesora |
+| z nowościami, przed poprawką | 56,0 | 51,4 | 377 ms |
+| z nowościami, łączą się tylko wyraźne zmiany, dwa przebiegi | 57,0 / 56,0 | 53,4 / 53,0 | 298–310 ms |
+
+Potem powolne zmiany zaczęły zbierać się przez 7 sekund. Pomiar z chwili, gdy cała maszyna była wolniejsza: nowa 54,9 kl./s
+(najgorsze 10 s 50,4), beta 5 zaraz po niej 55,3 (49,3). Przy nieruchomej kamerze nad miastem widać oszczędność lepiej:
+
+| Wersja | obrazy terenu malowane w sekundzie | malowanie w tle, na sekundę |
+|---|---|---|
+| beta 5 | 53 | 145 ms |
+| z nowościami, przed poprawką | 84 | 180 ms |
+| łączą się tylko wyraźne zmiany | 66 | 175 ms |
+| i powolne zbierają się przez 7 s | 51 | 134 ms |
+
 ### Przeloty kamery
 Czternaście zapisanych przelotów nad kontynentem (5,5–5,9 tys. mieszkańców), po dwie albo trzy rundy na wersję, 1920×1080,
 ustawienia nowego gracza. „Spóźnione” to klatki, na które praca trwała ponad 16,7 ms.

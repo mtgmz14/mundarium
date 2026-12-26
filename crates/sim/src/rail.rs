@@ -59,7 +59,7 @@ const STOPS: usize = 7;
 pub mod track { pub const NONE: u8 = 0; pub const GROUND: u8 = 1; pub const PIERS: u8 = 2; /** Torn up, the rails bent. */ pub const WRECK: u8 = 3; }
 
 /// How far somebody who takes the train has got, kept in the stage of the person.
-pub mod ride { pub const OUT: u8 = 0; pub const WAIT: u8 = 1; pub const ABOARD: u8 = 2; pub const GUEST: u8 = 3; pub const BACK: u8 = 4; pub const WAIT_BACK: u8 = 5; pub const HOMEWARD: u8 = 6; /** Walks to the square of the other town, and stands there. */ pub const LOOK: u8 = 7; pub const CHAT: u8 = 8; }
+pub mod ride { pub const OUT: u8 = 0; pub const WAIT: u8 = 1; pub const ABOARD: u8 = 2; pub const GUEST: u8 = 3; pub const BACK: u8 = 4; pub const WAIT_BACK: u8 = 5; pub const HOMEWARD: u8 = 6; /** Walks to the square of the other town, and stands there. */ pub const LOOK: u8 = 7; pub const CHAT: u8 = 8; /** Walks to an airship, and waits below it. */ pub const AIR: u8 = 9; pub const WAIT_AIR: u8 = 10; }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Stop {
@@ -117,7 +117,7 @@ pub struct Rails { pub lines: Pool<Line>, /** Stretches opened, trains lost, goo
 
 /// A line as it is seen. The picture shares it, and it is made anew only when something about it has changed.
 #[derive(Debug)]
-pub struct Track { pub id: Id, pub serial: u64, pub culture: Culture, pub hue: u8, pub course: Vec<Vec2>, pub bed: Vec<f32>, pub laid: Vec<u8>, /** Points where a train stops, and the side of the platform. */ pub stops: Vec<(u32, f32)> }
+pub struct Track { pub id: Id, pub serial: u64, pub culture: Culture, pub hue: u8, pub course: Vec<Vec2>, pub bed: Vec<f32>, pub laid: Vec<u8>, /** Points where a train stops, and the side of the platform. */ pub stops: Vec<(u32, f32)>, /** The wires of a telegraph go along with it. */ pub wired: bool }
 #[derive(Clone, Copy, Debug)]
 pub struct TrainView {
     pub line: Id,
@@ -130,8 +130,8 @@ pub struct TrainView {
 }
 
 fn runs(l: u8) -> bool { matches!(l, track::GROUND | track::PIERS) }
-fn angle(a: Vec2, b: Vec2) -> f32 { m::atan2(a.perp_dot(b), a.dot(b)) }
-fn turned(d: Vec2, a: f32) -> Vec2 { vec2(d.x * m::cos(a) - d.y * m::sin(a), d.x * m::sin(a) + d.y * m::cos(a)) }
+pub(crate) fn angle(a: Vec2, b: Vec2) -> f32 { m::atan2(a.perp_dot(b), a.dot(b)) }
+pub(crate) fn turned(d: Vec2, a: f32) -> Vec2 { vec2(d.x * m::cos(a) - d.y * m::sin(a), d.x * m::sin(a) + d.y * m::cos(a)) }
 
 /// What it costs to lay rails over a cell.
 pub(crate) fn toll(map: &Map, c: usize) -> f32 {
@@ -996,8 +996,8 @@ impl World {
     // ---- passengers --------------------------------------------------------------------------------------
 
     /// Whether somebody really sits in a train. A ruler or a war may have called them away.
-    fn rides(&self, id: Id) -> bool { self.people.get(id).is_some_and(|p| p.inside && p.plan == Plan::Ride && matches!(p.stage, ride::ABOARD | ride::HOMEWARD)) }
-    fn step_down(&mut self, id: Id, at: Vec2) {
+    pub(crate) fn rides(&self, id: Id) -> bool { self.people.get(id).is_some_and(|p| p.inside && p.plan == Plan::Ride && matches!(p.stage, ride::ABOARD | ride::HOMEWARD)) }
+    pub(crate) fn step_down(&mut self, id: Id, at: Vec2) {
         let now = self.tick;
         let Some(p) = self.people.get_mut(id) else { return };
         (p.pos, p.prev, p.seen, p.inside, p.plan, p.stage, p.goal, p.act, p.until) = (at, at, Vec2::ZERO, false, Plan::None, 0, Id::NONE, Act::Stand, now + 10);
@@ -1025,12 +1025,12 @@ impl World {
         let now = self.tick;
         let (stage, goal, inside) = { let p = &self.people[id]; (p.stage, p.goal, p.inside) };
         match stage {
-            ride::OUT | ride::BACK if here => {
+            ride::OUT | ride::BACK | ride::AIR if here => {
                 let p = &mut self.people[id];
                 (p.stage, p.until, p.act) = (stage + 1, now + YEAR * 3 / 4, Act::Stand);
             }
-            // The seat is theirs until the train arrives. Only if there is no such train any more do they have to walk.
-            ride::ABOARD | ride::HOMEWARD if inside => if self.rails.lines.iter().any(|(_, l)| l.train.as_ref().is_some_and(|t| t.riders.iter().any(|r| r.who == id))) { self.people[id].until = now + YEAR; } else { let at = self.people[id].pos; self.step_down(id, at); }
+            // The seat is theirs until the train arrives, or the airship. Only if there is none any more do they have to walk.
+            ride::ABOARD | ride::HOMEWARD if inside => if self.rails.lines.iter().any(|(_, l)| l.train.as_ref().is_some_and(|t| t.riders.iter().any(|r| r.who == id))) || self.fleet.ships.iter().any(|(_, a)| a.riders.contains(&id)) { self.people[id].until = now + YEAR; } else { let at = self.people[id].pos; self.step_down(id, at); }
             ride::GUEST if self.towns.has(goal) => {
                 let home = self.people[id].town;
                 // Whoever has found a better place stays there.
@@ -1055,10 +1055,10 @@ impl World {
             let Some(id) = self.rails.lines.id_at(s) else { continue };
             let l = &mut self.rails.lines[id];
             if l.course.len() < 2 { continue; }
-            let hue = self.states.get(l.state).map_or(255, |s| s.hue);
-            if l.shown.as_ref().is_some_and(|t| t.hue != hue) { l.shown = None; }
+            let (hue, wired) = self.states.get(l.state).map_or((255, false), |s| (s.hue, s.known.has(Tech::Telegraph)));
+            if l.shown.as_ref().is_some_and(|t| t.hue != hue || t.wired != wired) { l.shown = None; }
             let serial = self.tick << 12 | s as u64;
-            let track = l.shown.get_or_insert_with(|| Arc::new(Track { id, serial, culture: l.culture, hue, course: l.course.clone(), bed: l.bed.clone(), laid: l.laid.clone(), stops: l.stops.iter().map(|s| (s.at, s.side)).collect() })).clone();
+            let track = l.shown.get_or_insert_with(|| Arc::new(Track { id, serial, culture: l.culture, hue, course: l.course.clone(), bed: l.bed.clone(), laid: l.laid.clone(), stops: l.stops.iter().map(|s| (s.at, s.side)).collect(), wired })).clone();
             if let Some(t) = &l.train {
                 let mut load = [0; WAGGONS];
                 for (to, f) in load.iter_mut().zip(&t.freight) { *to = f.good as u8 + 1; }

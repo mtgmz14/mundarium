@@ -305,7 +305,7 @@ impl App {
             Wish::Close => self.leave(),
             Wish::Select(f) => { self.following = false; self.focus_sent = f; self.link.send(Cmd::Focus(f)); if f != Focus::None { self.learn(1); } }
             Wish::Go(p, d) => { self.following = false; self.stage.fly(p, d, self.stage.cam.yaw, 2.0); }
-            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.goes(self.hud.focus) { self.stage.fly(p, self.stage.cam.dist.min(18.0), self.stage.cam.yaw, 2.1); } }
+            Wish::Follow(on) => { self.following = on; if on && let Some(p) = self.stage.goes(self.hud.focus) { let high = self.stage.lofty(self.hud.focus); let most = if high > 0.0 { 27.0 } else { 18.0 }; self.stage.fly_over(p, self.stage.cam.dist.min(most), self.stage.cam.yaw, 0.0, high, 2.1); } }
             Wish::Favourite(i, on) => self.link.send(Cmd::Favourite(i, on)),
             Wish::Records => self.link.send(Cmd::Records),
         }
@@ -440,7 +440,7 @@ impl App {
         }
     }
     fn cast(&mut self, p: Power, at: Option<Vec2>) {
-        let Some(pos) = at.or_else(|| self.stage.under(self.ui.input.mouse)) else { return };
+        let Some(pos) = at.or_else(|| self.stage.struck(p, self.ui.input.mouse, self.ui.k)) else { return };
         self.link.send(Cmd::Cast { power: p, pos, to: pos, size: self.hud.size });
         // The hand is heard at once; everything greater has a sound of its own when it happens.
         use Power::*;
@@ -524,7 +524,7 @@ impl App {
         if self.stage.parcel.is_some() && !self.waiting { self.behind += dt; if self.curtain < 1.0 || (self.stage.fresh > 1 && self.canvas.as_ref().is_none_or(|c| c.missing() == 0)) || self.behind > 1.5 { self.curtain = (self.curtain - dt * 1.6).max(0.0); } }
         if leads && self.stage.parcel.is_some() { self.director.step(&mut self.stage, dt, speed > 0.0, SPEEDS[self.speed]); }
         else { let of = if self.following { self.stage.goes(self.hud.focus).map(|p| (p, 0.0)) } else { None }; self.stage.clear_view(of, dt); }
-        if self.following { match self.stage.goes(self.hud.focus) { Some(p) => { if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; } } None => self.following = false } }
+        if self.following { match self.stage.goes(self.hud.focus) { Some(p) => { let high = self.stage.lofty(self.hud.focus); if let Some(f) = &mut self.stage.flight { f.follow(p); } else { self.stage.want.at = p; self.stage.want.chest += (high - self.stage.want.chest) * (dt * 1.5).min(1.0); } } None => self.following = false } }
         let focus = if leads { self.director.focus() } else { self.hud.focus };
         if focus != self.focus_sent { self.focus_sent = focus; self.link.send(Cmd::Focus(focus)); if !leads && focus != Focus::None { self.learn(1); } }
         self.steer(dt);
@@ -794,6 +794,14 @@ impl App {
             "fly" => if let (Some(p), Some(d)) = (xy(1), num(3)) { self.watch(false); self.stage.fly(p, d, num(4).unwrap_or(0.0), 1.0); },
             "town" => if let Some(x) = towns.get(num(1).unwrap_or(0.0) as usize) { self.watch(false); let cam = Camera { at: x.1, dist: num(2).unwrap_or(45.0), yaw: num(3).unwrap_or(0.0), tilt: 0.0, ..self.stage.cam }; self.stage.flight = None; self.stage.cam = cam; self.stage.want = cam; self.hud.select(Focus::Town(x.2)); },
             "state" => { let f = self.stage.frame().and_then(|f| { let mut v: Vec<_> = f.states.iter().collect(); v.sort_by_key(|s| std::cmp::Reverse(s.people)); v.get(num(1).unwrap_or(0.0) as usize).map(|s| s.id) }); if let Some(i) = f { self.hud.select(Focus::State(i)); } }
+            "airship" => { let f = self.stage.frame().and_then(|f| f.airships.get(num(1).unwrap_or(0.0) as usize).map(|a| (a.id, a.pos))); if let Some((i, at)) = f {
+                self.watch(false);
+                let cam = Camera { at, dist: num(2).unwrap_or(24.0), yaw: num(3).unwrap_or(0.0), tilt: 0.0, chest: self.stage.lofty(Focus::Airship(i)), ..self.stage.cam };
+                (self.stage.flight, self.stage.cam, self.stage.want) = (None, cam, cam);
+                self.hud.select(Focus::Airship(i));
+                self.wish(Wish::Select(Focus::Airship(i)));
+                self.following = true;
+            } }
             "person" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.people.iter().min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| p.id)); if let Some(i) = f { self.hud.select(Focus::Person(i)); } }
             "building" => { let at = self.stage.cam.at; let f = self.stage.frame().and_then(|f| f.buildings.iter().filter(|b| word(1).is_empty() || format!("{:?}", b.kind).eq_ignore_ascii_case(word(1))).min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at))).map(|p| (p.id, p.pos)));
                 // With a distance the camera goes there instead of asking about it.

@@ -703,7 +703,7 @@ pub fn boat() -> Mesh {
         b.col(0xe9dfc8).tri(vec3(0.05, 0.60, 0.0), vec3(0.05, 0.16, 0.0), vec3(-0.26, 0.18, 0.04)).tri(vec3(0.05, 0.60, 0.0), vec3(-0.26, 0.18, 0.04), vec3(0.05, 0.16, 0.0));
     })
 }
-fn hull(b: &mut Builder, l: f32, w: f32, h: f32, col: u32) {
+pub(super) fn hull(b: &mut Builder, l: f32, w: f32, h: f32, col: u32) {
     let (x, z) = (l * 0.5, w * 0.5);
     let deck = |i: usize| -> (f32, f32) { [(-1.0, 0.72), (-0.5, 1.0), (0.2, 1.0), (0.65, 0.72), (1.0, 0.0)][i] };
     for i in 0..4 { let (a, c) = (deck(i), deck(i + 1)); for s in [1.0f32, -1.0] {

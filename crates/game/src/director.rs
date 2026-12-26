@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 /// What the camera keeps in the middle.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), /** The train of a line. */ Train(Id), Tornado }
+pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), /** The train of a line. */ Train(Id), Airship(Id), Tornado }
 
 /// Label under the picture.
 #[derive(Clone, Debug)]
@@ -218,6 +218,7 @@ impl Director {
             Subject::Person(i) => s.place(Focus::Person(i)),
             Subject::Beast(i) => s.place(Focus::Beast(i)),
             Subject::Train(i) => s.goes(Focus::Line(i)),
+            Subject::Airship(i) => s.place(Focus::Airship(i)),
             Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.heart),
             Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
         };
@@ -244,9 +245,11 @@ impl Director {
             k.way.go += (k.way.want - k.way.go) * (1.0 - (-dt * 1.4).exp());
         }
         let at = self.aim(s, k.at, s.want.dist, s.want.yaw);
+        // An airship rises and sinks on its way.
+        if let Subject::Airship(i) = k.subject { let high = s.lofty(Focus::Airship(i)); s.want.chest += (high * 0.8 - s.want.chest) * (dt * 0.8).min(1.0); }
         let w = &mut s.want;
         // Whoever walks through the picture should stay in the middle of it.
-        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Train(_) | Subject::Tornado) { 2.8 } else { 1.2 };
+        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Train(_) | Subject::Airship(_) | Subject::Tornado) { 2.8 } else { 1.2 };
         w.at = w.at.lerp(at, 1.0 - (-dt * keen).exp());
         w.yaw += (k.turn + k.way.go) * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
@@ -283,6 +286,9 @@ impl Director {
                 Fact::WonderDone { .. } => (19.0, 12.0, true),
                 Fact::RailOpened { .. } => (20.0, 12.0, true),
                 Fact::TrainLost { .. } => (22.0, 10.0, true),
+                Fact::AirshipFlew { .. } => (30.0, 12.0, true),
+                Fact::AirshipLost { .. } => (26.0, 14.0, true),
+                Fact::AirRaid { .. } => (34.0, 14.0, true),
                 Fact::WonderBegun { .. } | Fact::WonderLost { .. } => (21.0, 4.0, false),
                 Fact::First { .. } | Fact::FirstHarvest { .. } => (19.0, 4.0, false),
                 Fact::FirstChild { .. } => (15.0, 4.0, false),
@@ -377,6 +383,18 @@ impl Director {
             let (a, b) = (s.town(tr.from).map_or("", |t| &t.name), s.town(tr.to).map_or("", |t| &t.name));
             if a.is_empty() || b.is_empty() { continue; }
             all.push(Shot { subject: Subject::Train(tr.line), key: key(11, tr.line.0 as u64), at: tr.pos, dist: 14.0 + 10.0 * r.f(), turn: swing(r, 0.030), time: 18.0, weight: 12.0 + r.f() * 9.0 + (tr.riders > 0) as u8 as f32 * 2.0 + load as f32 * 0.5 - if tr.stands { 5.0 } else { 0.0 } - f.night * 3.0, caption: Caption { icon: Icon::Train, title: say!("Pociąg {a} – {b}", "The {a} – {b} train"), text: line.join(" · "), arms: f.states.iter().find(|x| x.hue == tr.hue).map(|x| (x.hue, x.emblem)), place: tr.pos }, ..still.clone() });
+        }
+        // Airships, above all when they are on their way.
+        for a in f.airships.iter().filter(|a| a.full >= 1.0) {
+            let (from, to) = (s.town(a.from).map_or("", |t| &t.name), s.town(a.to).map_or("", |t| &t.name));
+            let mut line = vec![];
+            if a.down { line.push(t("płonie i spada", "on fire and falling").to_string()); }
+            else if a.raids { line.push(say!("leci z bombami na {to}", "carries bombs to {to}")); }
+            else if a.moored { line.push(say!("cumuje w osadzie {from}", "moored in {from}")); }
+            else { line.push(format!("{from} – {to}")); }
+            if a.riders > 0 { line.push(count(a.riders as u64, ["pasażer", "pasażerów", "pasażerów"], ["passenger", "passengers"])); }
+            let weight = 13.0 + r.f() * 9.0 + if a.down { 40.0 } else if a.raids { 15.0 } else if a.moored { -5.0 } else { 0.0 } - f.night * 3.0;
+            all.push(Shot { subject: Subject::Airship(a.id), key: key(13, a.id.0 as u64), at: a.pos, dist: 20.0 + 14.0 * r.f(), tall: (a.high - s.ground.surface(a.pos)).max(0.0) * 0.8 / 0.44, turn: swing(r, 0.028), time: 20.0, weight, caption: Caption { icon: Icon::Airship, title: t("Sterowiec", "Airship").into(), text: line.join(" · "), arms: arms(a.state), place: a.pos }, ..still.clone() });
         }
         // A few people taken at random, those with something to do first.
         if !f.people.is_empty() {

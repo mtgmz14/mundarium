@@ -231,6 +231,8 @@ struct PuffV { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @
   // Upright puffs step towards the eye, so that the ground does not cut them in half.
   if (k.how.z < 0.5) { let q = g.vp * vec4(p - g.fwd.xyz * k.at.w * 0.75, 1.0); o.clip.z = max(q.z / q.w, 0.0) * o.clip.w; }
   o.uv = (vec2(f32(pic % 4u), f32(pic / 4u)) + vec2(q.x, -q.y) * 0.492 + 0.5) * 0.25;
+  // A plain line has no picture: all of it is the middle of a glow.
+  if (pic > 15u) { o.uv = vec2(0.125, 0.125); }
   o.col = k.col; o.add = k.how.w;
   return o;
 }

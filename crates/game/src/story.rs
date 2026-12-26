@@ -111,7 +111,7 @@ pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
             (_, Job::Smith) => t("Kuje narzędzia", "Forging tools"), (_, Job::Artisan | Job::Trader) => t("Wyrabia towary", "Making wares"),
             (_, Job::Scholar) => t("Czyta i pisze", "Reading and writing"), (_, Job::Healer) => t("Dogląda chorych", "Caring for the sick"), _ => t("Pracuje", "Working"),
         },
-        Plan::Ride => match d.task { ride::OUT => t("Idzie na pociąg", "Walking to the train"), ride::WAIT | ride::WAIT_BACK => t("Czeka na pociąg", "Waiting for a train"), ride::ABOARD => t("Jedzie pociągiem", "On a train"), ride::BACK => t("Wraca na dworzec", "Walking back to the station"), ride::HOMEWARD => t("Wraca pociągiem do domu", "Riding a train home"), _ => t("Zwiedza inne miasto", "Seeing another town") },
+        Plan::Ride => match d.task { ride::OUT => t("Idzie na pociąg", "Walking to the train"), ride::WAIT | ride::WAIT_BACK => t("Czeka na pociąg", "Waiting for a train"), ride::ABOARD => t("Jedzie pociągiem", "On a train"), ride::BACK => t("Wraca na dworzec", "Walking back to the station"), ride::HOMEWARD => t("Wraca pociągiem do domu", "Riding a train home"), ride::AIR => t("Idzie do sterowca", "Walking to an airship"), ride::WAIT_AIR => t("Czeka na odlot sterowca", "Waiting for an airship"), _ => t("Zwiedza inne miasto", "Seeing another town") },
         Plan::None => t("Odpoczywa", "Resting"),
     }
 }
@@ -152,6 +152,7 @@ pub fn tech(k: Tech) -> &'static str {
         Tech::Iron => t("Wytop żelaza", "Iron smelting"), Tech::Rotation => t("Płodozmian", "Crop rotation"), Tech::Mills => t("Młyny", "Mills"), Tech::Law => t("Prawo", "Law"), Tech::Medicine => t("Medycyna", "Medicine"),
         Tech::Powder => t("Proch", "Gunpowder"), Tech::Printing => t("Druk", "Printing"), Tech::Banking => t("Bankowość", "Banking"), Tech::Bastions => t("Bastiony", "Bastions"), Tech::Navigation => t("Nawigacja", "Navigation"),
         Tech::Steam => t("Maszyna parowa", "Steam engine"), Tech::Factories => t("Fabryki", "Factories"), Tech::Fertiliser => t("Nawozy", "Fertiliser"), Tech::Vaccines => t("Szczepionki", "Vaccines"), Tech::Railways => t("Koleje", "Railways"),
+        Tech::Telegraph => t("Telegraf", "Telegraph"), Tech::Electricity => t("Elektryczność", "Electricity"), Tech::Airships => t("Sterowce", "Airships"),
     }
 }
 /// What an invention changes in the world. Every line stands for something that the simulation really does.
@@ -182,6 +183,9 @@ pub fn gives(k: Tech) -> &'static str {
         Tech::Fertiliser => t("Pola rodzą o wiele więcej.", "Fields yield far more."),
         Tech::Vaccines => t("Zarazy słabną, ludzie żyją dłużej.", "Plagues lose their power and people live longer."),
         Tech::Railways => t("Pociągi wożą ludzi i towary.", "Trains carry people and goods."),
+        Tech::Telegraph => t("Państwo i kupcy sięgają dalej, bunty rzadsze.", "State and merchants reach farther, revolts are rarer."),
+        Tech::Electricity => t("Latarnie na ulicach, szybsza praca i nauka.", "Street lamps, faster work and study."),
+        Tech::Airships => t("Sterowce lecą za góry i morza, a w wojnie zrzucają bomby.", "Airships cross mountains and seas, and drop bombs in war."),
     }
 }
 pub fn biome(b: Biome) -> &'static str { match b { Biome::Deep => t("Głębia", "Deep sea"), Biome::Sea => t("Morze", "Sea"), Biome::Lake => t("Jezioro", "Lake"), Biome::River => t("Rzeka", "River"), Biome::Beach => t("Plaża", "Beach"), Biome::Meadow => t("Łąka", "Meadow"), Biome::Steppe => t("Step", "Steppe"), Biome::Savanna => t("Sawanna", "Savanna"), Biome::Desert => t("Pustynia", "Desert"), Biome::Forest => t("Las", "Forest"), Biome::Taiga => t("Tajga", "Taiga"), Biome::Jungle => t("Dżungla", "Jungle"), Biome::Swamp => t("Bagno", "Swamp"), Biome::Tundra => t("Tundra", "Tundra"), Biome::Rock => t("Skały", "Rock"), Biome::Snow => t("Wieczny śnieg", "Eternal snow"), Biome::Ash => t("Popiół", "Ash") } }
@@ -250,6 +254,19 @@ pub fn tell(e: &Entry) -> (Icon, String) {
             if let Some(p) = p { let p = peril(*p).0; s += &say!(" Przyczyna: {p}.", " Cause: {p}."); }
             s + &toll(*dead)
         }),
+        Fact::AirshipFlew { state, name, from, to, first: true } => (Icon::Airship, say!("Pierwszy sterowiec na świecie wzbija się w powietrze. „{name}” państwa {state} leci z {from} do {to}.", "The first airship in the world takes to the air. The “{name}” of {state} flies from {from} to {to}.")),
+        Fact::AirshipFlew { state, name, from, to, .. } => (Icon::Airship, say!("Nowy sterowiec państwa {state}, „{name}”, leci z {from} do {to}.", "The “{name}”, a new airship of {state}, flies from {from} to {to}.")),
+        Fact::AirshipLost { state, name, near: n, dead, peril: p } => (Icon::Airship, {
+            let p = match p { Peril::War => t("ostrzał z ziemi", "gunfire from the ground"), /* It is the lightning in it that a ship full of gas has to fear. */ Peril::Storm => t("piorun", "lightning"), p => peril(*p).0 };
+            let mut s = say!("Sterowiec „{name}” państwa {state} staje w ogniu i spada.", "The airship “{name}” of {state} catches fire and falls.");
+            if !n.is_empty() { s += &say!(" Miejsce: {n}.", " Near {n}."); }
+            s + &say!(" Przyczyna: {p}.", " Cause: {p}.") + &toll(*dead)
+        }),
+        Fact::AirRaid { by, name, town, dead, ruins } => (Icon::Airship, {
+            let mut s = say!("Sterowiec „{name}” państwa {by} zrzuca bomby na osadę {town}.", "The airship “{name}” of {by} bombs {town}.");
+            if *ruins > 0 { let r = count(*ruins as u64, ["budynek", "budynki", "budynków"], ["building", "buildings"]); s += &say!(" W gruzach: {r}.", " In ruins: {r}."); }
+            s + &toll(*dead)
+        }),
         Fact::PlagueBegan { town } => (Icon::Plague, say!("W osadzie {town} wybucha zaraza.", "A plague breaks out in {town}.")),
         Fact::PlagueEnded { dead } => (Icon::Heart, t("Zaraza wygasa.", "The plague dies down.").to_string() + &toll(*dead)),
         Fact::Famine { town } => (Icon::Food, say!("W osadzie {town} panuje głód.", "Famine in {town}.")),
@@ -296,21 +313,21 @@ pub fn tell(e: &Entry) -> (Icon, String) {
 pub fn mood(f: &Fact) -> Col {
     use crate::ui::{BRASS, MOSS, RUST, SEA, VIOLET};
     match f {
-        Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } | Fact::Contact { friendly: false, .. } => RUST,
+        Fact::War { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::Coup { .. } | Fact::AirRaid { .. } | Fact::Contact { friendly: false, .. } => RUST,
         Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. }
-        | Fact::ClimeBegan { clime: Clime::Cold | Clime::Dry } | Fact::DroughtBegan { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } | Fact::TrainLost { .. } => rgb(0xe08a4a),
+        | Fact::ClimeBegan { clime: Clime::Cold | Clime::Dry } | Fact::DroughtBegan { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } | Fact::TrainLost { .. } | Fact::AirshipLost { .. } => rgb(0xe08a4a),
         Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtEnded { .. } => SEA,
         Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } | Fact::FirstChild { .. } | Fact::FirstHarvest { .. } | Fact::Grown { .. } | Fact::Crowd { .. } => MOSS,
-        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } | Fact::RailOpened { .. } => BRASS,
+        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } | Fact::RailOpened { .. } | Fact::AirshipFlew { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
     }
 }
 /// Filter groups of the chronicle: wars, disasters, people and realms.
 pub fn shelf(f: &Fact) -> u8 {
     match f {
-        Fact::War { .. } | Fact::Peace { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::Revolt { .. } | Fact::TownFreed { .. } => 0,
+        Fact::War { .. } | Fact::Peace { .. } | Fact::Battle { .. } | Fact::TownTaken { .. } | Fact::TownSacked { .. } | Fact::Raid { .. } | Fact::AirRaid { .. } | Fact::Revolt { .. } | Fact::TownFreed { .. } => 0,
         Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::PlagueEnded { .. } | Fact::Exodus { .. } | Fact::Memorial { .. } | Fact::Miracle { .. } | Fact::RiverTurned { .. }
-        | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtBegan { .. } | Fact::DroughtEnded { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } | Fact::TrainLost { .. } => 1,
+        | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtBegan { .. } | Fact::DroughtEnded { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } | Fact::TrainLost { .. } | Fact::AirshipLost { .. } => 1,
         _ => 2,
     }
 }

@@ -219,7 +219,9 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let sea0 = textureSample(t_wave, s_rep, p / 9.0 + vec2(t * 0.011, t * 0.016)).rg; let sea1 = textureSample(t_wave, s_rep, p / 5.3 + vec2(-t * 0.017, t * 0.009)).rg; let sea2 = textureSample(t_wave, s_rep, p / 37.0 + vec2(t * 0.004, -t * 0.003)).rg;
   let flat_ = mix(r0, r1, mixer) * 2.0 - 1.0;
   let open = (sea0 + sea1 + sea2 * 0.8) * 1.0 - 1.4;
-  let calm = 0.35 + 0.65 * sm(0.1, 1.6, d);
+  // A lake among the hills lies stiller than the sea.
+  let inland = sm(0.03, 0.15, w.r);
+  let calm = (0.35 + 0.65 * sm(0.1, 1.6, d)) * mix(1.0, 0.55, inland);
   let q = mix(open * 0.30 * calm, flat_ * 0.20, sm(0.04, 0.22, run));
   let n = normalize(vec3(-q.x, 1.0, -q.y));
   let v = normalize(g.eye.xyz - in.pos);
@@ -239,8 +241,13 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let f = 0.03 + 0.97 * pw(1.0 - max(dot(n, v), 0.0), 5.0);
   col = mix(col, g.fog.rgb * 1.15 + g.sky.rgb * 0.5, sat(f * 1.35));
   let hv = normalize(v + g.sun.xyz);
-  // A river mirrors the sun in smaller pieces than the sea.
-  col += g.sun_col.rgb * shade * (pow(max(dot(n, hv), 0.0), 340.0) * mix(1.7, 0.7, sm(0.02, 0.15, run)));
+  // The sun on the water: a soft sheen around the place where a mirror would show it, and in it small glints on the flanks of
+  // the waves. From afar the glints are too small to be seen one by one and only the sheen is left. Lakes and rivers have less.
+  let sheen = normalize(vec3(-q.x * 0.35, 1.0, -q.y * 0.35));
+  let fleck = textureSample(t_noise, s_rep, p / 1.5 + vec2(-t * 0.031, t * 0.043)).g;
+  let near = sm(0.16, 0.03, g.low.w);
+  let mirror = pow(max(dot(sheen, hv), 0.0), 90.0) * 0.075 + pow(max(dot(n, hv), 0.0), 300.0) * mix(0.09, sm(0.52, 0.80, fleck) * 0.90, near);
+  col += g.sun_col.rgb * shade * mirror * mix(mix(1.0, 0.55, inland), 0.40, sm(0.02, 0.15, run));
   // Glitter where small waves catch the light: around the place where a calm sea would show the sun.
   let sp = textureSample(t_noise, s_rep, p / 3.1 + vec2(t * 0.05, -t * 0.03)).r * textureSample(t_noise, s_rep, p / 2.3 - vec2(t * 0.04, t * 0.05)).r;
   col += (g.sun_col.rgb * shade * pw(hv.y, 14.0) + lamps(p) * 0.3) * sm(0.62, 0.86, sp) * 0.55 * sm(0.09, 0.02, g.low.w) * sm(0.3, 1.2, d);

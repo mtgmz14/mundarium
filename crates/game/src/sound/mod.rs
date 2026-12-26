@@ -54,6 +54,8 @@ pub struct Sound {
     era: u32, fresh: u32, beams: usize,
     /// Trains that stood still in the last picture, and how far the pistons of the nearest one have got.
     stood: Vec<Id>, puff: f32,
+    /// Seconds until the screws of the nearest airship are heard anew.
+    hum: f32,
     tape: Option<look::Wav>, owed: f64,
 }
 impl Sound {
@@ -73,7 +75,7 @@ impl Sound {
         let bank = Arc::new(OnceLock::new());
         if !quiet { let b = bank.clone(); std::thread::Builder::new().name("sounds".into()).spawn(move || { let _ = b.set(Bank::new()); }).ok(); } else { let _ = bank.set(Bank::new()); }
         let zero = Levels { all: -1.0, music: 0.0, air: 0.0, fx: 0.0 };
-        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, stood: vec![], puff: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
+        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, stood: vec![], puff: 0.0, hum: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
     }
     /// True when something would be heard.
     pub fn alive(&self) -> bool { self.on.load(Ordering::Relaxed) }
@@ -117,6 +119,12 @@ impl Sound {
         for t in &f.trains { if !t.stands && self.stood.contains(&t.line) { self.from(ear, t.pos, 85.0, Snd::Whistle, 0.24, 0.94 + 0.05 * (t.culture as u8 as f32), 0.0, 5.0); } }
         self.stood.clear();
         self.stood.extend(f.trains.iter().filter(|t| t.stands).map(|t| t.line));
+        self.hum -= dt;
+        if self.hum <= 0.0 && let Some(a) = f.airships.iter().filter(|a| !a.moored && !a.down).min_by(|a, b| a.pos.distance_squared(ear.at).total_cmp(&b.pos.distance_squared(ear.at))) {
+            let rate = [1.0, 1.10, 0.94, 0.84][a.culture as usize];
+            self.hum = 1.8 / rate;
+            self.from(ear, a.pos, 44.0, Snd::Drone, 0.13 + 0.12 * smooth(0.0, 0.25, a.speed), rate, 0.0, 0.0);
+        }
         let Some(t) = f.trains.iter().filter(|t| t.speed > 0.01).min_by(|a, b| a.pos.distance_squared(ear.at).total_cmp(&b.pos.distance_squared(ear.at))) else { return };
         // In fast time the strokes would run into one another.
         self.puff += (t.speed * stage.pace * YEAR as f32 * 0.9).min(6.5) * dt;
@@ -160,6 +168,8 @@ impl Sound {
                     match k { 0 => { also(Snd::Crow, 0.34, 1.0, 0.4, 0.0); also(Snd::Crow, 0.24, 0.9, 1.7, 2.5); } 1 => also(Snd::Crash, 0.24, 0.62, 0.05, 0.5), 3 => { also(Snd::Steam, 0.40, 0.62, 0.05, 1.0); also(Snd::Gust, 0.24, 0.62, 0.8, 2.5); } _ => also(Snd::Flies, 0.36, 1.0, 0.3, 2.5) }
                 }
                 Fx::Cheer(p) => self.from(ear, p, 40.0, Snd::Cheer, 0.26, 1.0, next(), 1.2),
+                Fx::Shell(_, p, _) => self.from(ear, p, 170.0, Snd::Boom, 0.60, 1.12, 0.5 + next() * 0.4, 0.05),
+                Fx::Burst(p, _) => { self.from(ear, p, 200.0, Snd::Boom, 0.75, 0.82, next(), 0.02); self.from(ear, p, 90.0, Snd::Crash, 0.70, 0.80, next(), 0.25); }
                 Fx::LavaBomb(p, _) => self.from(ear, p, 150.0, Snd::Boom, 0.32, 0.8, next(), 0.22),
                 Fx::Wed(p) => self.from(ear, p, 34.0, Snd::Bell, 0.10, 1.5, next(), 9.0),
                 Fx::Epoch(p, _) => self.from(ear, p, 420.0, Snd::Bell, 0.30, 1.0, 0.0, 6.0),
@@ -178,10 +188,10 @@ impl Sound {
         let best = f.news.iter().filter(|e| e.weight >= 3).max_by_key(|e| e.weight);
         let Some(e) = best else { return };
         let c = match &e.fact {
-            Fact::War { .. } => Chime::War,
+            Fact::War { .. } | Fact::AirRaid { .. } => Chime::War,
             Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::Miracle { .. } => Chime::Peace,
-            Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::DarkAge { .. } | Fact::PlagueBegan { .. } | Fact::TrainLost { .. } => Chime::Loss,
-            Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::RailOpened { .. } => Chime::Rise,
+            Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::DarkAge { .. } | Fact::PlagueBegan { .. } | Fact::TrainLost { .. } | Fact::AirshipLost { .. } => Chime::Loss,
+            Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::RailOpened { .. } | Fact::AirshipFlew { .. } => Chime::Rise,
             _ => return,
         };
         self.news_rest = 9.0;

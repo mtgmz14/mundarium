@@ -92,7 +92,7 @@ impl Camera {
         // Beyond this even the highest mountain is below the line of sight.
         let far = (HIGHEST / plain.tan()).min(self.dist);
         let needed = |p: Vec2| -> f32 {
-            let foot = g.surface(p) + 0.35;
+            let foot = g.surface(p) + 0.35 + self.chest;
             let (mut slope, mut s) = (0.0f32, 0.9);
             while s < far {
                 let q = p + back * s;

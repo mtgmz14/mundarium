@@ -1,5 +1,6 @@
 //! Everything that turns the world into a picture.
 mod afar;
+pub mod airships;
 pub mod cabinet;
 pub mod cam;
 pub mod env;
@@ -12,6 +13,7 @@ pub mod mesh;
 pub mod models;
 pub mod noise;
 pub mod scene;
+pub mod streets;
 pub mod shells;
 pub mod trains;
 pub mod walls;

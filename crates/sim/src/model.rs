@@ -397,4 +397,6 @@ pub enum Fx {
     Hit(Vec2), Arrow(Vec2, Vec2), Shot(Vec2, Vec2), Cannon(Vec2, Vec2), Built(Vec2, f32), Fell(Vec2, u8), Splash(Vec2, f32), Lightning(Vec2), Ignite(Vec2),
     Steam(Vec2), Crash(Vec2, f32), Impact(Vec2, f32), Flash(Vec2, f32), Atom(Vec2, f32), Bless(Vec2, f32, u8), Curse(Vec2, f32, u8), Birth(Vec2), Death(Vec2), Cheer(Vec2), LavaBomb(Vec2, Vec2),
     Tremor(Vec2, f32), Coin(Vec2), Wed(Vec2), Epoch(Vec2, u8), Whirl(Vec2), /** Sleepers and rails are laid. */ Rail(Vec2),
+    /** A bomb falls from an airship above the first place, so high above the sea, onto the second. */ Shell(Vec2, Vec2, f32),
+    /** A hull full of gas strikes the ground. */ Burst(Vec2, f32),
 }

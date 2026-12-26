@@ -19,6 +19,7 @@ use super::Overlay;
 use super::env::Env;
 use super::ground::Ground;
 use super::scene::{Library, Misc, Scene, Sort, Sprite};
+use super::airships::Flyer;
 use super::trains::Piece;
 use crate::pool::{Pool, Split};
 use art::*;
@@ -79,7 +80,7 @@ impl Soft {
         let n = lib.meshes.len();
         let sorts: Vec<Sort> = (0..n).map(|i| lib.sort(i)).collect();
         let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb, Misc::Rock].map(|m| lib.misc(m));
-        let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i) || Piece::ALL.iter().any(|p| p.rolls() && lib.rail(*p) == i)).collect();
+        let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i) || Piece::ALL.iter().any(|p| p.fine() && lib.rail(*p) == i) || Flyer::all().any(|f| lib.flyer(f) == i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();
         let tiles = (0..pool.size()).map(|_| Tile::new()).collect();
@@ -485,12 +486,13 @@ impl Slight<'_> {
     /// Takes a particle if it is small enough.
     fn take(&mut self, s: &Sprite, at: Vec3, light: [f32; 3]) -> bool {
         if s.pic as u8 == crate::gfx::noise::Pic::Shadow as u8 { return self.blot(s, at); }
-        if self.whole { return false; }
+        let line = s.pic as u8 == crate::gfx::noise::Pic::Line as u8;
+        if self.whole && !line { return false; }
         if s.mode > 0.5 && !(1.5..2.5).contains(&s.mode) { return false; }
         // The bright part of a picture is less than half as wide as the whole. A leaf is broader and much shorter.
-        let (wide, long) = if s.pic as u8 == crate::gfx::noise::Pic::Leaf as u8 { if s.mode < 0.5 { (0.48, 0.0) } else { (0.62, 0.33) } } else { (0.385, 0.92) };
+        let (wide, long) = if line { (1.0, 1.0) } else if s.pic as u8 == crate::gfx::noise::Pic::Leaf as u8 { if s.mode < 0.5 { (0.48, 0.0) } else { (0.62, 0.33) } } else { (0.385, 0.92) };
         let half = s.size * self.view.px(at) * wide;
-        if half > 3.0 { return false; }
+        if half > 3.0 && !line { return false; }
         let d = if s.mode < 0.5 { Vec3::ZERO } else { Vec3::from_array(s.dir) * (s.size * s.long * long) };
         let (Some((a, wa)), Some((b, wb))) = (self.view.project(at - d), self.view.project(at + d)) else { return true };
         let d = Dash { a: a.to_array(), b: b.to_array(), z: [1.0 / wa, 1.0 / wb], half: half.max(0.4), light, strength: s.col[3].min(1.0), add: s.add };

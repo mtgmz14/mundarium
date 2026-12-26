@@ -957,3 +957,31 @@ lepszy mur i rozbierała prawdziwy (zostawało 16 z 54 elementów). Teraz każdy
 a początek linii szukany jest też wśród elementów najbardziej wysuniętych. W dwunastu światach, do których wrzuciłem po kilkadziesiąt
 zbędnych kawałków muru na miasto, zostaje 98,8 % właściwych elementów (przedtem 91,6 %). Osada, w której mieszka mniej niż 40 osób,
 nie zaczyna już budować muru od nowa. Trzy testy szukają teraz światów, na których naprawdę mają co sprawdzić, zamiast polegać na dwóch wybranych.
+
+## D145. Co jest po kolejach
+Krytyk miał rację, że po około 200 latach kończą się nowości. Koleje przesuwają ten koniec o sto lat, więc dochodzą jeszcze trzy
+wynalazki, każdy widoczny i każdy ze skutkiem:
+- **Telegraf** (po kolejach): słupy i druty wzdłuż torów. Kupcy znają ceny w 14 miastach w zasięgu 200 kratek zamiast w 9 w
+  zasięgu 130, a dalekie prowincje rzadziej się buntują, bo rozkazy i wieści docierają od razu.
+- **Elektryczność** (po parze, fabrykach i telegrafie): latarnie na brukowanych ulicach, warsztaty wydajniejsze o 40 %, uczeni o
+  25 %, lepszy nastrój w mieście.
+- **Sterowce** (po elektryczności): państwo buduje je na kozłach, od szkieletu po poszycie. Latają nad morzem i górami z towarem i
+  osadnikami, cumują na łące przy mieście, a w czasie wojny zrzucają bomby. Wodór się pali: piorun, ostrzał z ziemi i pożar pod
+  spodem kończą się kulą ognia i szkieletem, który dymi, a potem rdzewieje, aż ludzie go rozbiorą. Piorun gracza trafia w statek,
+  w który się celuje.
+
+Ceny tych wynalazków dobrałem na serii 24 światów. Przy pierwszych nikt nie doczekał się sterowca przed rokiem 400. Teraz pierwszy
+startuje średnio w roku 360, najwcześniej w 323, a w ciągu 400 lat zdąża to zrobić 11 z 24 światów. Udziały ludów, liczba wojen i
+upadków się nie zmieniły (28 / 19 / 29 / 24 % ludzi, żaden lud poniżej 5 %). Format zapisu ma numer 4, a starsze zapisy otwierają się
+bez sterowców.
+
+Statek wznosi się ponad dachy, zanim ruszy, a katedrę i inne wielkie dzieła omija górą. Wysokości budynków zna z tabeli, której
+pilnuje test porównujący ją z modelami. Lecące na zachód trzymają się wyżej niż lecące na wschód, więc nie wpadają na siebie.
+
+## D146. Tylko wyraźna zmiana łączy sąsiednie obrazy terenu
+Od D137 obrazy terenu, przez których granicę przechodzi zmiana, odsłaniają się razem, żeby nie było widać ostrej krawędzi. Liczyła
+się jednak każda zmiana, także trawa wydeptana o ledwo widoczny odcień. W ruchliwym mieście jedna fala pociągała za sobą wszystkie
+obrazy w kadrze i po skoku kamery przez kilkanaście sekund malowało się trzy razy więcej niż w becie 5. Teraz łączą się tylko
+zmiany, które widać: ogień, drogi, wycinka, zebrane pole, przesunięta granica, ruch ziemi. Powolne zmiany, czyli rosnące drzewa i
+wydeptana trawa, czekają na swoją kolej osobno i zbierają się przez 7 sekund zamiast 1,2, bo w każdym obrazie zawsze coś takiego
+się dzieje. Test sprawdza oba przypadki, a liczby są w PERFORMANCE.md.

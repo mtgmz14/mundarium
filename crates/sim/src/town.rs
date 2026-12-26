@@ -201,7 +201,7 @@ impl World {
         self.heal(id, 0.9955);
         let t = &mut self.towns[id];
         let years = t.stock[0] / (pop * RATION);
-        t.mood = (0.42 + 0.30 * smooth(0.0, 0.5, years) - 0.4 * t.hunger + 0.12 * wares.min(1.0) - if rooms < 0 { (0.10 + -rooms as f32 / pop * 0.3).min(0.3) } else { 0.0 } - 0.42 * t.dread + 0.18 * t.awe - 0.22 * weary
+        t.mood = (0.42 + if known.has(Tech::Electricity) { 0.06 } else { 0.0 } + 0.30 * smooth(0.0, 0.5, years) - 0.4 * t.hunger + 0.12 * wares.min(1.0) - if rooms < 0 { (0.10 + -rooms as f32 / pop * 0.3).min(0.3) } else { 0.0 } - 0.42 * t.dread + 0.18 * t.awe - 0.22 * weary
             + if has(Kind::Shrine) { 0.07 } else { 0.0 } + if has(Kind::Monument) { 0.05 } else { 0.0 } + if has(Kind::Wonder) { 0.08 } else { 0.0 } + if t.blessed > now { 0.2 } else { 0.0 } - (sick as f32 / pop * 0.55).min(0.4)).clamp(0.0, 1.0);
         let starving = t.hunger > 0.42 && years < 0.05;
         let tame = t.herd == 0 && pop > 16.0;
@@ -621,6 +621,8 @@ impl World {
         if p.x < edge || p.y < edge || p.x > self.map.w as f32 - edge || p.y > self.map.h as f32 - edge { return false; }
         // Nobody builds on a mountain that is spitting fire. Once it sleeps, its slopes are as good as any.
         if self.hazards.iter().any(|h| matches!(h, Hazard::Volcano { pos, age, r, erupt, .. } if (*age <= 75 || *erupt > 0) && pos.distance(p) < r * 1.15)) { return false; }
+        // Nor below an airship at its mooring.
+        if self.fleet.ships.iter().any(|(_, a)| a.berth.distance(p) < h + 3.3) { return false; }
         let slot = town.slot() as u16;
         let (mut lo, mut hi, mut wet, mut rock) = (f32::MAX, f32::MIN, 0, false);
         for (c, d) in self.map.disc(p, h + 0.95) {
@@ -1058,10 +1060,12 @@ impl World {
         let t = &self.towns[town];
         if self.tick >= t.near_at {
             let (pos, now) = (t.pos, self.tick);
-            let mut v: Vec<(f32, Id)> = self.towns.iter().filter(|(i, _)| *i != town).map(|(i, u)| (u.pos.distance(pos), i)).filter(|x| x.0 < 130.0).collect();
+            // Wherever the telegraph reaches, merchants know what things cost there.
+            let (far, most) = if self.knows(t.state, Tech::Telegraph) { (200.0, 14) } else { (130.0, 9) };
+            let mut v: Vec<(f32, Id)> = self.towns.iter().filter(|(i, _)| *i != town).map(|(i, u)| (u.pos.distance(pos), i)).filter(|x| x.0 < far).collect();
             v.sort_by(|a, b| a.0.total_cmp(&b.0));
             let t = &mut self.towns[town];
-            t.near = v.into_iter().take(9).map(|x| x.1).collect();
+            t.near = v.into_iter().take(most).map(|x| x.1).collect();
             t.near_at = now + YEAR * 3;
         }
         let t = &self.towns[town];

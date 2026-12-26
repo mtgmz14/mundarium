@@ -22,10 +22,13 @@ Wszystkie obrazy to zrzuty z działającej gry na komputerze bez karty graficzne
 
 ## Co tu żyje
 
-- **Świat** z rzekami, klimatem, porami roku, złożami, lasami, stadami i drapieżnikami. Każdy powstaje z ziarna i ustawień.
+- **Świat** z rzekami, klimatem, porami roku, złożami, lasami, stadami i drapieżnikami. Każdy powstaje z ziarna i ustawień, a
+  zaczyna się od pierwszych ognisk albo po 50 lub 100 latach historii.
 - **Ludzie**, każdy z imieniem, wiekiem, cechami, rodziną, zawodem i potrzebami. Osady rosną w miasta, miasta tworzą
   państwa, a te handlują, zawierają pokój, najeżdżają się, buntują i upadają. Pięć epok, od ognisk po przemysł.
 - **Cztery ludy**, które naprawdę żyją inaczej: rolni Halmarowie, koczowniczy Tazgarzy, leśni Yrvenowie i górniczy Skarnowie.
+- **28 wynalazków**, od uprawy ziemi po sterowce. Każdy coś zmienia, a karta państwa mówi co. Pociągi wożą towary i pasażerów po
+  torach, które państwo samo ułożyło, latarnie rozjaśniają ulice, a sterowiec przelatuje nad górami, dopóki nie trafi go piorun.
 - **33 moce** w sześciu grupach: ziemia, życie, łaski, klątwy, żywioły i broń. Działają na świat i na siebie nawzajem:
   ogień się rozchodzi, deszcz go gasi i łamie susze, powódź niszczy pola, a skażenie wygania ludzi.
 - **Wielkie dzieła**, które lud wznosi latami: katedra, kolosalny rumak, drzewo pełne domów i kamienny strażnik.
@@ -72,7 +75,7 @@ Gdy obok programu leży plik `portable.txt`, wszystko trafia do folderu `data` o
 |---|---|
 | przesuwanie | prawy przycisk myszy lub `W` `A` `S` `D` |
 | przybliżanie, obrót | kółko, `Q` i `E` |
-| wybór mieszkańca, osady, zwierzęcia | lewy przycisk |
+| wybór mieszkańca, osady, zwierzęcia, pociągu, sterowca | lewy przycisk |
 | moce | dolny pasek, potem lewy przycisk na świecie; `[` i `]` zmieniają rozmiar |
 | pauza, prędkość | `Spacja`, `1`–`4` |
 | obserwator | `O` |

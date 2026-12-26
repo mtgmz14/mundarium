@@ -207,6 +207,22 @@ impl Builder {
         }
         self
     }
+    /// A long body of gas along the x axis, from `-half` to `half`. `radius` tells how thick it is at a place between -1 and 1, and
+    /// `paint` its colour there, for each of the `n` strips that run from end to end. Its underside is a little darker.
+    pub fn skin(&mut self, half: f32, rings: usize, n: usize, radius: impl Fn(f32) -> f32, paint: impl Fn(f32, usize) -> (u32, u8)) -> &mut Self {
+        use std::f32::consts::{PI, TAU};
+        let at = |k: usize| -(k as f32 / rings as f32 * PI).cos();
+        let step = 0.004;
+        let slope = |u: f32| { let (a, b) = ((u - step).max(-1.0), (u + step).min(1.0)); (radius(b) - radius(a)) / ((b - a) * half) };
+        let point = |k: usize, j: usize| { let (u, a) = (at(k), j as f32 / n as f32 * TAU); let r = radius(u); (vec3(u * half, a.sin() * r, a.cos() * r), vec3(-slope(u).clamp(-6.0, 6.0), a.sin(), a.cos()).normalize(), 0.90 + 0.10 * (a.sin() * 1.6).clamp(-1.0, 1.0)) };
+        for k in 0..rings { for j in 0..n {
+            self.col(paint((at(k) + at(k + 1)) * 0.5, j));
+            let [a, b, c, d] = [point(k, j), point(k + 1, j), point(k + 1, j + 1), point(k, j + 1)];
+            if radius(at(k + 1)) > 1e-3 { self.smooth([a.0, b.0, c.0], [a.1, b.1, c.1], [a.2, b.2, c.2]); }
+            if radius(at(k)) > 1e-3 { self.smooth([a.0, c.0, d.0], [a.1, c.1, d.1], [a.2, c.2, d.2]); }
+        } }
+        self
+    }
     pub fn cyl(&mut self, c: Vec3, r0: f32, r1: f32, h: f32, n: usize) -> &mut Self { self.lathe(c, n, &[(r0, 0.0), (r1, h)], true); if r1 > 0.01 { self.lathe(c, n, &[(r1, h), (0.0, h)], false); } self }
     pub fn dome(&mut self, c: Vec3, r: f32, h: f32, n: usize) -> &mut Self { let p: Vec<(f32, f32)> = (0..=4).map(|i| { let a = i as f32 / 4.0 * std::f32::consts::FRAC_PI_2; (r * a.cos(), h * a.sin()) }).collect(); self.lathe(c, n, &p, true) }
     /// Soft lump, for foliage and bodies. Lower parts are darker, which reads as depth.

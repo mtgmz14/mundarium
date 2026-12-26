@@ -807,13 +807,14 @@ impl World {
         let clever = if self.people[id].is(tr::CLEVER) { 1.4 } else { 1.0 };
         let skarn = if self.people[id].culture == Culture::Skarn { 1.4 } else { 1.0 };
         let factory = { let g = self.people[id].goal; self.buildings.get(g).is_some_and(|b| b.kind == Kind::Factory) };
-        let k = if factory { 2.6 } else { 1.0 };
+        // With lamps and motors in the workshops the day has more hours.
+        let k = if factory { 2.6 } else { 1.0 } * if known.has(Tech::Electricity) { 1.4 } else { 1.0 };
         match self.people[id].job {
             Job::Smith => { let t = &mut self.towns[town]; if t.stock[Good::Ore as usize] >= 1.2 * k { t.stock[Good::Ore as usize] -= 1.2 * k; t.stock[Good::Tools as usize] += 1.0 * k * skarn * clever; self.people[id].purse += 0.5 * skarn; } }
             Job::Artisan => { let t = &mut self.towns[town]; if t.stock[Good::Wood as usize] >= 0.4 * k { t.stock[Good::Wood as usize] -= 0.4 * k; t.stock[Good::Wares as usize] += 1.1 * k * clever * (1.0 + 0.2 * known.epoch() as f32); self.people[id].purse += 0.4; } }
             Job::Scholar => {
                 let inspired = if self.towns[town].inspired > self.tick { 2.5 } else { 1.0 };
-                if let Some(s) = self.states.get_mut(state) { s.study += 1.0 * clever * inspired * if known.has(Tech::Printing) { 1.5 } else { 1.0 }; }
+                if let Some(s) = self.states.get_mut(state) { s.study += 1.0 * clever * inspired * if known.has(Tech::Printing) { 1.5 } else { 1.0 } * if known.has(Tech::Electricity) { 1.25 } else { 1.0 }; }
                 // Once in a generation a mind outshines its age.
                 if self.people[id].is(tr::CLEVER) && self.people[id].renown < 30 && self.rng.chance(0.0006 * inspired) { self.genius(id); }
             }

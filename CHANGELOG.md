@@ -1,7 +1,17 @@
 # Changelog / Historia zmian
 
-## Next / Następna
+## 0.9.0-beta.6
 
+- What comes after the railways: the telegraph with its poles and wires, electric light in the streets, and airships that carry
+  goods and settlers over seas and mountains and bombs in a war. Lightning, gunfire and burning houses set them on fire. Click on
+  one to follow it. / Co jest po kolejach: telegraf ze słupami i drutami, elektryczne światło na ulicach i sterowce, które nad
+  morzem i górami wożą towary i osadników, a w czasie wojny bomby. Piorun, ostrzał i pożar pod spodem kończą się ogniem.
+  Kliknięcie pozwala lecieć za sterowcem.
+- With a graphics card the sun no longer covers the sea and lakes with white patches at noon. / Na karcie graficznej słońce w
+  południe nie zasypuje już morza i jezior białymi plamami.
+- Without a graphics card the ground is painted only when something on it has visibly changed, which leaves more of the
+  processor to everything else. / Bez karty graficznej grunt maluje się tylko wtedy, gdy coś się na nim widocznie zmieni, więc
+  reszta gry ma więcej procesora dla siebie.
 - Railways: in the age of steam a state joins its towns with rails, viaducts and stations. Trains carry goods and passengers,
   people wait at the crossing until they have passed, enemies tear up the track, and a bomb or a whirlwind can take a whole
   train. Click on one to follow it. / Kolej: w Epoce Pary państwo łączy swoje miasta torami, wiaduktami i dworcami. Pociągi

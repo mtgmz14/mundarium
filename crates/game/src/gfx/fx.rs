@@ -1,11 +1,13 @@
 //! Everything that burns, blows, falls and glows. Works out from the snapshot and from a short list of recent happenings which
 //! pictures to show; both renderers read the same list. Nearly nothing is remembered between frames: a puff of smoke is a function
 //! of its place, its number and the clock, so a pause freezes an explosion in the air.
+use super::airships;
 use super::cam::View;
 use super::ground::Ground;
 use super::noise::Pic;
 use super::scene::*;
 use glam::{Vec2, Vec3, vec2, vec3};
+use mundarium_sim::air::KEEL;
 use mundarium_sim::culture::Culture;
 use mundarium_sim::map::Tree;
 use mundarium_sim::model::{Cloud, Hazard, Kind, Sky};
@@ -57,12 +59,13 @@ impl Fx {
                 Event::Hit(_) => 0.35, Event::Arrow(..) => 0.45, Event::Shot(..) => 0.9, Event::Cannon(..) => 2.4, Event::Built(..) => 1.1, Event::Fell(..) => 1.0, Event::Splash(..) => 0.9,
                 Event::Lightning(_) => 0.70, Event::Ignite(_) => 0.7, Event::Steam(_) => 1.7, Event::Crash(..) => 1.8, Event::Impact(..) => 12.0, Event::Flash(..) => 8.5, Event::Atom(..) => 36.0,
                 Event::Bless(_, _, k) => [2.8, 3.0, 4.4, 4.6, 5.0, 6.5, 3.0, 3.4][*k as usize & 7], Event::Curse(_, _, k) => [5.6, 3.4, 5.6, 5.2][*k as usize & 3], Event::Birth(_) => 1.4, Event::Death(_) => 1.5, Event::Cheer(_) => 1.9, Event::LavaBomb(..) => 2.9, Event::Tremor(..) => 0.9, Event::Coin(_) => 0.7,
-                Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Rail(_) => 0.9, Event::Whirl(_) => continue,
+                Event::Wed(_) => 2.0, Event::Epoch(..) => 4.0, Event::Rail(_) => 0.9, Event::Shell(..) => 2.4, Event::Burst(..) => 7.0, Event::Whirl(_) => continue,
             };
             match e {
                 Event::Tremor(p, k) => self.quakes.push((*p, *k, self.clock)),
                 Event::Impact(p, r) => { self.flash = self.flash.max(1.1); self.quakes.push((*p, 0.5 + r * 0.22, self.clock)); }
                 Event::Flash(p, r) => { self.flash = self.flash.max(0.55); self.quakes.push((*p, 0.35 + r * 0.05, self.clock)); }
+                Event::Burst(p, r) => { self.flash = self.flash.max(0.30); self.quakes.push((*p, 0.25 + r * 0.10, self.clock)); }
                 Event::Atom(p, _) => { self.flash = 5.0; self.quakes.push((*p, 2.2, self.clock)); }
                 Event::Lightning(_) => self.flash = self.flash.max(0.34),
                 _ => {}
@@ -122,6 +125,7 @@ impl Fx {
         fires(&mut b, s);
         chimneys(&mut b, s);
         wounded(&mut b, s);
+        torches(&mut b, s);
         for z in &s.frame.hazards { hazard(&mut b, s, z); }
         mist(&mut b, s);
         marches(&mut b, s);
@@ -546,6 +550,36 @@ fn stack(b: &mut Brush, p: Vec3, px: f32, seed: i32) {
         let tone = lerp(0.055, 0.24, f) * (0.85 + 0.3 * g);
         b.puff(q, size, vec3(tone * 1.04, tone, tone * 0.97), a, turn, f * (e - 0.5) * 2.0);
         if px > 9.0 { let tone = tone * 1.9 + 0.05; b.puff(q + b.sun * size * 0.42, size * 0.66, vec3(tone * 1.03, tone, tone * 0.95), a * 0.42, turn + 1, f * (g - 0.5) * 2.0); }
+    }
+}
+/// Airships on fire: flames along the hull, and smoke that stays behind it.
+fn torches(b: &mut Brush, s: &Shot) {
+    for a in s.frame.airships.iter().filter(|a| a.down) {
+        let p = airships::pose(a, s.alpha, s.clock, |q| s.view.wide_px(q));
+        if !b.view.sees(p.at, 16.0) { continue; }
+        let seed = a.id.0 as i32 * 13;
+        for (i, q) in airships::burning(&p, a.id.0).into_iter().enumerate() {
+            let k = i as i32;
+            if k % 2 == 0 { smoke(b, q + Vec3::Y * 0.5, 0.45, 2.1, 7.0, 0.26, 0.10, 0.80, 8, seed + k, 1.0); }
+            flames(b, q, 1.15, 1.0, 4, seed + k, 1.0);
+        }
+        b.glow(p.at, 5.5, vec3(2.4, 0.95, 0.25), 0.7);
+        b.lamp(vec2(p.at.x, p.at.z), 11.0, vec3(1.5, 0.62, 0.18) * (0.85 + 0.15 * (b.t * 9.0).sin()));
+    }
+    // What has come down burns out, and smokes for a while.
+    for w in &s.frame.wrecks {
+        let (hot, warm) = (smooth(150.0, 50.0, w.age), smooth(520.0, 140.0, w.age));
+        if warm <= 0.0 { continue; }
+        let mid = b.land(w.pos);
+        if !b.view.sees(mid, 12.0) { continue; }
+        let seed = (w.pos.x * 7.0) as i32 * 31 + (w.pos.y * 7.0) as i32;
+        for k in 0..5 {
+            let p = w.pos + w.dir * ((k as f32 - 2.0) * 1.45 + (h(seed, k, 731) - 0.5) * 0.6);
+            let at = b.land(p) + Vec3::Y * 0.25;
+            if hot > 0.05 { flames(b, at, 0.95 * hot, hot, 3, seed + k, 1.0); }
+            if k % 2 == 0 { smoke(b, at + Vec3::Y * 0.4, 0.34, 1.5, 6.0, 0.13, 0.09, 0.72 * warm, 8, seed + k, 1.0); }
+        }
+        if hot > 0.05 { b.glow(mid + Vec3::Y * 0.6, 4.2, vec3(2.4, 0.95, 0.25), 0.6 * hot); b.lamp(w.pos, 9.0, vec3(1.4, 0.58, 0.17) * hot * (0.85 + 0.15 * (b.t * 9.0).sin())); }
     }
 }
 fn fires(b: &mut Brush, s: &Shot) {
@@ -1442,6 +1476,26 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             if u < 1.0 { b.streak(at((u - 0.06).max(0.0)), at(u), 0.05, vec3(0.10, 0.09, 0.09), 0.95, false); }
             else { let t = t - 0.6; b.fireball(c + Vec3::Y * 0.1, 0.45, t, 1.7, 5, seed); b.debris(c, 0.7, t, 6, seed); }
         }
+        Event::Shell(p, q, high) => {
+            /// Seconds until it strikes, as long as in the simulation at its own pace.
+            const DROP: f32 = 0.5;
+            let c = b.land(q);
+            let from = vec3(p.x, high - KEEL + 0.1, p.y);
+            if !b.view.sees(from.lerp(c, 0.5), from.distance(c) * 0.5 + 2.5) || b.view.wide_px(c) < 3.0 { return; }
+            if t < DROP {
+                // It goes on ahead and falls faster and faster.
+                let at = |f: f32| vec3(lerp(from.x, c.x, f), lerp(from.y, c.y, f * f), lerp(from.z, c.z, f));
+                b.streak(at((t / DROP - 0.10).max(0.0)), at(t / DROP), 0.075, vec3(0.05, 0.05, 0.06), 0.95, false);
+                return;
+            }
+            let t = t - DROP;
+            if t < 0.16 { b.put(Sprite::new(c + Vec3::Y * 0.3, 2.2 * (1.0 - t * 2.5), vec3(9.0, 6.5, 3.2), 1.0 - t / 0.16, Pic::Glow).light()); b.glint(c + Vec3::Y * 0.4, 7.0, vec3(3.4, 2.2, 1.0) * (1.0 - t / 0.16)); }
+            if b.wet(q) { b.fountain(c, 0.55, t, 1.7, seed); return; }
+            b.fireball(c + Vec3::Y * 0.15, 0.70, t, 1.8, 8, seed);
+            b.debris(c, 0.95, t, 9, seed);
+            b.sparks(c + Vec3::Y * 0.2, 1.6, t, 0.9, 10, seed, vec3(6.0, 3.0, 0.9));
+            b.dust(q, 0.6 + 1.5 * (t / 1.9).sqrt(), 0.35 + 0.5 * t, vec3(0.50, 0.44, 0.37), 0.42 * (1.0 - t / 1.9).max(0.0), 9, seed, 0.1);
+        }
         Event::Built(p, r) => if near(b, p, 7.0).is_some() {
             b.dust(p, r * (0.7 + 0.7 * f), 0.22 + 0.40 * f, vec3(0.74, 0.66, 0.54), 0.42 * (1.0 - f), 9, seed, 0.0);
             for i in 0..7 { let a = h(seed, i, 681) * TAU; let q = b.land(p + vec2(a.cos(), a.sin()) * r * 0.9) + Vec3::Y * (0.4 + 1.6 * f); b.put(Sprite::new(q, 0.07, vec3(4.0, 3.0, 1.3), 0.8 * smooth(0.0, 0.2, f) * (1.0 - f), Pic::Star).light()); }
@@ -1506,6 +1560,16 @@ fn event(b: &mut Brush, s: &Shot, l: &Live, t: f32) {
             b.sparks(at + Vec3::Y * 0.3, q * 2.0, t, 1.0, 24, seed, vec3(8.0, 4.0, 1.0));
             let k = smooth(0.3, 1.4, t) * smooth(l.life, l.life * 0.4, t);
             if k > 0.0 { b.plume(at, [q * 0.50, q * 1.00], q * 3.8, (t, 0.6), vec3(0.30, 0.285, 0.275), 0.92 * k, 24, seed); }
+        }
+        // The gas goes up at once and rises as a ball of fire, the hull smokes on.
+        Event::Burst(p, r) => {
+            let at = b.land(p);
+            if t < 0.4 { b.put(Sprite::new(at + Vec3::Y * r * 0.5, r * 2.8 * (1.0 - t), vec3(10.0, 6.8, 3.6), (1.0 - t / 0.4).powi(2), Pic::Glow).light()); }
+            b.fireball(at + Vec3::Y * (0.5 + 1.1 * t.min(2.6)), r * 0.62, t, 2.8, 12, seed);
+            b.sparks(at + Vec3::Y * 0.5, r * 1.3, t, 1.2, 20, seed, vec3(8.0, 4.4, 1.2));
+            b.debris(at, r * 0.8, t, 12, seed);
+            let k = smooth(0.3, 1.4, t) * smooth(l.life, l.life * 0.45, t);
+            if k > 0.0 { b.plume(at, [r * 0.24, r * 0.62], r * 3.2, (t, 0.8), vec3(0.11, 0.10, 0.10), 0.88 * k, 20, seed); }
         }
         Event::Atom(p, r) => mushroom(b, p, r, t, l.life, seed),
         Event::Bless(p, r, kind) => bless(b, s, p, r, kind, t, l.life, seed),

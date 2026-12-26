@@ -21,7 +21,7 @@ pub fn apart(a: usize, b: usize) -> f32 {
     ((((512 + warm) * d[0]) >> 8) as f32 + (4 * d[1]) as f32 + (((767 - warm) * d[2]) >> 8) as f32).sqrt()
 }
 /// Study needed for an idea of each age.
-const COST: [f32; EPOCHS] = [48.0, 230.0, 800.0, 2200.0, 5200.0];
+const COST: [f32; EPOCHS] = [48.0, 230.0, 800.0, 2200.0, 4600.0];
 /// People needed to keep an age going.
 const KEEPERS: [f32; EPOCHS] = [0.0, 26.0, 70.0, 140.0, 240.0];
 pub const WEAPON: [f32; EPOCHS] = [1.0, 1.3, 1.7, 2.1, 2.7];
@@ -131,6 +131,7 @@ impl World {
         self.act(id);
         self.explore(id);
         self.plan_rails(id);
+        self.plan_air(id);
     }
 
     // ---- rulers ------------------------------------------------------------------------------------------
@@ -274,11 +275,13 @@ impl World {
             let home = self.towns.get(self.states[id].capital).map_or(0, |t| self.land[self.map.cell(t.pos)]);
             let isle = shore && self.land.iter().filter(|&&l| l == home).count() < self.map.len() / 9;
             let taste = |t: &TechInfo| t.taste[culture] * if isle && matches!(t.tech, Tech::Sailing | Tech::Navigation) { 4.0 } else { 1.0 };
-            let open: Vec<(&TechInfo, f32)> = TECHS.iter().filter(|t| !known.has(t.tech) && (t.epoch == 0 || known.count(t.epoch - 1) >= 4)).map(|t| (t, taste(t) * COST[t.epoch as usize] * t.cost / self.price_of(id, t) / (1.0 + t.epoch as f32 * 0.8))).collect();
+            let open: Vec<(&TechInfo, f32)> = TECHS.iter().filter(|t| !known.has(t.tech) && (t.epoch == 0 || known.count(t.epoch - 1) >= 4) && t.tech.needs().iter().all(|&n| known.has(n))).map(|t| (t, taste(t) * COST[t.epoch as usize] * t.cost / self.price_of(id, t) / (1.0 + t.epoch as f32 * 0.8))).collect();
             let sum: f32 = open.iter().map(|o| o.1 * o.1).sum();
             if sum <= 0.0 { return; }
             let mut x = self.rng.f() * sum;
             for (t, w) in &open { x -= w * w; if x <= 0.0 { self.states[id].learning = Some(t.tech); break; } }
+            // What has been thought about other things, and for want of anything to find out, helps only so far.
+            if let Some(t) = self.states[id].learning { let most = self.price_of(id, &TECHS[t as usize]) * 0.5; let s = &mut self.states[id]; s.study = s.study.min(most); }
         }
         let Some(t) = self.states[id].learning else { return };
         let info = &TECHS[t as usize];
@@ -677,9 +680,9 @@ impl World {
         let lead = self.people.get(s.leader).map_or(0, |p| p.traits);
         let cap = s.capital == id;
         let dist = self.towns.get(s.capital).map_or(0.0, |c| c.pos.distance(t.pos));
-        let reach = s.culture.traits().reach * (1.0 + s.epoch as f32 * 0.16 + if s.known.has(Tech::Law) { 0.2 } else { 0.0 } + if s.known.has(Tech::Railways) { 0.35 } else { 0.0 });
+        let reach = s.culture.traits().reach * (1.0 + s.epoch as f32 * 0.16 + if s.known.has(Tech::Law) { 0.2 } else { 0.0 } + if s.known.has(Tech::Railways) { 0.35 } else { 0.0 } + if s.known.has(Tech::Telegraph) { 0.25 } else { 0.0 });
         let over = ((s.towns.len() as f32 - reach) / reach).max(0.0) * 0.55;
-        let far = smooth(40.0, 130.0, dist) * 0.20;
+        let far = smooth(40.0, 130.0, dist) * if s.known.has(Tech::Telegraph) { 0.12 } else { 0.20 };
         let alien = if t.culture != s.culture { 0.32 } else { 0.0 } + foreign * 0.08;
         let pop = t.people.len() as f32;
         let guard = (t.jobs[Job::Soldier as usize] as f32 / pop * 2.5).min(0.14);

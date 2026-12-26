@@ -133,19 +133,19 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
         let told = w.chronicle.entries.iter().filter_map(|e| if let Fact::Havoc { peril: Peril::Quake, ruins, .. } = e.fact { Some(ruins) } else { None }).max().unwrap_or(0);
         let counted: u32 = w.lore.losses.iter().map(|l| l.ruins).sum();
         assert!((told + counted) as usize >= n - left && (left == n || told > 0), "{} houses are gone, the chronicle knows of {told}, {counted} are being counted", n - left);
-        // The rubble stays for a while, but not where people live.
-        let rubble = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).count();
-        let ruins = rubble(&w);
+        // The rubble stays for a while, but not where people live. Houses that fall into decay later are none of it.
+        let rubble: Vec<Id> = w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 22.0).map(|x| x.0).collect();
         run(&mut w, YEAR * 8);
         let people = w.towns.get(id).map_or(0, |t| t.people.len());
-        println!("{} of {n} buildings gone, {ruins} ruins, {} eight years later, {people} people", n - left, rubble(&w));
-        all += n; gone += n - left; fresh += ruins;
-        // Where nobody is left the houses themselves have become ruins by then.
-        if people == 0 { empty += 1; } else { later += rubble(&w); }
+        let still = rubble.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin > 0)).count();
+        println!("{} of {n} buildings gone, {} ruins, {still} of them eight years later, {people} people", n - left, rubble.len());
+        all += n; gone += n - left; fresh += rubble.len();
+        // Where nobody is left nobody clears it away.
+        if people == 0 { empty += 1; } else { later += still; }
     }
     assert!(empty <= 2, "{empty} of twelve towns died out within eight years");
     assert!(gone * 5 >= all, "only {gone} of {all} buildings gave way");
-    assert!(fresh * 4 >= gone && fresh >= 12 && later * 3 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
+    assert!(fresh * 4 >= gone && fresh >= 12 && later * 4 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
 }
 /// Whoever lights a fire that cannot last is told why.
 #[test]

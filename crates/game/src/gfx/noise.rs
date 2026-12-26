@@ -33,7 +33,7 @@ pub const SHEET: usize = 512;
 pub const CELL: usize = SHEET / 4;
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pic { Glow, Smoke, Flame, Spark, Ring, Foam, Flake, Cloud, Smoke2, Cloud2, Star, Shadow, Splash, Leaf, Mist, Dust }
+pub enum Pic { Glow, Smoke, Flame, Spark, Ring, Foam, Flake, Cloud, Smoke2, Cloud2, Star, Shadow, Splash, Leaf, Mist, Dust, /** A plain thin line; it has no place in the sheet. */ Line }
 
 /// How dark a soft shadow is at a share `r` of the way from its middle to its edge.
 pub fn blot(r: f32) -> f32 { smooth(1.0, 0.15, r) * 0.75 }

@@ -25,6 +25,9 @@ const SIDE: usize = CHUNK * FINE;
 const TOPE: usize = SIDE.trailing_zeros() as usize;
 /// For how many seconds slow changes of the land are gathered.
 const PATIENCE: f32 = 1.2;
+/// The same for what changes so slowly that nobody sees it happen: trees that grow, grass that is trodden down. Something of
+/// that kind changes in every picture all the time, and laying it once is cheaper than laying it six times.
+const DRIFT: f32 = 7.0;
 /// For how many seconds more the coarse pictures of places out of sight may lag behind.
 const STALE: f32 = 8.0;
 /// So many pictures get new light often enough while years go by in seconds.
@@ -43,7 +46,7 @@ struct Part { rect: [usize; 4], row: usize, id: u32, next: u32 }
 fn around(a: Option<[usize; 4]>, b: [usize; 4]) -> [usize; 4] { a.map_or(b, |a| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) }
 
 #[derive(Default)]
-struct Pic { part: Option<Part>, lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** The part that is painted, but laid only in the next light: it will be shown together with that. */ ahead: Option<[usize; 4]>, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
+struct Pic { part: Option<Part>, lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** The part of it that has changed so much that everybody sees where it ends. */ bold: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** The part that is painted, but laid only in the next light: it will be shown together with that. */ ahead: Option<[usize; 4]>, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
 
 /// A part of a picture: which one, and where it lies on the land.
 type Place = (u16, [f32; 4]);
@@ -69,7 +72,9 @@ impl Pic {
         [x + r[0] as f32 / t, z + r[1] as f32 / t, x + r[2] as f32 / t, z + r[3] as f32 / t]
     }
     /// The next light will not come, or came without this picture: what has been painted for it has yet to be shown.
-    fn fall_back(&mut self) { if let Some(r) = self.ahead.take() { self.dirty = Some(around(self.dirty, r)); } }
+    fn fall_back(&mut self) { if let Some(r) = self.ahead.take() { self.soil(r); } }
+    /// A part has to be painted again, and may look very different.
+    fn soil(&mut self, r: [usize; 4]) { self.dirty = Some(around(self.dirty, r)); self.bold = Some(around(self.bold, r)); }
 }
 
 /// A square of land to draw with a picture that covers it. Place and size in cells, `n` squares along each side.
@@ -252,7 +257,7 @@ impl Land {
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
-        for s in &mut self.slots { (s.full, s.busy, s.lit_id, s.next_id, s.used, s.shown, s.dirty, s.ahead, s.wave, s.held, s.part) = (false, false, 0, 0, 0, 0, None, None, false, false, None); }
+        for s in &mut self.slots { (s.full, s.busy, s.lit_id, s.next_id, s.used, s.shown, s.dirty, s.bold, s.ahead, s.wave, s.held, s.part) = (false, false, 0, 0, 0, 0, None, None, None, false, false, None); }
         self.wave.clear();
         // Places of the old world may not exist in the new one.
         (self.index, self.bounds, self.items, self.wanted, self.moved) = (vec![], vec![], vec![], vec![], vec![]);
@@ -303,8 +308,8 @@ impl Land {
             g.renew();
         }
         let mut jumps = 0;
-        for (i, cells, how) in g.fresh() {
-            let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else { PATIENCE };
+        for (i, cells, bold, how) in g.fresh() {
+            let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else if how & BOLD != 0 { PATIENCE } else { DRIFT };
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
             let was = self.bounds[i];
             if how & MOVED != 0 && self.measure(g, i, cx, cz) {
@@ -319,14 +324,15 @@ impl Land {
             }
             // Smallest box around the changed cells among those inside a frame, and two more cells on every side: what a cell is
             // made of shows a little beyond it, too.
-            let inside = |x0: i32, z0: i32, x1: i32, z1: i32| -> Option<[f32; 4]> {
+            let inside = |cells: &Cells, x0: i32, z0: i32, x1: i32, z1: i32| -> Option<[f32; 4]> {
                 let c = |v: i32| v.clamp(0, CHUNK as i32) as usize;
                 let row = ((1u32 << c(x1)) - (1u32 << c(x0)).min(1u32 << c(x1))) as u16;
                 let (mut first, mut last, mut all) = (CHUNK, 0, 0u16);
                 for (v, bits) in cells.iter().enumerate().take(c(z1)).skip(c(z0)) { let b = bits & row; if b != 0 { first = first.min(v); last = v + 1; all |= b; } }
                 (all != 0).then(|| [(cx + all.trailing_zeros() as usize) as f32 - 2.0, (cz + first) as f32 - 2.0, (cx + CHUNK - all.leading_zeros() as usize) as f32 + 2.0, (cz + last) as f32 + 2.0])
             };
-            let Some([x0, z0, x1, z1]) = inside(0, 0, CHUNK as i32, CHUNK as i32) else { continue };
+            let Some([x0, z0, x1, z1]) = inside(&cells, 0, 0, CHUNK as i32, CHUNK as i32) else { continue };
+            let plain = bold != [0; CHUNK];
             for lv in 0..LEVELS {
                 let (s, t) = (span(lv), texels(lv));
                 let cols = Self::cols(g, lv);
@@ -336,12 +342,15 @@ impl Land {
                     if k == NONE { continue; }
                     let (ox, oz) = ((tx * s) as f32, (tz * s) as f32);
                     let (px, pz) = ((tx * s) as i32 - cx as i32, (tz * s) as i32 - cz as i32);
-                    let Some([x0, z0, x1, z1]) = inside(px - 2, pz - 2, px + s as i32 + 2, pz + s as i32 + 2) else { continue };
-                    let q = |v: f32| (v * t).clamp(0.0, LAND as f32) as usize;
-                    let r = [q(x0 - ox), q(z0 - oz), (q(x1 - ox) + 1).min(LAND), (q(z1 - oz) + 1).min(LAND)];
+                    let part = |cells: &Cells| inside(cells, px - 2, pz - 2, px + s as i32 + 2, pz + s as i32 + 2).map(|[x0, z0, x1, z1]| {
+                        let q = |v: f32| (v * t).clamp(0.0, LAND as f32) as usize;
+                        [q(x0 - ox), q(z0 - oz), (q(x1 - ox) + 1).min(LAND), (q(z1 - oz) + 1).min(LAND)]
+                    });
+                    let Some(r) = part(&cells) else { continue };
                     let s = &mut self.slots[k as usize];
                     s.due = if s.dirty.is_some() { s.due.min(due) } else { due };
                     s.dirty = Some(around(s.dirty, r));
+                    if plain && let Some(r) = part(&bold) { s.bold = Some(around(s.bold, r)); }
                 } }
             }
         }
@@ -659,11 +668,13 @@ impl Land {
         if !self.heaved && (self.swift || soon && !self.stirred && self.stay < 3.0) { return; }
         let (frame, clock) = (self.frame, self.clock);
         // What crosses from one picture to the next comes with both at once, even if the turn of one has not come yet. Until then
-        // it would end in a sharp edge between them.
+        // it would end in a sharp edge between them. Grass that is trodden down a little shows no edge: if it counted, a wave
+        // would carry every picture of a busy town with it.
         let (mut first, mut late) = (vec![], vec![]);
         for (k, s) in self.slots.iter().enumerate() {
-            let Some(r) = s.dirty.filter(|_| s.full && s.shown == frame) else { continue };
-            if s.due <= clock { self.wave.push(k as u16); first.push((k as u16, s.on_land(r))); } else { late.push((k as u16, s.on_land(r))); }
+            if s.dirty.is_none() || !s.full || s.shown != frame { continue; }
+            let bold = s.bold.map(|r| (k as u16, s.on_land(r)));
+            if s.due <= clock { self.wave.push(k as u16); first.extend(bold); } else { late.extend(bold); }
         }
         if self.wave.is_empty() { return; }
         self.wave.append(&mut joined(first, &late));
@@ -692,7 +703,7 @@ impl Land {
         for k in std::mem::take(&mut self.wave) {
             let s = &mut self.slots[k as usize];
             if s.held { std::mem::swap(&mut s.lit, &mut s.hold); }
-            if s.full && let Some(p) = s.part.take() { s.dirty = Some(around(s.dirty, p.rect)); }
+            if s.full && let Some(p) = s.part.take() { s.soil(p.rect); }
             (s.wave, s.held) = (false, false);
             keep(&mut self.spare, std::mem::take(&mut s.hold));
         }
@@ -705,7 +716,7 @@ impl Land {
         let (frame, mut first, mut late) = (self.frame, vec![], vec![]);
         for (k, s) in self.slots.iter().enumerate().filter(|(_, s)| s.full && s.next_id == id && s.shown + 2 > frame && s.lv >= 2) {
             if let Some(r) = s.ahead { first.push((k as u16, s.on_land(r))); }
-            if let Some(r) = s.dirty { late.push((k as u16, s.on_land(r))); }
+            if let Some(r) = s.bold { late.push((k as u16, s.on_land(r))); }
         }
         let again = joined(first, &late);
         for &k in &again { let s = &mut self.slots[k as usize]; (s.next_id, s.due) = (0, 0.0); }
@@ -889,7 +900,7 @@ impl Land {
             let whole = !s.full || self.now.as_ref().is_some_and(|m| m.light.id != s.lit_id || Self::dull(&m.light, g, lv, tx, tz, s.fine));
             // A picture put aside before the light has changed has to be begun again.
             let now_id = self.now.as_ref().map_or(0, |m| m.light.id);
-            if let Some(p) = s.part.take_if(|p| p.id != now_id || s.full && whole) && s.full { s.dirty = Some(around(s.dirty, p.rect)); s.hold.clear(); }
+            if let Some(p) = s.part.take_if(|p| p.id != now_id || s.full && whole) && s.full { s.soil(p.rect); s.hold.clear(); }
             if s.part.is_none() && !whole && (s.dirty.is_none() || s.held || s.shown == frame && !s.wave) { continue; }
             let left = s.part.map(|p| [p.rect[0], p.row, p.rect[2], p.rect[3]]);
             let soiled = if left.is_some() { part(left) } else if s.full { part(s.dirty) } else { 1.0 };
@@ -913,6 +924,7 @@ impl Land {
             } else {
                 // What waits for the next light has to be laid in that of now as well.
                 let ahead = s.ahead.take().filter(|_| !whole);
+                s.bold = None;
                 if !s.full { s.dirty = None; } else if let Some(r) = s.dirty.take() { d.rect = around(ahead, r); } else { d.rect = [0; 4]; }
                 d.rows[0] = d.rect[1];
                 if whole { d.both = false; } else { d.lit = self.spare.pop().unwrap_or_default(); d.lit.clone_from(&s.lit); d.both = true; }
@@ -937,7 +949,7 @@ impl Land {
                 let mut d = desk(k, Job::Relight);
                 if !s.wave && s.due + wait <= self.clock && let Some(r) = s.dirty {
                     let more = self.cost[0] * part(Some(r));
-                    if self.cost[1] + more <= longest { (d.job, d.rect, s.dirty) = (Job::Renew, r, None); time -= more; }
+                    if self.cost[1] + more <= longest { (d.job, d.rect, s.dirty, s.bold) = (Job::Renew, r, None, None); time -= more; }
                 }
                 (d.lv, d.tx, d.tz) = (s.lv, s.tx, s.tz);
                 d.paint = std::mem::take(&mut s.paint);
@@ -1037,7 +1049,7 @@ impl Land {
         let k = if self.slots.len() < SLOTS { self.slots.push(Pic::default()); self.slots.len() - 1 } else { (0..self.slots.len()).filter(|&i| !self.slots[i].busy && self.slots[i].used < self.frame && (self.slots[i].lv > 1 || !self.slots[i].full)).min_by_key(|&i| self.slots[i].used)? };
         let s = &mut self.slots[k];
         if s.full || s.used > 0 { let old = s.tz * Self::cols(g, s.lv) + s.tx; if let Some(e) = self.index[s.lv].get_mut(old) { if *e == k as u16 { *e = NONE; } } }
-        (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.shown, s.dirty, s.ahead, s.wave, s.held, s.part) = (lv, tx, tz, false, 0, 0, 0, None, None, false, false, None);
+        (s.lv, s.tx, s.tz, s.full, s.lit_id, s.next_id, s.shown, s.dirty, s.bold, s.ahead, s.wave, s.held, s.part) = (lv, tx, tz, false, 0, 0, 0, None, None, None, false, false, None);
         (s.fine, s.next_fine) = (0.0, 0.0);
         Some(k as u16)
     }
@@ -1369,7 +1381,8 @@ mod tests {
 
         let (art, scene, pool) = (Art::new(), Scene::default(), Pool::new(2));
         let env = Env::new(0.0, 0.45, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
-        for with_light in [false, true] {
+        // The third time the change is one that nobody would notice: then a picture does not wait for the one beside it.
+        for (with_light, how) in [(false, BOLD), (true, HASTE), (false, 0)] {
             let mut g = Ground::new(96, 96);
             // Dry land.
             for w in &mut g.wet { *w = [-3.0, -3.0, 0.0, 0.0]; }
@@ -1398,11 +1411,12 @@ mod tests {
             let print = |land: &Land, k: usize| { let mut f = mundarium_sim::util::Fnv::default(); for c in &land.slots[k].lit { f.bytes(&c.to_le_bytes()); } f.0 };
             let before = [print(&land, a), print(&land, b)];
             let rock = |g: &mut Ground, x: usize, how: u8| { let c = 48 * 96 + x; g.mats[0][c] = [0, 0, 0, 255]; g.touch(48 / CHUNK * g.cols() + x / CHUNK, cell(x % CHUNK, 48 % CHUNK), how); };
-            let mut seen = 0;
+            let (mut seen, mut apart) = (0, 0);
             let mut look = |land: &Land| {
                 let new = [print(land, a) != before[0], print(land, b) != before[1]];
-                assert!(new[0] == new[1], "a sharp edge between two pictures, light: {with_light}");
+                assert!(how == 0 || new[0] == new[1], "a sharp edge between two pictures, light: {with_light}");
                 seen += new[0] as usize;
+                apart += (new[0] != new[1]) as usize;
             };
             if with_light {
                 // Nothing flows, so what changes waits for the light.
@@ -1410,22 +1424,24 @@ mod tests {
                 // As soon as one of them has the next light and the other has not, the land changes on the border.
                 let half = (0..20_000).any(|_| { round(&mut land, &mut g, 1.0); look(&land); (land.slots[a].next_id != 0) != (land.slots[b].next_id != 0) });
                 assert!(half, "both pictures were lit at the same time, which proves nothing");
-                rock(&mut g, x, HASTE);
-                rock(&mut g, x + 1, HASTE);
+                rock(&mut g, x, how);
+                rock(&mut g, x + 1, how);
                 for _ in 0..200 { round(&mut land, &mut g, 1.0); look(&land); }
             } else {
                 // The first one changes somewhere else before both change on their border: its turn comes earlier.
-                rock(&mut g, x + 1 - span(land.slots[a].lv).min(4), 0);
+                rock(&mut g, x + 1 - span(land.slots[a].lv).min(4), how);
+                let (wait, end) = if how == 0 { (DRIFT * 0.06, DRIFT * 1.2) } else { (PATIENCE * 0.6, PATIENCE * 2.2) };
                 let t = Instant::now();
                 let mut both = false;
-                while t.elapsed().as_secs_f32() < PATIENCE * 2.2 {
-                    if !both && t.elapsed().as_secs_f32() > PATIENCE * 0.6 { rock(&mut g, x, 0); rock(&mut g, x + 1, 0); both = true; }
+                while t.elapsed().as_secs_f32() < end {
+                    if !both && t.elapsed().as_secs_f32() > wait { rock(&mut g, x, how); rock(&mut g, x + 1, how); both = true; }
                     round(&mut land, &mut g, 1e6);
                     look(&land);
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
             }
             assert!(seen > 0, "the change was never seen, light: {with_light}");
+            assert!((apart > 0) == (how == 0), "a drift took the picture beside it along");
         }
     }
     /// While years go by in seconds, changes of the land come with the next light and not in waves of their own. None may get lost

@@ -116,8 +116,9 @@ pub struct World {
     pub routes: BTreeMap<(u32, u32, bool), (u64, Vec<u32>)>,
     pub scars: Vec<(Vec2, f32, u64)>,
     pub lore: crate::lore::Lore,
-    /// Always the last of the stored fields, see [`crate::save`].
     pub rails: crate::rail::Rails,
+    /// Always the last of the stored fields, see [`crate::save`].
+    pub fleet: crate::air::Fleet,
     #[serde(skip)]
     pub pather: Pather,
     #[serde(skip)]
@@ -147,10 +148,12 @@ pub struct Plague { pub since: u64, pub dead: u32, pub deadly: f32, pub catch: f
 #[cfg(feature = "laps")]
 pub mod laps {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    pub const NAMES: [&str; 16] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "rivers", "- think", "- act", "- crowding", "- routes", "railways"];
-    pub static T: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+    /// How many parts are told apart.
+    pub const PARTS: usize = 17;
+    pub const NAMES: [&str; PARTS] = ["index", "sky", "hazards", "elements", "ecology", "people", "beasts", "parties", "towns", "states", "rivers", "- think", "- act", "- crowding", "- routes", "railways", "airships"];
+    pub static T: [AtomicU64; PARTS] = [const { AtomicU64::new(0) }; PARTS];
     pub fn add(i: usize, t: std::time::Instant) { T[i].fetch_add(t.elapsed().as_nanos() as u64, Relaxed); }
-    pub fn take() -> [f64; 16] { std::array::from_fn(|i| T[i].swap(0, Relaxed) as f64 / 1e6) }
+    pub fn take() -> [f64; PARTS] { std::array::from_fn(|i| T[i].swap(0, Relaxed) as f64 / 1e6) }
 }
 #[macro_export]
 macro_rules! lap {
@@ -164,7 +167,7 @@ impl World {
             rng: Rng::new(cfg.map.seed ^ 0x005e_ed0f_11fe), tick: 0, people: Pool::default(), beasts: Pool::default(), buildings: Pool::default(), fields: Pool::default(),
             towns: Pool::default(), states: Pool::default(), parties: Pool::default(), wars: vec![], clouds: vec![], hazards: vec![], wind: vec2(0.05, 0.015), warm: 0.0, wet: 0.0, gloom: 0.0,
             day: 0.36, pace: 1.0, chronicle: Chronicle::default(), years: vec![], tally: Tally::default(), plague: None, plagued_until: 0, best_epoch: 0, gone: [false; 4], herds: 0,
-            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![], lore: Default::default(), rails: Default::default(),
+            burning: vec![], flooded: vec![], molten: vec![], gassed: vec![], land: vec![], land_stale: false, routes: BTreeMap::new(), scars: vec![], lore: Default::default(), rails: Default::default(), fleet: Default::default(),
             pather: Pather::default(), crowd: Grid::default(), herd: Grid::default(), fx: vec![], peril: None, razed: 0, signed: None, shaped: 0, map, cfg,
         };
         w.land = label_land(&w.map);
@@ -217,6 +220,7 @@ impl World {
         lap!(8, self.town_step());
         lap!(9, self.state_step());
         lap!(15, self.rail_step());
+        lap!(16, self.air_step());
         if self.land_stale && self.tick % 64 == 0 { self.land = label_land(&self.map); self.land_stale = false; self.routes.clear(); }
         if self.tick % YEAR == 0 { self.record_year(); }
         if self.fx.len() > 4000 { self.fx.drain(..2000); }

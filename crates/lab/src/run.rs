@@ -1,6 +1,6 @@
 //! Long runs without graphics: a table of one history, or statistics over many.
 use crate::{arg, num, preview, save_png};
-use mundarium_sim::{chronicle::Fact, culture::Culture, map::*, model::*, util::{Id, Rng}, world::*};
+use mundarium_sim::{chronicle::Fact, culture::{Culture, Tech}, map::*, model::*, util::{Id, Rng}, world::*};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -90,7 +90,7 @@ pub fn one() {
             println!("{}", row(&w, t.elapsed().as_secs_f32() * 1000.0 / (every * YEAR) as f32));
             if num("--folk", 0) == 1 { folk(&w); woods(&w); }
             #[cfg(feature = "laps")]
-            { let l = laps::take(); println!("       {}", (0..16).filter(|&i| l[i] > 0.0).map(|i| format!("{} {:.3}", laps::NAMES[i], l[i] / (every * YEAR) as f64)).collect::<Vec<_>>().join("  ")); }
+            { let l = laps::take(); println!("       {}", (0..laps::PARTS).filter(|&i| l[i] > 0.0).map(|i| format!("{} {:.3}", laps::NAMES[i], l[i] / (every * YEAR) as f64)).collect::<Vec<_>>().join("  ")); }
             t = Instant::now();
             if let Some(dir) = &shots { save_png(&format!("{dir}/{seed}-{y:04}.png"), w.map.w, w.map.h, &picture(&w)); }
         }
@@ -108,15 +108,17 @@ pub fn one() {
     println!("digest {:016x}", w.digest());
 }
 
+/// What changes the look of an old world.
+const GREAT: [Tech; 6] = [Tech::Steam, Tech::Factories, Tech::Railways, Tech::Telegraph, Tech::Electricity, Tech::Airships];
 /// What one long history was like, as numbers that can be compared between worlds. Kept in small files, so that worlds
 /// may be simulated on many computers and put together later.
 #[derive(Serialize, Deserialize)]
-struct Tale { seed: u64, shape: String, size: u16, years: Vec<YearStat>, /** News worth telling in every year. */ told: Vec<u16>, /** How often each kind of news was told. */ facts: BTreeMap<String, u32>, tally: Tally, /** Fingerprint of the world at the end. */ digest: u64, ms: f32, worst: f32 }
+struct Tale { seed: u64, shape: String, size: u16, years: Vec<YearStat>, /** News worth telling in every year. */ told: Vec<u16>, /** How often each kind of news was told. */ facts: BTreeMap<String, u32>, /** Year in which anybody first knew each of the great inventions of the last age. */ great: BTreeMap<String, u32>, /** Railways opened, trains lost, airships flown and lost, raids from the air, settlers they brought. */ iron: [u32; 6], tally: Tally, /** Fingerprint of the world at the end. */ digest: u64, ms: f32, worst: f32 }
 impl Tale {
     fn live(seed: u64, years: u64) -> Tale {
         let t = Instant::now();
         let mut w = World::new(cfg(seed));
-        let (mut worst, mut seen, mut told, mut facts) = (0.0f32, w.chronicle.count, vec![], BTreeMap::<String, u32>::new());
+        let (mut worst, mut seen, mut told, mut facts, mut great) = (0.0f32, w.chronicle.count, vec![], BTreeMap::<String, u32>::new(), BTreeMap::<String, u32>::new());
         for _ in 0..years {
             let t = Instant::now();
             for _ in 0..YEAR { w.tick(); w.fx.clear(); }
@@ -125,9 +127,11 @@ impl Tale {
             seen = w.chronicle.count;
             told.push(w.chronicle.entries.iter().rev().take(fresh).filter(|e| e.weight >= 2).count() as u16);
             for e in w.chronicle.entries.iter().rev().take(fresh) { *facts.entry(word(&e.fact)).or_default() += 1; }
+            for t in GREAT { if w.states.iter().any(|(_, s)| s.known.has(t)) { let y = w.year(); great.entry(format!("{t:?}")).or_insert(y); } }
         }
         if let Some(dir) = arg("--shots") { save_png(&format!("{dir}/end-{seed}.png"), w.map.w, w.map.h, &picture(&w)); }
-        Tale { seed, shape: format!("{:?}", w.cfg.map.shape), size: w.cfg.map.size, years: w.years.clone(), told, facts, tally: w.tally.clone(), digest: w.digest(), ms: t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst }
+        let iron = [w.rails.opened, w.rails.lost, w.fleet.flown, w.fleet.lost, w.fleet.raids, w.fleet.settled];
+        Tale { seed, shape: format!("{:?}", w.cfg.map.shape), size: w.cfg.map.size, years: w.years.clone(), told, facts, great, iron, tally: w.tally.clone(), digest: w.digest(), ms: t.elapsed().as_secs_f32() * 1000.0 / (years * YEAR) as f32, worst }
     }
     fn end(&self) -> &YearStat { self.years.last().unwrap() }
     /// Kind of land, in the language of the documents.
@@ -204,6 +208,12 @@ fn report(r: &[Tale]) {
             _ => format!("epoch {e}: reached in no world"),
         });
     }
+    for t in GREAT.map(|t| format!("{t:?}")) {
+        let v: Vec<u32> = r.iter().filter_map(|x| x.great.get(&t).copied()).collect();
+        if let (Some(a), Some(b)) = (v.iter().min(), v.iter().max()) { out.push(format!("{t}: known in {} worlds, first in year {:.0} on average ({a} to {b})", v.len(), v.iter().sum::<u32>() as f32 / v.len() as f32)); }
+    }
+    let iron = |i: usize| span(&|t| t.iron[i] as f32);
+    out.push(format!("in a whole history: railways opened {}, trains lost {}, airships flown {}, airships lost {}, raids from the air {}, settlers brought by air {}", iron(0), iron(1), iron(2), iron(3), iron(4), iron(5)));
     out.push(format!("per 100 years: wars {}, battles {}, towns taken {}, revolts {}, splits {}, fallen states {}, alliances {}, plagues {}, famines {}", per(&|a| a.wars), per(&|a| a.battles), per(&|a| a.taken), per(&|a| a.revolts), per(&|a| a.splits), per(&|a| a.fallen), per(&|a| a.alliances), per(&|a| a.plagues), per(&|a| a.famines)));
     for (k, c) in Culture::ALL.iter().enumerate() { out.push(format!("{c:?} per 100 years: wars begun {}, towns taken {}, towns lost {}, fallen in battle {}", per(&|a| a.began[k]), per(&|a| a.took[k]), per(&|a| a.gave[k]), per(&|a| a.slain[k]))); }
     out.push(format!("deaths: age {:.0}%, hunger {:.0}%, illness {:.0}%, battle {:.0}%, disasters {:.0}%, beasts {:.0}%", part(r, |a| a.by_age), part(r, |a| a.by_hunger), part(r, |a| a.by_illness), part(r, |a| a.by_battle), part(r, |a| a.by_peril), part(r, |a| a.by_beast)));

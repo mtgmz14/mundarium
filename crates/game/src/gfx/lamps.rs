@@ -4,6 +4,7 @@
 //! land is gone through chunk by chunk: what is in view several times a second, the rest when its turn comes. Flashes are laid
 //! on top of that for as long as they last.
 use super::env::Env;
+use super::streets::{self, Posts};
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::Culture;
 use mundarium_sim::map::{CHUNK, Map};
@@ -108,7 +109,7 @@ impl Lamps {
 
     /// Brings the light of lamps and fires up to date; `flash` comes after it. `open` tells how much can be seen of every chunk;
     /// `alpha` is the place in time between two steps of the world. With `at_once` nothing fades in or out.
-    pub fn paint(&mut self, f: &Frame, map: &Map, env: &Env, alpha: f32, open: &[u8], at_once: bool) {
+    pub fn paint(&mut self, f: &Frame, map: &Map, posts: &Posts, env: &Env, alpha: f32, open: &[u8], at_once: bool) {
         let size = (map.w, map.h);
         let (w, cols) = (map.w, map.w.div_ceil(CHUNK));
         self.count = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
@@ -126,7 +127,7 @@ impl Lamps {
         self.under.clear();
         // By day, with nothing on fire, there is nothing to look at.
         if first || env.night > 0.02 || !f.fires.is_empty() || !f.lava.is_empty() || self.patches.iter().any(|p| p.shines || p.going) {
-            self.look(f, map, env, alpha, open, first || at_once);
+            self.look(f, map, posts, env, alpha, open, first || at_once);
             self.go(1.0 - (-(env.time - self.last).abs() * 9.0).exp());
         }
         self.last = env.time;
@@ -149,7 +150,8 @@ impl Lamps {
         }
     }
     /// Reckons the goal of all chunks whose turn it is.
-    fn look(&mut self, f: &Frame, map: &Map, env: &Env, alpha: f32, open: &[u8], at_once: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn look(&mut self, f: &Frame, map: &Map, posts: &Posts, env: &Env, alpha: f32, open: &[u8], at_once: bool) {
         let (size, cols) = (self.size, self.size.0.div_ceil(CHUNK));
         let (t, night) = (env.time, env.night);
         self.due.clear();
@@ -185,6 +187,8 @@ impl Lamps {
                 if on > 0.0 { add(&mut self.lamps, (b.pos + vec2(b.angle.cos(), b.angle.sin()) * b.kind.half(), r, lamp_of(b) * k * on * (0.93 + stir * (t * 2.0 + b.seed as f32).sin()))); }
             }
         }
+        // Electric light along the streets.
+        if night > 0.1 && posts.any() { for i in 0..open.len() { for p in posts.of(i) { let on = Posts::lit(p, night); if on > 0.0 { add(&mut self.lamps, (p.pos + p.out * 0.2, 2.8, streets::LIGHT * 1.55 * on)); } } } }
         // Two lamps on every platform.
         if night > 0.05 { for t in &f.tracks { for &(at, side) in &t.stops { for off in [-3.5f32, 3.5] {
             let (p, on) = along(&t.course, at as f32 + off);
@@ -307,7 +311,7 @@ mod tests {
         let mut f = town(&mut rng);
         let open: Vec<u8> = (0..SIZE.0.div_ceil(CHUNK) * SIZE.1.div_ceil(CHUNK)).map(|_| [0, 1, 3][rng.below(3)]).collect();
         let mut l = Lamps::default();
-        l.paint(&f, &map, &night(10.0, 0.3), 0.0, &open, false);
+        l.paint(&f, &map, &Posts::default(), &night(10.0, 0.3), 0.0, &open, false);
         assert!(apart(&l.light, &plain(&f, &map, 0.3)) < 0.01, "the first picture is complete");
         let (mut copy, mut had, mut calm) = (l.light.clone(), l.count(), vec![]);
         let mut t = 10.0;
@@ -320,7 +324,7 @@ mod tests {
             if round == 3 { f.lava.clear(); }
             for i in 0..240 {
                 t += 1.0 / 60.0;
-                l.paint(&f, &map, &night(t, dark), 0.0, &open, round == 2 && i > 5);
+                l.paint(&f, &map, &Posts::default(), &night(t, dark), 0.0, &open, round == 2 && i > 5);
                 for [x0, y0, x1, y1] in l.news(had) { for y in y0..y1 { copy[y * SIZE.0 + x0..y * SIZE.0 + x1].copy_from_slice(&l.light[y * SIZE.0 + x0..y * SIZE.0 + x1]); } }
                 had = l.count();
                 assert!(copy == l.light, "news were left out in round {round}, picture {i}");
@@ -332,7 +336,7 @@ mod tests {
             assert_eq!(l.burn(), round < 3);
         }
         // By day nothing is done at all.
-        l.paint(&f, &map, &night(t + 9.0, 0.0), 0.0, &open, false);
+        l.paint(&f, &map, &Posts::default(), &night(t + 9.0, 0.0), 0.0, &open, false);
         assert!(l.news(had).next().is_none(), "work without a need");
     }
     /// How long the lamps of a world take for one picture. `MUN=file cargo test --profile fast -p mundarium --lib speed_of_lamps -- --ignored --nocapture`
@@ -352,7 +356,7 @@ mod tests {
                 l.glows.clear();
                 if flash { for k in 0..8 { l.glows.push((vec2(300.0 + k as f32 * 3.0, 310.0), 6.0, Vec3::ONE)); } }
                 let t = std::time::Instant::now();
-                l.paint(&f, &w.map, &night(i as f32 / 60.0, 1.0), 0.0, &open, false);
+                l.paint(&f, &w.map, &Posts::default(), &night(i as f32 / 60.0, 1.0), 0.0, &open, false);
                 l.flash();
                 let t = t.elapsed().as_secs_f64() * 1e3;
                 if i >= 100 { sum += t; most = most.max(t); }
@@ -371,7 +375,7 @@ mod tests {
         for i in 0..200 {
             l.glows.clear();
             for _ in 0..if i % 7 < 4 { rng.below(6) } else { 0 } { l.glows.push((vec2(rng.range(-9.0, 160.0), rng.range(-9.0, 100.0)), rng.range(0.5, 40.0), vec3(3.0, 2.0, rng.f()))); }
-            l.paint(&f, &map, &night(i as f32 / 60.0, 0.5), 0.0, &open, false);
+            l.paint(&f, &map, &Posts::default(), &night(i as f32 / 60.0, 0.5), 0.0, &open, false);
             l.flash();
             let mut to = vec![];
             l.steady(&mut to);

@@ -112,3 +112,34 @@ całym świecie i 10× miał głębszą przyczynę: ziemia malowała się bez ko
 
 Przy sprawdzaniu znalazłem jeszcze, że Yrvenowie powoli znikali przez tysiąc lat (D105), że obserwator patrzył na dachy zamiast na
 ludzi (D104) i na stopy wielkich dzieł (D113).
+
+## Runda 5 (26 grudnia 2026, wersja 0.9.0-beta.5)
+
+Nowy krytyk grał 3 godziny i 17 minut: we własnym świecie od pierwszego roku, w pięciu gotowych i w sześciu innych ziarnach.
+Policzył urwane mosty i rozsunięte mury na 108 widokach miast, 13 minut patrzył na samego obserwatora i obejrzał ponad 50 ujęć z
+karty graficznej. **Poważnych problemów nie znalazł.** Z 36 starych uwag 23 uznał za naprawione, 12 za naprawione częściowo, a
+jedną (podobne nazwy osad) widział nadal. Na oba zdania zamawiającego, że grę ciekawie się ogląda bez dotykania i że w każdej
+chwili można wejść i coś stworzyć albo zniszczyć, odpowiedział „tak”.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | średni | Mury części miast rozpadają się na zakrętach | Obraz rysuje cały mur jako jedną linię, od wieży do wieży (D129), a sprzątanie resztek nie rozbiera już właściwego muru (D126, D144) |
+| 2 | średni | Mosty, kładki i drogi donikąd | Most jest wąski i łączy dwa prawdziwe brzegi, a nieużywana droga znika w całości (D130). W starych zapisach kilka takich miejsc zostaje, dopóki miasto ich nie uprzątnie |
+| 3 | średni | Wojsko psuje sceny bitew: chorągwie bez ludzi, jeden żołnierz w drugim, ziemia jasna w nocy | Każdą chorągiew ktoś niesie, a ludzie trzymają odstęp (D131). Światło nocnej bitwy zmalało |
+| 4 | średni | Po 200 latach nic nowego, „koleje” bez pokrycia, panel nie mówi, co daje wynalazek | Prawdziwe tory i pociągi (D140), skutki wszystkich wynalazków i ich opis w panelu (D141), a później telegraf, elektryczność i sterowce (D145) |
+| 5 | średni | Powolny początek przy 1× | Więcej osad i wcześniejsze wyprawy, a nowy świat może zacząć się po 50 lub 100 latach (D133) |
+| 6 | średni | Woda i brzeg miejscami się nie zgadzają | Prąd rzeki gaśnie w morzu, pola kończą się przed wodą (D132), rzeki nie płyną po groblach (D127) |
+| 7 | drobny | Widok z bardzo bliska odstaje od reszty | Okrągłe kamienie w rzece, cieńsze krople, gęstsze gałęzie wierzb i lżejszy śnieg na wielkich drzewach. Grunt tuż przy kamerze nadal jest miękki, gdy rysuje go sam procesor |
+| 8 | drobny | Domy, zwierzęta i ludzie w złych miejscach | Dom ma wszystkie rogi na suchym gruncie, zwierzęta obchodzą ściany i nie stoją w głębokiej wodzie (D138, D143) |
+| 9 | drobny | Stolica z siedmioma mieszkańcami, brak drewna przy kilkudziesięciu drwalach | Stolica idzie za ludźmi (D135), leśnicy sadzą nowe lasy (D134) |
+| 10 | drobny | Cztery takie same parowce w równej kratce | Obok nowych statków pływają starsze, a każdy kapitan trzyma własny odstęp i kurs. Z daleka morze nadal jest dość puste |
+
+Z drobiazgów w dodatku: podobne nazwy (D136), kwadratowy ślad na granicy obrazów terenu (D137), żółty kłąb oderwany od grzyba
+atomowego, czarny pasek na czarnym tle na liście państw, poręcz w poprzek mostu, hałda węgla jak czarna dziura i dymek zasłaniający
+pasek podpowiedzi.
+Ząbki na dachach w 4K bez karty graficznej zostają jako znane ograniczenie.
+
+Przy sprawdzaniu znalazłem jeszcze jeziora wysychające po zapadnięciu się brzegu (D127), czarny obraz na wirtualnym Macu (D128),
+pola gnijące, zanim ktoś je zebrał (D139), obraz bez cieni po skoku kamery (D142) i niedźwiedzia, który umarł z głodu przed ścianą
+domu (D143). Na karcie graficznej w południe odblask słońca zasypywał morze i jeziora białymi plamami. Teraz to miękka poświata z
+drobnymi iskrami.

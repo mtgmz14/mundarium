@@ -209,6 +209,7 @@ impl World {
             if self.map.rail[c] != 0 && self.rng.chance(0.008 * near) { self.tear_rails(c); }
         }
         self.catch_train(*pos, q);
+        self.burn_ships(*pos, q, 0.08, Peril::Tornado);
         for (s, d) in self.crowd.near(*pos, q) {
             let Some(id) = self.people.id_at(s as usize) else { continue };
             // Those caught are lifted, spun and dropped.
@@ -341,7 +342,7 @@ impl World {
         let t = self.tick;
         let top = self.map.disc(pos, (r * 0.15).max(1.0));
         if t % 3 == 0 { let (c, _) = top[self.rng.below(top.len())]; if self.map.lava[c] < 2.2 { let k = self.rng.range(0.35, 0.85); self.add_lava(c, k); } }
-        if t % 7 == 0 { self.fx.push(Fx::Tremor(pos, 0.25)); }
+        if t % 7 == 0 { self.fx.push(Fx::Tremor(pos, 0.25)); self.burn_ships(pos, r * 0.8, 0.10, Peril::Volcano); }
         if self.rng.chance(0.055) {
             let to = pos + self.in_disc(r * 2.6);
             if self.map.inside(to) {
@@ -350,6 +351,7 @@ impl World {
                 for n in self.map.disc(to, 1.2) { if self.rng.chance(0.6) { self.ignite(n.0, 1.0); } }
                 if !self.map.is_water(c) { self.map.scorch[c] = 220; }
                 if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.6); }
+                self.burn_ships(to, 0.5, 0.7, Peril::Volcano);
                 for (s, _) in self.crowd.near(to, 1.3) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 85.0, Fate::Peril(Peril::Volcano)); } }
             }
         }
@@ -449,6 +451,7 @@ impl World {
             if k > 0.25 && !self.map.is_water(c) { self.map.scorch[c] = self.map.scorch[c].max((k * 230.0) as u8); self.map.mark(c, DIRTY_GROUND); }
         }
         if f <= r {
+            self.burn_ships(pos, f - 1.5, r2(f) * 0.8, peril);
             let hit: Vec<(Id, f32, u8)> = self.buildings.iter().map(|(i, b)| (i, b.pos.distance(pos), b.epoch)).filter(|x| x.1 >= old && x.1 < f).collect();
             for (b, d, e) in hit {
                 let k = self.rng.range(0.7, 1.3);
@@ -526,6 +529,7 @@ impl World {
             } else if self.rng.chance(0.18) { self.ignite(c, 1.2); }
         }
         for (s, d) in self.crowd.near(p, 1.9) { if let Some(id) = self.people.id_at(s as usize) { self.hurt(id, 60.0 * (1.2 - d.sqrt() / 1.9), Fate::Peril(Peril::Beam)); } }
+        self.burn_ships(p, 1.0, 0.6, Peril::Beam);
         for (s, _) in self.herd.near(p, 1.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 60.0; } }
         if *age % 6 == 0 { self.scare(p, 8.0, 60); }
         true

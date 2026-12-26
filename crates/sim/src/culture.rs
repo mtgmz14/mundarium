@@ -149,16 +149,24 @@ pub enum Tech {
     Iron, Rotation, Mills, Law, Medicine,
     Powder, Printing, Banking, Bastions, Navigation,
     Steam, Factories, Fertiliser, Vaccines, Railways,
+    Telegraph, Electricity, Airships,
 }
-impl Tech { pub const ALL: [Tech; 25] = [Tech::Farming, Tech::Herding, Tech::Pottery, Tech::Carpentry, Tech::Healing, Tech::Bronze, Tech::Wheel, Tech::Writing, Tech::Sailing, Tech::Masonry, Tech::Iron, Tech::Rotation, Tech::Mills, Tech::Law, Tech::Medicine, Tech::Powder, Tech::Printing, Tech::Banking, Tech::Bastions, Tech::Navigation, Tech::Steam, Tech::Factories, Tech::Fertiliser, Tech::Vaccines, Tech::Railways]; }
+impl Tech {
+    /// What has to be known already, besides most of the age before.
+    pub fn needs(self) -> &'static [Tech] {
+        match self { Tech::Telegraph => &[Tech::Railways], Tech::Electricity => &[Tech::Steam, Tech::Factories, Tech::Telegraph], Tech::Airships => &[Tech::Electricity], _ => &[] }
+    }
+    pub const ALL: [Tech; 28] = [Tech::Farming, Tech::Herding, Tech::Pottery, Tech::Carpentry, Tech::Healing, Tech::Bronze, Tech::Wheel, Tech::Writing, Tech::Sailing, Tech::Masonry, Tech::Iron, Tech::Rotation, Tech::Mills, Tech::Law, Tech::Medicine, Tech::Powder, Tech::Printing, Tech::Banking, Tech::Bastions, Tech::Navigation, Tech::Steam, Tech::Factories, Tech::Fertiliser, Tech::Vaccines, Tech::Railways, Tech::Telegraph, Tech::Electricity, Tech::Airships];
+}
 pub struct TechInfo { pub tech: Tech, pub epoch: u8, pub cost: f32, /** Appeal to Halmar, Tazgar, Yrven, Skarn. */ pub taste: [f32; 4] }
 const fn t(tech: Tech, epoch: u8, cost: f32, taste: [f32; 4]) -> TechInfo { TechInfo { tech, epoch, cost, taste } }
-pub const TECHS: [TechInfo; 25] = [
+pub const TECHS: [TechInfo; 28] = [
     t(Tech::Farming, 0, 1.0, [3.0, 0.4, 1.0, 1.4]), t(Tech::Herding, 0, 1.0, [1.0, 3.0, 0.6, 1.0]), t(Tech::Pottery, 0, 0.9, [1.6, 0.8, 1.0, 1.0]), t(Tech::Carpentry, 0, 1.1, [1.2, 1.0, 1.8, 0.9]), t(Tech::Healing, 0, 1.0, [0.8, 0.8, 2.4, 0.6]),
     t(Tech::Bronze, 1, 1.0, [1.0, 1.2, 0.5, 3.0]), t(Tech::Wheel, 1, 0.9, [1.5, 2.2, 0.8, 1.0]), t(Tech::Writing, 1, 1.0, [1.6, 0.6, 1.8, 1.0]), t(Tech::Sailing, 1, 1.0, [1.4, 0.7, 1.0, 0.7]), t(Tech::Masonry, 1, 1.1, [1.2, 0.5, 0.6, 2.2]),
     t(Tech::Iron, 2, 1.1, [1.1, 1.4, 0.6, 3.0]), t(Tech::Rotation, 2, 1.0, [2.4, 0.6, 1.4, 1.0]), t(Tech::Mills, 2, 1.0, [1.8, 0.6, 1.0, 1.2]), t(Tech::Law, 2, 0.9, [1.4, 0.9, 1.6, 1.4]), t(Tech::Medicine, 2, 1.0, [1.0, 0.7, 2.4, 0.8]),
     t(Tech::Powder, 3, 1.1, [1.0, 1.4, 0.5, 2.4]), t(Tech::Printing, 3, 1.0, [1.6, 0.7, 2.0, 1.2]), t(Tech::Banking, 3, 1.0, [1.5, 0.9, 0.8, 1.9]), t(Tech::Bastions, 3, 1.0, [1.1, 0.5, 0.9, 2.0]), t(Tech::Navigation, 3, 1.0, [1.7, 0.8, 1.0, 0.7]),
     t(Tech::Steam, 4, 1.2, [1.2, 0.9, 0.5, 2.6]), t(Tech::Factories, 4, 1.1, [1.3, 0.8, 0.5, 2.0]), t(Tech::Fertiliser, 4, 1.0, [2.2, 0.9, 1.2, 0.9]), t(Tech::Vaccines, 4, 1.0, [1.2, 1.0, 2.4, 1.0]), t(Tech::Railways, 4, 1.1, [1.5, 1.6, 0.6, 1.5]),
+    t(Tech::Telegraph, 4, 0.6, [1.3, 0.9, 1.0, 1.4]), t(Tech::Electricity, 4, 0.7, [1.4, 0.7, 1.2, 2.0]), t(Tech::Airships, 4, 0.75, [1.2, 1.9, 1.5, 0.9]),
 ];
 /// Set of known techs, one bit each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]

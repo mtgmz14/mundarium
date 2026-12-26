@@ -22,10 +22,14 @@ All pictures are screenshots of the running game, here with the Polish interface
 
 ## What lives here
 
-- **A world** with rivers, climate, seasons, ores, forests, herds and hunters, grown from a seed and a few settings.
+- **A world** with rivers, climate, seasons, ores, forests, herds and hunters, grown from a seed and a few settings. It begins
+  with the first camp fires, or after 50 or 100 years of history.
 - **People**, each with a name, age, traits, family, trade and needs. Settlements grow into towns, towns form states, and
   states trade, make peace, invade each other, revolt and fall. Five epochs, from hearths to industry.
 - **Four peoples** that really live differently: farming Halmar, roaming Tazgar, forest Yrven and mining Skarn.
+- **28 inventions**, from farming to airships. Every one changes something, and the card of a state says what. Trains carry goods
+  and passengers on rails the state has laid itself, lamps light up the streets, and an airship crosses the mountains until
+  lightning strikes it.
 - **33 powers** in six groups: land, life, favours, curses, elements and weapons. They act on the world and on each
   other: fire spreads, rain puts it out and breaks droughts, floods ruin fields, and poisoned land drives people away.
 - **Great works** that take a people years to raise: a cathedral, a colossal steed, a tree full of houses, a stone guardian.
@@ -72,7 +76,7 @@ removes your worlds without asking.
 |---|---|
 | move | right mouse button or `W` `A` `S` `D` |
 | zoom, turn | wheel, `Q` and `E` |
-| select a person, town or animal | left button |
+| select a person, town, animal, train or airship | left button |
 | powers | the bar below, then the left button in the world; `[` and `]` change the size |
 | pause, speed | `Space`, `1`–`4` |
 | observer | `O` |

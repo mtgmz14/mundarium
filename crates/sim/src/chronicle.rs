@@ -93,6 +93,11 @@ pub enum Fact {
     RailOpened { from: String, to: String, state: String, first: bool },
     /// A train on the line between two towns has met with a calamity.
     TrainLost { from: String, to: String, near: String, dead: u32, peril: Option<Peril> },
+    /// An airship sets out for the first time, or the first one of all does.
+    AirshipFlew { state: String, name: String, from: String, to: String, first: bool },
+    AirshipLost { state: String, name: String, near: String, dead: u32, peril: Peril },
+    /// A town is bombed from the air.
+    AirRaid { by: String, name: String, town: String, dead: u32, ruins: u32 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

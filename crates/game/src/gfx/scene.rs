@@ -3,10 +3,12 @@ use super::cam::View;
 use super::env::Env;
 use super::ground::Ground;
 use super::lamps::{Lamps, lamp_of, seen, torch, torch_light};
+use super::streets::Posts;
 use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
 use super::shells::{self, Way};
+use super::airships::Flyer;
 use super::trains;
 use super::walls::{self, Walls};
 use crate::pool::{Pool, Split};
@@ -88,6 +90,8 @@ pub struct Sprite {
 }
 impl Sprite {
     pub fn new(pos: Vec3, size: f32, col: Vec3, a: f32, pic: Pic) -> Sprite { Sprite { pos: pos.to_array(), size, col: [col.x, col.y, col.z, a], dir: [0.0; 3], long: 1.0, spin: 0.0, pic: pic as u8 as f32, mode: 0.0, add: 0.0 } }
+    /// A wire or a rope from one place to another, `half` as wide as this to each side.
+    pub fn line(a: Vec3, b: Vec3, half: f32, col: Vec3, alpha: f32) -> Sprite { let d = (b - a) * 0.5; Sprite::new((a + b) * 0.5, half, col, alpha, Pic::Line).along(d.normalize_or(Vec3::X), d.length() / half) }
     pub fn spin(mut self, s: f32) -> Self { self.spin = s; self }
     pub fn light(mut self) -> Self { self.add = 1.0; self }
     pub fn flat(mut self) -> Self { (self.mode, self.dir) = (1.0, [0.0; 3]); self }
@@ -121,7 +125,7 @@ impl Sprite {
 // ---- library of meshes -------------------------------------------------------------------------------------
 
 #[derive(Default)]
-pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: usize, ruins_far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize, rails: usize }
+pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: usize, ruins_far: usize, people: usize, people_far: usize, beasts: usize, trees: usize, trees_far: usize, tufts: usize, ships: usize, pub misc: usize, rails: usize, flyers: usize }
 /// What a mesh of the library shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
@@ -171,10 +175,12 @@ impl Library {
         for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding, models::boulder] { m.push(Box::new(f)); }
         let rails = m.len();
         for p in trains::Piece::ALL { m.push(Box::new(move || p.model())); }
+        let flyers = m.len();
+        for f in Flyer::all() { m.push(Box::new(move || f.model())); }
         let mut meshes: Vec<Mesh> = (0..m.len()).map(|_| Mesh::default()).collect();
         let pool = Pool::new(std::thread::available_parallelism().map_or(2, |n| n.get()).min(8));
         { let s = Split::new(&mut meshes); pool.run(m.len(), |_, i| unsafe { *s.at(i) = m[i]() }); }
-        Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc, rails }
+        Library { meshes, house, shells, far, ruins_far, people, people_far, beasts, trees, trees_far, tufts, ships, misc, rails, flyers }
     }
     pub fn building(&self, k: Kind, c: Culture, e: u8, v: u16) -> usize { self.house + place(k, c, e, v) }
     /// The same building before it is finished or after its end.
@@ -203,6 +209,7 @@ impl Library {
     pub fn ship(&self, e: u8) -> usize { self.ships + e as usize }
     pub fn misc(&self, m: Misc) -> usize { self.misc + m as usize }
     pub fn rail(&self, p: trains::Piece) -> usize { self.rails + p.place() }
+    pub fn flyer(&self, f: Flyer) -> usize { self.flyers + f.place() }
     pub fn sort(&self, id: usize) -> Sort {
         match id {
             i if i < self.far => Sort::House, i if i < self.people => Sort::HouseFar, i if i < self.people_far => Sort::Person, i if i < self.beasts => Sort::PersonFar, i if i < self.trees => Sort::Beast,
@@ -233,6 +240,7 @@ pub struct Scene {
     /// What can be seen of every chunk, see `seen`.
     open: Vec<u8>,
     pub lamps: Lamps,
+    posts: Posts,
     /// Shade thrown by clouds over the whole map, `fx::SHADE` texels wide.
     pub cloud: Vec<u8>,
     pub drawn: Stats,
@@ -301,7 +309,8 @@ impl Scene {
     pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx, pool: Option<&Pool>) {
         self.survey(s);
         follow(&mut self.fleets, &s.frame.parties, s.clock);
-        let Scene { lists, sprites, trees, bridges, walls, open, lamps, cloud, drawn, parts, fleets } = self;
+        self.posts.renew(s.ground, s.frame);
+        let Scene { lists, sprites, trees, bridges, walls, open, lamps, posts, cloud, drawn, parts, fleets } = self;
         for p in parts.iter_mut() { p.lists.resize_with(s.lib.meshes.len(), Vec::new); p.sprites.clear(); p.drawn = Stats::default(); }
         // The first part has most of the things, so they stay where it puts them.
         std::mem::swap(lists, &mut parts[0].lists);
@@ -309,14 +318,14 @@ impl Scene {
         let [a, b, c, d] = parts;
         let (mut glows, mut glints) = (std::mem::take(&mut lamps.glows), std::mem::take(&mut lamps.glints));
         let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges, walls)), Mutex::new((&mut *b, &mut *lamps)), Mutex::new(&mut *c), Mutex::new((&mut *d, &mut glows, &mut glints, cloud)));
-        let (open, fleets) = (&open[..], &fleets[..]);
+        let (open, fleets, posts) = (&open[..], &fleets[..], &*posts);
         let people = &s.frame.people[..];
         // Animals are quicker to place than people.
         let half = people.len() / 2 + s.frame.beasts.len().min(people.len()) / 8;
         let job = |k: usize| match k {
             0 => { let (part, trees, bridges, walls) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); walls.follow(&s.frame.buildings); part.houses(s, open, walls); }
-            1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
-            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); part.tracks(s, open); part.trains(s); }
+            1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, posts, s.env, s.alpha, open, s.view.fine <= 1.0); }
+            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); part.tracks(s, open); part.wires(s, open); part.lanterns(s, posts, open); part.trains(s); part.airships(s); }
             _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }

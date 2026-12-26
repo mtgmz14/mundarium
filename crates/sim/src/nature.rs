@@ -107,6 +107,7 @@ impl World {
         for (s, _) in self.herd.near(p, 1.3) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 90.0; } }
         if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.25); }
         if divine || self.rng.chance(0.4) { self.ignite(c, 1.0); }
+        self.burn_ships(p, 1.5, if divine { 1.0 } else { 0.5 }, Peril::Storm);
         if !self.map.is_water(c) { self.map.scorch[c] = self.map.scorch[c].max(120); self.map.mark(c, DIRTY_GROUND); }
     }
 

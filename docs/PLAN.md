@@ -27,6 +27,7 @@ Cywilizacje
 - [x] Osady: planowanie, budowa, magazyny, pola, warsztaty, mury
 - [x] Drogi wydeptywane i brukowane, handel karawanami, łodzie
 - [x] Wiedza i pięć epok, możliwy regres
+- [x] Epoka pary i później: koleje z pociągami, telegraf, elektryczne latarnie, sterowce (D140, D145), skutek każdego wynalazku (D141)
 - [x] Państwa: władcy, relacje z pamięcią krzywd, sojusze, wojny, pokój
 - [x] Armie, bitwy, oblężenia, podboje, najazdy
 - [x] Bunty, secesje, upadki, ruiny, migracje

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use mundarium_sim::chronicle::Entry;
 use mundarium_sim::map::*;
 use mundarium_sim::model::*;
+use mundarium_sim::power::Power;
 use mundarium_sim::rail::along;
 use mundarium_sim::util::{Id, lerp, smooth};
 use mundarium_sim::view::*;
@@ -283,11 +284,17 @@ impl Stage {
     pub fn zoom(&mut self, steps: f32, under: Option<Vec2>) {
         self.flight = None;
         let old = self.want.dist;
-        self.want.chest = 0.0;
+        // Whoever follows something in the air keeps looking up at it.
+        if under.is_some() { self.want.chest = 0.0; }
         self.want.dist = (old * (-steps * 0.18).exp()).clamp(Camera::NEAR, self.want.farthest());
         if let Some(p) = under { let k = 1.0 - self.want.dist / old; self.want.at += (p - self.want.at) * k; }
     }
     pub fn turn(&mut self, yaw: f32, tilt: f32) { self.flight = None; self.want.yaw += yaw; self.want.tilt += tilt; }
+    /// Where a power would work that is used on a pixel. Lightning aimed at an airship strikes the ship, not what lies behind it.
+    pub fn struck(&self, p: Power, px: Vec2, k: f32) -> Option<Vec2> {
+        if p == Power::Lightning && let what @ Focus::Airship(_) = self.pick(px, k) { return self.place(what); }
+        self.under(px)
+    }
     /// Place on the ground under a pixel.
     pub fn under(&self, px: Vec2) -> Option<Vec2> { self.ground.hit(self.view.eye, self.view.ray(px)).map(|p| vec2(p.x, p.z)) }
 
@@ -433,6 +440,17 @@ impl Stage {
         // A train is long, and every part of it will do.
         if self.cam.dist < 420.0 { for (t, on) in f.trains.iter().filter_map(|t| Some((t, f.tracks.get(t.track as usize)?))) { for k in -3..=3 { test(along(&on.course, t.prev + (t.at - t.prev) * a + k as f32 * 1.2).0, 0.6, 0.7, 10.0, 0.7, Focus::Line(t.line)); } } }
         if self.cam.dist < 170.0 { for b in &f.buildings { if !matches!(b.kind, Kind::Wall) { test(b.pos, 1.0, b.kind.half() * 1.15, 9.0, 1.0, Focus::Building(b.id)); } } }
+        // An airship hangs in the air, and that is where it is looked for.
+        for s in &f.airships {
+            let (p, d, y) = (s.prev.lerp(s.pos, a), s.was.lerp(s.dir, a), s.low + (s.high - s.low) * a);
+            for j in -3..=3 {
+                let q = p + d * j as f32 * 1.1;
+                let w = vec3(q.x, y - if j == 0 { 0.5 } else { 0.0 }, q.y);
+                let Some((q, _)) = self.view.project(w) else { continue };
+                let d = q.distance(px) / (self.view.px(w) * 1.05).max(9.0 * k) * 0.5;
+                if d < 0.5 && d < best.0 { best = (d, Focus::Airship(s.id)); }
+            }
+        }
         best.1
     }
     /// Where a chosen thing is now.
@@ -450,11 +468,17 @@ impl Stage {
                 let on = f.tracks.iter().find(|t| t.id == i)?;
                 Some(along(&on.course, f.trains.iter().find(|t| t.line == i).map_or(on.course.len() as f32 * 0.5, |t| t.prev + (t.at - t.prev) * a)).0)
             }
+            Focus::Airship(i) => f.airships.iter().find(|s| s.id == i).map(|s| s.prev.lerp(s.pos, a)),
             Focus::State(i) => f.states.iter().find(|s| s.id == i).and_then(|s| f.towns.iter().find(|t| t.id == s.capital)).map(|t| t.pos),
         }
     }
     /// The same for what the eye can follow: a line without a train lies still.
     pub fn goes(&self, what: Focus) -> Option<Vec2> { if let Focus::Line(i) = what && !self.frame()?.trains.iter().any(|t| t.line == i) { None } else { self.place(what) } }
+    /// How high above the ground the eye has to look to see it: only airships do not stand on it.
+    pub fn lofty(&self, what: Focus) -> f32 {
+        let (Focus::Airship(i), Some(f)) = (what, self.frame()) else { return 0.0 };
+        f.airships.iter().find(|s| s.id == i).map_or(0.0, |s| (s.high - self.ground.surface(s.pos)).max(0.0))
+    }
     pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
     pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
     /// The town whose land this is, or the closest one within `r`.

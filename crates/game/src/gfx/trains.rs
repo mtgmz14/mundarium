@@ -7,6 +7,7 @@ use super::models::*;
 use super::noise::Pic;
 use super::scene::{Inst, Part, Shot, Sprite, fl, hue};
 use super::shells::dim;
+use super::streets;
 use glam::{Affine3A, Quat, Vec2, Vec3, vec2, vec3};
 use mundarium_sim::culture::Culture;
 use mundarium_sim::model::Good;
@@ -30,30 +31,30 @@ const GAP: f32 = (HALF * 2.0 - ENGINE * 2.0 - COACH - WAGGON * WAGGONS as f32) /
 
 /// Models that belong to the railway, in the order in which the library keeps them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Piece { Rails, Crossing, Wreck, Buffers, Platform(Floor), Lamp(Floor), Freight(Floor), Viaduct(Culture), Engine(Culture), Coach, Empty, Van, Logs, Stones, Ore, Crates }
+pub enum Piece { Rails, Crossing, Wreck, Buffers, Platform(Floor), Lamp(Floor), Freight(Floor), Viaduct(Culture), Engine(Culture), Coach, Empty, Van, Logs, Stones, Ore, Crates, /** A lamp in a street, and a pole of the telegraph. */ Post, Pole }
 /// What a platform is made of: slabs of stone or boards.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Floor { Slabs, Boards }
 fn floor(c: Culture) -> Floor { if matches!(c, Culture::Halmar | Culture::Skarn) { Floor::Slabs } else { Floor::Boards } }
 impl Piece {
-    pub const ALL: [Piece; 25] = {
+    pub const ALL: [Piece; 27] = {
         use Culture::*;
         use Floor::*;
         [Piece::Rails, Piece::Crossing, Piece::Wreck, Piece::Buffers, Piece::Platform(Slabs), Piece::Platform(Boards), Piece::Lamp(Slabs), Piece::Lamp(Boards), Piece::Freight(Slabs), Piece::Freight(Boards), Piece::Viaduct(Halmar), Piece::Viaduct(Tazgar), Piece::Viaduct(Yrven), Piece::Viaduct(Skarn),
-            Piece::Engine(Halmar), Piece::Engine(Tazgar), Piece::Engine(Yrven), Piece::Engine(Skarn), Piece::Coach, Piece::Empty, Piece::Van, Piece::Logs, Piece::Stones, Piece::Ore, Piece::Crates]
+            Piece::Engine(Halmar), Piece::Engine(Tazgar), Piece::Engine(Yrven), Piece::Engine(Skarn), Piece::Coach, Piece::Empty, Piece::Van, Piece::Logs, Piece::Stones, Piece::Ore, Piece::Crates, Piece::Post, Piece::Pole]
     };
     pub fn place(self) -> usize {
         match self {
             Piece::Rails => 0, Piece::Crossing => 1, Piece::Wreck => 2, Piece::Buffers => 3, Piece::Platform(f) => 4 + f as usize, Piece::Lamp(f) => 6 + f as usize, Piece::Freight(f) => 8 + f as usize, Piece::Viaduct(c) => 10 + c as usize,
-            Piece::Engine(c) => 14 + c as usize, Piece::Coach => 18, Piece::Empty => 19, Piece::Van => 20, Piece::Logs => 21, Piece::Stones => 22, Piece::Ore => 23, Piece::Crates => 24,
+            Piece::Engine(c) => 14 + c as usize, Piece::Coach => 18, Piece::Empty => 19, Piece::Van => 20, Piece::Logs => 21, Piece::Stones => 22, Piece::Ore => 23, Piece::Crates => 24, Piece::Post => 25, Piece::Pole => 26,
         }
     }
-    /// Whether it goes along with a train.
-    pub fn rolls(self) -> bool { self.place() >= 14 }
+    /// Whether it goes along with a train, or is too thin to be put together from several pictures.
+    pub fn fine(self) -> bool { self.place() >= 14 }
     pub fn model(self) -> Mesh {
         match self {
             Piece::Rails => rails(), Piece::Crossing => crossing(), Piece::Wreck => wreck(), Piece::Buffers => buffers(), Piece::Platform(f) | Piece::Lamp(f) | Piece::Freight(f) => platform(self, f), Piece::Viaduct(c) => viaduct(c),
-            Piece::Engine(c) => engine(c), Piece::Coach => coach(), _ => waggon(self),
+            Piece::Engine(c) => engine(c), Piece::Coach => coach(), Piece::Post => streets::post(), Piece::Pole => streets::pole(), _ => waggon(self),
         }
     }
 }

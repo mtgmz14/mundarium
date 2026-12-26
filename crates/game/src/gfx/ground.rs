@@ -54,6 +54,8 @@ pub struct Ground {
     /// Chunks that look different since this list was last emptied, and which of their cells.
     pub stale: Vec<u32>,
     marks: Vec<Cells>,
+    /// Those among them that have changed so much that an edge between old and new would be seen.
+    bold: Vec<Cells>,
     /// How they have changed, see [`HASTE`] and [`MOVED`].
     pub news: Vec<u8>,
     lava: Vec<(u32, u8)>,
@@ -80,6 +82,8 @@ fn mark(m: &mut Cells, i: usize, j: usize) { m[(j / FINE).min(CHUNK - 1)] |= 1 <
 /// growth, wear, scorch) change everywhere all the time; differences this small cannot be seen, and painting them would
 /// take more time than everything else together.
 const SLACK: [u8; 14] = [0, 3, 10, 14, 14, 0, 18, 0, 14, 0, 12, 6, 0, 0];
+/// The same for a change that leaps to the eye.
+const LEAP: [u8; 14] = [0, 255, 80, 255, 64, 0, 90, 0, 80, 0, 0, 40, 36, 0];
 /// Marks of one update: materials to mix, road to lay, trees or anything else that is drawn from the map itself.
 const MIX: u8 = 1;
 const LAY: u8 = 2;
@@ -89,9 +93,13 @@ const SEEN: u8 = 4;
 pub const HASTE: u8 = 8;
 /// The surface itself has moved.
 pub const MOVED: u8 = 16;
-/// Beside the marks of the simulation: roads, and ground that has just been burnt.
+/// It can wait, but it is not a slow drift that nobody notices: a field that has been reaped, a border that has moved. What is
+/// done in haste is always as plain as that.
+pub const BOLD: u8 = 32;
+/// Beside the marks of the simulation: roads, ground that has just been burnt, and trees that have grown a little.
 const ROADS: u8 = 128;
 const BURNT: u8 = 64;
+const GROWN: u8 = 16;
 
 /// Cubic B-spline weights at the two positions the fine grid needs.
 const AT: [[f32; 4]; 2] = [[1.0 / 48.0, 23.0 / 48.0, 23.0 / 48.0, 1.0 / 48.0], [1.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0, 0.0]];
@@ -136,7 +144,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), decks: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], bold: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), decks: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -169,9 +177,10 @@ impl Ground {
                         for b in y.saturating_sub(r) / CHUNK..=(y + r).min(h - 1) / CHUNK { for a in x.saturating_sub(r) / CHUNK..=(x + r).min(w - 1) / CHUNK { shape[b * cols + a] |= bit; } }
                     }
                 }
-                if what & DIRTY_GROUND != 0 { self.note(x, y, 0, MIX | SEEN); }
+                if what & DIRTY_GROUND != 0 { self.note(x, y, 0, MIX | SEEN | what & BOLD); }
                 if what & BURNT != 0 { self.note(x, y, 0, HASTE); }
                 if what & DIRTY_TREES != 0 { self.note(x, y, 1, MIX); self.note(x, y, 0, SEEN | HASTE); }
+                if what & GROWN != 0 { self.note(x, y, 1, MIX); self.note(x, y, 0, SEEN | what & BOLD); }
                 if what & ROADS != 0 { self.note(x, y, 2, LAY); self.note(x, y, 0, SEEN | HASTE); }
             } }
         }
@@ -187,7 +196,7 @@ impl Ground {
             let (x, y) = (c as usize % w, c as usize / w);
             let what = std::mem::take(&mut self.todo[c as usize]);
             let paved = what & LAY != 0 && self.pave(x, y);
-            if paved || what & SEEN != 0 { self.touch(y / CHUNK * cols + x / CHUNK, cell(x % CHUNK, y % CHUNK), what & HASTE); }
+            if paved || what & SEEN != 0 { self.touch(y / CHUNK * cols + x / CHUNK, cell(x % CHUNK, y % CHUNK), what & (HASTE | BOLD)); }
         }
         self.cells = cells;
         self.cells.clear();
@@ -208,12 +217,13 @@ impl Ground {
         let m = &mut self.marks[i];
         if *m == [0; CHUNK] { self.stale.push(i as u32); }
         for (a, b) in m.iter_mut().zip(cells) { *a |= b; }
+        if how & (HASTE | BOLD) != 0 { for (a, b) in self.bold[i].iter_mut().zip(cells) { *a |= b; } }
         self.stamp[i] = self.clock;
     }
     /// Everything has to be drawn again.
     pub fn renew(&mut self) { for i in 0..self.marks.len() { self.touch(i, [u16::MAX; CHUNK], HASTE | MOVED); } }
-    /// Hands over the list of what looks different and starts a new one.
-    pub fn fresh(&mut self) -> Vec<(usize, Cells, u8)> { let (marks, news) = (&mut self.marks, &mut self.news); self.stale.drain(..).map(|i| (i as usize, std::mem::take(&mut marks[i as usize]), std::mem::take(&mut news[i as usize]))).collect() }
+    /// Hands over the list of what looks different and starts a new one: the chunk, its cells, those that differ boldly, and how.
+    pub fn fresh(&mut self) -> Vec<(usize, Cells, Cells, u8)> { let (marks, bold, news) = (&mut self.marks, &mut self.bold, &mut self.news); self.stale.drain(..).map(|i| i as usize).map(|i| (i, std::mem::take(&mut marks[i]), std::mem::take(&mut bold[i]), std::mem::take(&mut news[i]))).collect() }
 
     /// Takes over one cell. Tells what is different enough to be seen.
     #[inline]
@@ -222,16 +232,16 @@ impl Ground {
         let mut what = if first { DIRTY_SHAPE | DIRTY_GROUND | DIRTY_TREES | ROADS } else { 0 };
         let ([h, l], f, o, b) = (k.shape[i], k.flow[i], k.owner[i], &k.bytes[i]);
         if first || (h - m.height[c]).abs() > 0.02 || (l - m.water[c]).abs() > 0.02 || f != m.flow[c] { (m.height[c], m.water[c], m.flow[c]) = (h, l, f); what |= DIRTY_SHAPE; if f != [0, 0] { self.runs[k.index as usize] = true; } }
-        if o != m.owner[c] { m.owner[c] = o; what |= DIRTY_GROUND; }
+        if o != m.owner[c] { m.owner[c] = o; what |= DIRTY_GROUND | BOLD; }
         let mut j = 0;
         let mut take = |v: &mut u8, bit: u8| {
             let (n, s) = (b[j], SLACK[j]);
             j += 1;
             // Nothing at all is always taken exactly, or a burnt place would never heal completely.
-            if *v != n && (first || v.abs_diff(n) > s || n == 0) { *v = n; what |= bit; }
+            if *v != n && (first || v.abs_diff(n) > s || n == 0) { if v.abs_diff(n) > LEAP[j - 1] { what |= BOLD; } *v = n; what |= bit; }
         };
         take(&mut m.biome[c], DIRTY_GROUND); take(&mut m.temp[c], DIRTY_GROUND); take(&mut m.moist[c], DIRTY_GROUND); take(&mut m.fert[c], 0); take(&mut m.grass[c], DIRTY_GROUND);
-        take(&mut m.tree[c], DIRTY_TREES); take(&mut m.tree_size[c], DIRTY_TREES); take(&mut m.ore[c], DIRTY_GROUND); take(&mut m.wear[c], DIRTY_GROUND); take(&mut m.road[c], ROADS);
+        take(&mut m.tree[c], DIRTY_TREES); take(&mut m.tree_size[c], GROWN); take(&mut m.ore[c], DIRTY_GROUND); take(&mut m.wear[c], DIRTY_GROUND); take(&mut m.road[c], ROADS);
         take(&mut m.scorch[c], DIRTY_GROUND | BURNT); take(&mut m.rad[c], DIRTY_GROUND); take(&mut m.crop[c], DIRTY_GROUND); take(&mut m.plot[c], DIRTY_GROUND);
         what
     }
@@ -513,6 +523,8 @@ impl Ground {
         self.ways[c] != 0 && self.road[y * self.map.w * ROAD + x][0] > 80 || self.map.rail[c] != 0 && self.decks[self.map.rail[c] as usize - 1].at(p).is_some()
     }
     /// Whether a road over this cell runs on planks. It may only cut a corner of the cell.
+    /// Whether rails lie on a cell or right beside it.
+    pub fn railed(&self, c: usize) -> bool { self.gravel.contains_key(&(c as u32)) }
     pub fn planks(&self, c: usize) -> bool { over_water(&self.map, c) || planked(&self.map, c) || self.map.road[c] != 0 && self.sunk(c) }
     /// Whether the smoothed land lies under water in the middle of a cell: a strip between two arms of a river does.
     fn sunk(&self, c: usize) -> bool { let (x, y) = (c % self.map.w, c / self.map.w); self.wet[(y * FINE + FINE / 2) * self.fw + x * FINE + FINE / 2][1] > 0.06 }
