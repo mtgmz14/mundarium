@@ -143,13 +143,23 @@ fn the_lost_find_a_home() {
     for (i, &p) in lost.iter().enumerate() { let q = &mut w.people[p]; q.pos = far + Vec2::splat(i as f32 * 0.1); q.path.clear(); q.plan = Plan::None; q.inside = false; }
     println!("{} people, {:.0} from home", lost.len(), far.distance(home));
     assert!(lost.len() >= 5 && far.distance(home) > 70.0);
+    // Somebody on foot gets about 80 cells further in a year. Wolves and rivers may cost them half as much again.
+    let limit = (far.distance(home) / 80.0 * 1.5 * YEAR as f32) as u64;
     // What happens to them once they are home is another story: a war may call them up the day after.
-    let mut back = vec![false; lost.len()];
-    for _ in 0..3 * YEAR {
+    let (mut back, mut idle, mut took) = (vec![false; lost.len()], vec![0; lost.len()], 0);
+    for t in 0..limit {
         w.tick();
         w.fx.clear();
-        for (b, &p) in back.iter_mut().zip(&lost) { *b |= w.people.get(p).is_some_and(|q| w.towns.get(q.town).is_some_and(|t| t.pos.distance(q.pos) < t.radius + 8.0)); }
+        for ((b, idle), &p) in back.iter_mut().zip(&mut idle).zip(&lost) {
+            let Some(q) = w.people.get(p) else { continue };
+            if *b { continue; }
+            *b = w.towns.get(q.town).is_some_and(|t| t.pos.distance(q.pos) < t.radius + 8.0);
+            *idle += (q.act == Act::Stand && q.path.is_empty()) as u64;
+            took = t;
+        }
     }
+    println!("the last one was on the way for {took} of {limit} ticks, they stood about for {idle:?}");
+    assert!(idle.iter().all(|&n| n < limit / 10), "somebody stands about: {idle:?} of {limit} ticks");
     let gone = back.iter().zip(&lost).filter(|(b, p)| !**b && w.people.get(**p).is_none()).count();
     let back = back.iter().filter(|b| **b).count();
     println!("{back} came home, {gone} died on the way");

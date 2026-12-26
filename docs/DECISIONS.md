@@ -828,3 +828,15 @@ więc nieraz jedna trzecia dobrego muru. Teraz gra szuka wprost najlepszej linii
 największym miejscem w środku. Zostaje ta linia i to, co łączy jej uskoki. W teście 300 resztek rzuconych do ośmiu miast znika, a z
 455 kawałków murów stoją dalej 434. Krok symulacji też na tym zyskał: w świecie z 39 obmurowanymi miastami najgorszy trwał 49 ms, a
 trwa 28.
+
+## D127. Jezioro nie znika, gdy zapadnie się kawałek brzegu
+Gdy trzęsienie, krater albo gracz obniżyły brzeg jeziora choć w jednym miejscu, gra zamieniała całe jezioro w powódź, nawet jeśli
+woda nie miała dokąd odpłynąć. Na mapach z morzem w środku mogło tak wyschnąć całe morze wewnętrzne, bo często jest jeziorem o
+poziomie ledwie wyższym od oceanu. Potem rzeka przecinała suchą nieckę na usypanych wałach, które zostawały, gdy woda wróciła.
+Znalazłem to na zdjęciu świata po 75 latach. Teraz:
+- woda wchodzi w zagłębienie i zostaje tam, a jezioro opada o tyle, ile wody ubyło;
+- jeśli ma którędy odpłynąć (do morza, za krawędź świata albo do niższej rzeki), opada do wysokości progu, a nadmiar wylewa się
+  przez wyłom;
+- to, co ktoś wykopie tuż przy rzece, wypełnia się wodą;
+- rzeka, która trafia na suchą nieckę poniżej poziomu morza, spływa na dno i ją napełnia, a nie idzie przez nią groblą;
+- do pustego koryta poniżej poziomu morza wchodzi morze.

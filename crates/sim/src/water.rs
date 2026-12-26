@@ -160,6 +160,8 @@ impl World {
     fn drain(&mut self, cells: &[usize]) {
         for &q in cells { self.map.water[q] = NO_WATER; self.map.flow[q] = [0; 2]; }
         for &q in cells { self.after_water(q); }
+        // An empty bed below the level of the sea belongs to the sea.
+        self.let_sea_in(cells.iter().copied().filter(|&q| self.map.height[q] < -0.05 && self.map.neighbors4(q).any(|n| self.map.water[n] == 0.0)).collect());
     }
 
     /// From the end of a river downhill to the sea or to water that leads there, over the lowest pass out of every hollow.
@@ -237,6 +239,61 @@ impl World {
         cells.dedup();
         self.wetted(&cells);
         end < way.len()
+    }
+    /// Beside this cell of a lake the shore has sunk. The water spreads over whatever lies lower. Where it can get away, to the
+    /// sea, over the edge of the world or into a river further down, the lake falls to the height of the pass, and what was
+    /// above it pours out. A river fills what is dug beside it; if that leads anywhere, the river itself will turn.
+    pub(crate) fn break_shore(&mut self, by: usize) {
+        let level = self.map.water[by];
+        if level <= 0.0 { return; }
+        let m = &self.map;
+        let runs = m.flow[by] != [0, 0];
+        let mut seen = vec![false; m.len()];
+        seen[by] = true;
+        let mut own = vec![by];
+        let mut k = 0;
+        while k < own.len() && !runs { for q in m.neighbors4(own[k]) { if !seen[q] && m.water[q] == level && m.flow[q] == [0, 0] { seen[q] = true; own.push(q); } } k += 1; }
+        // Over dry ground, the lowest way first. The first way out that turns up has the lowest pass.
+        let key = |h: f32| (h * 1024.0) as i64;
+        let mut heap = BinaryHeap::new();
+        for &c in &own { for q in m.neighbors4(c) { if !seen[q] && m.water[q] <= NO_WATER && m.height[q] < level - 0.02 { seen[q] = true; heap.push(Reverse((key(m.height[q]), q as u32))); } } }
+        let (mut wet, mut pass) = (vec![], None);
+        'out: while let Some(Reverse((high, c))) = heap.pop() {
+            let c = c as usize;
+            wet.push(c);
+            if wet.len() > LAKE { pass = Some(high as f32 / 1024.0); break; }
+            for q in m.neighbors4(c) {
+                if seen[q] { continue; }
+                let w = m.water[q];
+                if self.at_edge(q) || w > NO_WATER && w < level - 0.3 { pass = Some((high as f32 / 1024.0).max(w)); break 'out; }
+                if w > NO_WATER || m.height[q] >= level - 0.02 { continue; }
+                seen[q] = true;
+                heap.push(Reverse((high.max(key(m.height[q])), q as u32)));
+            }
+        }
+        if runs {
+            if pass.is_none() { for &c in &wet { self.map.water[c] = level; self.map.flow[c] = [0; 2]; self.map.flood[c] = 0.0; } self.wetted(&wet); }
+            return;
+        }
+        let room = |c: usize, l: f32| (l - m.height[c]).max(0.0);
+        let to = match pass {
+            Some(p) => p.max(0.02),
+            // What fills the hollow is missing in the lake. A river that runs through it makes up for that in time.
+            None => { let less = wet.iter().map(|&c| room(c, level)).sum::<f32>() / (own.len() + wet.len()) as f32; if less < 0.03 { level } else { (level - less).max(wet.iter().map(|&c| m.height[c]).fold(level, f32::min) + 0.1) } }
+        };
+        let to = to.min(level);
+        let left = own.iter().filter(|&&c| m.height[c] < to - 0.05).count();
+        // What was above the pass runs through the breach.
+        let mut out = if pass.is_some() { own.iter().map(|&c| room(c, level) - if left >= 7 { room(c, to) } else { 0.0 }).sum::<f32>() } else { 0.0 };
+        let mut all = own;
+        if pass.is_none() { all.append(&mut wet); }
+        for &c in &all {
+            let deep = level - self.map.height[c];
+            self.map.flow[c] = [0; 2];
+            if left >= 7 && self.map.height[c] < to - 0.02 { self.map.water[c] = to; self.map.flood[c] = 0.0; } else if self.map.water[c] > NO_WATER { self.map.water[c] = NO_WATER; self.add_flood(c, deep.max(0.0)); out -= deep.max(0.0); }
+        }
+        for c in wet { if out <= 0.0 { break; } let d = (level - self.map.height[c]).clamp(0.0, 1.4); self.add_flood(c, d); out -= d; }
+        self.wetted(&all);
     }
     /// The cells that still water of a level covers around a place, or `None` if it does not hold.
     fn hollow(&self, from: usize, level: f32) -> Option<Vec<usize>> {

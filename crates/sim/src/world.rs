@@ -411,30 +411,20 @@ impl World {
             if self.map.water[c] == NO_WATER {
                 let around: Vec<usize> = self.map.neighbors4(c).collect();
                 if h < -0.05 && around.iter().any(|&n| self.map.water[n] == 0.0) { open.push(c); }
-                else if let Some(&n) = around.iter().find(|&&n| self.map.water[n] > 0.02 && self.map.flow[n] == [0, 0] && self.map.water[n] > h + 0.25) { breached.push(n); }
+                else if let Some(&n) = around.iter().filter(|&&n| self.map.water[n] > 0.0 && self.map.water[n] > h + 0.25).max_by_key(|&&n| self.map.flow[n] == [0, 0]) { breached.push((c, n)); }
             }
         }
+        self.let_sea_in(open);
+        // One breach may have let the water out for all of them.
+        for (c, by) in breached { if self.map.water[c] == NO_WATER && self.map.water[by] > self.map.height[c] + 0.25 { self.break_shore(by); } }
+    }
+    /// The sea runs into these cells and on from there, over all that lies lower.
+    pub(crate) fn let_sea_in(&mut self, mut open: Vec<usize>) {
         while let Some(c) = open.pop() {
             if self.map.water[c] == 0.0 || self.map.height[c] >= -0.02 { continue; }
             self.map.water[c] = 0.0; self.map.flow[c] = [0; 2]; self.map.flood[c] = 0.0;
             self.after_water(c);
             open.extend(self.map.neighbors4(c).filter(|&n| self.map.water[n] != 0.0 && self.map.height[n] < -0.05));
-        }
-        // A broken lake shore turns the standing water into a flood that finds its own way.
-        for s in breached {
-            let level = self.map.water[s];
-            if level <= NO_WATER { continue; }
-            let (mut stack, mut n) = (vec![s], 0);
-            while let Some(c) = stack.pop() {
-                if self.map.water[c] != level || self.map.flow[c] != [0, 0] { continue; }
-                n += 1;
-                if n > 2600 { break; }
-                let d = level - self.map.height[c];
-                self.map.water[c] = NO_WATER;
-                self.add_flood(c, d.max(0.0));
-                self.after_water(c);
-                stack.extend(self.map.neighbors4(c).filter(|&i| self.map.water[i] == level));
-            }
         }
     }
     /// Refreshes everything that depends on whether a cell is wet.

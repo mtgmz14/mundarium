@@ -392,7 +392,8 @@ pub fn carve(map: &mut Map, path: &[u32], skip: usize, flow: impl Fn(usize) -> f
         if map.water[c] == 0.0 { break; }
         // What leaves a lake is no higher than the lake.
         if map.water[c] > NO_WATER && map.flow[c] == [0, 0] { level = level.min(map.water[c]); }
-        level = level.max(0.02);
+        // Near the coast it stays above the sea; in a hollow that lies lower it runs down to the bottom.
+        if base(c) > -0.1 { level = level.max(0.02); }
         let (rad, deep) = (girth(flow(c), i), lerp(0.05, (0.32 + flow(c).sqrt() * 0.014).min(1.3), smooth(0.0, 20.0, i as f32 + 1.0)));
         let a = map.center(path[i.saturating_sub(2)] as usize);
         let b = map.center(path[(i + 2).min(path.len() - 1)] as usize);

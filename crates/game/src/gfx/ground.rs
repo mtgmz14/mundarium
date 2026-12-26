@@ -269,8 +269,9 @@ impl Ground {
             if run > 0.22 { s = lerp(s, s.min(ls / ln - 0.20), smooth(0.22, 0.46, run)); }
             let o = j * self.fw + i;
             let wet = if ln > 0.02 {
-                // Behind the crest of a bank the land may lie lower than the lake. No water gets there.
-                let l = if pool < 0.02 { (ls / ln).min(s - 0.05) } else { ls / ln };
+                // Behind the crest of a bank the land may lie lower than the lake. No water gets there, and the damp earth
+                // dries out towards the last cells that know of the water.
+                let l = if pool < 0.02 { (ls / ln).min(s - 0.05) - 0.4 * (1.0 - ln / 100.0) } else { ls / ln };
                 // The steeper the water, the faster it runs. Measured by how far the levels around depart from their mean, rapids
                 // begin and end gently, not in a line across the river.
                 let mean = ls / ln;
@@ -460,6 +461,29 @@ pub fn palette(season: f32, warm: f32) -> [[f32; 4]; PALETTE] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The dark, damp earth beside water fades away. It does not end in a line of squares where the land lies low.
+    #[test]
+    fn banks_dry_out_without_a_step() {
+        use mundarium_sim::{map::MapCfg, map::Shape, world::{World, WorldCfg}};
+        let mut edges = 0;
+        for seed in 1..=5u64 {
+            let w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape: Shape::ALL[seed as usize % 5], ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+            let mut g = Ground::new(w.map.w, w.map.h);
+            let mut out = mundarium_sim::view::Frame::default();
+            let mut w = w;
+            w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+            g.update(&out.chunks);
+            for j in 0..g.fh { for i in 0..g.fw - 1 {
+                let (a, b) = (g.wet[j * g.fw + i][1], g.wet[j * g.fw + i + 1][1]);
+                // The last point that knows of the water, beside one that does not.
+                if (a > DRY) == (b > DRY) || a.max(b) > 0.0 { continue; }
+                edges += 1;
+                assert!(a.max(b) < -0.30, "seed {seed}: the earth is still damp ({}) at {}, {} and dry beside it", a.max(b), i as f32 * 0.5, j as f32 * 0.5);
+            } }
+        }
+        println!("{edges} edges");
+        assert!(edges > 5000, "only {edges} edges");
+    }
     /// How long changes of a grown world take. `MUN=file cargo test --profile fast -p mundarium ground_speed -- --ignored --nocapture`
     #[test]
     #[ignore]

@@ -1,5 +1,15 @@
 # Changelog / Historia zmian
 
+## Next / Następna
+
+- A lake no longer runs dry because a piece of its shore has sunk. Water fills what is dug beside it and runs out only as far
+  down as it can get away. / Jezioro nie wysycha już dlatego, że zapadł się kawałek brzegu. Woda wypełnia to, co wykopie się
+  obok, a wylewa się tylko do poziomu, z którego ma jak odpłynąć.
+- Rivers run down into deep hollows instead of crossing them on dams. / Rzeki spływają w głębokie niecki, zamiast przecinać je
+  groblami.
+- The damp earth along rivers fades into dry land and no longer ends in a row of little steps. / Wilgotna ziemia przy rzekach
+  łagodnie przechodzi w suchą i nie kończy się już rzędem ząbków.
+
 ## 0.9.0-beta.5
 
 What the fourth round of criticism found, and five hours without a pause. / Co znalazła czwarta runda krytyki i pięć godzin gry
