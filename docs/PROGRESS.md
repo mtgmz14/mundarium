@@ -2,7 +2,7 @@
 
 ## Teraz
 Etap 5. Rundy krytyki 1, 2 i 3 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 3
-i to, co znalazłem sam (D92–D102), idą do wydania 0.9.0-beta.4, a na nim zacznie się runda 4. Oceni ona też obraz z karty
+i to, co znalazłem sam (D92–D103), są w wydaniu 0.9.0-beta.4. Na nim trwa runda 4, która ocenia też obraz z karty
 graficznej.
 
 Na maszynie bez karty obserwator ma teraz średnio 59,2–59,4 kl./s przy 5,5–5,9 tys. mieszkańców i 57,2–57,6 przy 10 tys.

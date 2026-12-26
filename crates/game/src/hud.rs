@@ -8,7 +8,7 @@ use crate::story::{self, GROUPS, count, epoch, folk, number, realm, say, t, year
 use crate::ui::*;
 use glam::{Vec2, vec2, vec3};
 use mundarium_sim::chronicle::Entry;
-use mundarium_sim::culture::{Rule, Tech};
+use mundarium_sim::culture::Tech;
 use mundarium_sim::map::{Biome, Ore, Tree};
 use mundarium_sim::model::*;
 use mundarium_sim::power::Power;
@@ -57,6 +57,10 @@ pub struct Hud {
     hand: Option<f32>,
     /// The map shown over the land, and the one asked for by the menu of maps.
     pub layer_now: Layer, layer_last: Layer, pub want_layer: Option<Layer>, layers_open: bool,
+}
+impl Hud {
+    /// Folds up the list of maps. Says whether it was open.
+    pub fn fold(&mut self) -> bool { std::mem::take(&mut self.layers_open) }
 }
 
 /// Height of a line in the menu of maps.
@@ -633,7 +637,7 @@ impl Hud {
         let y0 = u.begin_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)));
         let mut c = Card { x: inner.x, w: inner.w, y: y0 + pad - u.u(4.0), jump: None };
         if let Some(p) = self.ground.filter(|_| self.focus == Focus::None) { ground_card(u, s, &mut c, p); }
-        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, s, &mut c, d), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), _ => {} } }
+        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, &mut c, d), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), _ => {} } }
         self.card_h = c.y - y0 + pad + u.u(4.0);
         u.end_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)), c.y + pad - u.u(4.0));
         // Back and close
@@ -949,7 +953,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
         c.text(u, Face::Text, rgb(0xd0c7b3), &text.join(", "));
     }
 }
-fn state_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &StateDetail) {
+fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     c.title(u, &realm(d.culture, &d.name), &format!("{} · {}", story::culture(d.culture), epoch(d.epoch)), Some((d.hue, d.emblem)), Icon::Banner);
     if let Some((i, name, age, _, female)) = &d.leader { let a = *age; c.link(u, Icon::Crown, name, &format!("{}, {}", story::ruler(d.culture, *female).to_lowercase(), years(a as u64)), Focus::Person(*i), None); }
     if d.leader.is_some() { c.line(u, Icon::Clock, t("Panuje od", "Has ruled for"), &if d.reign > 0 { years(d.reign as u64) } else { t("niedawna", "less than a year").to_string() }); }
@@ -975,7 +979,6 @@ fn state_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &StateDetail) {
     let mut l: Vec<&(Id, String, u32, bool)> = d.towns.iter().collect();
     l.sort_by_key(|t| std::cmp::Reverse(t.2));
     for x in l.into_iter().take(12) { c.link(u, if x.3 { Icon::Crown } else { Icon::Town }, &x.1, &number(x.2 as u64), Focus::Town(x.0), None); }
-    let _ = (s, Rule::Dynasty);
 }
 fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
     let sub = if d.ruin > 0 {

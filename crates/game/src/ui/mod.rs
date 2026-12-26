@@ -300,7 +300,6 @@ impl Ui {
         self.p.pop_clip();
         done
     }
-    pub fn focus_field(&mut self, id: u64, s: &str) { self.focus = id; self.caret = s.chars().count(); }
 
     /// Starts a list longer than its window; draw from the returned y and close with [`Ui::end_scroll`].
     pub fn begin_scroll(&mut self, id: u64, r: Rect) -> f32 {
@@ -331,7 +330,6 @@ impl Ui {
     }
     /// Something was added at the top of a list: whoever has scrolled down goes on seeing the same.
     pub fn lengthen(&mut self, id: u64, by: f32) { if let Some(s) = self.scrolls.get_mut(&id) && s.to > 0.0 { s.to += by; s.at += by; s.len += by; } }
-    pub fn scroll_to(&mut self, id: u64, y: f32) { self.scrolls.entry(id).or_default().to = y; }
 
     /// Explains the thing under the pointer after a moment.
     pub fn tip(&mut self, id: u64, by: Rect, title: &str, text: &str, below: bool) {

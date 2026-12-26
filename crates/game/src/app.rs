@@ -57,6 +57,8 @@ pub struct App {
     focus_sent: Focus,
     /// Seconds without a move of the mouse and without any touch at all.
     quiet: f32, idle: f32,
+    /// What was in view when the observer began by itself, and since when it leads.
+    before: Option<(Instant, Camera, Focus)>,
     held: HashSet<KeyCode>, shift: bool,
     drag: Option<Drag>, brush: f32,
     /// `pinned`: a script says whether the window is in front.
@@ -133,7 +135,7 @@ impl App {
         let file = args.load.as_ref().and_then(|p| store.own(p));
         Ok(App { own, sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
-            quiet: 0.0, idle: 0.0, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
+            quiet: 0.0, idle: 0.0, before: None, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
             newest: newest.map(|n| (n.1, n.2)), monitors: vec![], failed: None, refused: None, pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
@@ -249,7 +251,12 @@ impl App {
 
     fn watch(&mut self, on: bool) {
         if on && !self.observer { self.director.begin(&self.stage); self.hud.power = None; self.hud.select(Focus::None); self.following = false; }
-        if !on && self.observer { self.stage.want = self.stage.cam; self.stage.flight = None; }
+        let before = self.before.take();
+        if !on && self.observer {
+            self.stage.want = self.stage.cam; self.stage.flight = None;
+            // Whoever was only looking on when the observer took the camera away gets the place back.
+            if let Some((since, c, f)) = before && since.elapsed().as_secs() < 10 { self.stage.fly_over(c.at, c.dist, c.yaw, c.tilt, 1.6); self.hud.select(f); self.wish(Wish::Select(f)); }
+        }
         self.observer = on;
         self.idle = 0.0;
     }
@@ -284,15 +291,19 @@ impl App {
     }
     fn learn(&mut self, i: u32) { self.set.learnt |= 1 << i; }
     fn act(&mut self, a: Action) {
+        // The interface sleeps while the observer leads. A key wakes it, so that one sees what it has done.
+        let asleep = self.observer && self.quiet > 3.5 && !self.hud.hidden;
+        if !matches!(a, Action::Picture) { self.quiet = 0.0; }
         match a {
             Action::Pause => self.wish(Wish::Pause),
             Action::Speed1 | Action::Speed2 | Action::Speed3 | Action::Speed4 => self.wish(Wish::Speed(a as usize - Action::Speed1 as usize)),
-            Action::Observer => self.wish(Wish::Observer(!self.observer)),
+            // It may have begun by itself while the finger was on its way to the key.
+            Action::Observer => if self.before.as_ref().is_some_and(|b| b.0.elapsed().as_secs() < 3) { self.before = None; } else { self.wish(Wish::Observer(!self.observer)); },
             Action::Chronicle | Action::Realms | Action::Charts => { let p = match a { Action::Chronicle => Page::Chronicle, Action::Realms => Page::Realms, _ => Page::Charts }; self.hud.page = if self.hud.page == p { Page::None } else { p }; if self.observer { self.watch(false); } if p == Page::Charts { self.link.send(Cmd::Records); } }
             Action::Layers => { let i = Layer::ALL.iter().position(|l| *l == self.stage.layer).unwrap_or(0); self.stage.layer = Layer::ALL[(i + 1) % Layer::ALL.len()]; }
             Action::Smaller => self.hud.size = self.hud.size.saturating_sub(1),
             Action::Larger => self.hud.size = (self.hud.size + 1).min(2),
-            Action::Hide => self.hud.hidden = !self.hud.hidden,
+            Action::Hide => self.hud.hidden = !self.hud.hidden && !asleep,
             Action::Full => self.set.mode = if self.set.mode == Mode::Full { Mode::Window } else { Mode::Full },
             Action::Mini => self.set.mode = if self.set.mode == Mode::Mini { Mode::Window } else { Mode::Mini },
             Action::Save => self.keep = Some(Keep::Manual),
@@ -313,6 +324,7 @@ impl App {
             // One step back at a time: power, observer, card, page, map, menu.
             if self.menu.top().is_some() { self.ui.input.edit.push(Edit::Escape); }
             else if self.hud.hidden { self.hud.hidden = false; }
+            else if self.hud.fold() {}
             else if self.hud.power.is_some() { self.hud.power = None; self.hud.aim = None; }
             else if self.observer && self.mode != Mode::Mini { self.watch(false); }
             else if self.hud.focus != Focus::None || self.hud.ground.is_some() { self.hud.select(Focus::None); self.wish(Wish::Select(Focus::None)); }
@@ -389,10 +401,13 @@ impl App {
     /// A click without a drag.
     fn tap(&mut self, b: usize, m: Vec2) {
         if self.mode == Mode::Mini { return; }
-        if self.observer { self.watch(false); return; }
+        let watched = self.observer;
+        if watched { self.before = None; self.watch(false); if b != 0 { return; } }
         match b {
             0 => {
                 let f = self.stage.pick(m, self.ui.k);
+                // The click that ends the observer takes hold of whoever it hits; open country is no answer to it.
+                if watched && f == Focus::None { return; }
                 self.hud.select(f);
                 if f == Focus::None { self.hud.ground = self.stage.under(m).filter(|p| self.stage.ground.map.inside(*p)); }
                 self.wish(Wish::Select(f));
@@ -470,7 +485,11 @@ impl App {
         let in_menu = self.menu.top().is_some();
         let stop = self.paused || (in_menu && self.playing) || self.leaving.is_some();
         // Left alone for a while, the game starts to look around by itself.
-        if self.playing && !in_menu && !self.observer && self.set.observer > 0 && self.idle > self.set.observer as f32 && self.focused_or_seen() && !self.paused { self.watch(true); self.quiet = 60.0; }
+        if self.playing && !in_menu && !self.observer && self.set.observer > 0 && self.idle > self.set.observer as f32 && self.focused_or_seen() && !self.paused && !self.following {
+            let old = (Instant::now(), self.stage.cam, self.hud.focus);
+            self.watch(true);
+            (self.before, self.quiet) = (Some(old), 60.0);
+        }
         let leads = self.observer || !self.playing;
         let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
         if (speed - self.sent).abs() > 0.02 || (speed == 0.0) != (self.sent == 0.0) { self.sent = speed; self.link.send(Cmd::Speed(speed)); }
