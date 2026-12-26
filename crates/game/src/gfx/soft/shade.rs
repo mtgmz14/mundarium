@@ -26,7 +26,8 @@ pub struct Shade {
     pub at: Vec2, pub res: f32, pub w: usize, pub h: usize,
     /// Rows run along z instead of x when the sun stands east or west.
     swap: bool,
-    sun: Vec3,
+    /// Where the sun stands.
+    pub sun: Vec3,
     /// How many leaves have fallen.
     pub bare: f32,
     top: Vec<f32>,

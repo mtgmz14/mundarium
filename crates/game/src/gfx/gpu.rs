@@ -24,7 +24,7 @@ impl Default for Quality { fn default() -> Self { Quality { scale: 1.0, msaa: 4,
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
     vp: [[f32; 4]; 4], inv: [[f32; 4]; 4], lvp: [[f32; 4]; 4], eye: [f32; 4], right: [f32; 4], up: [f32; 4], fwd: [f32; 4], sun: [f32; 4], sun_col: [f32; 4], sky: [f32; 4], low: [f32; 4], fog: [f32; 4],
-    map: [f32; 4], wind: [f32; 4], veil: [f32; 4], opts: [f32; 4], pal: [[f32; 4]; ground::PALETTE],
+    map: [f32; 4], wind: [f32; 4], veil: [f32; 4], opts: [f32; 4], over: [f32; 4], pal: [[f32; 4]; ground::PALETTE],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -66,6 +66,7 @@ pub struct Gpu {
     vb: wgpu::Buffer, ib: wgpu::Buffer, ranges: Vec<(u32, u32)>,
     grids: wgpu::Buffer, grid_ranges: [(u32, u32); 3],
     inst: Grow, puffs: Grow, patches: Grow, water: Grow, casters: Grow,
+    /** The map laid over the land shows countries. */ lines: bool,
     /** Depths as the sun sees them: of things and, half as fine, of the land. */ shadow: [wgpu::TextureView; 2], shadow_bind: wgpu::BindGroup, no_shadow: wgpu::BindGroup,
     land: Option<Land>, targets: Option<Targets>, ui: Board,
     /// Pictures the card may still be at work on, the oldest first.
@@ -172,7 +173,7 @@ impl Gpu {
         let (_, no_shadow) = Self::shadow_map(&dev, &shade, 16);
         let vtx = wgpu::BufferUsages::VERTEX;
         let ui = Board::new(&dev, out_fmt, &s_lin);
-        let gpu = Gpu { ui, flying: VecDeque::new(), trouble, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None };
+        let gpu = Gpu { ui, lines: false, flying: VecDeque::new(), trouble, name: format!("{} ({:?})", info.name, info.backend), inst: Grow::new(&dev, vtx), puffs: Grow::new(&dev, vtx), patches: Grow::new(&dev, vtx), water: Grow::new(&dev, vtx), casters: Grow::new(&dev, vtx), dev, queue, surf, out_fmt, quality, world, screen, shade, module, s_lin, s_rep, s_cmp, globals, noise: noise_v, wave, sheet, cloud, pipes, bright, down, up, grade, vb, ib, ranges, grids, grid_ranges, shadow, shadow_bind, no_shadow, land: None, targets: None };
         gpu.trouble()?;
         Ok(gpu)
     }
@@ -239,7 +240,7 @@ impl Gpu {
     }
 
     /// Sends changed pieces of the land to the card.
-    pub fn sync(&mut self, g: &mut Ground, scene: &mut Scene, overlay: Option<&[[u8; 4]]>) {
+    pub fn sync(&mut self, g: &mut Ground, scene: &mut Scene, overlay: Option<&super::Overlay>) {
         let (w, h) = (g.map.w as u32, g.map.h as u32);
         if self.land.as_ref().is_none_or(|l| (l.w, l.h) != (w, h)) { self.land = Some(self.new_land(g)); g.renew(); }
         let l = self.land.as_mut().unwrap();
@@ -282,7 +283,7 @@ impl Gpu {
             }
             l.glow = scene.lamps.count();
         }
-        if let Some(o) = overlay { put(&l.over, 0, 0, w, h, 4, cast_slice(o)); }
+        if let Some(o) = overlay { put(&l.over, 0, 0, w, h, 4, cast_slice(&o.px)); self.lines = o.lines; }
         if scene.cloud.len() == (CLOUD * CLOUD) as usize { put(&self.cloud, 0, 0, CLOUD, CLOUD, 1, &scene.cloud); }
     }
 
@@ -382,7 +383,7 @@ impl Gpu {
         let upx = 1.0 / view.px(vec3(view.eye.x, 0.0, view.eye.z) + vec3(view.fwd.x, 0.0, view.fwd.z) * (view.eye.y / -view.fwd.y));
         let glob = Globals {
             vp: m4(view.vp), inv: m4(view.inv), lvp: m4(lvp), eye: v4(view.eye, env.time), right: v4(view.right, env.night), up: v4(view.up, env.heat), fwd: v4(view.fwd, zoom), sun: v4(env.sun, env.autumn()), sun_col: v4(env.sun_col, env.bare()), sky: v4(env.sky, env.dawn(zoom)), low: v4(env.low, upx), fog: v4(env.fog, env.air(zoom)),
-            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, ridge[0], ridge[1], ridge[2]], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], pal: ground::palette(env.season, env.warm),
+            map: [mw, mh, 1.0 / mw, 1.0 / mh], wind: [env.wind.x, env.wind.y, env.drift.x, env.drift.y], veil: [veil, ridge[0], ridge[1], ridge[2]], opts: [shadows as u8 as f32, 2.0 * r / self.quality.shadow.max(1) as f32, self.quality.detail, smooth(5.2, 3.0, 1.0 / upx)], over: [self.lines as u8 as f32, 0.0, 0.0, 0.0], pal: ground::palette(env.season, env.warm),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&glob));
         self.queue.write_buffer(&t.looks[0], 0, bytemuck::bytes_of(&Look { texel: [1.0 / t.inner.0 as f32, 1.0 / t.inner.1 as f32, if self.quality.bloom { 0.16 } else { 0.0 }, 0.42], grade: [0.37, 1.00, 0.18, (env.time * 7.13).fract() * 100.0] }));

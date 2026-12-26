@@ -80,7 +80,7 @@ impl Canvas {
     /// Brings changes of the land and of the map laid over it.
     pub fn sync(&mut self, s: &mut Stage, over: Option<bool>) {
         let Stage { ground, scene, veil, .. } = s;
-        match &mut self.back { Back::Card(g) => if let Err(e) = guarded(|| { g.sync(ground, scene, over.map(|_| veil.as_slice())); Ok(()) }) { self.broken = Some(e); }, Back::Mill { soft, .. } => soft.sync(ground, over.map(|other| (veil.as_slice(), other))) }
+        match &mut self.back { Back::Card(g) => if let Err(e) = guarded(|| { g.sync(ground, scene, over.map(|_| &*veil)); Ok(()) }) { self.broken = Some(e); }, Back::Mill { soft, .. } => soft.sync(ground, over.map(|other| (&*veil, other))) }
     }
     /// Waits until there is a reason to begin another picture.
     pub fn ready(&mut self) { if let Back::Card(g) = &mut self.back { g.ready(); } }

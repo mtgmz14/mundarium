@@ -13,6 +13,7 @@ struct Globals {
   wind: vec4<f32>,     // wind, drift of the sky
   veil: vec4<f32>,     // strength of the map laid over the land; for shadows of hills: width of the edge, lean of the ground, depth that counts as far
   opts: vec4<f32>,     // shadows, texel of the shadow map, detail, trees fade
+  over: vec4<f32>,     // the map laid over the land shows countries
   pal: array<vec4<f32>, 20>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;

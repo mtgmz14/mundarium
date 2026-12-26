@@ -59,7 +59,9 @@ impl Model {
         let part: Vec<usize> = m.index.chunks_exact(3).map(|t| find(&mut root, spot[t[0] as usize])).collect();
         for (t, &p) in m.index.chunks_exact(3).zip(&part) { areas[p] += (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5; }
         let mut order: Vec<usize> = (0..part.len()).collect();
-        let size = |i: usize| (areas[part[i]] * 0.25).sqrt();
+        // From afar the smallest parts are left out. A pane is a little smaller than its frame, but of the two it is the one that
+        // shines at night, so it counts for more.
+        let size = |i: usize| (areas[part[i]] * 0.25).sqrt() * if m.verts[m.index[i * 3] as usize].color[3] == mat::WINDOW { 1.7 } else { 1.0 };
         order.sort_by(|&a, &b| size(b).total_cmp(&size(a)).then(part[a].cmp(&part[b])).then(a.cmp(&b)));
         // Leaves are laid on the side of the crown that faces them most, so their corners may be needed once for each side.
         let mut place = vec![[u16::MAX; 3]; m.verts.len()];

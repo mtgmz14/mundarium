@@ -15,6 +15,7 @@ pub mod finish;
 mod stand;
 
 use super::cam::{Ahead, View};
+use super::Overlay;
 use super::env::Env;
 use super::ground::Ground;
 use super::scene::{Library, Misc, Scene, Sort, Sprite};
@@ -86,7 +87,7 @@ impl Soft {
     /// Another world is coming.
     pub fn reset(&mut self) { self.land.reset(); self.stand.clear(); self.loom.forget(); }
     /// Takes over what has changed on the land. `over` is a map to be laid over it and whether it shows something new.
-    pub fn sync(&mut self, g: &mut Ground, over: Option<(&[[u8; 4]], bool)>) {
+    pub fn sync(&mut self, g: &mut Ground, over: Option<(&Overlay, bool)>) {
         if let Some((o, other)) = over { self.land.veil(o, other); }
         if !g.stale.is_empty() { self.stand.stale = true; }
         self.land.soil(g);

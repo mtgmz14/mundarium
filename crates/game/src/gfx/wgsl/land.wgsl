@@ -150,6 +150,21 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   out.glow = glow;
   return out;
 }
+/// The map laid over the land. Countries have a line along their borders, dark in a light colour and light in a dark one, and dusk
+/// lies on what belongs to nobody.
+fn overlay(c: vec3<f32>, p: vec2<f32>, water: bool) -> vec3<f32> {
+  let k = g.veil.x * select(1.0, 0.6, water);
+  if (k <= 0.0) { return c; }
+  let o = textureSampleLevel(t_over, s_lin, p * g.map.zw, 0.0);
+  let lit = 0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22;
+  let col = o.rgb * o.rgb;
+  if (g.over.x < 0.5) { return mix(c, col * lit, o.a * k); }
+  let inside = sm(0.46, 0.54, o.a);
+  let line = min(inside * sm(0.67, 0.57, o.a) * 1.30 * k, 1.0);
+  let ink = mix(col * 0.10, col * 0.5 + 0.28, sm(0.34, 0.24, dot(o.rgb, vec3(0.30, 0.59, 0.11))));
+  let dusk = select((1.0 - inside) * 0.46 * k, 0.0, water);
+  return mix(mix(c * (1.0 - dusk), col * lit, inside * 0.86 * k), ink * lit, line);
+}
 @fragment fn land_fs(in: LandV) -> @location(0) vec4<f32> {
   let p = in.pos.xz;
   let t = textureSample(t_norm, s_lin, fine_uv(p));
@@ -160,8 +175,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let v = normalize(g.eye.xyz - in.pos);
   let h = normalize(v + g.sun.xyz);
   c += g.sun_col.rgb * pow(max(dot(s.n, h), 0.0), 26.0) * s.gloss * 0.10;
-  let o = textureSample(t_over, s_lin, p * g.map.zw);
-  c = mix(c, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.veil.x);
+  c = overlay(c, p, false);
   return vec4(haze(c, in.pos), 1.0);
 }
 
@@ -255,7 +269,6 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   foam *= 1.0 - ice;
   col = mix(col, white, foam);
   alpha = max(alpha, foam) * sm(0.0, 0.045, d);
-  let o = textureSample(t_over, s_lin, p * g.map.zw);
-  col = mix(col, o.rgb * (0.25 + g.sky.rgb * 0.9 + g.sun_col.rgb * 0.22), o.a * g.veil.x * 0.6);
+  col = overlay(col, p, true);
   return vec4(haze(col, in.pos), alpha);
 }

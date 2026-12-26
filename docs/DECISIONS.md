@@ -748,3 +748,28 @@ bramę z zegarem, hałdę węgla i kominy. Model sam zapisuje, gdzie ma wylot dy
 Uproszczone budynki do dalekich ujęć były osobną, starszą listą brył i spichlerz albo świątynia zmieniały się przy zbliżeniu w
 inny budynek. Teraz osobny moduł liczy je z tych samych planów i kolorów, a arkusz porównawczy (`studio`, strona 7) pokazuje oba
 obok siebie. Biblioteka trzyma tylko to, co ma warianty: 2125 modeli zamiast 3805, budowanych w 70–90 ms.
+
+## D118. Ziemia miasta kończy się na rzece, urwisku i brzegu
+Granice były kołami wokół ratuszy i na mapie państw wyglądały jak sklejone bańki. Zasięg liczy się teraz z trudności drogi:
+stok, woda i las kosztują, droga i most nie, a dwa miasta dzieli linia, do której obu jest tak samo daleko. Miasto dostaje tyle
+dobrej ziemi, ile dawało mu dawne koło, więc góry i zatoki nie głodzą nikogo: odebrane z jednej strony oddają doliny z drugiej.
+Własne domy i pola należą do miasta zawsze. Liczenie jest bezstanowe, dlatego granica nie skacze, gdy nic się nie zmienia, i
+kosztuje 1–2 ms na miasto raz na dwa lata.
+
+## D119. Mapa państw ma linie i wyraźne barwy
+Kolor państwa przykrywa ziemię mocno, granica jest gładką linią (udział własnych pól w kwadracie 5 × 5), a ziemia niczyja
+ciemnieje. Trzy barwy podobne do trawy i piasku zamieniłem na zieleń, limonkę i orchideę wybrane rachunkiem odległości barw, a na
+samej mapie czarny sztandar staje się stalą, a biały kością słoniową. Mapa przelicza tylko wiersze, w których coś się zmieniło:
+ok. 1 ms zamiast 7–9 ms.
+
+## D120. Z daleka nocą widać okna, a nie domy
+Na procesorze szyba znikała już z 60 pól, bo z małych części modelu najpierw odpadają najmniejsze, a szyba jest odrobinę
+mniejsza od swojej ramy. Szyba liczy się teraz jako większa. Z bardzo daleka, gdy okno jest mniejsze od punktu obrazu, dom ma
+własną poświatę: jedne śpią, inne świecą jaśniej, i to one rysują nocą kształt miast.
+
+## D121. Gdy lata mijają w sekundy, zmiany na ziemi przychodzą razem ze światłem
+Przy 10× rok trwa 6 sekund. Pola i ścieżki zmieniały się bez przerwy, fale zmian miały pierwszeństwo przed światłem i z daleka
+**pora roku na ziemi stała w miejscu**, a kawałki krajobrazu na brzegu kadru nie dostawały ostrości nigdy. Teraz zmiany malują się
+od razu w następnym świetle i pokazują razem z nim. Od 5× ziemia jest odrobinę prostsza, kolejne światła dzielą tablice cieni,
+dopóki słońce nie przesunie się o 3 stopnie, a ziemia poza stojącym kadrem czeka. Malowań w tle jest 12 na sekundę zamiast 84, a
+światło i pora zmieniają się 1,4 raza na sekundę zamiast wcale. Fala po bombie i woda w ruchu nadal mają swoje pierwszeństwo.

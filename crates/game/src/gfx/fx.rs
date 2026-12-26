@@ -605,6 +605,18 @@ fn chimneys(b: &mut Brush, s: &Shot) {
             b.lamp(k.pos, 5.5, vec3(1.0, 0.42, 0.12) * 0.9);
             continue;
         }
+        // From afar a window is smaller than a point of the picture, but at night its light is all that one sees of a house.
+        let shine = s.env.night * smooth(15.0, 7.0, px);
+        if shine > 0.01 && !matches!(k.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Monument) {
+            let e = h(seed, 4, 593);
+            let flicker = 0.93 + 0.07 * (b.t * (1.3 + e) + seed as f32).sin();
+            // Before the house and not inside it, or its own walls would hide it.
+            let p = at + Vec3::Y * r * 0.5 + (b.view.eye - at).normalize_or_zero() * r * 1.1;
+            // Some sleep, some have but one candle, and in some house there is a feast.
+            let f = h(seed, 6, 594);
+            let lamps = if f < 0.24 { 0.07 } else { 0.22 + 0.42 * f * f } * (1.0 + 0.8 * smooth(8.5, 4.0, px));
+            b.put(Sprite::new(p, r * (0.42 + 0.26 * e) + 1.5 / px, vec3(3.9, 2.05, 0.66), lamps * shine * flicker, Pic::Glow).light());
+        }
         // Smoke comes out of the chimneys, wherever a house has them.
         let vents = &s.lib.meshes[s.lib.building(k.kind, k.culture, k.epoch, k.seed)].vents;
         let (cs, sn) = (k.angle.cos(), k.angle.sin());

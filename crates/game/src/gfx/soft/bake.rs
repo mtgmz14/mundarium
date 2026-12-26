@@ -1,6 +1,7 @@
 //! Pictures of the ground. The slow part, what the ground is made of, is painted once and kept; the quick part, light,
 //! snow, shadows and the colours of the season, is repeated as the day goes by.
 use super::super::env::Env;
+use super::super::{Overlay, REALM};
 use super::super::ground::*;
 use super::art::*;
 use super::raster::LAND;
@@ -34,10 +35,16 @@ impl Paint {
 }
 
 /// Everything the light depends on at one moment.
-pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub wide: Shade, /** Sharp shadows around the eye, and around the place where it was before or will be soon. */ pub near: [Shade; 2], /** Which of the two came last. */ pub last: usize, /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Vec<[u8; 4]>>>, pub over: f32 }
+pub struct Light { pub id: u32, pub env: Env, pub pal: [[f32; 4]; PALETTE], pub lamps: Vec<[f32; 3]>, pub dark: bool, pub cast: Arc<Shades>, /** Another map laid over the land, one colour per cell, and its strength. */ pub map: Option<Arc<Overlay>>, pub over: f32 }
 
-impl Light {
-    /// Memory in use by the tables of shadows, in bytes.
+/// Tables of shadows for one place of the sun. Two moments that follow each other quickly may share them.
+#[derive(Default)]
+pub struct Shades {
+    pub wide: Shade, /** Sharp shadows around the eye, and around the place where it was before or will be soon. */ pub near: [Shade; 2], /** Which of the two came last. */ pub last: usize,
+    /** Shade of the hills alone, two cells to a sample. */ pub hills: Shade, /** When they were begun, in seconds. */ pub laid: f32,
+}
+impl Shades {
+    /// Memory in use, in bytes.
     pub fn weight(&self) -> usize { let [a, b] = &self.near; [&self.wide, a, b, &self.hills].iter().map(|s| s.weight()).sum() }
     /// The land of a chunk has moved.
     pub fn mend(&mut self, g: &Ground, x: usize, z: usize) { let [a, b] = &mut self.near; for s in [&mut self.wide, a, b, &mut self.hills] { s.mend(g, x, z, CHUNK); } }
@@ -536,11 +543,11 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
     let (sx, sy, sz) = (F4::all(e.sun.x), F4::all(e.sun.y), F4::all(e.sun.z));
     let (w, h) = (g.map.w, g.map.h);
     let lampy = l.dark && { let (x0, z0) = ((ox as usize).saturating_sub(1), (oz as usize).saturating_sub(1)); let (x1, z1) = ((ox as usize + span(lv) + 2).min(w), (oz as usize + span(lv) + 2).min(h)); (z0..z1).any(|z| l.lamps[z * w + x0..z * w + x1].iter().any(|c| c[0] > 0.004)) };
-    let tint = l.map.as_deref().filter(|_| l.over > 0.0).map(|o| Still::new(o, w, h));
+    let tint = l.map.as_deref().filter(|_| l.over > 0.0).map(|o| (Still::new(&o.px, w, h), o.lines));
     let veil = one(glam::Vec3::splat(0.25) + e.sky * 0.9 + e.sun_col * 0.22);
     let mut row = Row::new();
     let mut shade = [[0.0f32; ROW]; 2];
-    let tables = l.sharp();
+    let tables = l.cast.sharp();
     let k_tone = TONE as f32 / TONE_TOP;
     let soft = if lv >= 3 { 0.22 } else { 0.50 };
     let rim = [1.9, 1.3, 0.7, 0.4][lv.min(3)] * if lv > 3 { 0.6 } else { 1.0 };
@@ -551,7 +558,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
         // Pictures at the edge of the map know nothing beyond it.
         let (n, inside) = (LAND.min(((w as f32 - ox) / step) as usize + 1), z.min(h as f32));
         let mut from = |t: &Shade| { let [dark, lit] = &mut shade; t.line(ox, inside, step, [&mut dark[..n], &mut lit[..n]]) };
-        let have = lv >= 2 && tables.iter().any(|t| from(t)) || from(&l.wide);
+        let have = lv >= 2 && tables.iter().any(|t| from(t)) || from(&l.cast.wide);
         for s in &mut shade { if have { let end = s[n - 1]; s[n..].fill(end); } else { s.fill(-1e6); } }
         let mut i = r[0] & !3;
         while i < r[2].min(LAND) {
@@ -580,7 +587,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             let ao = c[3];
             let snow = cold * b[3];
             let lamp: C3 = if lampy { let q: [[f32; 3]; 4] = std::array::from_fn(|k| lamp_at(&l.lamps, w, h, ox + (i + k) as f32 * step, z)); std::array::from_fn(|s| F4::new(q[0][s], q[1][s], q[2][s], q[3][s])) } else { [F4::all(0.0); 3] };
-            let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); t.four(F4::read(&xs), F4::all(z)) });
+            let veiled = tint.as_ref().map(|t| { let xs: [f32; 4] = std::array::from_fn(|k| ox + (i + k) as f32 * step); overlay(t.0.four(F4::read(&xs), F4::all(z)), t.1, water, l.over) });
             // Shaded sides get light from sunlit ground, much more of it from snow.
             let back = (F4::all(1.0) - ny * 0.6) * ao * (cold * 3.0 + 1.0);
             let mut idx = [[0i32; 4]; 3];
@@ -590,7 +597,7 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
                 let e = sun[s] * direct + (low[s] + (sky[s] - low[s]) * hemi) * ao + bounce[s] * back + lamp[s] * (ao * 0.45 + 0.55);
                 let mut v = soil * e;
                 if water.bits() != 0 { let ice = mix(base, white[s] * (0.78 + 0.07 * s as f32), snow); let e = wetsun[s] * vis + wetsky[s] + lamp[s] * 0.8; v = F4::pick(water, ice * e + mirror[s], v); }
-                if let Some(o) = &veiled { v = mix(v, o[s] * o[s] * veil[s], o[3] * l.over); }
+                if let Some((dusk, k, ink)) = &veiled { v = mix(v * *dusk, ink[s] * veil[s], *k); }
                 idx[s] = (v.max(F4::all(0.0)).sqrt() * k_tone).min(F4::all(TONE as f32)).ints();
             }
             let (snowy, vis) = (snow.arr(), 0);
@@ -607,6 +614,24 @@ pub fn light(g: &Ground, art: &Art, p: &Paint, l: &Light, lv: usize, tx: usize, 
             i += 4;
         }
     }
+}
+/// What a map laid over the land does to it: how much light is left, how much its ink hides, and the ink. Countries have a line
+/// along their borders, dark in a light colour and light in a dark one.
+#[inline(always)]
+fn overlay(o: [F4; 4], lines: bool, water: F4, over: f32) -> (F4, F4, C3) {
+    let one = F4::all(1.0);
+    let over = F4::pick(water, F4::all(over * 0.6), F4::all(over));
+    let col: C3 = std::array::from_fn(|s| o[s] * o[s]);
+    if !lines { return (one, o[3] * over, col); }
+    let inside = sm(0.46, 0.54, o[3]);
+    let line = (inside * sm(0.67, 0.57, o[3]) * REALM[2] * over).min(one);
+    let deep = sm(0.34, 0.24, o[0] * 0.30 + o[1] * 0.59 + o[2] * 0.11);
+    let dusk = one - F4::pick(water, F4::all(0.0), (one - inside) * REALM[1]) * over;
+    let fill = inside * REALM[0] * over;
+    // The line lies on the colour, and both on the land.
+    let k = one - (one - fill) * (one - line);
+    let part = line / k.max(F4::all(1e-4));
+    (dusk, k, std::array::from_fn(|s| mix(col[s], mix(col[s] * 0.10, col[s] * 0.5 + 0.28, deep), part)))
 }
 /// Colour of water as a whole, without its patches: what the painter above makes of a depth, a current and the ice of a winter.
 pub fn water_tone(depth: f32, run: f32, shallow: Vec3, deep: Vec3, degrees: f32) -> Vec3 {
@@ -697,11 +722,13 @@ mod tests {
         for (name, day, dark) in [("noon", 0.5, false), ("night", 0.0, true)] {
             let env = Env::new(0.0, day, 0.95, -8.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
             let lamps = vec![[if dark { 0.3 } else { 0.0 }; 3]; g.map.w * g.map.h];
-            let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, wide: Shade::default(), near: Default::default(), last: 0, hills: Shade::default(), map: None, over: 0.0 };
+            let mut l = Light { id: 1, env, pal: palette(env.season, env.warm), lamps, dark, cast: Arc::default(), map: None, over: 0.0 };
+            let mut c = Shades::default();
             let size = vec2(g.map.w as f32, g.map.h as f32);
             let none = |_: &mut Shade| {};
-            let wide = best(Box::new(|| { l.wide.begin(Vec2::ZERO, size, 2.0, env.sun, 0.0); l.wide.advance(&g, &none, None, 1e6); }));
-            let near = best(Box::new(|| { l.near[0].begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun, 0.0); l.near[0].advance(&g, &none, Some(&l.wide), 1e6); }));
+            let wide = best(Box::new(|| { c.wide.begin(Vec2::ZERO, size, 2.0, env.sun, 0.0); c.wide.advance(&g, &none, None, 1e6); }));
+            let near = best(Box::new(|| { c.near[0].begin(at - 40.0, Vec2::splat(80.0), 12.8, env.sun, 0.0); c.near[0].advance(&g, &none, Some(&c.wide), 1e6); }));
+            l.cast = Arc::new(c);
             println!("{name}: shadows of the whole map {wide:.1} ms, sharp ones {near:.1} ms");
             for lv in [0, 1, 3, 5] {
                 let (tx, tz) = ((at.x / span(lv) as f32) as usize, (at.y / span(lv) as f32) as usize);
@@ -715,7 +742,7 @@ mod tests {
                 let (ox, oz) = ((tx * span(lv)) as f32, (tz * span(lv)) as f32);
                 let c = best(Box::new(|| for j in 0..LAND { row.fill(&g, ox, oz + j as f32 * step, step, false); std::hint::black_box(&row.y); }));
                 let mut shade = [[0.0f32; ROW]; 2];
-                let d = best(Box::new(|| for j in 0..LAND { let [dark, lit] = &mut shade; std::hint::black_box(l.wide.line(ox, (oz + j as f32 * step).min(size.y), step, [&mut dark[..LAND], &mut lit[..LAND]])); std::hint::black_box(&shade); }));
+                let d = best(Box::new(|| for j in 0..LAND { let [dark, lit] = &mut shade; std::hint::black_box(l.cast.wide.line(ox, (oz + j as f32 * step).min(size.y), step, [&mut dark[..LAND], &mut lit[..LAND]])); std::hint::black_box(&shade); }));
                 println!("  level {lv}: painting {a:.2} ms, lighting {b:.2} ms, of which elevation {c:.2} and shadows {d:.2}");
             }
         }

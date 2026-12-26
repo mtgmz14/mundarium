@@ -1,6 +1,6 @@
 //! The world as the window sees it: the newest picture from the simulation, the camera and everything drawn between
 //! two pictures.
-use crate::gfx::{cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain};
+use crate::gfx::{Overlay, cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain};
 use crate::link::{BEAT, Link, Parcel};
 use glam::{Vec2, vec2, vec3};
 use std::collections::BTreeMap;
@@ -34,14 +34,45 @@ pub fn ramp(v: f32, k: &[[f32; 3]]) -> [u8; 3] {
     std::array::from_fn(|j| (lerp(k[i][j], k[i + 1][j], x - i as f32)) as u8)
 }
 pub fn ore_colour(o: Ore) -> [u8; 3] { match o { Ore::None => [24, 22, 22], Ore::Copper => [235, 125, 70], Ore::Iron => [190, 90, 80], Ore::Coal => [150, 150, 165], Ore::Gold => [255, 215, 70], Ore::Star => [130, 220, 255] } }
-/// Colours of a state on the map: for its land and for its border. White and black banners become grey, or they would pass
-/// for snow and for night.
-fn realm_colours(h: u8) -> ([u8; 3], [u8; 3]) {
+/// Colour of a state on the map. White banners become ivory and black ones steel, or they would pass for snow and for land that
+/// belongs to nobody. Other dark ones get a little lighter.
+fn realm_colour(h: u8) -> [u8; 3] {
     let k = hue(h).map(|v| v as f32);
     let light = k[0] * 0.3 + k[1] * 0.59 + k[2] * 0.11;
-    let land = if light > 190.0 { k.map(|v| v * 0.80) } else if light < 60.0 { k.map(|v| v * 0.8 + 52.0) } else { k };
-    let edge = if light > 110.0 { land.map(|v| v * 0.45) } else { land.map(|v| v * 0.6 + 96.0) };
-    (land.map(|v| v as u8), edge.map(|v| v as u8))
+    let (by, more) = match light { l if l > 190.0 => (0.90, 0.0), l if l < 45.0 => (0.80, 78.0), l if l < 60.0 => (0.90, 22.0), l if l < 80.0 => (1.12, 10.0), _ => (1.0, 0.0) };
+    k.map(|v| (v * by + more) as u8)
+}
+/// Which country a cell belongs to and how far inside it lies: 1 a few cells from any border, a half on the border itself, 0 far
+/// outside. Looking at the neighbours up to two cells away rounds off the corners of the cells.
+/// Only rows near one of the `moved` ones are looked at.
+fn realms(id: &[u8], w: usize, h: usize, moved: &[bool], mut put: impl FnMut(usize, u8, f32)) {
+    const NONE: u8 = 255;
+    let mut odd = vec![1u8; w];
+    for y in (0..h).filter(|&y| moved[y.saturating_sub(2)..(y + 3).min(h)].contains(&true)) {
+        // Most cells have nothing but their own country around them, which is seen for many of them at once.
+        let row = |dy: i32| { let r = (y as i32 + dy).clamp(0, h as i32 - 1) as usize; &id[r * w..][..w] };
+        let (a, b, d) = (row(-2), row(0), row(2));
+        for x in 0..w.saturating_sub(4) { let o = b[x + 2]; odd[x + 2] = (a[x] ^ o) | (a[x + 2] ^ o) | (a[x + 4] ^ o) | (b[x] ^ o) | (b[x + 4] ^ o) | (d[x] ^ o) | (d[x + 2] ^ o) | (d[x + 4] ^ o); }
+        for (x, &odd) in odd.iter().enumerate() {
+            let at = |dx: i32, dy: i32| id[(y as i32 + dy).clamp(0, h as i32 - 1) as usize * w + (x as i32 + dx).clamp(0, w as i32 - 1) as usize];
+            let c = y * w + x;
+            let own = id[c];
+            if odd == 0 { put(c, own, if own == NONE { 0.0 } else { 1.0 }); continue; }
+            let mut found: [(u8, u32); 25] = [(NONE, 0); 25];
+            let (mut kinds, mut owned) = (0, 0);
+            for dy in -2..=2 { for dx in -2..=2 {
+                let o = at(dx, dy);
+                if o == NONE { continue; }
+                owned += 1;
+                match found[..kinds].iter_mut().find(|f| f.0 == o) { Some(f) => f.1 += 1, None => { found[kinds] = (o, 1); kinds += 1; } }
+            } }
+            let any = owned as f32 / 25.0;
+            if own == NONE { let most = found[..kinds].iter().max_by_key(|f| f.1).map_or(NONE, |f| f.0); put(c, most, any); continue; }
+            // Where countries meet, the border is a line in both colours and no gap.
+            let same = found[..kinds].iter().find(|f| f.0 == own).map_or(0.0, |f| f.1 as f32 / 25.0);
+            put(c, own, any.min(same.max(0.56)));
+        }
+    }
 }
 
 pub struct Stage {
@@ -66,7 +97,7 @@ pub struct Stage {
     /// Pictures seen since the world was opened.
     pub fresh: u32,
     pub layer: Layer,
-    pub veil: Vec<[u8; 4]>, veil_for: Layer, veil_age: f32, pub veil_on: f32,
+    pub veil: Overlay, veil_for: Layer, veil_age: f32, pub veil_on: f32, /** Whose land every cell was when the map of countries was painted last. */ countries: Vec<u8>,
     /// There is radiation somewhere in the world.
     pub tainted: bool,
     pub env: Env,
@@ -145,7 +176,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: vec![], veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: Overlay::default(), veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, countries: vec![], tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -355,14 +386,27 @@ impl Stage {
         let mut hues = vec![255u8; 4096];
         for t in &f.towns { if t.id.slot() < hues.len() { hues[t.id.slot()] = t.hue; } }
         let realm = |c: usize| hues.get(m.owner[c] as usize).copied().filter(|_| m.owner[c] != 0).unwrap_or(255);
-        let realms: Vec<([u8; 3], [u8; 3])> = (0..=255).map(realm_colours).collect();
         let scale = self.layer.scale();
         self.tainted = m.rad.iter().any(|&v| v >= 3);
-        self.veil = (0..m.len()).map(|c| {
+        if self.layer == Layer::Realms {
+            let id: Vec<u8> = (0..m.len()).map(realm).collect();
+            // Borders stay as they are for years.
+            if !other && self.countries == id { return None; }
+            let hues: Vec<[u8; 3]> = (0..=255).map(realm_colour).collect();
+            let whole = other || self.countries.len() != id.len() || self.veil.px.len() != id.len();
+            let moved: Vec<bool> = (0..m.h).map(|y| whole || id[y * m.w..][..m.w] != self.countries[y * m.w..][..m.w]).collect();
+            self.veil.lines = true;
+            self.veil.px.resize(m.len(), [0; 4]);
+            let px = &mut self.veil.px;
+            realms(&id, m.w, m.h, &moved, |c, h, inside| { let k = hues[h as usize]; px[c] = [k[0], k[1], k[2], (inside * 255.0) as u8]; });
+            self.countries = id;
+            return Some(other);
+        }
+        self.veil.lines = false;
+        self.veil.px = (0..m.len()).map(|c| {
             let wet = m.is_water(c);
             match self.layer {
-                Layer::None => [0; 4],
-                Layer::Realms => { let h = realm(c); if h == 255 { return [34, 32, 30, if wet { 0 } else { 120 }]; } let edge = m.neighbors8(c).any(|n| realm(n) != h && !m.is_water(n)); let k = if edge { realms[h as usize].1 } else { realms[h as usize].0 }; [k[0], k[1], k[2], if edge { 255 } else { 205 }] }
+                Layer::None | Layer::Realms => [0; 4],
                 Layer::Fertility => { if wet { return [0; 4]; } let k = ramp(m.fert[c] as f32 / 220.0, scale); [k[0], k[1], k[2], 215] }
                 Layer::Warmth => { let k = ramp((m.celsius(c) + 14.0) / 48.0, scale); [k[0], k[1], k[2], if wet { 60 } else { 205 }] }
                 Layer::Wet => { if wet { return [0; 4]; } let k = ramp(m.moist[c] as f32 / 230.0, scale); [k[0], k[1], k[2], 215] }
@@ -447,6 +491,27 @@ mod tests {
         let round = Camera { yaw: 1.2, ..c };
         assert_eq!(one(&round, 0.0, 1.6), 0.0, "from its side the person is to be seen");
         assert!(one(&Camera { tilt: 0.5, ..c }, 0.0, 1.6) < one(&c, 0.0, 1.6) - 0.4, "a steeper look needs less");
+    }
+    /// Where borders have moved, looking only at the rows near them gives the same map as painting all of it.
+    #[test]
+    fn borders_are_painted_only_where_they_moved() {
+        let (w, h) = (61, 47);
+        let mut k = 5u32;
+        let mut dice = |n: u32| { k = k.wrapping_mul(0x9E37_79B1).rotate_left(11) ^ 0x2D; k % n };
+        let mut id = vec![255u8; w * h];
+        let mut kept = vec![(0u8, 0.0f32); w * h];
+        realms(&id, w, h, &vec![true; h], |c, o, v| kept[c] = (o, v));
+        for _ in 0..200 {
+            let old = id.clone();
+            let (x, y, r, o) = (dice(w as u32) as i32, dice(h as u32) as i32, dice(9) as i32, [255, 3, 7, 12][dice(4) as usize]);
+            for v in (y - r).max(0)..(y + r + 1).min(h as i32) { for u in (x - r).max(0)..(x + r + 1).min(w as i32) { if (u - x).pow(2) + (v - y).pow(2) <= r * r { id[v as usize * w + u as usize] = o; } } }
+            let moved: Vec<bool> = (0..h).map(|y| id[y * w..][..w] != old[y * w..][..w]).collect();
+            realms(&id, w, h, &moved, |c, o, v| kept[c] = (o, v));
+            let mut all = vec![(0u8, 0.0f32); w * h];
+            realms(&id, w, h, &vec![true; h], |c, o, v| all[c] = (o, v));
+            assert!(kept == all, "the map differs from one painted at once");
+        }
+        assert!(kept.iter().any(|k| k.1 > 0.3 && k.1 < 0.7) && kept.iter().any(|k| k.1 == 1.0), "no borders to be seen");
     }
     /// The world and the picture side by side, without threads: how far behind the picture is and how evenly it walks.
     fn race(asked: f32, made: f32, ahead: u64, secs: f32) -> (f32, f32) {

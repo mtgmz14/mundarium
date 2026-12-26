@@ -1,5 +1,42 @@
 # Changelog / Historia zmian
 
+## 0.9.0-beta.5
+
+What the fourth round of criticism found, and five hours without a pause. / Co znalazła czwarta runda krytyki i pięć godzin gry
+bez przerwy.
+
+- Every people has six kinds of houses in every age instead of three sizes of one, with wings, turrets, arcades and roof
+  gardens. The age of steam has real factories with clocks, coal heaps and smoking stacks. / Każdy lud ma w każdej epoce sześć
+  rodzajów domów zamiast trzech rozmiarów jednego, ze skrzydłami, wieżyczkami, podcieniami i ogrodami na dachach. Epoka pary ma
+  prawdziwe fabryki z zegarem, hałdą węgla i dymiącymi kominami.
+- Buildings look the same from afar and from near. / Budynki wyglądają z daleka tak samo jak z bliska.
+- The land of a town ends at rivers, cliffs and shores, and the map of realms shows it with clear lines and livelier colours. /
+  Ziemia miasta kończy się na rzekach, urwiskach i brzegach, a mapa państw pokazuje to wyraźną linią i żywszymi barwami.
+- Town walls close, keep out of rivers and go round houses. / Mury miast się domykają, omijają rzeki i domy.
+- Bridges reach the other bank, and nobody lays planks along a beach. / Mosty sięgają drugiego brzegu, a wzdłuż plaż nikt nie
+  układa kładek.
+- Streets are paved in one piece, and houses on slopes stand on foundations. / Ulice są brukowane w jednym kawałku, a domy na
+  stokach stoją na podmurówkach.
+- Large towns of later ages live from fields, orchards and fishing instead of gathering berries, and boats go out to fish. /
+  Wielkie miasta późnych epok żyją z pól, sadów i połowu zamiast ze zbieractwa, a na wodzie widać łodzie rybackie.
+- The Yrven no longer fade away over a thousand years. / Yrvenowie nie znikają już przez tysiąc lat.
+- Names of towns in one world no longer sound alike. / Nazwy osad w jednym świecie nie są już do siebie podobne.
+- At night one sees the windows of the towns from high above, and on the processor alone windows glow at every distance. /
+  Nocą z wysoka widać światła okien, a na samym procesorze okna świecą z każdej odległości.
+- On the processor alone the camera flies over simpler ground instead of a blurred one. / Na samym procesorze kamera leci nad
+  prostszym terenem zamiast nad rozmazanym.
+- When years go by in seconds the seasons can be seen on the land again, and no corner stays blurred. / Gdy lata mijają w
+  sekundy, na ziemi znowu widać pory roku, a żaden róg nie zostaje rozmazany.
+- Dust, smoke, steam and black mist have volume, and a flash of lightning or of a bomb covers people too. / Pył, dym, para i
+  czarna mgła mają bryłę, a błysk pioruna albo bomby zakrywa też ludzi.
+- The observer walks round a house that is in the way, and looks a colossus in the chest and not at its feet. / Obserwator
+  obchodzi dom, który zasłania widok, i patrzy kolosowi w pierś, a nie pod nogi.
+- Trees stand on the bank and not in the river, rapids begin gently, trunks and animals look better from very near. / Drzewa
+  stoją na brzegu, a nie w rzece, bystrza zaczynają się łagodnie, a pnie i zwierzęta lepiej wyglądają z bardzo bliska.
+- Fire thrown on snow or into the rain says why nothing burns. Escape closes the list of maps first, and a key pressed while the
+  observer leads does what it should. / Ogień rzucony na śnieg albo w deszcz mówi, dlaczego nic nie płonie. Escape najpierw
+  zamyka listę map, a klawisz naciśnięty podczas pracy obserwatora robi to, co powinien.
+
 ## 0.9.0-beta.4
 
 What the third round of criticism and a closer look at winter, flames and long sessions brought. / Co przyniosły trzecia
