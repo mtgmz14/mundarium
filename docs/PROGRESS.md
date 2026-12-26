@@ -2,7 +2,8 @@
 
 ## Teraz
 Etap 5. Rundy krytyki 1, 2, 3 i 4 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 4 i
-to, co znalazłem sam (D104–D126), wchodzą do wydania 0.9.0-beta.5. Na nim zaczyna się runda 5.
+to, co znalazłem sam (D104–D126), są w wydaniu 0.9.0-beta.5, sprawdzonym po publikacji na dwóch Windowsach, dwóch Ubuntu i macOS.
+Na nim trwa runda 5. Od tego wydania naprawione: jeziora, które wysychały po zapadnięciu się brzegu, i rzeki na groblach (D127).
 
 Pięć godzin na Windowsie na becie 4 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51865815390)): bez błędu, 60,0
 kl./s w każdej godzinie, pamięć 455, 466, 460, 458 i 449 MB, najwyżej 525 MB. Dawniej rosła bez końca, bo zostawały obrazki dawno
