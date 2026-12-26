@@ -53,7 +53,7 @@ Moce
 - [x] Zapisy: wiele miejsc, autozapis, miniatury, wersjonowany format
 
 ## Etap 5. Balans, wydajność, dopracowanie
-- [ ] 20+ seedów przez setki lat bez grafiki, raport
+- [x] 20+ seedów przez setki lat bez grafiki, raport (24 światy po 400 i po 1000 lat, docs/BALANCE.md)
 - [x] 60 FPS w 1080p przy 5000+ mieszkańców, pomiar trybu oszczędnego (docs/PERFORMANCE.md)
 - [ ] Godzinny test z pomiarem pamięci i FPS
 - [ ] Minimum 5 rund krytyki przez osobnego subagenta

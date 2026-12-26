@@ -26,8 +26,8 @@ bez przerwy.
   Wielkie miasta późnych epok żyją z pól, sadów i połowu zamiast ze zbieractwa, a na wodzie widać łodzie rybackie.
 - A town wall under construction shows its courses of stone, a scaffold and the blocks waiting beside it. / Budowany mur widać
   warstwa po warstwie, z rusztowaniem i ciosami czekającymi obok.
-- No people fades away over a thousand years: the Yrven and the Tazgar hold their own. / Przez tysiąc lat nie znika żaden lud:
-  Yrvenowie i Tazgarzy trzymają się tak samo jak inni.
+- The four peoples stay equally strong even after a thousand years; the Yrven and the Tazgar used to fade away. / Cztery ludy
+  są równie silne nawet po tysiącu lat; dawniej Yrvenowie i Tazgarzy z czasem zanikali.
 - Names of towns in one world no longer sound alike. / Nazwy osad w jednym świecie nie są już do siebie podobne.
 - At night one sees the windows of the towns from high above, and on the processor alone windows glow at every distance. /
   Nocą z wysoka widać światła okien, a na samym procesorze okna świecą z każdej odległości.

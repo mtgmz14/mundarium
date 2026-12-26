@@ -132,7 +132,7 @@ Without the sound library: `cargo run --release -p mundarium --no-default-featur
 | `crates/game` | the game: two renderers, interface, sound, saves |
 | `crates/lab` | many worlds without graphics, with reports |
 | `packaging` | installers and the scripts that try them |
-| `docs` | [decisions](docs/DECISIONS.md), [plan](docs/PLAN.md), [progress](docs/PROGRESS.md), [performance](docs/PERFORMANCE.md) and [rounds of criticism](docs/CRITIQUE.md) (in Polish) |
+| `docs` | [decisions](docs/DECISIONS.md), [plan](docs/PLAN.md), [progress](docs/PROGRESS.md), [performance](docs/PERFORMANCE.md), [balance in 24 worlds](docs/BALANCE.md) and [rounds of criticism](docs/CRITIQUE.md) (in Polish) |
 
 ## Licence
 

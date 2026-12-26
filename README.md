@@ -132,7 +132,7 @@ Bez biblioteki dźwięku: `cargo run --release -p mundarium --no-default-feature
 | `crates/game` | gra: dwa sposoby rysowania, interfejs, dźwięk, zapisy |
 | `crates/lab` | symulacje wielu światów bez grafiki i raporty |
 | `packaging` | instalatory i ich sprawdzanie |
-| `docs` | [decyzje](docs/DECISIONS.md), [plan](docs/PLAN.md), [postęp](docs/PROGRESS.md), [wydajność](docs/PERFORMANCE.md), [rundy krytyki](docs/CRITIQUE.md) |
+| `docs` | [decyzje](docs/DECISIONS.md), [plan](docs/PLAN.md), [postęp](docs/PROGRESS.md), [wydajność](docs/PERFORMANCE.md), [balans na 24 światach](docs/BALANCE.md), [rundy krytyki](docs/CRITIQUE.md) |
 
 ```sh
 cargo run --release -p mundarium-lab -- run --seed 7 --years 300 --every 25   # jeden świat w liczbach

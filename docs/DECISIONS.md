@@ -813,8 +813,13 @@ mniej niż 5 %. Porównałem dwa warianty płodności, każdy na 24 światach pr
 | 1,06 / 0,86 | 27 / 18 / 32 / 23 | 25 / 17 / 32 / 26 | 0 / 1 |
 | **1,09 / 0,84** | 25 / 22 / 29 / 24 | 22 / 27 / 26 / 25 | 3 / 0 |
 
-Wygrał trzeci: przez tysiąc lat żaden lud nie zanika. Najliczniejszy bywa w nim każdy lud, a liczba wojen, buntów i upadków oraz
-daty epok prawie się nie zmieniły.
+Wygrał trzeci: żaden lud nie słabnie z czasem. Najliczniejszy bywa w nim każdy lud, a liczba wojen, buntów i upadków oraz daty
+epok prawie się nie zmieniły.
+
+W ostatniej serii, już z poprawką murów (D126), po 400 latach jest 27 / 22 / 28 / 23 %, a po tysiącu 25 / 26 / 25 / 25 %. W 5 z 24
+światów któryś lud ma po tysiącu lat mniej niż 5 % ludzi, ale nie zawsze ten sam: Halmarowie w jednym, Tazgarzy w jednym (tam
+wymarli), Yrvenowie w dwóch, Skarnowie w jednym. To zostawiam, bo upadek całego ludu w jednym świecie na dwadzieścia parę jest
+historią, a nie wadą zasad.
 
 ## D126. Mur zostaje w całości, a znika to, co do niego nie należy
 Sprzątanie resztek dawnych murów brało kawałek po kawałku i pilnowało tylko tego, by sąsiednie trzymały się razem. Pierścień
