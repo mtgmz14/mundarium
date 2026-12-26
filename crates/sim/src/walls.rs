@@ -24,6 +24,64 @@ struct Part { id: Id, at: Vec2, half: f32, kind: Kind, turn: f32, far: f32 }
 impl Part { fn gap(&self, o: &Part) -> f32 { self.at.distance(o.at) - self.half - o.half } }
 fn between(a: f32, b: f32) -> f32 { (a - b + PI).rem_euclid(TAU) - PI }
 
+/// Which pieces belong together, by the first piece of each stretch, and the longest stretch.
+fn stretches(parts: &[Part]) -> (Vec<usize>, Option<usize>) {
+    let n = parts.len();
+    let mut group: Vec<usize> = (0..n).collect();
+    fn root(g: &[usize], mut i: usize) -> usize { while g[i] != i { i = g[i]; } i }
+    for a in 0..n { for b in a + 1..n { if parts[a].gap(&parts[b]) < 1.0 { let (x, y) = (root(&group, a), root(&group, b)); if x != y { group[x.max(y)] = x.min(y); } } } }
+    let of: Vec<usize> = (0..n).map(|i| root(&group, i)).collect();
+    let mut size = vec![0; n];
+    for &r in &of { size[r] += 1; }
+    let largest = (0..n).filter(|&i| of[i] == i).max_by_key(|&r| (size[r], std::cmp::Reverse(r)));
+    (of, largest)
+}
+/// The pieces that make the best wall: the line once around the town with the smallest gaps that has the most room inside.
+fn outline(parts: &[Part], middle: Vec2) -> Vec<bool> {
+    let n = parts.len();
+    if n < 3 { return vec![true; n]; }
+    // What lies inside is worth as much as a wall without a gap on two thirds of the way. So a small ring in the middle of the
+    // town does not count for more than the great one that has an opening by the water.
+    let mut far: Vec<f32> = parts.iter().map(|p| p.far).collect();
+    far.sort_by(|a, b| a.total_cmp(b));
+    let worth = 0.65 / far[n * 3 / 4];
+    // What it costs to go from one piece to another that is turned this far away. Over half of the way around nothing is near.
+    let way = |a: &Part, b: &Part, turn: f32| {
+        let (gap, room) = if turn < PI { (a.gap(b), (a.at - middle).perp_dot(b.at - middle)) } else { (turn * (a.far + b.far) * 0.5, 0.0) };
+        (gap - TOUCH).max(0.0) + 0.02 - worth * room
+    };
+    // The line goes through one of the pieces in the direction in which the fewest stand.
+    let there = |a: f32| (0..n).filter(|&i| between(parts[i].turn, a).abs() * parts[i].far < parts[i].half + 0.2).collect::<Vec<_>>();
+    let starts = (0..72).map(|k| there(k as f32 / 72.0 * TAU)).filter(|v| !v.is_empty()).min_by_key(|v| v.len()).unwrap_or_default();
+    let mut best: (f32, Vec<usize>) = (f32::MAX, (0..n).collect());
+    for s in starts {
+        let mut order: Vec<(f32, usize)> = (0..n).filter(|&i| i != s).map(|i| ((parts[i].turn - parts[s].turn).rem_euclid(TAU), i)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        order.insert(0, (0.0, s));
+        // The best way to every piece, and the piece before it.
+        let mut to = vec![(0.0f32, 0usize); n];
+        for j in 1..n { to[j] = (0..j).map(|i| (to[i].0 + way(&parts[order[i].1], &parts[order[j].1], order[j].0 - order[i].0), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); }
+        let (cost, mut j) = (1..n).map(|i| (to[i].0 + way(&parts[order[i].1], &parts[s], TAU - order[i].0), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        if cost >= best.0 { continue; }
+        let mut line = vec![s];
+        while j > 0 { line.push(order[j].1); j = to[j].1; }
+        best = (cost, line);
+    }
+    let line = best.1;
+    let mut keep = vec![false; n];
+    for &i in &line { keep[i] = true; }
+    // Where the line leaps in or out, one or two pieces may join what is seen in the same direction.
+    let touch = |a: usize, b: usize| parts[a].gap(&parts[b]) < TOUCH;
+    for (k, &a) in line.iter().enumerate() {
+        let b = line[(k + 1) % line.len()];
+        if touch(a, b) || parts[a].gap(&parts[b]) > 3.0 { continue; }
+        let near: Vec<usize> = (0..n).filter(|&i| !keep[i] && parts[i].gap(&parts[a]).max(parts[i].gap(&parts[b])) < 3.0).collect();
+        if let Some(&i) = near.iter().find(|&&i| touch(a, i) && touch(i, b)) { keep[i] = true; }
+        else if let Some((i, j)) = near.iter().filter(|&&i| touch(a, i)).flat_map(|&i| near.iter().map(move |&j| (i, j))).find(|&(i, j)| i != j && touch(i, j) && touch(j, b)) { (keep[i], keep[j]) = (true, true); }
+    }
+    keep
+}
+
 /// Around a corner one piece does not reach the next: one more stands between them.
 fn corner(a: Vec2, b: Vec2) -> Option<(Vec2, f32, Kind)> { (1.3..2.4).contains(&a.distance(b)).then(|| ((a + b) * 0.5, m::atan2(b.y - a.y, b.x - a.x), Kind::Wall)) }
 
@@ -280,45 +338,14 @@ impl World {
         // Borders move a little as towns grow, so there is some leeway. Of two walls side by side the one deeper in the land of the
         // other town goes.
         drop(&mut parts, &mut gone, &|p| { let f = l.foreign(p.at); f > 1.25 || f > 1.0 && l.beside(p.at, 1.6) || self.map.pitch(self.map.cell(p.at)) > CLIFF + 0.3 });
-        // The usual distance from the middle around here. Farthest from it stands what goes first.
-        let usual: Vec<f32> = parts.iter().map(|p| { let mut v: Vec<f32> = parts.iter().filter(|q| between(q.turn, p.turn).abs() * p.far < 6.0).map(|q| q.far).collect(); v.sort_by(|a, b| a.total_cmp(b)); (p.far - v[v.len() / 2]).abs() }).collect();
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        order.sort_by(|&a, &b| (parts[a].kind != Kind::Wall).cmp(&(parts[b].kind != Kind::Wall)).then(usual[b].total_cmp(&usual[a])).then(parts[a].id.cmp(&parts[b].id)));
-        let next: Vec<Vec<usize>> = parts.iter().map(|p| (0..parts.len()).filter(|&k| parts[k].id != p.id && p.gap(&parts[k]) < TOUCH).collect()).collect();
-        let mut there = vec![true; parts.len()];
-        // Where two lines run side by side, the first piece opens the loop, and one of them comes apart from there.
-        loop {
-            let mut any = false;
-            for &i in &order {
-                if !there[i] { continue; }
-                // Nobody could walk in where it stood...
-                let p = &parts[i];
-                let shut = |turn: f32| (0..parts.len()).any(|k| k != i && there[k] && between(parts[k].turn, turn).abs() * parts[k].far < parts[k].half + 0.2);
-                let edge = p.half * 0.8 / p.far;
-                if !shut(p.turn - edge) || !shut(p.turn + edge) { continue; }
-                // ...and the pieces beside it hold together without it.
-                let beside: Vec<usize> = next[i].iter().copied().filter(|&k| there[k]).collect();
-                if beside.len() > 1 {
-                    let mut seen = vec![false; parts.len()];
-                    (seen[i], seen[beside[0]]) = (true, true);
-                    let mut open = vec![beside[0]];
-                    while let Some(a) = open.pop() { for &b in &next[a] { if there[b] && !seen[b] { seen[b] = true; open.push(b); } } }
-                    if beside.iter().any(|&k| !seen[k]) { continue; }
-                }
-                (there[i], any) = (false, true);
-            }
-            if !any { break; }
-        }
+        // Everything that is not part of the line around the town goes.
+        let line = outline(&parts, self.towns[id].pos);
         let mut k = 0;
-        parts.retain(|p| { k += 1; if !there[k - 1] { gone.push(p.id); } there[k - 1] });
+        parts.retain(|p| { k += 1; if !line[k - 1] { gone.push(p.id); } line[k - 1] });
         // Stretches that are too short, or that stand behind a longer one all the way.
         let n = parts.len();
-        let mut group: Vec<usize> = (0..n).collect();
-        fn root(g: &[usize], mut i: usize) -> usize { while g[i] != i { i = g[i]; } i }
-        for a in 0..n { for b in a + 1..n { if parts[a].gap(&parts[b]) < 1.0 { let (x, y) = (root(&group, a), root(&group, b)); if x != y { group[x.max(y)] = x.min(y); } } } }
-        let of: Vec<usize> = (0..n).map(|i| root(&group, i)).collect();
+        let (of, largest) = stretches(&parts);
         let size = |r: usize| of.iter().filter(|x| **x == r).count();
-        let largest = (0..n).filter(|&i| of[i] == i).max_by_key(|&r| (size(r), std::cmp::Reverse(r)));
         let mut idle = vec![false; n];
         for r in (0..n).filter(|&i| of[i] == i) {
             let behind = (0..n).filter(|&i| of[i] == r && Some(r) != largest && (0..n).any(|k| of[k] != r && size(of[k]) > size(r) && between(parts[k].turn, parts[i].turn).abs() * parts[k].far < parts[k].half + 0.3)).count();

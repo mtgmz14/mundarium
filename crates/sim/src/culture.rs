@@ -58,9 +58,9 @@ impl Culture {
             // Farmers of the river plains: many children, granaries, roads, wars over land.
             Culture::Halmar => &Traits { rule: Rule::Dynasty, layout: Layout::Streets, lifespan: 58.0, fertility: 1.04, bears: 44.0, forget: 0.055, aggression: 0.85, reach: 9.0, learning: 1.0, spacing: 24.0, walk: 1.0, melee: 1.0, ranged: 0.9 },
             // Herders of the steppe: move when the grass is gone, raid when they are hungry.
-            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.02, bears: 44.0, forget: 0.09, aggression: 1.45, reach: 5.5, learning: 0.80, spacing: 25.0, walk: 1.45, melee: 1.08, ranged: 1.15 },
+            Culture::Tazgar => &Traits { rule: Rule::Horde, layout: Layout::Rings, lifespan: 54.0, fertility: 1.09, bears: 44.0, forget: 0.09, aggression: 1.45, reach: 5.5, learning: 0.80, spacing: 25.0, walk: 1.45, melee: 1.08, ranged: 1.15 },
             // Keepers of the forest: few, long-lived, never fell a living grove, never forgive those who do.
-            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.86, bears: 50.0, forget: 0.03, aggression: 0.60, reach: 7.0, learning: 0.94, spacing: 23.0, walk: 1.08, melee: 0.95, ranged: 1.55 },
+            Culture::Yrven => &Traits { rule: Rule::Council, layout: Layout::Scattered, lifespan: 84.0, fertility: 0.84, bears: 50.0, forget: 0.03, aggression: 0.60, reach: 7.0, learning: 0.94, spacing: 23.0, walk: 1.08, melee: 0.95, ranged: 1.55 },
             // Smiths of the mountains: hungry, walled in, rich in metal, with a long memory.
             Culture::Skarn => &Traits { rule: Rule::Guild, layout: Layout::Terraces, lifespan: 66.0, fertility: 1.06, bears: 44.0, forget: 0.018, aggression: 0.80, reach: 6.0, learning: 1.12, spacing: 23.0, walk: 0.92, melee: 1.3, ranged: 1.0 },
         }

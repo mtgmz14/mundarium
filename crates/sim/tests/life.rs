@@ -170,7 +170,7 @@ fn water_does_not_part_people_for_ever() {
         let far = (0..w.map.len()).filter(|&c| w.map.depth(c) < 0.02 && w.map.owner[c] == 0 && w.map.slope(c) < 0.3).map(|c| w.map.center(c)).filter(|&p| from(&w, p) > wide + ISLE + 9.0 && p.min_element() > 40.0 && p.max_element() < 216.0)
             .filter(|&p| w.nearest_town(p, 1e9).is_some_and(|t| grown(&w, t).len() == 8)).min_by(|a, b| from(&w, *a).total_cmp(&from(&w, *b))).unwrap();
         let level = w.map.height[w.map.cell(far)];
-        for (c, d) in w.map.disc(far, ISLE + wide) { if d > ISLE { (w.map.height[c], w.map.water[c]) = (level - 2.0, level - 0.3); w.map.tree[c] = 0; w.map.road[c] = 0; } else { w.map.height[c] = level; } }
+        for (c, d) in w.map.disc(far, ISLE + wide) { if d > ISLE { (w.map.height[c], w.map.water[c]) = (level - 2.0, level - 0.3); w.map.flow[c] = [0; 2]; w.map.tree[c] = 0; w.map.road[c] = 0; } else { w.map.height[c] = level; } }
         w.land = mundarium_sim::path::label_land(&w.map);
         let home = w.nearest_town(far, 1e9).unwrap();
         let lost = grown(&w, home);
@@ -186,6 +186,9 @@ fn water_does_not_part_people_for_ever() {
             own = own.max(w.towns.iter().filter(|(_, t)| t.pos.distance(far) < ISLE).count());
         }
         let back = back.iter().filter(|b| **b).count();
+        let ring: Vec<usize> = w.map.disc(far, ISLE + wide).iter().filter(|x| x.1 > ISLE + 0.5).map(|x| x.0).collect();
+        let wet = ring.iter().filter(|&&c| w.map.depth(c) > 0.3).count();
+        assert!(wet * 100 > ring.len() * 97, "of {} cells of water {wet} are left", ring.len());
         println!("{wide} cells of water, a town at {:.0}: {back} of {} came home, {swam} steps in the water, {rowed} of them in a boat, {own} towns on the island", from(&w, far), lost.len());
         assert!(lost.len() >= 6 && rowed == 0);
         if wide < 10.0 { assert!(back + 2 >= lost.len() && swam > 0, "only {back} of {} swam home", lost.len()); } else { assert!(back == 0 && own > 0, "{back} crossed {wide} cells of water, {own} towns on the island"); }
@@ -296,22 +299,36 @@ fn untidy(w: &World) -> [usize; 4] {
 #[test]
 fn walls_stand_in_line() {
     let grown = |seed: u64| { let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, ..Default::default() }, ..Default::default() }); run(&mut w, 110); w };
-    let (other, mut w) = (grown(8), grown(3));
-    let (a, b) = (untidy(&other), untidy(&w));
+    let worlds = [grown(8), grown(3)];
+    let (a, b) = (untidy(&worlds[0]), untidy(&worlds[1]));
     let [all, heaps, crossed, alone]: [usize; 4] = std::array::from_fn(|i| a[i] + b[i]);
     println!("{} and {} pieces of walls, {heaps} in heaps, {crossed} beside the wall of others, {alone} alone", a[0], b[0]);
     assert!(all > 300 && heaps * 100 <= all && crossed * 100 <= all && alone * 50 <= all, "{all} pieces: {heaps} in heaps, {crossed} beside the wall of others, {alone} alone");
-    // Rows of old wall in the middle of a town are cleared away, and the wall around it stays as closed as it was.
-    let town = w.towns.iter().filter(|(_, t)| t.walled && t.ring.is_empty()).map(|x| x.0).max_by_key(|&t| breaches(&w, t).1).unwrap();
-    let (open, ring) = breaches(&w, town);
-    let (at, culture, epoch) = (w.towns[town].pos, w.towns[town].culture, w.towns[town].epoch);
-    let free: Vec<Vec2> = (0..900).map(|i| at + Vec2::new((i % 30) as f32 - 14.5, (i / 30) as f32 - 14.5)).filter(|&p| { let c = w.map.cell(p); w.map.inside(p) && w.map.occ[c] == 0 && w.map.depth(c) < 0.05 && w.map.crop[c] == 0 && p.distance(at) < 11.0 }).take(60).collect();
-    for &p in &free { w.add_building(Kind::Wall, town, p, 0.0, culture, epoch, 1.0); }
-    let [_, piled, ..] = untidy(&w);
-    run(&mut w, 6);
-    let ([all, heaps, ..], (now, left)) = (untidy(&w), breaches(&w, town));
-    println!("{} pieces thrown into a town with {ring}: {piled} in heaps, after six years {left} pieces, {heaps} of {all} in heaps; breaches {open} -> {now}", free.len());
-    assert!(free.len() >= 40 && piled > 10 && heaps * 100 <= all && left < ring + free.len() / 3 && now <= open + 1, "{} pieces thrown into a town with {ring}: {piled} in heaps, after six years {left} pieces, {heaps} of {all} in heaps; breaches {open} -> {now}", free.len());
+    // Rows of old wall in the middle of a town are cleared away, and the wall around it stays as whole and as closed as it was.
+    let stands = |w: &World, b: Id, t: Id| w.buildings.get(b).is_some_and(|b| b.town == t && matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate));
+    let (mut thrown, mut piled, mut ring, mut kept, mut left, mut open, mut now) = (0, 0, 0, 0, 0, 0, 0);
+    for mut w in worlds {
+        let mut towns = vec![];
+        for town in w.towns.iter().filter(|(_, t)| t.walled && t.ring.is_empty()).map(|x| x.0).collect::<Vec<Id>>() {
+            let (at, culture, epoch) = (w.towns[town].pos, w.towns[town].culture, w.towns[town].epoch);
+            let own: Vec<Id> = w.towns[town].buildings.iter().copied().filter(|&b| stands(&w, b, town)).collect();
+            let near = own.iter().map(|&b| w.buildings[b].pos.distance(at)).fold(13.5, f32::min) - 2.5;
+            let free: Vec<Vec2> = (0..900).map(|i| at + Vec2::new((i % 30) as f32 - 14.5, (i / 30) as f32 - 14.5)).filter(|&p| { let c = w.map.cell(p); w.map.inside(p) && w.map.occ[c] == 0 && w.map.depth(c) < 0.05 && w.map.crop[c] == 0 && p.distance(at) < near }).take(60).collect();
+            open += breaches(&w, town).0;
+            for &p in &free { w.add_building(Kind::Wall, town, p, 0.0, culture, epoch, 1.0); }
+            (thrown, ring) = (thrown + free.len(), ring + own.len());
+            towns.push((town, own));
+        }
+        piled += untidy(&w)[1];
+        run(&mut w, 4);
+        left += untidy(&w)[1];
+        for (town, own) in towns {
+            kept += own.iter().filter(|&&b| stands(&w, b, town)).count();
+            if w.towns.has(town) { now += breaches(&w, town).0; }
+        }
+    }
+    println!("{thrown} pieces thrown into towns with {ring}: {piled} in heaps, after four years {left} in heaps, {kept} of {ring} still stand; breaches {open} -> {now}");
+    assert!(thrown >= 120 && piled > 60 && ring > 250 && left * 100 <= ring && kept * 100 >= ring * 93 && now <= open + 2, "{thrown} pieces thrown into towns with {ring}: {piled} in heaps, after four years {left} in heaps, {kept} of {ring} still stand; breaches {open} -> {now}");
 }
 
 /// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
