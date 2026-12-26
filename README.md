@@ -8,15 +8,17 @@ Gra jest pomyślana na drugi ekran: kamera obserwatora sama znajduje to, co wart
 
 [English version](README.en.md) · [Pobierz](https://github.com/mtgmz14/mundarium/releases) · [Historia zmian](CHANGELOG.md) · [Autorstwo](CREDITS.md)
 
-![Miasto Halmarów](docs/pictures/town.jpg)
+![Stolica Halmarów nad zatoką, poniżej Katedra Żniw](docs/pictures/town.jpg)
 
 | | |
 |---|---|
-| ![Cały świat](docs/pictures/world.jpg) | ![Noc](docs/pictures/night.jpg) |
-| ![Miasto Skarnów](docs/pictures/skarn.jpg) | ![Wybuch atomowy](docs/pictures/atom.jpg) |
-| ![Obserwator](docs/pictures/observer.jpg) | ![Wykresy](docs/pictures/charts.jpg) |
+| ![Świat w gablocie](docs/pictures/world.jpg) Świat w gablocie | ![Mapa państw](docs/pictures/realms.jpg) Mapa państw |
+| ![Zima w górskim mieście](docs/pictures/winter.jpg) Zima w epoce pary | ![Noc nad zatoką](docs/pictures/night.jpg) Noc nad zatoką |
+| ![Miasto Skarnów](docs/pictures/skarn.jpg) Górnicze miasto Skarnów | ![Osada Yrvenów](docs/pictures/yrven.jpg) Leśna osada Yrvenów |
+| ![Desant](docs/pictures/landing.jpg) Desant z morza | ![Wybuch atomowy](docs/pictures/atom.jpg) Bomba atomowa |
+| ![Obserwator](docs/pictures/observer.jpg) Obserwator znalazł bitwę | ![Wykresy](docs/pictures/charts.jpg) Karta osady i wykresy |
 
-Wszystkie obrazy to zrzuty z działającej gry.
+Wszystkie obrazy to zrzuty z działającej gry na komputerze bez karty graficznej.
 
 ## Co tu żyje
 

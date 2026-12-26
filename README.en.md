@@ -8,15 +8,17 @@ It is made for a second screen: the observer camera finds what is worth watching
 
 [Wersja polska](README.md) · [Download](https://github.com/mtgmz14/mundarium/releases) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md)
 
-![A town of the Halmar](docs/pictures/town.jpg)
+![A capital of the Halmar at a bay, with a Harvest Cathedral below](docs/pictures/town.jpg)
 
 | | |
 |---|---|
-| ![The whole world](docs/pictures/world.jpg) | ![Night](docs/pictures/night.jpg) |
-| ![A town of the Skarn](docs/pictures/skarn.jpg) | ![Atomic blast](docs/pictures/atom.jpg) |
-| ![Observer](docs/pictures/observer.jpg) | ![Charts](docs/pictures/charts.jpg) |
+| ![The world in its cabinet](docs/pictures/world.jpg) The world in its cabinet | ![Map of realms](docs/pictures/realms.jpg) Map of realms |
+| ![Winter in a mountain town](docs/pictures/winter.jpg) Winter in the age of steam | ![Night at a bay](docs/pictures/night.jpg) Night at a bay |
+| ![A town of the Skarn](docs/pictures/skarn.jpg) A mining town of the Skarn | ![A town of the Yrven](docs/pictures/yrven.jpg) A forest town of the Yrven |
+| ![A landing](docs/pictures/landing.jpg) A landing from the sea | ![Atomic blast](docs/pictures/atom.jpg) An atomic bomb |
+| ![Observer](docs/pictures/observer.jpg) The observer has found a battle | ![Charts](docs/pictures/charts.jpg) The card of a town, and charts |
 
-All pictures are screenshots of the running game, here with the Polish interface.
+All pictures are screenshots of the running game, here with the Polish interface, on a computer without a graphics card.
 
 ## What lives here
 
