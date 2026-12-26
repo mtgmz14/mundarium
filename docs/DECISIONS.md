@@ -144,7 +144,8 @@ odciski na czterech systemach, więc serię liczy zadanie `balance` na sześciu 
 
 ## D32. macOS budowany na maszynach z procesorem Intel i bez wstrzymywania wydania
 Maszyny z Apple Silicon są w GitHub Actions często zajęte. Obie wersje dla macOS powstają więc na maszynie z Intelem, a brak
-wolnej maszyny do ich sprawdzenia nie blokuje Windowsa i Linuksa.
+wolnej maszyny do ich sprawdzenia nie blokuje Windowsa i Linuksa. Sprawdzenie na Apple Silicon uruchamiam ręcznie; 26 grudnia
+[przeszło](https://github.com/mtgmz14/mundarium/actions/runs/51922419198) dla 0.9.0-beta.4.
 
 ## D33. Modele bez osobnego przesunięcia wierzchołków
 Na wirtualnych Macach w miejscu ludzi i drzew pojawiały się domy: tamtejszy sterownik bierze tylko 16 bitów przesunięcia, a
@@ -786,3 +787,39 @@ symulacja ich nie zna, więc format zapisu się nie zmienił. Przez rzekę ludzi
 
 Przystań wybiera sobie kierunek, w którym pomost kończy się w spokojnej, głębokiej wodzie, a szopa i dojście są suche. Wcześniej
 bywało, że pomost leżał na piasku albo szopa stała w morzu.
+
+## D123. Pierwszy obraz to wielkie miasto obok menu
+Za ekranem tytułowym obserwator zaczynał od tego, co akurat wylosował, i pierwszy obraz gry bywał gołym zboczem z trzema
+wędrowcami. Teraz pierwsze ujęcie jest wybierane osobno: duże miasto, najchętniej nad wodą, pokazane od razu, bez przelotu
+z daleka. Nie zawsze największe, żeby każdy wieczór nie zaczynał się tak samo. Menu zakrywa lewą część okna, więc kamera
+celuje obok i miasto stoi pośrodku tego, co widać. Po wejściu do świata przesuwa się na środek okna.
+
+## D124. Kropki na krawędziach znikają w ostatniej chwili
+Bez karty każdy obraz ma tylko co czwarty albo co szesnasty punkt, a reszta pochodzi z poprzednich. Gdy kamera się rusza, punkty
+jednej krawędzi pamiętają różne chwile i mur wygląda, jakby był obszyty kropkami. U obserwatora kamera rusza się prawie zawsze.
+Teraz tuż przed oddaniem obrazu do okna punkt, który różni się od obu sąsiadów wzdłuż krawędzi albo od wszystkich czterech, idzie w
+połowie drogi do nich. Szachownica w dymie znika całkiem, a proste linie, rogi, dachówki i trawa zostają. Pamięć poprzednich
+obrazów zachowuje swoje kropki, bo każda jest prawdziwa, tylko z innej chwili. W miejscach, gdzie nic się nie zmienia, wygładzanie
+gaśnie w kilkanaście obrazów, więc nieruchomy obraz jest tak samo ostry jak dawniej. Kosztuje to 1,9 ms pracy procesora na obraz
+1080p, czyli ok. 0,6 ms przy czterech wątkach.
+
+## D125. Tazgarzy mają więcej dzieci, Yrvenowie trochę mniej
+Po poprawkach granic, przystani i rejsów powtórzyłem serie. Po 400 latach Tazgarzy mieli 16 % ludzi, a po tysiącu w 8 z 24 światów
+mniej niż 5 %. Porównałem dwa warianty płodności, każdy na 24 światach przez 400 i 1000 lat:
+
+| Tazgar / Yrven | Udziały po 400 latach | po 1000 lat | Światy, w których któryś lud ma pod 5 % (po 400 / po 1000 lat) |
+|---|---|---|---|
+| 1,02 / 0,86 (dotąd) | 28 / 16 / 32 / 23 | 27 / 12 / 34 / 27 | 6 / 9 |
+| 1,06 / 0,86 | 27 / 18 / 32 / 23 | 25 / 17 / 32 / 26 | 0 / 1 |
+| **1,09 / 0,84** | 25 / 22 / 29 / 24 | 22 / 27 / 26 / 25 | 3 / 0 |
+
+Wygrał trzeci: przez tysiąc lat żaden lud nie zanika. Najliczniejszy bywa w nim każdy lud, a liczba wojen, buntów i upadków oraz
+daty epok prawie się nie zmieniły.
+
+## D126. Mur zostaje w całości, a znika to, co do niego nie należy
+Sprzątanie resztek dawnych murów brało kawałek po kawałku i pilnowało tylko tego, by sąsiednie trzymały się razem. Pierścień
+trzyma się razem także po wyjęciu jednego kawałka, bo łączy się po drugiej stronie miasta. Przy większej liczbie resztek ginęła
+więc nieraz jedna trzecia dobrego muru. Teraz gra szuka wprost najlepszej linii dookoła miasta: z najmniejszymi przerwami i z
+największym miejscem w środku. Zostaje ta linia i to, co łączy jej uskoki. W teście 300 resztek rzuconych do ośmiu miast znika, a z
+455 kawałków murów stoją dalej 434. Krok symulacji też na tym zyskał: w świecie z 39 obmurowanymi miastami najgorszy trwał 49 ms, a
+trwa 28.

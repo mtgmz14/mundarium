@@ -147,6 +147,9 @@ Sam krok świata bez rysowania obok, średnio / najdłużej z 2000 kroków:
 
 Przy prędkości 10× na krok jest 10 ms, więc każdy z tych światów nadąża.
 
+W świecie z 39 obmurowanymi miastami (10,6 tys. mieszkańców) najdłuższe kroki brały się ze sprzątania murów. Po zmianie (D126) co
+setny krok trwa ponad 10,0 ms zamiast ponad 19,2, a najdłuższy z 3000 trwa 28 ms zamiast 49.
+
 ### Przeloty kamery
 Czternaście zapisanych przelotów nad kontynentem (5,5–5,9 tys. mieszkańców), po dwie albo trzy rundy na wersję, 1920×1080,
 ustawienia nowego gracza. „Spóźnione” to klatki, na które praca trwała ponad 16,7 ms.
@@ -172,6 +175,9 @@ Obserwator przez trzy minuty, te same warunki:
 |---|---|---|---|
 | kontynent, 5,5–5,9 tys. mieszkańców | 58,1–58,6 kl./s | **59,2–59,4** | 57,4–58,3 |
 | bliźniaki, 10 tys. mieszkańców | – | 57,2–57,6 | 50,0–55,2 |
+
+Wygładzanie krawędzi w ruchu (D124) kosztuje 1,9 ms pracy procesora na obraz. Kontynent (5,7–5,8 tys. mieszkańców) z nim: średnio
+58,5 kl./s, najgorsze 10 s 56,5, w żadnych nie mniej niż 50.
 
 W wersji beta 4 obraz w przelotach był rozmazany, bo gra ratowała płynność mniejszą ostrością wszystkiego. Teraz prostszy jest
 sam grunt (D112). Ten sam zestaw przelotów, obie wersje na przemian: w locie 56,8 → 57,4 kl./s, w spoczynku 59,3 → 59,5, razem

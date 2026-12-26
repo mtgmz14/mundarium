@@ -48,7 +48,7 @@ Moce
 - [x] Tryb oszczędny, gdy okno nie jest aktywne
 - [x] Menu, nowy świat z podglądem, ustawienia (grafika, dźwięk, sterowanie), samouczek
 - [x] Karty mieszkańca, osady i państwa, wykresy, nakładki mapy
-- [ ] Polski i angielski, skalowanie 1080p–4K
+- [x] Polski i angielski, skalowanie 1080p–4K (25 ekranów obejrzanych po polsku w 1080p i po angielsku w 4K)
 - [x] Muzyka generatywna, otoczenie, efekty mocy
 - [x] Zapisy: wiele miejsc, autozapis, miniatury, wersjonowany format
 

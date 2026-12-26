@@ -26,7 +26,8 @@ bez przerwy.
   Wielkie miasta późnych epok żyją z pól, sadów i połowu zamiast ze zbieractwa, a na wodzie widać łodzie rybackie.
 - A town wall under construction shows its courses of stone, a scaffold and the blocks waiting beside it. / Budowany mur widać
   warstwa po warstwie, z rusztowaniem i ciosami czekającymi obok.
-- The Yrven no longer fade away over a thousand years. / Yrvenowie nie znikają już przez tysiąc lat.
+- No people fades away over a thousand years: the Yrven and the Tazgar hold their own. / Przez tysiąc lat nie znika żaden lud:
+  Yrvenowie i Tazgarzy trzymają się tak samo jak inni.
 - Names of towns in one world no longer sound alike. / Nazwy osad w jednym świecie nie są już do siebie podobne.
 - At night one sees the windows of the towns from high above, and on the processor alone windows glow at every distance. /
   Nocą z wysoka widać światła okien, a na samym procesorze okna świecą z każdej odległości.
@@ -42,6 +43,10 @@ bez przerwy.
   obchodzi dom, który zasłania widok, i patrzy kolosowi w pierś, a nie pod nogi.
 - Trees stand on the bank and not in the river, rapids begin gently, trunks and animals look better from very near. / Drzewa
   stoją na brzegu, a nie w rzece, bystrza zaczynają się łagodnie, a pnie i zwierzęta lepiej wyglądają z bardzo bliska.
+- On the processor alone edges of walls and roofs no longer look dotted while the camera moves, and smoke is smooth. / Na samym
+  procesorze krawędzie murów i dachów nie są już kropkowane, gdy kamera się rusza, a dym jest gładki.
+- The title opens on a great town, shown beside the menu and not behind it. / Ekran tytułowy otwiera się na wielkim mieście,
+  widocznym obok menu, a nie za nim.
 - Fire thrown on snow or into the rain says why nothing burns. Escape closes the list of maps first, and a key pressed while the
   observer leads does what it should. / Ogień rzucony na śnieg albo w deszcz mówi, dlaczego nic nie płonie. Escape najpierw
   zamyka listę map, a klawisz naciśnięty podczas pracy obserwatora robi to, co powinien.

@@ -107,8 +107,7 @@ world, powers, saving, loading, a crash on purpose and removal.
 | Windows Server 2025 and 2022 (the family of Windows 11 and 10) | tried, installer and portable version |
 | Ubuntu 22.04 and 24.04 | tried, package and archive |
 | Debian 13 | the game was made on it |
-| macOS 15 on an Intel processor | tried |
-| macOS 15 on Apple Silicon | **untested** |
+| macOS 15 on Intel and on Apple Silicon | tried |
 | ordinary Windows 10 and 11, older macOS, other Linuxes | **untested** |
 | a real graphics card | **untested**: DirectX 12 and Vulkan were tried with software drivers, Metal with a virtual card |
 

@@ -2,14 +2,14 @@
 
 ## Teraz
 Etap 5. Rundy krytyki 1, 2, 3 i 4 z co najmniej 5 są zamknięte: każda uwaga ma w `CRITIQUE.md` opis poprawki. Poprawki z rundy 4 i
-to, co znalazłem sam (D104–D122), wejdą do wydania 0.9.0-beta.5. Na nim zacznie się runda 5.
+to, co znalazłem sam (D104–D126), wchodzą do wydania 0.9.0-beta.5. Na nim zaczyna się runda 5.
 
 Pięć godzin na Windowsie na becie 4 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51865815390)): bez błędu, 60,0
 kl./s w każdej godzinie, pamięć 455, 466, 460, 458 i 449 MB, najwyżej 525 MB. Dawniej rosła bez końca, bo zostawały obrazki dawno
 niewidzianych rzeczy (D100).
 
-Symulacja jest gotowa. Po ostatnich zmianach (granice, przystanie, rejsy) liczą się jeszcze raz serie 24 światów po 400 i po 1000
-lat, a z nich powstanie `BALANCE.md`.
+Symulacja jest gotowa. Serie 24 światów po 400 i po 1000 lat pokazały, że Tazgarzy z czasem zanikają; poprawka jest w D125. Z
+ostatnich serii powstaje `BALANCE.md`.
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.

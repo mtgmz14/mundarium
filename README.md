@@ -107,8 +107,7 @@ Każde wydanie jest po publikacji pobierane z tej strony i próbowane na czystyc
 | Windows Server 2025 i 2022 (ta sama rodzina co Windows 11 i 10) | sprawdzone, instalator i wersja przenośna |
 | Ubuntu 22.04 i 24.04 | sprawdzone, pakiet i archiwum |
 | Debian 13 | tu gra powstawała |
-| macOS 15 na procesorze Intela | sprawdzone |
-| macOS 15 na Apple Silicon | **nieprzetestowane** |
+| macOS 15 na procesorze Intela i na Apple Silicon | sprawdzone |
 | zwykły Windows 10 i 11, starsze macOS, inne Linuksy | **nieprzetestowane** |
 | prawdziwa karta graficzna | **nieprzetestowana**: DirectX 12 i Vulkan sprawdzono na sterownikach programowych, a Metal na karcie wirtualnej |
 
