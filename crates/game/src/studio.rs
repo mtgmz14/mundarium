@@ -151,7 +151,10 @@ pub fn run() {
 /// Pictures woven one after the other while the camera glides and the world runs; the last one, and the same moment drawn whole.
 #[allow(clippy::too_many_arguments)]
 fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, frame: &mut Frame, lib: &Library, mut cam: Camera, size: (u32, u32), grain: usize) -> (Vec<u32>, Vec<u32>) {
-    let (pan, frames, half): (f32, usize, bool) = (num("--pan", 0.05), num("--frames", 90), std::env::args().any(|a| a == "--half"));
+    let has = |s: &str| std::env::args().any(|a| a == s);
+    let (pan, frames, half): (f32, usize, bool) = (num("--pan", 0.05), num("--frames", 90), has("--half"));
+    // --glance makes the last picture as if there had been no time for it.
+    let hasty = has("--glance");
     let mut small = vec![];
     let n = (size.0 * size.1) as usize;
     let (mut out, mut whole) = (vec![0u32; n], vec![0u32; n]);
@@ -177,14 +180,18 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
         let to: &mut [u32] = if half { &mut small } else { &mut out };
         let before = std::time::Instant::now();
         if grain > 1 {
-            r.loom.set(mesh, grain);
+            let again = hasty && i + 1 == frames && r.loom.serves(mesh, grain, &cloth);
+            if !again { r.loom.set(mesh, grain); }
             let g = r.loom.grain(grain, &cloth);
             let drawn = cloth.every(g.n, vec2(g.at.0 as f32, g.at.1 as f32));
-            let mut low = std::mem::take(&mut r.loom.low);
-            r.draw(&mut low, (drawn.size.x as u32, drawn.size.y as u32), ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
-            r.loom.low = low;
+            let inner = (drawn.size.x as u32, drawn.size.y as u32);
+            if again { r.glance(inner, ground, scene, lib, &env, &drawn, &cloth, cam.zoom()); println!("  the last one is a glance"); } else {
+                let mut low = std::mem::take(&mut r.loom.low);
+                r.draw(&mut low, inner, ground, scene, lib, &env, &drawn, Some(&cloth), None, cam.zoom(), 0.0, 0.0);
+                r.loom.low = low;
+            }
             let begun = std::time::Instant::now();
-            r.weave(&cloth, to, &|_, _| {});
+            r.weave(&cloth, to, again, &|_, _| {});
             weaving += begun.elapsed().as_secs_f32() * 1000.0;
             for (p, s) in parts.iter_mut().zip(r.loom.spent) { *p += s; }
         } else { r.draw(to, mesh, ground, scene, lib, &env, &cloth, None, None, cam.zoom(), 0.0, 0.0); }

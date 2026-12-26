@@ -1,5 +1,12 @@
 # Changelog / Historia zmian
 
+## W przygotowaniu / In preparation
+
+- Without a graphics card, a picture that would come too late is the last one moved along with the camera, with people, animals and
+  vehicles drawn anew. Flights over a large world run at 59 pictures a second instead of 56. / Bez karty graficznej klatka, która
+  by się spóźniła, to poprzedni obraz przesunięty razem z kamerą, a ludzie, zwierzęta i pojazdy rysują się na nim od nowa.
+  Przeloty nad dużym światem mają 59 klatek na sekundę zamiast 56.
+
 ## 0.9.0-beta.6
 
 - What comes after the railways: the telegraph with its poles and wires, electric light in the streets, and airships that carry

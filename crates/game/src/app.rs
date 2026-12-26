@@ -75,7 +75,7 @@ pub struct App {
     /// When the graphics card failed last, and why it is not used any more.
     failed: Option<Instant>, refused: Option<String>,
     pace: Pace, /** Time since the last new picture. */ lately: f32,
-    scale: f32, share: Share, /** Pictures still to come until one at rest is as sharp as it gets. */ blunt: usize, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
+    scale: f32, share: Share, /** How late the picture in the making is, in milliseconds. */ tardy: f32, /** Pictures still to come until one at rest is as sharp as it gets. */ blunt: usize, /** Points of the window. */ area: f32, fps: f32, count: u32, since: f32,
     script: Option<Script>, puppet: Vec<Puppet>,
     log: Log,
 }
@@ -94,7 +94,7 @@ impl Drop for App {
 enum Puppet { Move(Vec2), Press(usize), Release(usize), Glide(Vec2, Vec2, f32, f32), Pause }
 
 #[derive(Default)]
-struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], weave: [f32; 5], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 4], waves: [usize; 3], rest: f32, tris: usize }
+struct Log { file: Option<std::fs::File>, frames: Vec<f32>, work: Vec<f32>, age: f32, total: f32, /** Milliseconds of the parts of a round: simulation picture and camera, interface, composing, bringing changes, drawing, finishing. */ laps: [f32; 6], pictures: u32, /** Those that only moved the one before, and the milliseconds spent on them. */ glances: u32, light: f32, /** The same for the canvas and for the renderer without a card. */ draw: [f32; 4], soft: [f32; 11], weave: [f32; 5], /** Work done in the background up to the last line, and triangles drawn. */ done: [usize; 4], flaws: [usize; 4], waves: [usize; 3], rest: f32, tris: usize }
 
 pub fn run(args: Args) -> Result<(), String> {
     let store = Store::open(args.data.clone());
@@ -136,7 +136,7 @@ impl App {
         Ok(App { own, sound,
             observer: args.observe, mode: set.mode, monitor: set.monitor.clone(), kept: set.clone(), set, store, link, stage: Stage::new(), canvas: None, window: None, ui: Ui::new(), hud: Hud::new(), menu, director: Director::new(crate::store::now()), playing, paused: false, speed: 0, sent: 1.0, following: false, focus_sent: Focus::None,
             quiet: 0.0, idle: 0.0, before: None, held: HashSet::new(), shift: false, drag: None, brush: 0.0, focused: true, hidden: false, last: now, next: now, drawn: 0, stale: true, file, name: String::new(), keep: None, picture: None, filing: None, leaving: None, exit: false, since_auto: 0.0, waiting: true, curtain: 1.0, behind: 0.0,
-            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], failed: None, refused: None, pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
+            newest: newest.map(|n| (n.1, n.2)), monitors: vec![], failed: None, refused: None, pace: Pace::default(), lately: 0.0, scale: 1.0, share: Share::new(1.0, 4), tardy: 0.0, blunt: 0, area: 0.0, fps: 0.0, count: 0, since: 0.0, pinned: false, script, puppet: vec![], log, args,
         })
     }
 
@@ -590,10 +590,12 @@ impl App {
         self.drawn = print; self.stale = false;
         // Behind the closed curtain a picture may take as long as it needs.
         let aim = if self.curtain >= 1.0 { 0.0 } else { 1000.0 / self.wanted_fps().clamp(20.0, 60.0) };
+        // A late picture may be a light one, unless somebody wants to keep it.
+        let hurry = self.set.adapt && self.set.fps > 0 && !same && snap.is_none() && self.curtain <= 0.0 && self.share.hurries(self.tardy, 1000.0 / self.wanted_fps());
         let c = self.canvas.as_mut().unwrap();
         let focus = if self.observer || !self.playing { Focus::None } else { self.hud.focus };
         if world { self.stage.compose(focus, craft.detail(), c.halo(), !c.card(), c.pool()); mark(&mut self.log, 2); c.sync(&mut self.stage, new_veil); mark(&mut self.log, 3); }
-        let drawn = c.draw(&self.stage, world, &mut self.ui.p, aim, snap);
+        let drawn = c.draw(&self.stage, world, &mut self.ui.p, aim, snap, hurry);
         if let Err(e) = drawn {
             if !self.canvas.as_ref().is_some_and(|c| c.card()) { return Err(e); }
             self.recover(e)?;
@@ -709,6 +711,7 @@ impl App {
         let real = (begin - self.last).as_secs_f32();
         if let Some(c) = &self.canvas { c.save(self.saving()); }
         self.last = begin;
+        self.tardy = begin.saturating_duration_since(self.next).as_secs_f32() * 1000.0;
         let dt = real.min(0.1);
         self.filed(false);
         self.step(dt);
@@ -724,8 +727,8 @@ impl App {
         if new {
             let since = std::mem::take(&mut self.lately);
             if self.canvas.as_ref().is_some_and(|c| c.card()) { self.adapt_card(since); }
-            // Writing a screenshot to the disk says nothing about the next picture.
-            else { self.adapt(work - (self.log.laps[5] - filed), dt); }
+            // Writing a screenshot to the disk says nothing about the next picture, and neither does a picture without a new world.
+            else if !self.canvas.as_ref().is_some_and(|c| c.glanced) { self.adapt(work - (self.log.laps[5] - filed), dt); }
         }
         // Pictures are counted over half a second.
         self.count += new as u32; self.since += real;
@@ -839,11 +842,12 @@ impl App {
         let sharp = self.fineness();
         let (done, rest, flaws) = self.canvas.as_ref().and_then(|c| c.times()).map_or(([0; 4], 0.0, [0; 4]), |t| (t.done, t.rest, t.flaws));
         let waves = self.canvas.as_ref().map_or([0; 3], Canvas::waves);
+        let light = self.canvas.as_ref().is_some_and(|c| c.glanced);
         let kept = if self.log.age + real < 10.0 { [0.0; 5] } else { self.canvas.as_ref().map_or([0.0; 5], Canvas::kept) };
         let l = &mut self.log;
         let Some(f) = &mut l.file else { return };
         l.frames.push(real * 1000.0);
-        if new { l.work.push(work); l.pictures += 1; }
+        if new { l.work.push(work); l.pictures += 1; if light { l.glances += 1; l.light += work; } }
         l.age += real; l.total += real;
         if l.age < 10.0 { return; }
         let part = |v: &mut Vec<f32>, q: f32| -> f32 { if v.is_empty() { return 0.0; } v.sort_unstable_by(f32::total_cmp); v[((v.len() - 1) as f32 * q) as usize] };
@@ -852,9 +856,9 @@ impl App {
         let (w50, w95) = (part(&mut l.work, 0.5), part(&mut l.work, 0.95));
         let (cost, rate, people, year) = self.stage.parcel.as_ref().map_or((0.0, 0.0, 0, 0), |p| (p.cost, p.rate, p.frame.total, p.frame.tick / YEAR + 1));
         let share = |i: usize| flaws[i].saturating_sub(l.flaws[i]) as f32 / l.pictures.max(1) as f32;
-        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} kept_mb={} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} odd_squares={:.3} late_season={:.2} waves={} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), list(&kept, 1), l.pictures as f32 / l.age, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, share(0), share(1), share(2), share(3), { let n = |i: usize| waves[i].saturating_sub(l.waves[i]); format!("{}/{}/{}", n(0), n(1) / n(0).max(1), n(2)) }, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
+        let _ = writeln!(f, "t={:.0} fps={:.1} frame50={p50:.1} frame95={p95:.1} frame99={p99:.1} worst={top:.1} work50={w50:.1} work95={w95:.1} sharpness={:.2} rss_mb={:.1} kept_mb={} people={people} year={year} tick_ms={cost:.2} ticks_per_s={rate:.1} pictures_per_s={:.1} glances={:.2} glance_ms={:.1} laps={} draw={} soft={} background_per_s={} rest={:.2} old_light={:.2} blurred={:.2} odd_squares={:.3} late_season={:.2} waves={} triangles={} weaving={}", l.total, n as f32 / l.age, sharp, memory(), list(&kept, 1), l.pictures as f32 / l.age, l.glances as f32 / l.pictures.max(1) as f32, l.light / l.glances.max(1) as f32, list(&l.laps, n), list(&l.draw, l.pictures as usize), list(&l.soft, l.pictures as usize), list(&done.iter().zip(l.done).map(|(a, b)| a.saturating_sub(b) as f32).collect::<Vec<_>>(), 10), (rest - l.rest) / l.pictures.max(1) as f32, share(0), share(1), share(2), share(3), { let n = |i: usize| waves[i].saturating_sub(l.waves[i]); format!("{}/{}/{}", n(0), n(1) / n(0).max(1), n(2)) }, l.tris / (l.pictures as usize).max(1), list(&l.weave, l.pictures as usize));
         l.done = done; l.rest = rest; l.flaws = flaws; l.waves = waves; l.tris = 0;
-        l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
+        l.frames.clear(); l.work.clear(); l.age = 0.0; l.pictures = 0; l.glances = 0; l.light = 0.0; l.laps = [0.0; 6]; l.draw = [0.0; 4]; l.soft = [0.0; 11]; l.weave = [0.0; 5];
     }
 }
 /// Four fifths of a screen, never wider than a film and with room for the title and the taskbar.

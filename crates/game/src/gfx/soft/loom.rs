@@ -56,35 +56,43 @@ impl Grain {
 
 /// The coarse picture under a finished band.
 #[derive(Clone, Copy)]
-pub struct Under<'a> { /** Colours; the top byte tells how much floats above the ground there. */ pub low: &'a [u32], /** Inverse distances. */ pub deep: &'a [f32], pub grain: Grain, pub size: (usize, usize) }
+pub struct Under<'a> {
+    /** Colours; the top byte tells how much floats above the ground there. */ low: &'a [u32], /** Inverse distances. */ deep: &'a [f32], size: (usize, usize), n: usize,
+    /** Where in the window the first point lies: outside if the picture has moved since. */ at: (i32, i32), /** What the distances have to be multiplied by. */ back: f32,
+}
 /// Longest stretch of a row that can be asked for at once.
 const REACH: usize = 272;
 /// Room for a stretch of a row.
 pub struct Line { deep: [f32; REACH], veil: [u8; REACH] }
 impl Default for Line { fn default() -> Self { Line { deep: [0.0; REACH], veil: [0; REACH] } } }
-/// The ground slopes, and feet should not sink into it, so everything counts as a little farther away than it is.
-const BACK: f32 = 1.0 - 0.0009;
-impl Under<'_> {
+/// The ground slopes, and feet should not sink into it, so everything counts as a little farther away than it is. If the picture
+/// has been moved along with the eye, its distances are less exact.
+const BACK: [f32; 2] = [1.0 - 0.0009, 1.0 - 0.003];
+impl<'a> Under<'a> {
+    pub fn new(low: &'a [u32], deep: &'a [f32], grain: Grain, size: (usize, usize)) -> Under<'a> { Under { low, deep, size, n: grain.n, at: (grain.at.0 as i32, grain.at.1 as i32), back: BACK[0] } }
+    /// The same seen by an eye that has moved: around a point of the window, everything was `by` farther right and down before, and
+    /// is `nearer` times as near now.
+    fn moved(self, by: (i32, i32), nearer: f32) -> Under<'a> { Under { at: (self.at.0 - by.0, self.at.1 - by.1), back: BACK[1] * nearer, ..self } }
     /// Which coarse point is the nearest one to a point of the window, and which point of its group that is.
     #[inline(always)]
-    fn near(&self, x: i32, at: usize) -> (i32, usize) {
-        let g = self.grain.n as i32;
-        let q = x - at as i32 + g / 2;
+    fn near(&self, x: i32, at: i32) -> (i32, usize) {
+        let g = self.n as i32;
+        let q = x - at + g / 2;
         // Dividing is slow.
         match g { 2 => (q >> 1, (q & 1) as usize), 4 => (q >> 2, (q & 3) as usize), _ => (q.div_euclid(g), q.rem_euclid(g) as usize) }
     }
     /// The coarse row that knows about row `y` of the window.
     #[inline]
-    pub fn row(&self, y: i32) -> i32 { self.near(y, self.grain.at.1).0.clamp(0, self.size.1 as i32 - 1) }
+    pub fn row(&self, y: i32) -> i32 { self.near(y, self.at.1).0.clamp(0, self.size.1 as i32 - 1) }
     /// Whether everything between two corners of the window is farther than `z`, with nothing above it.
     #[inline]
     pub fn open(&self, [x0, y0, x1, y1]: [i32; 4], z: f32) -> bool {
         let lw = self.size.0;
-        let col = |x: i32| self.near(x, self.grain.at.0).0.clamp(0, lw as i32 - 1) as usize;
+        let col = |x: i32| self.near(x, self.at.0).0.clamp(0, lw as i32 - 1) as usize;
         let (c0, c1) = (col(x0), col(x1 - 1));
         for r in self.row(y0)..=self.row(y1 - 1) {
             let o = r as usize * lw;
-            for (d, l) in self.deep[o + c0..=o + c1].iter().zip(&self.low[o + c0..=o + c1]) { if *d * BACK >= z || *l >> 24 > 3 { return false; } }
+            for (d, l) in self.deep[o + c0..=o + c1].iter().zip(&self.low[o + c0..=o + c1]) { if *d * self.back >= z || *l >> 24 > 3 { return false; } }
         }
         true
     }
@@ -97,10 +105,10 @@ impl Under<'_> {
     }
     /// The same from the coarse row `r`. Tells where in `room` the first point is and whether anything floats above.
     fn fill(&self, x: i32, r: usize, n: usize, room: &mut Line) -> (usize, bool) {
-        let (g, lw) = (self.grain.n, self.size.0);
+        let (g, lw) = (self.n, self.size.0);
         let (deep, low) = (&self.deep[r * lw..(r + 1) * lw], &self.low[r * lw..(r + 1) * lw]);
         // The first point may be the second or third one of its group.
-        let (mut c, skip) = self.near(x, self.grain.at.0);
+        let (mut c, skip) = self.near(x, self.at.0);
         let end = skip + n;
         assert!(end + 8 <= REACH);
         let mut i = 0;
@@ -109,7 +117,7 @@ impl Under<'_> {
         if (g == 2 || g == 4) && c >= 0 {
             use std::arch::x86_64::*;
             unsafe {
-                let back = _mm_set1_ps(BACK);
+                let back = _mm_set1_ps(self.back);
                 let mut most = _mm_setzero_si128();
                 let step = 4 * g;
                 while i < end && c as usize + 4 <= lw && i + step <= REACH {
@@ -140,7 +148,7 @@ impl Under<'_> {
         }
         while i < end {
             let k = c.clamp(0, lw as i32 - 1) as usize;
-            let (z, v) = (deep[k] * BACK, (low[k] >> 24) as u8);
+            let (z, v) = (deep[k] * self.back, (low[k] >> 24) as u8);
             any |= v as u32;
             for j in i..i + g { room.deep[j] = z; room.veil[j] = v; }
             i += g; c += 1;
@@ -195,6 +203,8 @@ pub struct Loom {
     heat: Vec<u8>,
     /// How the last picture was looked at; nothing if there is none that fits.
     view: Option<View>,
+    /// Which points the last coarse picture has shown.
+    shown: Grain,
     /// How far what lies in the middle of the window has glided so far, in points, and its inverse distance.
     slip: Vec2, far: f32,
     /// Rounds in which the camera moved.
@@ -297,7 +307,7 @@ impl Loom {
             }
         }
         let (low, deep, seam) = (&self.low[..], &self.deep[..], &self.seam[..]);
-        let under = Under { low, deep, grain, size: (lw, lh) };
+        let under = Under::new(low, deep, grain, (lw, lh));
         let (out, next, last) = (Split::new(out), Split::new(&mut self.next), Split::new(&mut self.last));
         let mut clocks = vec![[0.0f32; 5]; pool.size()];
         let clock = Split::new(&mut clocks);
@@ -331,7 +341,7 @@ impl Loom {
                     if end > from {
                         let to = &mut r.old[(from - base) * w..(end - base) * w];
                         // Nobody writes to the old picture now.
-                        match &drift { Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (from, end), m, &under, self.count, to, &mut r.part, &mut r.way), _ => to.fill(BLANK) }
+                        match &drift { Drift::Moved(m) => slide(unsafe { last.range(0, w * h) }, (w, h), (from, end), m, &under, self.count, to, &mut r.part, &mut r.way, false), _ => to.fill(BLANK) }
                     }
                     known = Some((b, [base, end], [a, z]));
                     (&mut r.old, base)
@@ -513,7 +523,7 @@ impl Loom {
         }));
         self.spent = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
         if !still { std::mem::swap(&mut self.last, &mut self.next); }
-        self.view = Some(*view);
+        (self.view, self.shown) = (Some(*view), grain);
         self.count += 1;
         // Twelve is a multiple of every grain.
         self.slip = slip.rem_euclid(Vec2::splat(12.0));
@@ -522,7 +532,72 @@ impl Loom {
     }
     /// The woven picture without anything laid over it.
     pub fn picture(&self) -> &[u32] { &self.last }
+    /// Whether the last picture would do for this view, moved a little: the same window, no other place, and nothing flashes.
+    pub fn serves(&self, size: (u32, u32), n: usize, view: &View) -> bool {
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        if self.flash || (w, h) != self.size || n != self.n || n < 2 || self.shown.n != n { return false; }
+        match Drift::new(self.view.as_ref(), view, (w, h)) {
+            Drift::New => false, Drift::Still => true,
+            Drift::Moved(m) => (0..4).all(|i| {
+                let (x, y) = (w * (1 + i % 2 * 2) / 4, h * (1 + i / 2 * 2) / 4);
+                let (k, _) = ways4(&m, (w, h), [x as f32; 4], y as f32, [self.deep[y / n * w.div_ceil(n) + x / n]; 4], (0.0, 0.0), 0.0);
+                k[0].is_some_and(|(a, b)| a.abs().max(b.abs()) as f32 <= LEAP * FINE as f32)
+            }),
+        }
+    }
+    /// Shows the last picture once more, moved along with the eye. Nothing is kept of this one: the next picture starts from the
+    /// same as this, so nothing gets softer by it. `then` is called as by [`Loom::weave`].
+    pub fn again(&mut self, view: &View, out: &mut [u32], pool: &Pool, then: &(dyn Fn(usize, usize, &mut [u32], &Under) + Sync)) {
+        let (w, h) = self.size;
+        let n = self.n;
+        let (lw, lh) = (w.div_ceil(n), h.div_ceil(n));
+        assert!(self.low.len() == lw * lh && self.deep.len() == lw * lh && self.last.len() == w * h && out.len() == w * h);
+        let drift = Drift::new(self.view.as_ref(), view, (w, h));
+        let under = Under::new(&self.low, &self.deep, self.shown, (lw, lh));
+        let (bands, wide) = (h.div_ceil(BAND), w.div_ceil(WARM.0));
+        let mut clocks = vec![[0.0f32; 5]; pool.size()];
+        let (out, clock) = (Split::new(out), Split::new(&mut clocks));
+        let (last, heats, count) = (&self.last[..], &self.heat[..], self.count);
+        let runs = Runs::new(bands, pool.hands(), pool.size());
+        pool.run(pool.hands(), |id, _| ROOM.with_borrow_mut(|r| {
+            let spent = unsafe { clock.at(id) };
+            let mut before = std::time::Instant::now();
+            let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - before).as_secs_f32() * 1000.0; before = n; };
+            while let Some(b) = runs.next(id) {
+                let (y0, y1) = (b * BAND, ((b + 1) * BAND).min(h));
+                let rows = y1 - y0;
+                let (old, under): (&[u32], Under) = if let Drift::Moved(m) = &drift {
+                    r.old.resize((BAND + 4 * PIECE) * w, 0);
+                    slide(last, (w, h), (y0, y1), m, &under, count, &mut r.old[..rows * w], &mut r.part, &mut r.way, true);
+                    // How far the middle of the band has come stands for all of it.
+                    let (x, y) = (w / 2, (y0 + y1) / 2);
+                    let q = *m * glam::vec4(0.0, 1.0 - y as f32 * 2.0 / h as f32, 1.0, under.deep[y / n * lw + x / n]);
+                    let at = if q.w > 1e-4 { ((q.x / q.w * 0.5 * w as f32).round() as i32, ((0.5 - q.y / q.w * 0.5) * h as f32 - y as f32).round() as i32) } else { (0, 0) };
+                    (&r.old[..rows * w], under.moved(at, q.w))
+                } else { (&last[y0 * w..y1 * w], under) };
+                mark(0);
+                r.band.resize(BAND * w, 0);
+                let band = &mut r.band[..rows * w];
+                if matches!(drift, Drift::Still) { band.copy_from_slice(old); }
+                for (i, to) in band.chunks_exact_mut(w).enumerate() {
+                    let row = |i: usize| &old[i * w..][..w];
+                    let near = [row(if i > 0 { i - 1 } else { 1.min(rows - 1) }), row(i), row(if i + 1 < rows { i + 1 } else { i.max(1) - 1 })];
+                    if !matches!(drift, Drift::Still) { calm(near, to, (0, w), 0); continue; }
+                    let cells = &heats[(b * (BAND / WARM.1) + i / WARM.1) * wide..][..wide];
+                    for (c, v) in cells.iter().enumerate().filter(|(_, v)| **v > 0) { calm(near, to, (c * WARM.0, ((c + 1) * WARM.0).min(w)), (HOT - v) * 10); }
+                }
+                mark(3);
+                then(id, b, band, &under);
+                mark(4);
+                super::finish::copy(unsafe { out.range(y0 * w, rows * w) }, band);
+                mark(3);
+            }
+        }));
+        self.spent = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
+    }
 }
+/// Points by which a picture may move and still be shown again. After a leap everything would be in the wrong place.
+const LEAP: f32 = 64.0;
 
 /// Takes the dots off a row of the picture, between the rows above and below it. A point that differs from both its neighbours
 /// along an edge, or from all four, goes half way towards them. Straight lines and corners stay. The larger `less`, the less happens.
@@ -597,22 +672,22 @@ const FAST: f32 = 3.0;
 /// Where the pieces of some rows come from, and how much brighter each becomes on the way.
 #[derive(Default)]
 struct Ways { from: Vec<Way>, light: Vec<f32> }
-/// Movement of the piece around a point of the window. `nudge` is added before it is rounded.
+/// Movement of the piece around a point of the window. `nudge` is added before it is rounded. A piece that was farther than `out`
+/// beyond the edges counts as not seen.
 #[cfg(any(test, not(target_arch = "x86_64")))]
-fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32, nudge: (f32, f32)) -> Way {
+fn way(m: &Mat4, (w, h): (usize, usize), x: f32, y: f32, z: f32, nudge: (f32, f32), out: f32) -> Way {
     let (hw, hh) = (w as f32 * 0.5, h as f32 * 0.5);
     let q = *m * glam::vec4(x / hw - 1.0, 1.0 - y / hh, 1.0, z);
     if q.w <= 1e-4 { return None; }
     let (px, py) = ((q.x / q.w + 1.0) * hw, (1.0 - q.y / q.w) * hh);
-    let out = PIECE as f32 * 0.5;
     if !(px > -out && py > -out && px < w as f32 + out && py < h as f32 + out) { return None; }
     let k = if (px - x).abs().max((py - y).abs()) > FAST { 4 } else { 1 };
     let fine = (FINE / k) as f32;
     Some((((px - x) * fine + nudge.0).round() as i32 * k, ((py - y) * fine + nudge.1).round() as i32 * k))
 }
 /// The same for four places beside each other, and how much brighter it is here than where they come from: the corners of the
-/// window are darker.
-fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nudge: (f32, f32)) -> ([Way; 4], [f32; 4]) {
+/// window are darker. With a wide `out` the window counts as seen in a mirror beyond its edges.
+fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nudge: (f32, f32), out: f32) -> ([Way; 4], [f32; 4]) {
     let (tw, th) = (1.0 / w as f32, 1.0 / h as f32);
     #[cfg(target_arch = "x86_64")]
     unsafe {
@@ -626,7 +701,6 @@ fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nud
         let row = |a: f32, b: f32, c: f32, d: f32| _mm_add_ps(_mm_add_ps(_mm_mul_ps(sx, all(a)), all(b * sy + c)), _mm_mul_ps(pz, all(d)));
         let (qx, qy, qw) = (row(m.x_axis.x, m.y_axis.x, m.z_axis.x, m.w_axis.x), row(m.x_axis.y, m.y_axis.y, m.z_axis.y, m.w_axis.y), row(m.x_axis.w, m.y_axis.w, m.z_axis.w, m.w_axis.w));
         let (tx, ty) = (_mm_mul_ps(_mm_add_ps(_mm_div_ps(qx, qw), one), all(hw)), _mm_mul_ps(_mm_sub_ps(one, _mm_div_ps(qy, qw)), all(hh)));
-        let out = PIECE as f32 * 0.5;
         let within = |v: __m128, most: f32| _mm_and_ps(_mm_cmpgt_ps(v, all(-out)), _mm_cmplt_ps(v, all(most + out)));
         let seen = _mm_movemask_ps(_mm_and_ps(_mm_cmpgt_ps(qw, all(1e-4)), _mm_and_ps(within(tx, w as f32), within(ty, h as f32))));
         let (mut kx, mut ky) = ([0i32; 4], [0i32; 4]);
@@ -639,14 +713,15 @@ fn ways4(m: &Mat4, (w, h): (usize, usize), x: [f32; 4], y: f32, z: [f32; 4], nud
         };
         _mm_storeu_si128(kx.as_mut_ptr() as *mut _, steps(dx, nudge.0));
         _mm_storeu_si128(ky.as_mut_ptr() as *mut _, steps(dy, nudge.1));
-        let light = corners(F4(px) * tw, F4::all(y * th)) / corners(F4(tx) * tw, F4(ty) * th);
+        let folded = |v: __m128, size: f32| { if out <= PIECE as f32 { return F4(v); } let v = _mm_andnot_ps(all(-0.0), v); F4(_mm_min_ps(v, _mm_sub_ps(all(size * 2.0), v))) };
+        let light = corners(F4(px) * tw, F4::all(y * th)) / corners(folded(tx, w as f32) * tw, folded(ty, h as f32) * th);
         (std::array::from_fn(|i| (seen >> i & 1 == 1).then_some((kx[i], ky[i]))), light.arr())
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        let ways: [Way; 4] = std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i], nudge));
-        let to = |a: f32, k: fn((i32, i32)) -> i32| F4::read(&std::array::from_fn::<f32, 4, _>(|i| (if a < 0.0 { x[i] } else { a }) + ways[i].map_or(0.0, |w| k(w) as f32 / FINE as f32)));
-        let light = corners(F4::read(&x) * tw, F4::all(y * th)) / corners(to(-1.0, |k| k.0) * tw, to(y, |k| k.1) * th);
+        let ways: [Way; 4] = std::array::from_fn(|i| way(m, (w, h), x[i], y, z[i], nudge, out));
+        let to = |a: f32, size: f32, k: fn((i32, i32)) -> i32| F4::read(&std::array::from_fn::<f32, 4, _>(|i| { let v = (if a < 0.0 { x[i] } else { a }) + ways[i].map_or(0.0, |w| k(w) as f32 / FINE as f32); if out <= PIECE as f32 { v } else { v.abs().min(size * 2.0 - v.abs()) } }));
+        let light = corners(F4::read(&x) * tw, F4::all(y * th)) / corners(to(-1.0, w as f32, |k| k.0) * tw, to(y, h as f32, |k| k.1) * th);
         (ways, light.arr())
     }
 }
@@ -667,11 +742,12 @@ const TAPS: [[i8; 4]; FINE as usize] = {
     o
 };
 
-/// Moves rows `h0..h1` of the last picture to where they are now. `count` numbers the pictures.
+/// Moves rows `h0..h1` of the last picture to where they are now. `count` numbers the pictures. What comes in at the edges is marked
+/// as unknown; if the picture `must_do` as it is, it goes on there as in a mirror.
 #[allow(clippy::too_many_arguments)]
-fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, count: usize, out: &mut [u32], part: &mut Vec<u32>, Ways { from: ways, light }: &mut Ways) {
+fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat4, u: &Under, count: usize, out: &mut [u32], part: &mut Vec<u32>, Ways { from: ways, light }: &mut Ways, must_do: bool) {
     let cols = w.div_ceil(PIECE);
-    let n = u.grain.n;
+    let n = u.n;
     let (b0, b1) = (h0 / PIECE, h1.div_ceil(PIECE));
     ways.clear();
     light.clear();
@@ -684,12 +760,14 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
         while a < cols {
             // Four at a time; at the end some are reckoned that nobody needs.
             let x: [usize; 4] = std::array::from_fn(|i| (a + i) * PIECE + PIECE / 2);
-            let (k, l) = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]), nudge);
+            let (k, l) = ways4(m, (w, h), x.map(|x| x as f32), y as f32, x.map(|x| deep[(x / n).min(u.size.0 - 1)]), nudge, if must_do { 4.0 * LEAP } else { PIECE as f32 * 0.5 });
             ways.extend_from_slice(&k[..(cols - a).min(4)]);
             light.extend_from_slice(&l[..(cols - a).min(4)]);
             a += 4;
         }
     }
+    // Not even near the window, or behind the eye: then it stays where it was.
+    if must_do { for (k, l) in ways.iter_mut().zip(&mut *light) { if k.is_none() { (*k, *l) = (Some((0, 0)), 1.0); } } }
     for b in b0..b1 {
         let row = &ways[(b - b0) * cols..][..cols];
         let (ya, yb) = ((b * PIECE).max(h0), ((b + 1) * PIECE).min(h1));
@@ -704,7 +782,7 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
             // The brightness of the piece in the middle does for all. What is lost by rounding is spread over places and pictures.
             let share = light[(b - b0) * cols + a + long / 2];
             let share = (share.clamp(0.8, 1.25) * EVEN as f32 + ((a * 5 + b * 11 + count * 10) & 15) as f32 / 16.0) as i16;
-            shift(last, (w, h), (k, share), (x, ya), (wide, yb - ya), &mut out[(ya - h0) * w + x..], w, part);
+            shift(last, (w, h), (k, share), (x, ya), (wide, yb - ya), &mut out[(ya - h0) * w + x..], w, part, must_do);
             a += long;
         }
     }
@@ -713,7 +791,7 @@ fn slide(last: &[u32], (w, h): (usize, usize), (h0, h1): (usize, usize), m: &Mat
 pub const EVEN: i16 = 512;
 /// Fetches a rectangle of the last picture that has moved by `k` and becomes brighter by `share` / `EVEN`.
 #[allow(clippy::too_many_arguments)]
-fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (usize, usize), (cols, rows): (usize, usize), to: &mut [u32], step: usize, part: &mut Vec<u32>) {
+fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (usize, usize), (cols, rows): (usize, usize), to: &mut [u32], step: usize, part: &mut Vec<u32>, must_do: bool) {
     let Some((mx, my)) = k else { for y in 0..rows { to[y * step..y * step + cols].fill(BLANK); } return };
     let (sx, sy) = (x as i32 + mx.div_euclid(FINE), y as i32 + my.div_euclid(FINE));
     let (kx, ky) = (mx.rem_euclid(FINE) as usize, my.rem_euclid(FINE) as usize);
@@ -733,13 +811,14 @@ fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (
     let (r0, r1) = (-1, rows as i32 + 2);
     if part.len() < (rows + 3) * cols { part.resize((rows + 3) * cols, 0); }
     let mut rim = vec![];
+    // Beyond the edge the picture goes on as it ends, or back again.
+    let inside = |v: i32, size: usize| { let top = size as i32 - 1; (if !must_do { v } else if v < 0 { -v } else if v > top { 2 * top - v } else { v }).clamp(0, top) as usize };
     for j in r0..r1 {
-        let from = &last[(sy + j).clamp(0, h as i32 - 1) as usize * w..][..w];
+        let from = &last[inside(sy + j, h) * w..][..w];
         let o = &mut part[(j - r0) as usize * cols..][..cols];
         let line = if sx >= 1 && sx as usize + cols + 2 <= w { &from[sx as usize - 1..] } else {
-            // Beyond the edge the picture goes on as it ends.
             rim.clear();
-            rim.extend((sx - 1..sx + cols as i32 + 2).map(|x| from[x.clamp(0, w as i32 - 1) as usize]));
+            rim.extend((sx - 1..sx + cols as i32 + 2).map(|x| from[inside(x, w)]));
             &rim[..]
         };
         if kx == 0 { o.copy_from_slice(&line[1..1 + cols]); } else { cubic([line, &line[1..], &line[2..], &line[3..]], TAPS[kx], EVEN, o); }
@@ -749,6 +828,7 @@ fn shift(last: &[u32], (w, h): (usize, usize), (k, share): (Way, i16), (x, y): (
         let r = |i: usize| &part[(y + i) * cols..(y + i + 1) * cols];
         cubic([r(0), r(1), r(2), r(3)], TAPS[ky], share, o);
     }
+    if must_do { return; }
     // What came from beyond the edge is a guess, good only until something is seen there. Taken for known, it would be drawn
     // out into streaks while the camera glides on.
     let beyond = |s: i32, k: usize, size: usize| move |i: usize| { let p = (s + i as i32) * FINE + k as i32; p < -FINE / 2 || p > (size as i32 - 1) * FINE + FINE / 2 };
@@ -1451,6 +1531,58 @@ mod tests {
             }
         }
     }
+    /// A picture for which there was no time shows the last one where it belongs now. Whether there was one or not, the pictures
+    /// after it are the same, and so is itself, whoever makes it.
+    #[test]
+    fn a_picture_may_be_shown_again() {
+        let pools = [Pool::new(1), Pool::new(4)];
+        for (size, n) in [((330, 421), 2), ((331, 422), 3), ((640, 363), 4)] {
+            let (mut plain, mut looms): (Loom, [Loom; 2]) = Default::default();
+            let mut out = [(); 3].map(|_| vec![0u32; size.0 * size.1]);
+            let (mut at, mut dist) = (vec2(100.0, 120.0), 40.0);
+            let mut errs = [(0.0f64, 0usize); 3];
+            for t in 0..60 {
+                // At rest, slowly, in a rush, and nearer.
+                let pace = [(Vec2::ZERO, 0.0), (vec2(0.05, 0.02), 0.0), (vec2(1.1, -0.7), 0.0), (vec2(-0.1, 0.0), -0.2)][t / 15];
+                at += pace.0; dist += pace.1;
+                let v = view(size, at, dist);
+                let land = |v: &View, x: f32, y: f32| -> ([f32; 3], f32) {
+                    let d = v.ray(vec2(x, y));
+                    let p: Vec3 = v.eye + d * (-v.eye.y / d.y);
+                    let k = ((p.x * 1.7).sin() + (p.z * 1.4).cos()) * 40.0;
+                    ([100.0 + k, 110.0 + k, 90.0 + k * 0.7], 1.0 / (p - v.eye).dot(v.fwd))
+                };
+                draw(&mut plain, &v, size, n, |x, y| land(&v, x, y));
+                plain.weave(&v, &mut out[2], &pools[1], &|_, _, _, _| {});
+                for (i, l) in looms.iter_mut().enumerate() {
+                    draw(l, &v, size, n, |x, y| land(&v, x, y));
+                    l.weave(&v, &mut out[i], &pools[i], &|_, _, _, _| {});
+                    let wrong = out[i].iter().zip(&out[2]).filter(|(a, b)| a != b).count();
+                    assert!(wrong == 0, "{wrong} points of {size:?}, one of {n}, picture {t}: something is left of the one shown again");
+                }
+                // Half a step later nothing new has been drawn.
+                let then = view(size, at + pace.0 * 0.5, dist + pace.1 * 0.5);
+                assert!(looms.iter().all(|l| l.serves((size.0 as u32, size.1 as u32), n, &then)));
+                for (i, l) in looms.iter_mut().enumerate() { l.again(&then, &mut out[i], &pools[i], &|_, _, _, _| {}); }
+                assert!(out[0] == out[1], "{size:?}, one of {n}, picture {t} depends on the workers");
+                if t < 15 { assert!(out[0] == out[2], "{size:?}, one of {n}, picture {t}: at rest it is not the same"); }
+                // The first pictures have not seen much yet.
+                if t % 15 < 8 && t < 45 { continue; }
+                for y in 0..size.1 { for x in 0..size.0 {
+                    let truth = pack(land(&then, x as f32 + 0.5, y as f32 + 0.5).0);
+                    let rim = x < 16 || y < 16 || x + 16 >= size.0 || y + 16 >= size.1;
+                    let sort = if rim { 0 } else { 1 + (t >= 30) as usize };
+                    errs[sort].0 += off(out[0][y * size.0 + x], truth) as f64; errs[sort].1 += 1;
+                    assert!(out[0][y * size.0 + x] & 0xffffff > 0x101010, "{size:?}, one of {n}, picture {t}: a hole at {x} {y}");
+                } }
+            }
+            let mean = errs.map(|e| e.0 / e.1 as f64);
+            assert!(mean[0] < 5.0 && mean[1] < 1.6 && mean[2] < 3.6, "{size:?}, one of {n}: off by {:.2} at the edges, {:.2} slowly, {:.2} quickly", mean[0], mean[1], mean[2]);
+            // Another window or grain, or a place far away: none of them.
+            let far = view(size, at + 30.0, dist);
+            assert!(!looms[0].serves((size.0 as u32, size.1 as u32), n, &far) && !looms[0].serves((size.0 as u32 + 1, size.1 as u32), n, &far) && !looms[0].serves((size.0 as u32, size.1 as u32), n + 1, &view(size, at, dist)));
+        }
+    }
     /// The corners of the window are darker. While the camera glides, an even land stays even all over the window.
     #[test]
     fn darker_corners_stay_where_they_are() {
@@ -1609,9 +1741,9 @@ mod tests {
             let x: [f32; 4] = std::array::from_fn(|i| rng.range(0.0, 1270.0).floor() + i as f32);
             let y = rng.range(0.0, 719.0).floor();
             let z: [f32; 4] = std::array::from_fn(|_| rng.range(0.004, 0.03));
-            let (four, light) = ways4(&m, size, x, y, z, (0.2, -0.3));
+            let (four, light) = ways4(&m, size, x, y, z, (0.2, -0.3), PIECE as f32 * 0.5);
             for i in 0..4 {
-                match (four[i], way(&m, size, x[i], y, z[i], (0.2, -0.3))) {
+                match (four[i], way(&m, size, x[i], y, z[i], (0.2, -0.3), PIECE as f32 * 0.5)) {
                     // Halves may be rounded either way. What is fast goes in larger steps.
                     (Some(p), Some(q)) => {
                         seen += 1;
@@ -1687,22 +1819,22 @@ mod tests {
             let mut rng = Rng::new(3);
             let last: Vec<u32> = (0..w * h).map(|_| rng.below(1 << 24) as u32).collect();
             let low = vec![0u32; lw * lh];
-            let u = Under { low: &low, deep: &deep, grain: Grain { n, at: (0, 0) }, size: (lw, lh) };
+            let u = Under::new(&low, &deep, Grain { n, at: (0, 0) }, (lw, lh));
             let (mut out, mut part, mut ways) = (vec![0u32; w * 60], vec![], Ways::default());
             let (mut all, mut find) = (f64::MAX, f64::MAX);
             for _ in 0..12 {
                 let t = std::time::Instant::now();
-                for y in (0..h).step_by(BAND) { slide(&last, (w, h), (y, (y + BAND).min(h)), &m, &u, y, &mut out, &mut part, &mut ways); }
+                for y in (0..h).step_by(BAND) { slide(&last, (w, h), (y, (y + BAND).min(h)), &m, &u, y, &mut out, &mut part, &mut ways, false); }
                 all = all.min(t.elapsed().as_secs_f64() * 1000.0);
                 let t = std::time::Instant::now();
                 let mut sum = 0;
-                for y in (4..h).step_by(PIECE) { for x in (4..w).step_by(PIECE) { if let Some(k) = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0)) { sum += k.0; } } }
+                for y in (4..h).step_by(PIECE) { for x in (4..w).step_by(PIECE) { if let Some(k) = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0), PIECE as f32 * 0.5) { sum += k.0; } } }
                 std::hint::black_box(sum);
                 find = find.min(t.elapsed().as_secs_f64() * 1000.0);
             }
             // How many neighbours move alike.
             let mut runs = 0;
-            for y in (4..h).step_by(PIECE) { let mut was = None; for x in (4..w).step_by(PIECE) { let k = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0)); if k != was { runs += 1; was = k; } } }
+            for y in (4..h).step_by(PIECE) { let mut was = None; for x in (4..w).step_by(PIECE) { let k = way(&m, (w, h), x as f32, y as f32, deep[(y / n).min(lh - 1) * lw + x / n], (0.0, 0.0), PIECE as f32 * 0.5); if k != was { runs += 1; was = k; } } }
             println!("one of {n}: {all:.2} ms, {find:.2} of it for finding the way; {} pieces in {runs} runs", w.div_ceil(PIECE) * h.div_ceil(PIECE));
         }
     }

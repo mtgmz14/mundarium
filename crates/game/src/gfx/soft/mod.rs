@@ -173,23 +173,200 @@ impl Soft {
         for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
         self.times.land = ms(t0);
 
-        // Things are shared out in small portions, so that no core waits long for another.
+        let crew = Crew { pool: &self.pool, art: &self.art, models: &self.models, sorts: &self.sorts, alive: &self.alive, land: &self.land, grove: &self.grove, crowd: &self.crowd, glare: self.glare.as_deref(), tints: &mut self.tints, stand: &mut self.stand, outs: &mut self.outs, actors: &mut self.actors, puffs: &mut self.puffs, bins: &mut self.puff_bins, times: &mut self.times };
+        let grid = crew.set_out((w, h), g, scene, lib, env, &leafy, view, whole, fog, aim > 0.0, false);
+
+        // Put everything together, tile by tile.
         let t = std::time::Instant::now();
+        let back = 0x0a0706;
+        let (outs, land, art, grove, crowd, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.crowd, &self.puffs, &self.puff_bins);
+        let tiles = Split::new(&mut self.tiles);
+        let frame = Split::new(frame);
+        // Things at rest get their smooth edges from weaving.
+        let edges = self.smooth_edges && whole.is_none();
+        let deep = Split::new(&mut self.loom.deep);
+        let planted = desks.len() + seedlings.len();
+        let chores = planted + sketches.len();
+        let (desk, moment, seedling, sketch, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), Split::new(&mut sketches), &shop);
+        let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
+        let clock = Split::new(&mut clocks);
+        // The tiles that took longest in the last picture go first, for the same reason.
+        if self.weight.len() != grid.tiles() { self.weight = vec![0.0; grid.tiles()]; }
+        let mut order: Vec<u32> = (0..grid.tiles() as u32).collect();
+        order.sort_by(|a, b| self.weight[*b as usize].total_cmp(&self.weight[*a as usize]));
+        let weight = Split::new(&mut self.weight);
+        // Two pixels around a tile are drawn as well where edges are smoothed across the seam.
+        let (tall, rim) = (grid.tall, if whole.is_some() { 0 } else { 2 });
+        self.pool.run(chores + grid.tiles(), |id, j| {
+            let t = unsafe { tiles.at(id) };
+            let spent = unsafe { clock.at(id) };
+            let mut last = std::time::Instant::now();
+            // Long jobs go first, so that no core is left with one at the end.
+            if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, patience) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < planted { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            if j < chores { unsafe { sketch.at(j - planted) }.draw(lib, art); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
+            let j = order[j - chores] as usize;
+            let start = last;
+            let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - last).as_secs_f32() * 1000.0; last = n; };
+            let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * tall);
+            let (cw, ch) = ((TW as i32).min(grid.w - cx), tall.min(grid.h - cy));
+            t.start(cx - rim, cy - rim, cw + 2 * rim, ch + 2 * rim, back);
+            for o in outs { paint_all(t, o, j, art); }
+            mark(0);
+            land.draw(t);
+            mark(1);
+            small(t, outs, crowd, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
+                Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                Late::Dash(d) => dash(t, d),
+                Late::Blot(d) => blot(t, d),
+                Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
+                Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h, rim: &im.rim }); }
+            });
+            mark(2);
+            for &i in &puff_bins[j] { puff(t, &puffs[i as usize], &art.sheet); }
+            mark(3);
+            if whole.is_some() { finish::keep(t, cx as usize, cy as usize, cw as usize, ch as usize, w, &frame, &deep); }
+            else { finish::done(t, cx as usize, cy as usize, cw as usize, ch as usize, w, edges, &frame); }
+            mark(4);
+            *unsafe { weight.at(j) } = start.elapsed().as_secs_f32();
+        });
+        self.times.parts = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
+        self.owed = (self.owed - self.times.parts[5]).max(-20.0);
+        self.land.collect(g, next.pop(), desks);
+        self.grove.collect(seedlings);
+        self.crowd.collect(sketches);
+        self.times.raster = ms(t);
+        self.times.all = ms(t0);
+        if aim > 0.0 { self.pace += ((self.times.all / 16.7).clamp(1.0, 6.0) - self.pace) * 0.2; }
+    }
+    /// There is no time for a new picture: then the last one will do, moved along with the eye, and only what lives is set out anew.
+    /// [`Soft::weave`] has to follow, with `again`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn glance(&mut self, size: (u32, u32), g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, whole: &View, zoom: f32) {
+        self.meet(scene, lib);
+        (self.times.parts, self.times.land, self.times.raster) = ([0.0; 6], 0.0, 0.0);
+        let leafy = self.leafy(&env.calm());
+        let crew = Crew { pool: &self.pool, art: &self.art, models: &self.models, sorts: &self.sorts, alive: &self.alive, land: &self.land, grove: &self.grove, crowd: &self.crowd, glare: self.glare.as_deref(), tints: &mut self.tints, stand: &mut self.stand, outs: &mut self.outs, actors: &mut self.actors, puffs: &mut self.puffs, bins: &mut self.puff_bins, times: &mut self.times };
+        crew.set_out((size.0 as usize, size.1 as usize), g, scene, lib, env, &leafy, view, Some(whole), (env.air(zoom), env.dawn(zoom)), true, true);
+        self.times.all = self.times.things + self.times.puffs;
+    }
+    /// Turns the coarse picture drawn into `loom.low` and the ones before it into one as fine as the window.
+    /// With `again` there is no new coarse picture, see [`Soft::glance`].
+    pub fn weave(&mut self, view: &View, out: &mut [u32], again: bool, then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
+        let Soft { loom, pool, tiles, actors, crowd, art, smooth_edges, .. } = self;
+        let (w, edges) = (view.size.x as usize, *smooth_edges);
+        let grid = Grid::new(w, view.size.y as usize, finish::BAND);
+        let (tiles, actors, crowd, art) = (Split::new(tiles), &*actors, &*crowd, &*art);
+        let over = |id: usize, b: usize, rows: &mut [u32], under: &loom::Under| {
+            for j in 0..grid.cols as usize {
+                let bin = b * grid.cols as usize + j;
+                let late: usize = actors.iter().map(|o| o.late_bins[bin].len()).sum();
+                let solid = actors.iter().any(|o| !o.bins[bin].is_empty());
+                if late == 0 && !solid { continue; }
+                let (cx, cy) = (j * TW, b * finish::BAND);
+                let cw = TW.min(w - cx);
+                fn one(t: &mut impl Floor, l: &Late, crowd: &crowd::Crowd) {
+                    match l {
+                        Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
+                        Late::Dash(d) => dash(t, d),
+                        Late::Blot(d) => blot(t, d),
+                        Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
+                        Late::Stamp { .. } => {}
+                    }
+                }
+                // Small figures alone go straight onto the picture, from the farthest to the nearest.
+                if !solid { small(&mut loom::Ledge::new(rows, w, (cx, cx + cw), cy, under), actors, crowd, bin, late, |t, l| one(t, l, crowd)); continue; }
+                let mut p = finish::Patches::default();
+                let (ox, oy) = (cx as f32, cy as f32);
+                for o in actors {
+                    for &i in &o.bins[bin] { let q = &o.tris[i as usize].p; p.touch(q[0].x.min(q[1].x).min(q[2].x) - ox, q[0].y.min(q[1].y).min(q[2].y) - oy, q[0].x.max(q[1].x).max(q[2].x) - ox, q[0].y.max(q[1].y).max(q[2].y) - oy); }
+                    for &(_, i) in &o.late_bins[bin] { match &o.late[i as usize] {
+                        Late::Dot { x0, y0, x1, y1, .. } => p.touch(x0 - ox, y0 - oy, x1 - ox, y1 - oy),
+                        Late::Dash(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
+                        Late::Blot(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
+                        Late::Figure { put, picture } => { let c = &crowd.pictures[*picture as usize].as_ref().unwrap().cut; p.touch(put.x - ox, put.y - oy, put.x + c.w as f32 * put.f - ox, put.y + c.h as f32 * put.f - oy); }
+                        Late::Stamp { .. } => {}
+                    } }
+                }
+                let t = unsafe { tiles.at(id) };
+                let hidden = finish::lay_out(t, rows, w, (cx, cy), cw, under, &p);
+                for o in actors { paint_all(t, o, bin, art); }
+                small(t, actors, crowd, bin, late, |t, l| one(t, l, crowd));
+                finish::take_in(t, rows, w, (cx, cy), cw, edges, hidden.then_some(under), &p);
+            }
+            then(b, rows);
+        };
+        if again { loom.again(view, out, pool, &over); } else { loom.weave(view, out, pool, &over); }
+    }
+    /// The light of now in the season that the ground shows.
+    fn leafy(&self, calm: &Env) -> Env { self.land.lit_for().map_or(*calm, |l| Env { season: l.season, heat: l.heat, ..*calm }) }
+    /// Work in the background while nothing has to be drawn: new light, changed ground, trees seen from another side.
+    /// Returns before `until`, or a little later if a piece of work took longer than expected.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rest(&mut self, g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, ahead: Option<&Ahead>, veil: f32, until: std::time::Instant) {
+        let calm = env.calm();
+        let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
+        let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
+        let (lamp_at, lamp_dist, lamp_view) = ahead.filter(|a| a.soon).map_or((focus, k, view), |a| (a.at, a.dist, &a.view));
+        let threads = self.pool.hands() as f32;
+        let share = if self.pool.hands() < self.pool.size() { 0.9 } else { 0.6 };
+        for _ in 0..12 {
+            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
+            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 && self.land.press == 0.0 { return; }
+            // Two threads often share one core, so four of them do the work of a little more than two.
+            let spare = (left * threads * share).min(24.0);
+            let leafy = self.leafy(&calm);
+            let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35, ahead.is_some_and(|a| a.rush));
+            let caster = casters(&self.casts, &self.sorts, scene);
+            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8, left * 0.8);
+            let mut next = shop.moment();
+            for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
+            let n = desks.len() + seedlings.len();
+            let t = std::time::Instant::now();
+            {
+                let land = &self.land;
+                let (desk, moment, seedling, shop, art) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop, &self.art);
+                self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); });
+            }
+            drop(shop);
+            self.land.collect(g, next.pop(), desks);
+            self.grove.collect(seedlings);
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            self.times.rest += ms;
+            self.owed -= ms * threads * share;
+            if n == 0 { return; }
+        }
+    }
+}
+/// What it takes to find out where everything is to be seen.
+struct Crew<'a> {
+    pool: &'a Pool, art: &'a Art, models: &'a [OnceLock<Model>], sorts: &'a [Sort], alive: &'a [bool], land: &'a Land, grove: &'a Grove, crowd: &'a Crowd, glare: Option<&'a Blaze>,
+    tints: &'a mut Tints, stand: &'a mut stand::Stand, outs: &'a mut Vec<Out>, actors: &'a mut Vec<Out>, puffs: &'a mut Vec<Puff>, bins: &'a mut Vec<Vec<u32>>, times: &'a mut Times,
+}
+impl Crew<'_> {
+    /// Finds out where everything is to be seen, and shares it out over the tiles of the picture: what stands into `outs`, and what
+    /// moves by itself into `actors`, if the rest is woven. With `lively` only the latter is asked for. If time is `limited`, some
+    /// colours may be a little out of date.
+    #[allow(clippy::too_many_arguments)]
+    fn set_out(self, (w, h): (usize, usize), g: &Ground, scene: &Scene, lib: &Library, env: &Env, leafy: &Env, view: &View, whole: Option<&View>, fog: (f32, f32), limited: bool, lively: bool) -> Grid {
+        // Things are shared out in small portions, so that no core waits long for another.
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
+        let t = std::time::Instant::now();
+        let sorts = self.sorts;
         let grid = Grid::new(w, h, if whole.is_some() { TL } else { TH });
-        for o in &mut self.outs { o.clear(grid.tiles()); }
+        for o in &mut *self.outs { o.clear(grid.tiles()); }
         let wide = whole.map(|v| Grid::new(v.size.x as usize, v.size.y as usize, finish::BAND));
-        if let Some(g) = &wide { for o in &mut self.actors { o.clear(g.tiles()); } }
+        if let Some(g) = &wide { for o in &mut *self.actors { o.clear(g.tiles()); } }
         let mut jobs: Vec<(usize, usize, usize)> = vec![];
         for (i, l) in scene.lists.iter().enumerate() {
-            if l.is_empty() { continue; }
+            if l.is_empty() || lively && !self.alive[i] && !self.models[i].get().is_some_and(|m| m.lively) { continue; }
             let part = match sorts[i] { Sort::Tree(..) => 400, Sort::House | Sort::Person | Sort::Beast => 24, _ => 80 };
             for a in (0..l.len()).step_by(part) { jobs.push((i, a, (a + part).min(l.len()))); }
         }
         let foggy = self.art.show(env.fog);
-        let sun = Sun { env, art: &self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: leafy.autumn(), bare: leafy.bare(), clock: env.time };
-        // Without a limit of time nothing may be a little out of date.
-        self.tints.turn(aim > 0.0);
-        let tints = &self.tints;
+        let sun = Sun { env, art: self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: leafy.autumn(), bare: leafy.bare(), clock: env.time };
+        self.tints.turn(limited);
+        let tints = &*self.tints;
         let sun_whole = whole.map(|v| Sun { view: v, ..sun });
         let clouds = &scene.cloud;
         let size_ = vec2(g.map.w as f32, g.map.h as f32);
@@ -201,13 +378,13 @@ impl Soft {
         // Light on a tree in the open, and the share of it that is left without the sun.
         let open: [f32; 3] = std::array::from_fn(|i| curve(env.sun_col[i] * 0.62 + env.sky[i] * 0.85).max(0.004));
         let dusk: [f32; 3] = std::array::from_fn(|i| curve(env.sky[i] * 0.85) / open[i]);
-        let (land, grove, models, crowd, alive) = (&self.land, &self.grove, &self.models, &self.crowd, &self.alive);
+        let (land, grove, models, crowd, alive) = (self.land, self.grove, self.models, self.crowd, self.alive);
         let bw = g.map.w / 4;
         let bh = g.map.h / 4;
-        let outs = Split::new(&mut self.outs);
-        let actors = Split::new(&mut self.actors);
+        let outs = Split::new(&mut *self.outs);
+        let actors = Split::new(&mut *self.actors);
         let aside = vec3(env.sun.x, 0.0, env.sun.z).normalize_or(Vec3::X);
-        pool_run(&self.pool, jobs.len(), |id, j| {
+        pool_run(self.pool, jobs.len(), |id, j| {
             let out = unsafe { outs.at(id) };
             let (mesh, a, b) = jobs[j];
             let model = models[mesh].get().unwrap();
@@ -280,170 +457,23 @@ impl Soft {
                         let small = s == Sort::PersonFar || s == Sort::Person && px < NEAR;
                         if small || s == Sort::Beast && px < NEAR * 0.85 { if !sun.figure(crowd, lib.folk(mesh, k.extra[3]), k, spot(), grid, out) { sun.speck(model, k, spot(), grid, if small { 0.17 } else { 0.30 }, out); } }
                         else if let (Some(s), Some(g), false) = (&sun_whole, &wide, alive[mesh]) {
-                            sun.place(model, k, &spot, grid, px, Parts::Still, Some(tints), out);
+                            if !lively { sun.place(model, k, &spot, grid, px, Parts::Still, Some(tints), out); }
                             if model.lively { s.place(model, k, &spot, g, px * view.fine, Parts::Moving, Some(tints), unsafe { actors.at(id) }); }
                         } else { sun.place(model, k, &spot, grid, px, Parts::All, Some(tints), out); }
                     }
                 }
             }
         });
-        self.stand.draw(g, env, view, &self.art, &sun_room(env), &grid, &mut self.outs[0]);
+        if !lively { self.stand.draw(g, env, view, self.art, &sun_room(env), &grid, &mut self.outs[0]); }
         self.times.things = ms(t);
         self.times.tris = self.outs.iter().map(|o| o.tris.len()).sum();
         self.times.late = self.outs.iter().map(|o| o.late.len()).sum();
 
         let t = std::time::Instant::now();
         let slight = match (whole, &wide) { (Some(v), Some(grid)) => Slight { view: v, grid, out: &mut self.actors[0], land: g, whole: false }, _ => Slight { view, grid: &grid, out: &mut self.outs[0], land: g, whole: true } };
-        particles(&mut self.puffs, &mut self.puff_bins, self.glare.as_deref(), scene, view, &grid, slight);
+        particles(self.puffs, self.bins, self.glare, scene, view, &grid, slight);
         self.times.puffs = ms(t);
-
-        // Put everything together, tile by tile.
-        let t = std::time::Instant::now();
-        let back = 0x0a0706;
-        let (outs, land, art, grove, crowd, puffs, puff_bins) = (&self.outs, &self.land, &self.art, &self.grove, &self.crowd, &self.puffs, &self.puff_bins);
-        let tiles = Split::new(&mut self.tiles);
-        let frame = Split::new(frame);
-        // Things at rest get their smooth edges from weaving.
-        let edges = self.smooth_edges && whole.is_none();
-        let deep = Split::new(&mut self.loom.deep);
-        let planted = desks.len() + seedlings.len();
-        let chores = planted + sketches.len();
-        let (desk, moment, seedling, sketch, shop) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), Split::new(&mut sketches), &shop);
-        let mut clocks = vec![[0.0f32; 6]; self.pool.size()];
-        let clock = Split::new(&mut clocks);
-        // The tiles that took longest in the last picture go first, for the same reason.
-        if self.weight.len() != grid.tiles() { self.weight = vec![0.0; grid.tiles()]; }
-        let mut order: Vec<u32> = (0..grid.tiles() as u32).collect();
-        order.sort_by(|a, b| self.weight[*b as usize].total_cmp(&self.weight[*a as usize]));
-        let weight = Split::new(&mut self.weight);
-        // Two pixels around a tile are drawn as well where edges are smoothed across the seam.
-        let (tall, rim) = (grid.tall, if whole.is_some() { 0 } else { 2 });
-        self.pool.run(chores + grid.tiles(), |id, j| {
-            let t = unsafe { tiles.at(id) };
-            let spent = unsafe { clock.at(id) };
-            let mut last = std::time::Instant::now();
-            // Long jobs go first, so that no core is left with one at the end.
-            if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, patience) }; spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            if j < planted { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            if j < chores { unsafe { sketch.at(j - planted) }.draw(lib, art); spent[5] += last.elapsed().as_secs_f32() * 1000.0; return; }
-            let j = order[j - chores] as usize;
-            let start = last;
-            let mut mark = |i: usize| { let n = std::time::Instant::now(); spent[i] += (n - last).as_secs_f32() * 1000.0; last = n; };
-            let (cx, cy) = ((j as i32 % grid.cols) * TW as i32, (j as i32 / grid.cols) * tall);
-            let (cw, ch) = ((TW as i32).min(grid.w - cx), tall.min(grid.h - cy));
-            t.start(cx - rim, cy - rim, cw + 2 * rim, ch + 2 * rim, back);
-            for o in outs { paint_all(t, o, j, art); }
-            mark(0);
-            land.draw(t);
-            mark(1);
-            small(t, outs, crowd, j, outs.iter().map(|o| o.late_bins[j].len()).sum(), |t, l| match l {
-                Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
-                Late::Dash(d) => dash(t, d),
-                Late::Blot(d) => blot(t, d),
-                Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
-                Late::Stamp { put, image } => { let im = grove.images[*image as usize].as_ref().unwrap(); stamp(t, put, &Stamp { tex: &im.tex, w: im.w, h: im.h, rim: &im.rim }); }
-            });
-            mark(2);
-            for &i in &puff_bins[j] { puff(t, &puffs[i as usize], &art.sheet); }
-            mark(3);
-            if whole.is_some() { finish::keep(t, cx as usize, cy as usize, cw as usize, ch as usize, w, &frame, &deep); }
-            else { finish::done(t, cx as usize, cy as usize, cw as usize, ch as usize, w, edges, &frame); }
-            mark(4);
-            *unsafe { weight.at(j) } = start.elapsed().as_secs_f32();
-        });
-        self.times.parts = std::array::from_fn(|i| clocks.iter().map(|c| c[i]).sum());
-        self.owed = (self.owed - self.times.parts[5]).max(-20.0);
-        self.land.collect(g, next.pop(), desks);
-        self.grove.collect(seedlings);
-        self.crowd.collect(sketches);
-        self.times.raster = ms(t);
-        self.times.all = ms(t0);
-        if aim > 0.0 { self.pace += ((self.times.all / 16.7).clamp(1.0, 6.0) - self.pace) * 0.2; }
-    }
-    /// Turns the coarse picture drawn into `loom.low` and the ones before it into one as fine as the window.
-    pub fn weave(&mut self, view: &View, out: &mut [u32], then: &(dyn Fn(usize, &mut [u32]) + Sync)) {
-        let Soft { loom, pool, tiles, actors, crowd, art, smooth_edges, .. } = self;
-        let (w, edges) = (view.size.x as usize, *smooth_edges);
-        let grid = Grid::new(w, view.size.y as usize, finish::BAND);
-        let (tiles, actors, crowd, art) = (Split::new(tiles), &*actors, &*crowd, &*art);
-        loom.weave(view, out, pool, &|id, b, rows, under| {
-            for j in 0..grid.cols as usize {
-                let bin = b * grid.cols as usize + j;
-                let late: usize = actors.iter().map(|o| o.late_bins[bin].len()).sum();
-                let solid = actors.iter().any(|o| !o.bins[bin].is_empty());
-                if late == 0 && !solid { continue; }
-                let (cx, cy) = (j * TW, b * finish::BAND);
-                let cw = TW.min(w - cx);
-                fn one(t: &mut impl Floor, l: &Late, crowd: &crowd::Crowd) {
-                    match l {
-                        Late::Dot { x0, y0, x1, y1, z, c } => dot(t, *x0, *y0, *x1, *y1, *z, *c),
-                        Late::Dash(d) => dash(t, d),
-                        Late::Blot(d) => blot(t, d),
-                        Late::Figure { put, picture } => figure(t, put, &crowd.pictures[*picture as usize].as_ref().unwrap().cut),
-                        Late::Stamp { .. } => {}
-                    }
-                }
-                // Small figures alone go straight onto the picture, from the farthest to the nearest.
-                if !solid { small(&mut loom::Ledge::new(rows, w, (cx, cx + cw), cy, under), actors, crowd, bin, late, |t, l| one(t, l, crowd)); continue; }
-                let mut p = finish::Patches::default();
-                let (ox, oy) = (cx as f32, cy as f32);
-                for o in actors {
-                    for &i in &o.bins[bin] { let q = &o.tris[i as usize].p; p.touch(q[0].x.min(q[1].x).min(q[2].x) - ox, q[0].y.min(q[1].y).min(q[2].y) - oy, q[0].x.max(q[1].x).max(q[2].x) - ox, q[0].y.max(q[1].y).max(q[2].y) - oy); }
-                    for &(_, i) in &o.late_bins[bin] { match &o.late[i as usize] {
-                        Late::Dot { x0, y0, x1, y1, .. } => p.touch(x0 - ox, y0 - oy, x1 - ox, y1 - oy),
-                        Late::Dash(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
-                        Late::Blot(d) => { let e = d.ends(); p.touch(e[0] - ox, e[1] - oy, e[2] - ox, e[3] - oy); }
-                        Late::Figure { put, picture } => { let c = &crowd.pictures[*picture as usize].as_ref().unwrap().cut; p.touch(put.x - ox, put.y - oy, put.x + c.w as f32 * put.f - ox, put.y + c.h as f32 * put.f - oy); }
-                        Late::Stamp { .. } => {}
-                    } }
-                }
-                let t = unsafe { tiles.at(id) };
-                let hidden = finish::lay_out(t, rows, w, (cx, cy), cw, under, &p);
-                for o in actors { paint_all(t, o, bin, art); }
-                small(t, actors, crowd, bin, late, |t, l| one(t, l, crowd));
-                finish::take_in(t, rows, w, (cx, cy), cw, edges, hidden.then_some(under), &p);
-            }
-            then(b, rows);
-        });
-    }
-    /// The light of now in the season that the ground shows.
-    fn leafy(&self, calm: &Env) -> Env { self.land.lit_for().map_or(*calm, |l| Env { season: l.season, heat: l.heat, ..*calm }) }
-    /// Work in the background while nothing has to be drawn: new light, changed ground, trees seen from another side.
-    /// Returns before `until`, or a little later if a piece of work took longer than expected.
-    #[allow(clippy::too_many_arguments)]
-    pub fn rest(&mut self, g: &Ground, scene: &Scene, lib: &Library, env: &Env, view: &View, ahead: Option<&Ahead>, veil: f32, until: std::time::Instant) {
-        let calm = env.calm();
-        let k = if view.fwd.y < -0.02 { view.eye.y / -view.fwd.y } else { 100.0 };
-        let focus = vec2(view.eye.x + view.fwd.x * k, view.eye.z + view.fwd.z * k);
-        let (lamp_at, lamp_dist, lamp_view) = ahead.filter(|a| a.soon).map_or((focus, k, view), |a| (a.at, a.dist, &a.view));
-        let threads = self.pool.hands() as f32;
-        let share = if self.pool.hands() < self.pool.size() { 0.9 } else { 0.6 };
-        for _ in 0..12 {
-            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32() * 1000.0 - 0.7;
-            if left < 1.2 || self.owed < -15.0 && self.land.stats.missing + self.land.stats.coming <= 5 && self.land.press == 0.0 { return; }
-            // Two threads often share one core, so four of them do the work of a little more than two.
-            let spare = (left * threads * share).min(24.0);
-            let leafy = self.leafy(&calm);
-            let mut seedlings = self.grove.plan(&leafy, view, spare * 0.35, ahead.is_some_and(|a| a.rush));
-            let caster = casters(&self.casts, &self.sorts, scene);
-            let (mut shop, mut desks) = self.land.plan(g, scene, &caster, &calm, lamp_view, &self.art, lamp_at, lamp_dist, veil, if seedlings.is_empty() { spare } else { spare * 0.65 }, left * 0.8, left * 0.8);
-            let mut next = shop.moment();
-            for (a, b) in self.times.done.iter_mut().zip([self.land.stats.painted, self.land.stats.lit, seedlings.len(), self.land.stats.turned as usize]) { *a += b; }
-            let n = desks.len() + seedlings.len();
-            let t = std::time::Instant::now();
-            {
-                let land = &self.land;
-                let (desk, moment, seedling, shop, art) = (Split::new(&mut desks), Split::new(&mut next), Split::new(&mut seedlings), &shop, &self.art);
-                self.pool.run(n, |_, j| if j < desk.len() { unsafe { land.work(desk.at(j), shop, &moment, left * 0.8) } } else { unsafe { seedling.at(j - desk.len()) }.grow(lib, art, &leafy, view); });
-            }
-            drop(shop);
-            self.land.collect(g, next.pop(), desks);
-            self.grove.collect(seedlings);
-            let ms = t.elapsed().as_secs_f32() * 1000.0;
-            self.times.rest += ms;
-            self.owed -= ms * threads * share;
-            if n == 0 { return; }
-        }
+        grid
     }
 }
 /// People drawn as small pictures become bodies with moving limbs from this many points of the window per unit on.

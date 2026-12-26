@@ -31,14 +31,16 @@ impl Table {
         self.stage.move_camera(0.016);
         self.draw(aim).map(|()| true)
     }
-    fn draw(&mut self, aim: f32) -> Result<(), String> {
+    fn draw(&mut self, aim: f32) -> Result<(), String> { self.show(aim, false) }
+    /// The world as it is now. In a `hurry` the last picture may serve again.
+    fn show(&mut self, aim: f32, hurry: bool) -> Result<(), String> {
         let (w, h) = self.canvas.size();
         let canvas = &self.canvas;
         self.stage.look(vec2(w as f32, h as f32), canvas.half(), &|v| canvas.grain(v), true);
         let veil = self.stage.lay(0.016);
         self.stage.compose(Focus::None, 0.6, self.canvas.halo(), !self.canvas.card(), self.canvas.pool());
         self.canvas.sync(&mut self.stage, veil);
-        self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false)).map(|_| ())
+        self.canvas.draw(&self.stage, true, &mut self.paint, aim, Some(false), hurry).map(|_| ())
     }
     fn picture(&mut self) -> Vec<u8> { self.canvas.shot().unwrap().2 }
 }
@@ -58,6 +60,57 @@ fn another_world_may_be_smaller_or_larger() {
         let p = t.picture();
         let (dark, bright) = p.chunks(4).fold((255, 0), |(a, b), c| (a.min(c[1]), b.max(c[1])));
         assert!(bright > dark + 140, "world {i} shows nothing but one colour ({dark} to {bright})");
+    }
+}
+
+/// Without time for a new picture the last one is moved along with the eye, and everybody walks on. Of the same moment it shows the
+/// same, and a little later almost the same as a new one.
+#[test]
+fn a_hurried_picture_shows_the_same_world() {
+    let mut t = Table::new();
+    t.begin(5, 128);
+    while !t.turn(Vec2::splat(64.0), 18.0, 0.0) {}
+    let home = t.stage.frame().unwrap().towns.first().map(|x| x.pos).expect("nobody lives here");
+    for (sharpness, grain) in [(0.5, 2), (0.35, 3), (0.2, 4)] {
+        t.canvas.set(Craft { sharpness, ..t.canvas.craft() });
+        let mut at = home;
+        let (mut hurried, mut moved, mut later) = (0, 0.0f64, 0.0f64);
+        let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / a.len() as f64;
+        for i in 0..60 {
+            at += vec2(0.03, 0.01);
+            while !t.turn(at, 18.0, 16.0) {}
+            if i < 20 { continue; }
+            assert!(!t.canvas.glanced);
+            let new = t.picture();
+            // Nothing has happened since.
+            t.show(16.0, true).unwrap();
+            assert!(t.canvas.glanced, "one of {grain}: there was no need for a new picture");
+            // The colours of somebody may be a shade older or newer; all the rest is the same to the last point.
+            let again = t.picture();
+            let other = again.chunks(4).zip(new.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 3)).count();
+            assert!(other < 30, "one of {grain}, picture {i}: {other} points of the same moment look different");
+            // Never twice in a row.
+            t.show(16.0, true).unwrap();
+            assert!(!t.canvas.glanced);
+            // A moment later.
+            at += vec2(0.03, 0.01);
+            let old = t.picture();
+            t.last = Instant::now() - Duration::from_millis(16);
+            t.stage.follow(&t.link, 0.016, 1.0);
+            (t.stage.want.at, t.stage.want.dist) = (at, 18.0);
+            t.stage.cam = t.stage.want;
+            t.stage.move_camera(0.016);
+            t.show(16.0, true).unwrap();
+            assert!(t.canvas.glanced);
+            let glance = t.picture();
+            t.show(16.0, false).unwrap();
+            let new = t.picture();
+            hurried += 1;
+            moved += off(&glance, &new);
+            later += off(&old, &new);
+        }
+        let (moved, later) = (moved / hurried as f64, later / hurried as f64);
+        assert!(moved < later * 0.25, "one of {grain}: {moved:.2} off, the picture before was {later:.2} off");
     }
 }
 
@@ -267,7 +320,7 @@ fn a_lost_card_is_noticed_and_opened_again() {
         assert!(bright > dark + 60, "round {round}: the card shows nothing ({dark} to {bright}), {failed:?}");
         // Once the whole card goes, once a single picture gets lost, about which the driver says nothing.
         let told = if round != 1 { t.canvas.lose(); 1 } else { t.canvas.waste(); 4 };
-        let e = (0..told).find_map(|_| { t.canvas.ready(); t.canvas.draw(&t.stage, true, &mut t.paint, 0.0, None).err() }).unwrap_or_else(|| panic!("round {round}: nobody noticed"));
+        let e = (0..told).find_map(|_| { t.canvas.ready(); t.canvas.draw(&t.stage, true, &mut t.paint, 0.0, None, false).err() }).unwrap_or_else(|| panic!("round {round}: nobody noticed"));
         println!("round {round}: {e}");
         assert!(!e.is_empty());
         again(&mut t);

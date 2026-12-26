@@ -64,6 +64,10 @@ impl Share {
     }
     pub fn step(&self) -> Step { Step::ALL[self.now] }
     pub fn work(&self) -> f32 { self.work }
+    /// Whether a picture that begins `late` milliseconds behind its time had better be a light one, which only moves the last one
+    /// along. That makes up for a slow picture now and then. Whoever is always too slow would only stumble from long pictures to
+    /// short ones, and an even pace looks better.
+    pub fn hurries(&self, late: f32, budget: f32) -> bool { late > budget * 0.42 && self.work < budget * 1.4 }
     /// By how much a picture would take longer with another step.
     fn change(&self, to: usize) -> f32 { let (a, b) = (self.step(), Step::ALL[to]); self.points * (b.dots() / a.dots() - 1.0) + self.cloth * (b.cloth() / a.cloth() - 1.0) }
     /// One picture took `work` milliseconds, `points` of them for drawing points and `cloth` for putting it together, and one that
@@ -100,6 +104,35 @@ impl Share {
 #[cfg(test)]
 mod tests {
     use super::{Pace, Share, Step};
+    /// Pictures that take too long now and then are made up for. A processor that is always too slow keeps its even pace.
+    #[test]
+    fn only_rare_slow_pictures_are_made_up_for() {
+        let budget = 1000.0 / 60.0;
+        // Pictures in a second, and the share of light ones.
+        let play = |mean: f32, hurry: bool| -> (f32, f32) {
+            let (mut s, mut rng) = (Share::new(1920.0 * 1080.0, 4), mundarium_sim::util::Rng::new(9));
+            let (mut now, mut next, mut all, mut light, mut was) = (0.0f32, 0.0f32, 0, 0, false);
+            while now < 60_000.0 {
+                let glance = hurry && !was && s.hurries(now - next, budget);
+                // For a third of every second there is more to do, as when new land comes into view.
+                let work = mean * if glance { 0.5 } else if (now / 1000.0).fract() < 0.3 { rng.range(1.25, 1.6) } else { rng.range(0.72, 0.92) };
+                if !glance { s.turn(work, (1.0, 1.0), budget / 1000.0, budget, false); }
+                (was, all, light) = (glance, all + 1, light + glance as usize);
+                now += work;
+                next = (next + budget).max(now - budget);
+                now = now.max(next);
+            }
+            (all as f32 * 1000.0 / now, light as f32 / all as f32)
+        };
+        let (plain, none) = play(14.8, false);
+        let (fps, light) = play(14.8, true);
+        println!("fast enough on average: {plain:.1} and {fps:.1} pictures a second, {:.0} % of them light", light * 100.0);
+        assert!(none == 0.0 && plain < 58.0 && fps > 59.3 && light < 0.2, "{plain:.1} and {fps:.1} pictures a second, {light:.2} of them light");
+        let (fps, light) = play(29.0, true);
+        assert!(light < 0.01, "too slow: {fps:.1} pictures a second, {light:.2} of them light");
+        // A quick one never needs any.
+        assert!(play(7.0, true).1 == 0.0);
+    }
     /// Plays for `seconds` on a processor that needs `fixed` milliseconds for a picture, `all` for its points when it draws all of
     /// them and `cloth` for putting it together. Returns the step at the end, the mean work of the last third and the number of changes.
     fn mill(area: f32, fixed: impl Fn(f32) -> f32, all: f32, cloth: f32, seconds: f32) -> (Step, f32, usize) {

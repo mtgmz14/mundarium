@@ -985,3 +985,19 @@ obrazy w kadrze i po skoku kamery przez kilkanaście sekund malowało się trzy 
 zmiany, które widać: ogień, drogi, wycinka, zebrane pole, przesunięta granica, ruch ziemi. Powolne zmiany, czyli rosnące drzewa i
 wydeptana trawa, czekają na swoją kolej osobno i zbierają się przez 7 sekund zamiast 1,2, bo w każdym obrazie zawsze coś takiego
 się dzieje. Test sprawdza oba przypadki, a liczby są w PERFORMANCE.md.
+
+## D147. Spóźniona klatka to poprzedni obraz przesunięty za kamerą
+W przelotach nad dużym kontynentem praca nad jedną klatką trwa bez karty graficznej średnio 15 ms, ale co dwudziesta potrzebuje
+24, a takie klatki przychodzą seriami. Nie dało się ich już wyraźnie skrócić (profil jest płaski, próby są w PERFORMANCE.md), więc
+z 60 klatek zostawało 56. Teraz klatka, która zaczyna się z opóźnieniem większym niż 7 ms, nie rysuje świata od nowa. Bierze ostatni
+gotowy obraz, przesuwa go razem z kamerą według odległości każdego kawałka, a na nim rysuje w pełnej ostrości ludzi, zwierzęta,
+pojazdy, iskry i interfejs. Zajmuje to 8,7 ms i gra wraca do rytmu.
+
+Zasady: nigdy dwa razy z rzędu; nie przy błyskach, na zrzutach ekranu ani po skoku kamery; nie wtedy, gdy obraz przesuwa się o
+więcej niż 64 punkty. Pas wchodzący z brzegu, którego poprzedni obraz nie miał, jest jego lustrzanym przedłużeniem. Taka klatka
+niczego po sobie nie zostawia: następna jest co do bitu taka sama, jak gdyby jej nie było (pilnuje tego test), więc obraz się od
+tego nie rozmywa. Dziennik `--log` podaje ich udział i czas w polach `glances` i `glance_ms`, żeby pomiary były uczciwe.
+
+Gdy procesor nie nadąża stale, a nie chwilami (w 4K każda klatka trwa 29 ms), lekkich klatek nie ma. Dałyby 39 zamiast 34 na
+sekundę, ale na zmianę długie i krótkie, a taki ruch szarpie bardziej niż równy, choć wolniejszy. Granicą jest średnia praca
+większa o 40 % niż czas klatki.

@@ -27,7 +27,7 @@ enum Back { Card(Box<Gpu>), Mill { soft: Box<Soft>, easel: Option<Easel>, keep: 
 /// Strength of halos drawn by the processor.
 pub const HALO: f32 = 0.55;
 
-pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** The card failed while it was sent the land. */ broken: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4] }
+pub struct Canvas { back: Back, craft: Craft, size: (u32, u32), pub name: String, /** Why the graphics card is not in use. */ pub why: Option<String>, /** The card failed while it was sent the land. */ broken: Option<String>, /** Last kept picture, RGBA. */ shot: Option<(u32, u32, Vec<u8>)>, /** Milliseconds of the last picture: world, enlarging, interface, handing over. */ pub laps: [f32; 4], /** The last picture was only the one before, moved along with the eye. */ pub glanced: bool }
 
 impl Canvas {
     /// Opens the wanted renderer; without a usable graphics card the processor takes over.
@@ -38,13 +38,13 @@ impl Canvas {
             // A broken driver may also panic; that must not take the game down with it.
             let made = guarded(|| Gpu::new(target, size, craft.card(), &stage.lib, want == Renderer::Card));
             match made {
-                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, broken: None, shot: None, laps: [0.0; 4] }); }
+                Ok(mut g) => { g.vsync(craft.vsync); return Ok(Canvas { name: g.name.clone(), back: Back::Card(Box::new(g)), craft, size, why: None, broken: None, shot: None, laps: [0.0; 4], glanced: false }); }
                 Err(e) => why = Some(e),
             }
         }
         let easel = window.map(|w| -> Result<Easel, String> { let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?; Ok(Easel { surface: softbuffer::Surface::new(&c, w).map_err(|e| e.to_string())?, size: (0, 0) }) }).transpose()?;
         let soft = Soft::new(&stage.lib, threads);
-        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], cloth: vec![], layers: Default::default() }, craft, size, why, broken: None, shot: None, laps: [0.0; 4] })
+        Ok(Canvas { name: format!("CPU ×{}", soft.pool().size()), back: Back::Mill { soft: Box::new(soft), easel, keep: vec![], cloth: vec![], layers: Default::default() }, craft, size, why, broken: None, shot: None, laps: [0.0; 4], glanced: false })
     }
     /// Threads that can help with other work between two pictures.
     pub fn pool(&self) -> Option<&crate::pool::Pool> { if let Back::Mill { soft, .. } = &self.back { Some(soft.pool()) } else { None } }
@@ -90,10 +90,12 @@ impl Canvas {
     pub fn waste(&mut self) { if let Back::Card(g) = &mut self.back { g.waste(); } }
     /// Draws the world and the interface over it, and tells whether there was room for a picture. `aim` is the time one frame may take, in milliseconds. `snap` keeps a
     /// copy of the picture for [`Canvas::shot`], with or without the interface. `world` is false while there is nothing to show.
-    pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>) -> Result<bool, String> {
+    /// In a `hurry` the processor may move the last picture along with the eye and draw only what lives anew, but never twice in a row.
+    pub fn draw(&mut self, s: &Stage, world: bool, ui: &mut Paint, aim: f32, snap: Option<bool>, hurry: bool) -> Result<bool, String> {
         let (w, h) = self.size;
         let zoom = s.cam.zoom();
         let half = self.half();
+        let hurry = !std::mem::take(&mut self.glanced) && hurry;
         let mut last = std::time::Instant::now();
         let mut lap = || { let n = std::time::Instant::now(); let d = (n - last).as_secs_f32() * 1000.0; last = n; d };
         match &mut self.back {
@@ -134,13 +136,17 @@ impl Canvas {
                         if let (Some(z), false) = (&blaze, half) { z.whole(to, (w as usize, h as usize), soft.pool()); }
                         self.laps[0] = lap();
                     } else {
-                        soft.loom.set(mesh, s.drawn.fine as usize);
-                        let mut low = std::mem::take(&mut soft.loom.low);
-                        soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &calm, &s.drawn, Some(&s.cloth), Some(&s.ahead), zoom, aim, s.veil_goal());
-                        soft.loom.low = low;
+                        let n = s.drawn.fine as usize;
+                        self.glanced = hurry && soft.loom.serves(mesh, n, &s.cloth);
+                        if self.glanced { soft.glance(inner, &s.ground, &s.scene, &s.lib, &calm, &s.drawn, &s.cloth, zoom); } else {
+                            soft.loom.set(mesh, n);
+                            let mut low = std::mem::take(&mut soft.loom.low);
+                            soft.draw(&mut low, inner, &s.ground, &s.scene, &s.lib, &calm, &s.drawn, Some(&s.cloth), Some(&s.ahead), zoom, aim, s.veil_goal());
+                            soft.loom.low = low;
+                        }
                         self.laps[0] = lap();
                         done = over && !half;
-                        soft.weave(&s.cloth, to, &|b, rows| { if !half { flash(b, rows); } if done { bands.band(b, rows); } });
+                        soft.weave(&s.cloth, to, self.glanced, &|b, rows| { if !half { flash(b, rows); } if done { bands.band(b, rows); } });
                     }
                     if half { done = over; double(cloth, out, (w as usize, h as usize), soft.pool(), &|b, rows| { flash(b, rows); if done { bands.band(b, rows); } }); }
                 }

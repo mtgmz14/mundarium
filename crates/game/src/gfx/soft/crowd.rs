@@ -231,7 +231,7 @@ mod tests {
                 let (lw, lh) = (w / n, h / n);
                 let deep: Vec<f32> = (0..lw * lh).map(|i| 0.01 + i as f32 * 1e-9).collect();
                 let low = vec![0x203040u32; lw * lh];
-                let under = Under { low: &low, deep: &deep, grain: Grain { n, at: (0, 1) }, size: (lw, lh) };
+                let under = Under::new(&low, &deep, Grain { n, at: (0, 1) }, (lw, lh));
                 let mut rows = vec![0x506070u32; w * h];
                 let list: Vec<(usize, Feet)> = (0..4000).map(|_| {
                     let k = rng.below(kinds.len());

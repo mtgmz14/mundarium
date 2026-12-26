@@ -1,7 +1,9 @@
 # Wydajność
 
 ## Maszyna
-KVM („QEMU Virtual CPU version 2.5+”), 4 vCPU ok. 3,9 GHz (SSE4.2, bez AVX, L2 4 MB na rdzeń, L3 16 MB), 7,8 GB RAM, bez karty graficznej (llvmpipe, Mesa 25.0.7), Debian 13. Cztery vCPU dają łącznie moc około dwóch rdzeni.
+KVM („QEMU Virtual CPU version 2.5+”), 4 vCPU ok. 3,9 GHz (SSE4.2, bez AVX), 7,8 GB RAM, bez karty graficznej (llvmpipe, Mesa 25.0.7), Debian 13. Cztery vCPU dają łącznie moc około 2,4 jednego.
+
+Wielkości pamięci podręcznych, które podaje QEMU (L2 4 MB, L3 16 MB), nie są prawdziwe. Zmierzone: gdy pracują cztery wątki, każdy ma około 512 kB szybkiej pamięci, a z RAM czyta się 14 GB/s jednym wątkiem i 25 GB/s czterema razem.
 
 ## Renderer CPU, 1920×1080, 4 wątki
 Świat: seed 1, mapa 384, rok 90. 200 klatek z sunącą kamerą i bez innego obciążenia, profil `fast`. Mediana / 95. centyl w ms.
@@ -202,6 +204,32 @@ Wygładzanie krawędzi w ruchu (D124) kosztuje 1,9 ms pracy procesora na obraz. 
 W wersji beta 4 obraz w przelotach był rozmazany, bo gra ratowała płynność mniejszą ostrością wszystkiego. Teraz prostszy jest
 sam grunt (D112). Ten sam zestaw przelotów, obie wersje na przemian: w locie 56,8 → 57,4 kl./s, w spoczynku 59,3 → 59,5, razem
 58,0 → 58,4.
+
+### Spóźnione klatki
+Od D147 klatka, która zaczyna się z wyraźnym opóźnieniem, przesuwa poprzedni obraz za kamerą i rysuje od nowa tylko to, co żyje, oraz
+interfejs. Trwa 8,7 ms zamiast średnio 15. Kontynent ma 5,5–5,9 tys. mieszkańców, bliźniaki około 10 tys. Obie wersje mierzone na
+zmianę, 1920×1080, profil `fast`:
+
+| | beta 6 | teraz | lekkie klatki |
+|---|---|---|---|
+| 14 przelotów nad kontynentem, średnio | 55,9–56,4 kl./s | **58,9** | 10 % |
+| te same przeloty, najgorsze 10 s | 51,0–53,4 | **55,4–55,7** | |
+| obserwator nad kontynentem, trzy minuty | 56,0 | **59,3** | 13 % |
+| obserwator nad kontynentem, najgorsze 10 s | 52,7 | **58,0** | |
+| obserwator nad bliźniakami, trzy minuty | 49,3 | **55,6** | 19 % |
+| obserwator nad bliźniakami, najgorsze 10 s | 41,4 | **47,5** | |
+| przeloty w 4K | 34,3 | 34,9 | 0 % |
+
+Bez ograniczenia z ostatniego akapitu D147 przeloty mają 59,1, a 4K 39,2 kl./s, ale w 4K lekka jest wtedy co druga klatka.
+
+Czego próbowałem wcześniej, żeby skrócić same klatki, i co wycofałem, bo nic nie dało (każdy pomiar na tej samej trasie):
+
+| Próba | wynik |
+|---|---|
+| niższe pasy obrazu: 40, 32, 24, 16 wierszy | 56,4 / 55,9 / 56,6 / 57,0 kl./s, a przy 16 gorsze krawędzie |
+| wolne wątki czekają na pracę 0, 60, 150 µs, zanim zasną | 56,1 / 55,8 / 55,6 |
+| bez liczenia fal tam, gdzie nie widać otwartej wody | 55,8 → 56,0 |
+| pobieranie danych gruntu z wyprzedzeniem | 56,0 → 55,6 |
 
 ### Cały świat, gdy lata mijają w sekundy
 Najgorszy przypadek z rundy 4: cała mapa w kadrze i prędkość 10×, 1920×1080, bez karty graficznej. Ziemia malowała się wtedy bez
