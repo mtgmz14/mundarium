@@ -21,6 +21,12 @@ fn black_mist_is_told_and_mourned() {
         run(&mut w, YEAR * 22);
         let (id, p) = biggest(&w);
         let (from, before, mood) = (w.tick, w.tally.by_peril, w.towns[id].mood);
+        // Raiders may set a house on fire in these years. Who dies there is no victim of the mist.
+        let mut others = std::collections::BTreeMap::new();
+        let mut run = |w: &mut World, ticks: u64| for _ in 0..ticks {
+            run(w, 1);
+            for l in w.lore.losses.iter().filter(|l| l.peril != Peril::Gas) { others.insert((l.town, l.since, format!("{:?}", l.peril)), l.dead); }
+        };
         pour(&mut w, Power::Mist, p, 2, 20);
         run(&mut w, YEAR);
         let n = w.tally.by_peril - before;
@@ -34,7 +40,7 @@ fn black_mist_is_told_and_mourned() {
         }
         // In a hollow the mist may lie for two years and take one who comes too near; those are told a little later.
         run(&mut w, YEAR * 3);
-        dead += w.tally.by_peril - before;
+        dead += w.tally.by_peril - before - others.values().sum::<u32>();
         told += tolls(&w, from, Peril::Gas).iter().map(|x| x.0).sum::<u32>();
     }
     assert!(dead > 20, "only {dead} victims of three mists");

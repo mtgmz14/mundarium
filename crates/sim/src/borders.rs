@@ -56,11 +56,11 @@ impl Ways {
     /// Where nothing stands in the way the border still winds: from stone to stone, from tree to tree.
     fn toll(map: &Map, c: usize) -> u32 {
         let (x, y) = map.xy(c);
-        let whim = gnoise(x as f32 / 11.0, y as f32 / 11.0, 771) * 0.62 + gnoise(x as f32 / 4.3, y as f32 / 4.3, 772) * 0.22;
+        let whim = gnoise(x as f32 / 12.0, y as f32 / 12.0, 771) * 0.86 + gnoise(x as f32 / 4.3, y as f32 / 4.3, 772) * 0.24;
         let steep = (map.slope(c) - 0.30).clamp(0.0, 1.4) * 1.5;
         let depth = map.depth(c);
         let wet = if map.road[c] > 0 || depth <= SHALLOW { 0.0 } else if depth <= OFFSHORE { 1.6 } else { 2.8 };
-        (((1.0 + whim).max(0.45) + steep + wet) * STEP) as u32
+        (((1.0 + whim).max(0.40) + steep + wet) * STEP) as u32
     }
     fn slot(&self, map: &Map, c: usize) -> Option<usize> {
         let (x, y) = map.xy(c);

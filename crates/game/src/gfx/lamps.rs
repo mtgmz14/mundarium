@@ -188,8 +188,9 @@ impl Lamps {
         if night > 0.1 { for p in &f.people { if torch(p) { add(&mut self.lamps, (p.prev.lerp(p.pos, alpha), 3.4, torch_light(p.epoch) * 0.62 * night)); } } }
         for &(c, f_) in &f.fires { let k = f_ as f32 / 255.0; if (c + (t * 9.0) as u32) % 3 != 0 || f.fires.len() < 400 { add(&mut self.fires, (map.center(c as usize), 4.6, vec3(1.0, 0.42, 0.12) * k * 0.55 * (0.8 + 0.2 * (t * 11.0 + c as f32).sin()))); } }
         for &(c, l) in &f.lava { add(&mut self.fires, (map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65)); }
-        // Whoever fights is lit from many sides at once.
-        for p in &f.parties { if night > 0.1 && !p.afloat { let r = 4.2 + if p.fighting { (p.n as f32).sqrt() * 0.55 } else { 0.0 }; add(&mut self.fires, (p.pos, r, torch_light(p.epoch) * if p.fighting { 0.95 } else { 0.55 } * night)); } }
+        // Whoever fights is lit from many sides at once. Troops that meet do not turn the night into day, so their light counts
+        // among the small lamps.
+        for p in &f.parties { if night > 0.1 && !p.afloat { let r = 4.2 + if p.fighting { (p.n as f32).sqrt() * 0.55 } else { 0.0 }; add(&mut self.lamps, (p.pos, r, torch_light(p.epoch) * if p.fighting { 0.95 } else { 0.55 } * night)); } }
 
         const ROOM: usize = CHUNK * CHUNK;
         let (goal, turn) = (&mut self.goal, &self.turn);
@@ -284,9 +285,9 @@ mod tests {
             let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market => (5.2, 0.9), _ => (4.0, 0.6) };
             add(&mut o, b.pos + vec2(b.angle.cos(), b.angle.sin()) * b.kind.half(), r, lamp_of(b) * k * 0.93 * smooth(late * 0.5, late * 0.5 + 0.12, night));
         }
+        for p in f.parties.iter().filter(|p| !p.afloat && night > 0.1) { add(&mut o, p.pos, 4.2 + if p.fighting { 20f32.sqrt() * 0.55 } else { 0.0 }, torch_light(2) * if p.fighting { 0.95 } else { 0.55 } * night); }
         for v in o.as_flattened_mut() { *v = *v * 1.12 / (1.0 + *v * 0.62); }
         for &(c, l) in &f.lava { add(&mut o, map.center(c as usize), 3.4, vec3(1.0, 0.30, 0.06) * sat(l * 1.4) * 0.65); }
-        for p in f.parties.iter().filter(|p| !p.afloat) { add(&mut o, p.pos, 4.2 + if p.fighting { 20f32.sqrt() * 0.55 } else { 0.0 }, torch_light(2) * if p.fighting { 0.95 } else { 0.55 } * night); }
         o
     }
     fn apart(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 { a.as_flattened().iter().zip(b.as_flattened()).fold(0.0, |m, (a, b)| m.max((a - b).abs())) }

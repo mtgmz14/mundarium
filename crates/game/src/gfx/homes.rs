@@ -416,7 +416,9 @@ pub(super) fn factory(b: &mut Builder, k: &Kit, c: Culture) {
     b.col((0x8a4f36, mat::METAL)).limb(s + vec3(0.40, 0.22, 0.02), s + vec3(0.92, 0.22, 0.02), 0.15, 0.15, 1.0, 9).col(IRON).mat(mat::METAL).pipe(s + vec3(0.78, 0.34, 0.02), s + vec3(0.78, 0.86, 0.02), 0.035, 0.035, 1.0, 6).pipe(s + vec3(0.78, 0.86, 0.02), s + vec3(0.78, 0.86, -0.22), 0.035, 0.035, 1.0, 6);
     b.col(IRON).mat(mat::METAL).cyl(vec3(0.42, h + 0.20, 0.30), 0.10, 0.10, 0.52, 9).lathe(vec3(0.42, h + 0.76, 0.30), 9, &[(0.17, 0.0), (0.0, 0.09)], false);
     // Coal behind the hall, goods in front of it.
-    b.col(0x1e1c1d).blob(vec3(-1.30, 0.02, -0.46), vec3(0.22, 0.20, 0.36), 4, 7, 0.4).blob(vec3(-1.27, 0.0, 0.02), vec3(0.16, 0.12, 0.22), 3, 6, 0.4);
+    b.col(0x3b383b).blob(vec3(-1.30, 0.02, -0.46), vec3(0.22, 0.20, 0.36), 5, 9, 0.35).blob(vec3(-1.27, 0.0, 0.02), vec3(0.16, 0.12, 0.22), 4, 8, 0.35);
+    // Single lumps catch the light, or the heap would be a hole in the ground.
+    for (i, (x, y, z)) in [(-1.40, 0.15, -0.60), (-1.26, 0.20, -0.42), (-1.36, 0.14, -0.28), (-1.20, 0.13, -0.62), (-1.24, 0.11, 0.06), (-1.14, 0.03, -0.24)].into_iter().enumerate() { b.col([0x5a565a, 0x4b484c][i % 2]).blob(vec3(x, y, z), vec3(0.055, 0.040, 0.050), 3, 6, 0.4); }
     crate_(b, vec3(1.08, 0.0, 0.66), 0.24); crate_(b, vec3(1.12, 0.0, 0.95), 0.19); crate_(b, vec3(1.06, 0.24, 0.68), 0.17); barrel(b, vec3(1.10, 0.0, -0.62)); barrel(b, vec3(1.16, 0.0, -0.82)); barrel(b, vec3(0.98, 0.0, -0.80));
     for z in [-0.46f32, 0.42] { let p = vec3(1.30, 0.0, z); b.col(IRON).mat(mat::METAL).lathe(p, 7, &[(0.055, 0.0), (0.045, 0.06), (0.020, 0.10), (0.016, 0.74)], true).col(0xffe2a0).mat(mat::GLOW).lathe(p + Vec3::Y * 0.74, 6, &[(0.035, 0.0), (0.055, 0.11)], false).col(IRON).mat(mat::METAL).lathe(p + Vec3::Y * 0.85, 6, &[(0.07, 0.0), (0.0, 0.07)], false); }
 }

@@ -1,13 +1,14 @@
 //! The simulation on its own thread. The window sends commands and receives pictures of the world; neither side ever
 //! waits for the other.
 use glam::Vec2;
+use mundarium_sim::model::YEAR;
 use mundarium_sim::power::{Power, Refusal};
 use mundarium_sim::save::{self, Header};
 use mundarium_sim::util::Id;
 use mundarium_sim::view::*;
 use mundarium_sim::world::{World, WorldCfg};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +26,8 @@ pub enum Cmd {
     Load(PathBuf),
     /// A world that comes with the game.
     Open(&'static [u8]),
-    New(Box<WorldCfg>),
+    /// A new world, and how many years of it pass before anybody looks.
+    New(Box<WorldCfg>, u32),
     Favourite(Id, bool),
     Rename(String),
     /// Asks for the fingerprint of the world.
@@ -54,7 +56,23 @@ pub struct Parcel { pub era: u32, /** Step shown by the picture before this one.
 #[derive(Default)]
 struct Slot { full: Mutex<Option<Box<Parcel>>>, spare: Mutex<Option<Box<Parcel>>>, /** The newest step of the world. */ tick: AtomicU64 }
 
-pub struct Link { tx: Sender<Cmd>, pub notes: Receiver<Note>, slot: Arc<Slot>, thread: Option<std::thread::JoinHandle<()>> }
+/// The years of a new world that pass behind the curtain.
+#[derive(Default)]
+pub struct Past { pub years: AtomicU32, pub year: AtomicU32, pub towns: AtomicU32, pub people: AtomicU32, /** The player does not want to wait for the rest. */ pub enough: AtomicBool }
+impl Past {
+    fn live(&self, w: &mut World, years: u32) {
+        for t in 0..years as u64 * YEAR {
+            if t % 60 == 0 {
+                for (to, n) in [(&self.year, w.year()), (&self.towns, w.towns.len() as u32), (&self.people, w.people.len() as u32)] { to.store(n, Relaxed); }
+                if self.enough.load(Relaxed) { return; }
+            }
+            w.tick();
+            w.fx.clear();
+        }
+    }
+}
+
+pub struct Link { tx: Sender<Cmd>, pub notes: Receiver<Note>, slot: Arc<Slot>, pub past: Arc<Past>, thread: Option<std::thread::JoinHandle<()>> }
 
 impl Link {
     pub fn start() -> Link {
@@ -62,8 +80,10 @@ impl Link {
         let (out, notes) = channel();
         let slot = Arc::new(Slot::default());
         let s = slot.clone();
-        let thread = std::thread::Builder::new().name("world".into()).stack_size(8 << 20).spawn(move || { crate::pool::give_way(); Mill::new(rx, out, s).run() }).expect("cannot start a thread");
-        Link { tx, notes, slot, thread: Some(thread) }
+        let past = Arc::new(Past::default());
+        let p = past.clone();
+        let thread = std::thread::Builder::new().name("world".into()).stack_size(8 << 20).spawn(move || { crate::pool::give_way(); Mill::new(rx, out, s, p).run() }).expect("cannot start a thread");
+        Link { tx, notes, slot, past, thread: Some(thread) }
     }
     pub fn send(&self, c: Cmd) { let _ = self.tx.send(c); }
     /// Takes the newest picture, if there is one, and hands back the one that is no longer needed.
@@ -80,7 +100,7 @@ impl Link {
 impl Drop for Link { fn drop(&mut self) { let _ = self.tx.send(Cmd::Quit); if let Some(t) = self.thread.take() { let _ = t.join(); } } }
 
 struct Mill {
-    rx: Receiver<Cmd>, out: Sender<Note>, slot: Arc<Slot>,
+    rx: Receiver<Cmd>, out: Sender<Note>, slot: Arc<Slot>, past: Arc<Past>,
     world: Option<Box<World>>, era: u32, focus: Focus, speed: f32, seen: u64, from: u64,
     owed: f32, last: Instant, shown: Instant, fresh: bool, cost: f32, rate: f32,
     /// Something the player did waits to be shown.
@@ -89,7 +109,7 @@ struct Mill {
     coming: Option<Receiver<Result<Box<World>, String>>>,
 }
 impl Mill {
-    fn new(rx: Receiver<Cmd>, out: Sender<Note>, slot: Arc<Slot>) -> Mill { let now = Instant::now(); Mill { rx, out, slot, world: None, era: 0, focus: Focus::None, speed: 1.0, seen: 0, from: 0, owed: 0.0, last: now, shown: now, fresh: false, cost: 0.0, rate: 0.0, hurry: false, coming: None } }
+    fn new(rx: Receiver<Cmd>, out: Sender<Note>, slot: Arc<Slot>, past: Arc<Past>) -> Mill { let now = Instant::now(); Mill { rx, out, slot, past, world: None, era: 0, focus: Focus::None, speed: 1.0, seen: 0, from: 0, owed: 0.0, last: now, shown: now, fresh: false, cost: 0.0, rate: 0.0, hurry: false, coming: None } }
 
     fn run(mut self) {
         loop {
@@ -174,7 +194,11 @@ impl Mill {
             Cmd::Print => if let Some(w) = &self.world { let _ = self.out.send(Note::Print { tick: w.tick, digest: w.digest() }); }
             Cmd::Day(d) => if let Some(w) = &mut self.world { w.day = d.rem_euclid(1.0); self.fresh = true; }
             Cmd::Rename(n) => if let Some(w) = &mut self.world { w.cfg.name = n; }
-            Cmd::New(cfg) => self.elsewhere(move || Ok(Box::new(World::new(*cfg)))),
+            Cmd::New(cfg, years) => {
+                let past = self.past.clone();
+                past.years.store(years, Relaxed); past.year.store(0, Relaxed); past.enough.store(false, Relaxed);
+                self.elsewhere(move || { let mut w = Box::new(World::new(*cfg)); past.live(&mut w, years); Ok(w) });
+            }
             Cmd::Open(b) => self.elsewhere(move || save::read(&mut &b[..]).map(|r| Box::new(r.1)).map_err(|e| e.to_string())),
             Cmd::Load(p) => self.elsewhere(move || std::fs::File::open(&p).map_err(|e| e.to_string()).and_then(|f| save::read(&mut std::io::BufReader::new(f)).map(|r| Box::new(r.1)).map_err(|e| e.to_string()))),
             Cmd::Save(j) => if let Some(w) = &mut self.world {
@@ -207,7 +231,7 @@ mod tests {
     #[test]
     fn pictures_follow_each_other_without_gaps() {
         let l = Link::start();
-        l.send(Cmd::New(Box::new(cfg())));
+        l.send(Cmd::New(Box::new(cfg()), 0));
         assert_eq!(ready(&l), 1);
         let a = next(&l, None);
         assert_eq!(a.frame.chunks.len(), 64, "the first picture carries the whole map");
@@ -217,13 +241,34 @@ mod tests {
         assert!(b.frame.tick > t);
     }
     #[test]
+    fn years_pass_behind_the_curtain() {
+        let l = Link::start();
+        l.send(Cmd::Speed(0.0));
+        l.send(Cmd::New(Box::new(cfg()), 3));
+        ready(&l);
+        let a = next(&l, None);
+        assert_eq!(a.frame.tick, 3 * YEAR);
+        // It is the very world that would have come of it before the player's eyes.
+        let mut w = World::new(cfg());
+        for _ in 0..3 * YEAR { w.tick(); w.fx.clear(); }
+        l.send(Cmd::Print);
+        loop { if let Note::Print { tick, digest } = l.notes.recv_timeout(Duration::from_secs(20)).unwrap() { assert_eq!((tick, digest), (w.tick, w.digest())); break; } }
+        // Whoever does not want to wait gets what there is so far.
+        l.send(Cmd::New(Box::new(cfg()), 5000));
+        while l.past.year.load(Relaxed) < 2 || l.past.years.load(Relaxed) != 5000 { std::thread::sleep(Duration::from_millis(2)); }
+        l.past.enough.store(true, Relaxed);
+        ready(&l);
+        let b = next(&l, Some(a));
+        assert!((2 * YEAR..2000 * YEAR).contains(&b.frame.tick), "{}", b.frame.tick);
+    }
+    #[test]
     fn saving_and_loading_through_files() {
         let dir = std::env::temp_dir().join(format!("mundarium-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.mun");
         let l = Link::start();
         l.send(Cmd::Speed(0.0));
-        l.send(Cmd::New(Box::new(cfg())));
+        l.send(Cmd::New(Box::new(cfg()), 0));
         ready(&l);
         let a = next(&l, None);
         l.send(Cmd::Save(Box::new(SaveJob { path: path.clone(), name: "Próba".into(), auto: false, stamp: 7, thumb: (1, 1, vec![1, 2, 3]) })));

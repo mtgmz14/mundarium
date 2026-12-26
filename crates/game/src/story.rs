@@ -176,7 +176,8 @@ fn died(f: Fate, female: bool) -> String {
     }
 }
 fn lower(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default() }
-fn upper(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+/// The same words at the beginning of a sentence.
+pub fn upper(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 
 /// One entry of the chronicle: picture, headline and the whole sentence.
 pub fn tell(e: &Entry) -> (Icon, String) {
@@ -198,6 +199,8 @@ pub fn tell(e: &Entry) -> (Icon, String) {
         Fact::Crowned { name, state, rule, .. } => (Icon::Crown, match rule { Rule::Dynasty => say!("{name} obejmuje tron państwa {state}.", "{name} takes the throne of {state}."), Rule::Horde => say!("{name} staje na czele ordy {state}.", "{name} takes the lead of the {state} horde."), Rule::Council => say!("Krąg {state} wybiera na przewodnictwo: {name}.", "The circle of {state} chooses {name} to lead."), Rule::Guild => say!("Gildie państwa {state} oddają władzę w ręce: {name}.", "The guilds of {state} elect {name}.") }),
         Fact::LeaderDied { name, state, age, fate: f, female } => (Icon::Grave, { let (f, a) = (died(*f, *female), years(*age as u64)); if polish() { format!("{name}, {} państwa {state}, {f}. Wiek: {a}.", if *female { "władczyni" } else { "władca" }) } else { format!("{name}, ruler of {state}, {f} at the age of {age}.") } }),
         Fact::Split { state, parts } => (Icon::Discord, { let p = count(*parts as u64, ["część", "części", "części"], ["part", "parts"]); say!("Państwo {state} rozpada się na {p}.", "{state} breaks into {p}.") }),
+        Fact::SeatMoved { state, from, to } => (Icon::Crown, say!("Państwo {state} przenosi stolicę. Zamiast: {from}. Teraz: {to}.", "{state} moves its capital from {from} to {to}.")),
+        Fact::Seceded { town, state, from } => (Icon::Crown, say!("Osadnicy z {town} nie chcą słuchać nikogo z daleka. Odchodzą od państwa {from} i zakładają własne: {state}.", "The settlers of {town} will not be ruled from afar. They leave {from} and found a state of their own: {state}.")),
         Fact::United { state, joined } => (Icon::Handshake, say!("Państwo {joined} przyłącza się do państwa {state}.", "{joined} joins {state}.")),
         Fact::War { a, b, cause: c, over } => (Icon::Swords, { let c = cause(*c); let mut s = say!("{a} wypowiada wojnę państwu {b}. Powód: {c}.", "{a} declares war on {b}. Reason: {c}."); if !over.is_empty() { s += &say!(" Cel: osada {over}.", " Goal: {over}."); } s }),
         Fact::Peace { a, b, winner, years: y, dead } => (Icon::Peace, { let y = years((*y).max(1) as u64); let mut s = say!("{a} i {b} zawierają pokój. Wojna trwała {y}.", "{a} and {b} make peace. The war lasted {y}."); if let Some(w) = winner { s += &say!(" Zwycięża {w}.", " {w} prevails."); } s + &toll(*dead) }),
@@ -258,7 +261,7 @@ pub fn mood(f: &Fact) -> Col {
         | Fact::ClimeBegan { clime: Clime::Cold | Clime::Dry } | Fact::DroughtBegan { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } => rgb(0xe08a4a),
         Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtEnded { .. } => SEA,
         Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } | Fact::FirstChild { .. } | Fact::FirstHarvest { .. } | Fact::Grown { .. } | Fact::Crowd { .. } => MOSS,
-        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } => BRASS,
+        Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
     }
 }
@@ -286,28 +289,28 @@ pub fn power_icon(p: Power) -> Icon {
 }
 pub fn power(p: Power) -> (&'static str, &'static str) {
     match p {
-        Power::Raise => (t("Podnieś ląd", "Raise land"), t("Wypiętrza teren. Z morza wyłoni się wyspa, z równiny góra. Przytrzymaj.", "Lifts the ground. An island rises from the sea, a mountain from the plain. Hold.")),
-        Power::Lower => (t("Obniż ląd", "Lower land"), t("Zagłębia teren. Dolina nad brzegiem wypełni się wodą. Przytrzymaj.", "Sinks the ground. A valley by the shore fills with water. Hold.")),
-        Power::Smooth => (t("Wygładź", "Smooth"), t("Łagodzi zbocza, żeby dało się na nich budować. Przytrzymaj.", "Softens slopes so that people can build on them. Hold.")),
+        Power::Raise => (t("Podnieś ląd", "Raise land"), t("Wypiętrza teren. Z morza wyłoni się wyspa, z równiny góra.", "Lifts the ground. An island rises from the sea, a mountain from the plain.")),
+        Power::Lower => (t("Obniż ląd", "Lower land"), t("Zagłębia teren. Dolina nad brzegiem wypełni się wodą.", "Sinks the ground. A valley by the shore fills with water.")),
+        Power::Smooth => (t("Wygładź", "Smooth"), t("Łagodzi zbocza, żeby dało się na nich budować.", "Softens slopes so that people can build on them.")),
         Power::Spring => (t("Źródło", "Spring"), t("Tryska rzeka i sama szuka drogi do morza.", "A river springs up and finds its own way to the sea.")),
         Power::Halmar | Power::Tazgar | Power::Yrven | Power::Skarn => { let c = Culture::from_u8(p as u8 - Power::Halmar as u8); (culture(c), culture_line(c)) }
-        Power::Forest => (t("Las", "Forest"), t("Sadzi drzewa odpowiednie dla klimatu. Przytrzymaj.", "Plants trees that suit the climate. Hold.")),
+        Power::Forest => (t("Las", "Forest"), t("Sadzi drzewa odpowiednie dla klimatu.", "Plants trees that suit the climate.")),
         Power::Herd => (t("Stado", "Herd"), t("Jelenie, bizony, kozy albo dziki, zależnie od krainy.", "Deer, bison, goats or boars, depending on the land.")),
         Power::Pack => (t("Drapieżniki", "Predators"), t("Wilki, a w lasach i górach także niedźwiedzie. Pilnują, by stad nie było za dużo.", "Wolves, and bears in forests and mountains. They keep the herds in check.")),
         Power::Heal => (t("Uzdrowienie", "Healing"), t("Leczy choroby, rany i skażenie. Daje odporność na 12 lat.", "Cures illness, wounds and radiation. Gives immunity for 12 years.")),
         Power::Harvest => (t("Urodzaj", "Bounty"), t("Pola dojrzewają od razu i dają więcej przez 4 lata.", "Fields ripen at once and yield more for 4 years.")),
         Power::Inspire => (t("Natchnienie", "Inspiration"), t("Osada uczy się szybciej przez 9 lat, a ktoś odkrywa w sobie talent.", "The town learns faster for 9 years and someone discovers a rare talent.")),
         Power::Reconcile => (t("Pojednanie", "Reconciliation"), t("Kończy wojny, uspokaja bunty i osłabia dawne urazy.", "Ends wars, calms revolts and softens old grudges.")),
-        Power::Cleanse => (t("Oczyszczenie", "Cleansing"), t("Usuwa skażenie, gaz, wodę powodziową i ogień. Przytrzymaj.", "Removes radiation, gas, flood water and fire. Hold.")),
+        Power::Cleanse => (t("Oczyszczenie", "Cleansing"), t("Usuwa skażenie, gaz, wodę powodziową i ogień.", "Removes radiation, gas, flood water and fire.")),
         Power::Discord => (t("Niezgoda", "Discord"), t("Sieje niepokój i urazy między sąsiadami. Państwo może pęknąć.", "Sows unrest and grudges between neighbours. A state may break.")),
-        Power::Barren => (t("Jałowa ziemia", "Barren soil"), t("Wysysa z gleby życie. Pola przestają rodzić. Przytrzymaj.", "Drains the life from the soil. Fields stop bearing. Hold.")),
+        Power::Barren => (t("Jałowa ziemia", "Barren soil"), t("Wysysa z gleby życie. Pola przestają rodzić.", "Drains the life from the soil. Fields stop bearing.")),
         Power::Plague => (t("Zaraza", "Plague"), t("Przenosi się z człowieka na człowieka, także z kupcami.", "Passes from person to person, and travels with traders.")),
         Power::Drought => (t("Susza", "Drought"), t("Chmury omijają okolicę, trawa żółknie, zboże usycha. Przerwie ją zesłany deszcz.", "Clouds stay away, grass turns to straw and grain withers. Rain that you send breaks it.")),
         Power::Rain => (t("Deszcz", "Rain"), t("Nawadnia pola i gasi ogień. W mrozie pada śnieg.", "Waters the fields and puts out fires. Falls as snow in the cold.")),
         Power::Storm => (t("Burza", "Storm"), t("Ulewa, wiatr i pioruny, które potrafią podpalić las.", "Downpour, wind and lightning that can set a forest alight.")),
         Power::Lightning => (t("Piorun", "Lightning"), t("Jedno uderzenie dokładnie we wskazane miejsce.", "One strike, exactly where you point.")),
-        Power::Fire => (t("Ogień", "Fire"), t("Rozprzestrzenia się z wiatrem po trawie, lesie i dachach. Przytrzymaj.", "Spreads with the wind over grass, woods and roofs. Hold.")),
-        Power::Flood => (t("Powódź", "Flood"), t("Woda spływa w dół, zalewa domy i niszczy plony. Przytrzymaj.", "Water runs downhill, drowns houses and ruins the crops. Hold.")),
+        Power::Fire => (t("Ogień", "Fire"), t("Rozprzestrzenia się z wiatrem po trawie, lesie i dachach.", "Spreads with the wind over grass, woods and roofs.")),
+        Power::Flood => (t("Powódź", "Flood"), t("Woda spływa w dół, zalewa domy i niszczy plony.", "Water runs downhill, drowns houses and ruins the crops.")),
         Power::Tornado => (t("Tornado", "Tornado"), t("Zrywa dachy i porywa ludzi. Przeciągnij, żeby wskazać kierunek.", "Tears off roofs and carries people away. Drag to set its course.")),
         Power::Quake => (t("Trzęsienie ziemi", "Earthquake"), t("Pęka ziemia, walą się domy. Pod wodą budzi falę. Przeciągnij, żeby wskazać uskok.", "The ground splits and houses fall. Under the sea it wakes a wave. Drag to set the fault.")),
         Power::Volcano => (t("Wulkan", "Volcano"), t("Wyrasta góra, płynie lawa, popiół przesłania niebo. Po latach zostaje żyzna ziemia.", "A mountain grows, lava flows, ash darkens the sky. Years later the soil is rich.")),
@@ -315,7 +318,7 @@ pub fn power(p: Power) -> (&'static str, &'static str) {
         Power::Bomb => (t("Bomba", "Bomb"), t("Fala uderzeniowa burzy domy i zostawia krater.", "The shock wave levels houses and leaves a crater.")),
         Power::Atom => (t("Bomba atomowa", "Atomic bomb"), t("Błysk, fala, pożary, opad. Skażenie na dziesiątki lat, ucieczka ocalałych, trwoga na całym świecie.", "Flash, shock wave, fires, fallout. Radiation for decades, survivors in flight, dread across the world.")),
         Power::Lance => (t("Słoneczna lanca", "Sun lance"), t("Promień topi ziemię na szkło. Przeciągnij, żeby wskazać linię.", "A beam that melts the ground to glass. Drag to draw the line.")),
-        Power::Mist => (t("Czarna mgła", "Black mist"), t("Ciężki gaz spływa w doliny i płynie z wiatrem. Przytrzymaj.", "Heavy gas sinks into valleys and drifts with the wind. Hold.")),
+        Power::Mist => (t("Czarna mgła", "Black mist"), t("Ciężki gaz spływa w doliny i płynie z wiatrem.", "Heavy gas sinks into valleys and drifts with the wind.")),
     }
 }
 pub fn group(g: Group) -> (&'static str, Icon, Col) {

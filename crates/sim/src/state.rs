@@ -10,7 +10,7 @@ const PLAN: u64 = 60;
 const PER_YEAR: f32 = YEAR as f32 / PLAN as f32;
 /// Colours that states bear, as 0xRRGGBB, far enough from each other and from rock, sand and grass to be told apart on a map. A state keeps the number of its colour for as long as it stands.
 pub const COLOURS: [u32; 24] = [
-    0xb8372f, 0x1f78b0, 0xcf9416, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0x23262c, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xec6236, 0x5a5fdc, 0x1c8c24, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x5cd468, 0xa39aee, 0x3a3f7a, 0xc46ed6, 0x7ae0b4,
+    0xb8372f, 0x1f78b0, 0xcf9416, 0x3f8f5a, 0x7d4a9c, 0xe0dccf, 0xf28877, 0xc75f8f, 0x4fb3b3, 0x8fae3a, 0xec6236, 0x5a5fdc, 0x1c8c24, 0x9fd0ea, 0xf0d25a, 0x6b1f3a, 0x1f5a4e, 0xd9a6c4, 0x5cd468, 0xa39aee, 0x3a3f7a, 0xc46ed6, 0x7ae0b4,
     0x9a2f6a,
 ];
 /// How different two of them look, from 0 for the same to several hundred. Below 120 they are hard to tell apart on a map.
@@ -46,20 +46,25 @@ impl World {
         let good: Vec<usize> = (0..COLOURS.len()).filter(|h| worth[*h] >= best * 0.85).collect();
         good[self.rng.below(good.len())] as u8
     }
-    /// A name for a town or a state that nobody mixes up with one in use.
-    pub(crate) fn new_name(&mut self, culture: Culture) -> String {
-        let mut name = String::new();
-        for k in 0..36 {
-            name = culture.place_name(self.rng.next() as u32);
-            let used = self.states.iter().map(|s| &s.1.name).chain(self.towns.iter().map(|t| &t.1.name));
-            // The longer the search, the less it takes: in the end it is enough that nobody else bears it.
-            if used.map(|n| alike(n, &name)).max().unwrap_or(0) <= k / 14 { break; }
+    /// A name for a town or a state that nobody mixes up with one in use. States meet in every other line of the chronicle,
+    /// so theirs have to differ most, then those of towns close by.
+    pub(crate) fn new_name(&mut self, culture: Culture, pos: Vec2, state: bool) -> String {
+        let mut dice = Rng::new(self.rng.next());
+        let used: Vec<(&str, f32)> = self.states.iter().map(|(_, s)| (s.name.as_str(), if state { 8.0 } else { 3.0 }))
+            .chain(self.towns.iter().map(|(_, t)| (t.name.as_str(), if state { 3.0 } else { 1.0 + 4.0 * smooth(120.0, 30.0, t.pos.distance(pos)) }))).collect();
+        let mut best = (f32::MAX, String::new());
+        for _ in 0..48 {
+            let name = culture.place_name(dice.next() as u32);
+            let worse: f32 = used.iter().map(|&(n, k)| k * [0.0, 1.0, 12.0, 500.0][alike(n, &name) as usize]).sum();
+            if worse < best.0 { best = (worse, name); }
+            if best.0 == 0.0 { break; }
         }
-        name
+        best.1
     }
     pub fn new_state(&mut self, culture: Culture, leader: Id) -> Id {
-        let hue = self.new_colour(self.people.get(leader).map_or(Vec2::ZERO, |p| p.pos));
-        let name = self.new_name(culture);
+        let pos = self.people.get(leader).map_or(Vec2::ZERO, |p| p.pos);
+        let hue = self.new_colour(pos);
+        let name = self.new_name(culture, pos, true);
         let mut known = Known::default();
         for t in match culture { Culture::Halmar => [Tech::Farming, Tech::Pottery], Culture::Tazgar => [Tech::Herding, Tech::Carpentry], Culture::Yrven => [Tech::Healing, Tech::Carpentry], Culture::Skarn => [Tech::Farming, Tech::Herding] } { known.add(t); }
         let emblem = self.rng.next() as u16;
@@ -109,6 +114,14 @@ impl World {
         s.horror = (s.horror - 0.022 / PER_YEAR).max(0.0);
         if !towns.contains(&s.capital) { s.capital = biggest; }
         s.towns = towns;
+        // Nobody rules for long from a place that its people have left.
+        let seat = self.states[id].capital;
+        let (few, many) = (self.towns[seat].people.len(), self.towns[biggest].people.len());
+        if seat != biggest && many > 24 && (few * 4 < many && self.rng.chance(0.04) || few < 12 && self.rng.chance(0.25)) {
+            self.states[id].capital = biggest;
+            let (state, from, to, pos) = (self.states[id].name.clone(), self.towns[seat].name.clone(), self.towns[biggest].name.clone(), self.towns[biggest].pos);
+            self.note(pos, if self.notable(id, 3) { 3 } else { 2 }, id, Fact::SeatMoved { state, from, to });
+        }
 
         self.succession(id);
         if !self.states.has(id) { return; }
@@ -600,14 +613,16 @@ impl World {
     fn raid(&mut self, id: Id, hungry: f32, bold: f32) {
         let s = &self.states[id];
         if s.culture != Culture::Tazgar && hungry < 0.45 { return; }
-        let p = if s.culture == Culture::Tazgar { 0.018 + hungry * 0.05 } else { hungry * 0.010 } * bold;
+        // In the first age it is a custom of the young, later a matter of state.
+        let custom = match (s.culture, s.epoch) { (Culture::Tazgar, 0) => 0.034, (Culture::Tazgar, _) => 0.018, _ => 0.0 };
+        let p = (custom + hungry * if custom > 0.0 { 0.05 } else { 0.010 }) * bold;
         if s.weariness > 0.6 || !self.rng.chance(p) { return; }
         let from = s.towns[self.rng.below(s.towns.len())];
         let v = &self.towns[from];
         if v.people.len() < 20 || v.moving || self.parties.iter().any(|(_, p)| p.from == from) { return; }
         let (pos, here) = (v.pos, self.land[self.map.cell(v.pos)]);
         let target = self.towns.iter().filter(|(i, t)| t.state != id && t.stock[0] > 50.0 && !t.moving && self.lore.looted.get(i).is_none_or(|&x| self.tick - x > YEAR * 2) && self.land[self.map.cell(t.pos)] == here && !matches!(self.pact(id, t.state), Pact::Ally | Pact::Trade | Pact::Truce) && self.opinion(id, t.state) < 12.0)
-            .map(|(i, t)| (i, t.pos.distance(pos) + if t.walled { 30.0 } else { 0.0 } - (t.stock[0] * 0.02).min(20.0) + if t.culture == Culture::Tazgar { 20.0 } else { 0.0 })).filter(|x| x.1 < 95.0).min_by(|a, b| a.1.total_cmp(&b.1));
+            .map(|(i, t)| (i, t.pos.distance(pos) + if t.walled { 30.0 } else { 0.0 } - (t.stock[0] * 0.02).min(20.0) + if t.culture == Culture::Tazgar { 20.0 } else { 0.0 })).filter(|x| x.1 < 120.0).min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((target, _)) = target else { return };
         let men = self.levy(from, 0.24, 18);
         if men.len() < 5 { return; }
@@ -725,6 +740,27 @@ impl World {
         self.remember(old, to, Cause::Betrayal, -24.0);
         self.remember(to, old, Cause::Liberation, -20.0);
         if self.people.get(self.states[old].leader).is_none_or(|p| !p.is(tr::KIND)) && self.rng.chance(0.55) { self.declare(old, to, Cause::Betrayal); }
+    }
+
+    /// In the first ages a daughter town far from home soon obeys nobody: its people choose a head of their own.
+    pub(crate) fn part_ways(&mut self, id: Id) {
+        let t = &self.towns[id];
+        let (old, culture, pos, town) = (t.state, t.culture, t.pos, t.name.clone());
+        let Some(s) = self.states.get(old) else { return };
+        if s.epoch > 1 || s.towns.len() < 3 { return; }
+        let far = self.towns.get(s.capital).map_or(0.0, |c| c.pos.distance(pos));
+        let free = match culture { Culture::Tazgar => 1.3, Culture::Yrven => 0.7, _ => 1.0 } * if s.epoch == 1 { 0.5 } else { 1.0 };
+        let (known, epoch, from) = (s.known, s.epoch, s.name.clone());
+        if !self.rng.chance((0.10 + 0.30 * smooth(24.0, 64.0, far)) * free) { return; }
+        let Some(chief) = self.chief(id) else { return };
+        let new = self.new_state(culture, chief);
+        let s = &mut self.states[new];
+        s.known = known; s.epoch = epoch;
+        self.introduce(new, old);
+        self.hand_over(id, new);
+        self.remember(old, new, Cause::Betrayal, -9.0);
+        let state = self.state_name(new);
+        self.note(pos, 2, new, Fact::Seceded { town, state, from });
     }
 
     /// An epidemic is over when nobody carries it any more.

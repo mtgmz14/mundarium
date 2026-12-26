@@ -474,7 +474,12 @@ fn weather(b: &mut Brush, s: &Shot, c: &Cloud) {
                 let near_by = h(i, 6, 570).powi(3);
                 let v = (vec3(drift.x * 0.35, -1.0, drift.z * 0.35)).normalize() * (0.55 + dist * 0.010) * (0.75 + 0.6 * near_by);
                 let q = vec3(o.x, y, o.y);
-                if b.view.sees(q, 1.0) { b.streak(q - v, q, 0.0075f32.max((0.5 + 0.25 * near_by) / b.view.wide_px(q)), vec3(1.25, 1.40, 1.60) * (b.amb + 0.10), (0.22 + 0.40 * near_by) * near, false); }
+                if b.view.sees(q, 1.0) {
+                    // Right before the eye a drop is still a thread and not a stroke of chalk.
+                    let px = b.view.wide_px(q);
+                    let (wide, long) = (0.0075f32.clamp((0.5 + 0.25 * near_by) / px, 1.25 / px), (62.0 / (px * v.length())).min(1.0));
+                    b.streak(q - v * long, q, wide, vec3(1.25, 1.40, 1.60) * (b.amb + 0.10), (0.22 + 0.40 * near_by) * near * smooth(620.0, 260.0, px), false);
+                }
                 if i % 3 == 0 && px > 16.0 {
                     let f = (b.t * 1.9 + h(i, 3, 567)).fract();
                     b.put(Sprite::new(vec3(o.x, g + 0.03, o.y), 0.03 + 0.13 * f, vec3(0.85, 0.92, 1.0) * b.amb, 0.5 * (1.0 - f) * near, Pic::Ring).flat());
@@ -685,12 +690,7 @@ fn marches(b: &mut Brush, s: &Shot) {
         if !b.view.sees(at, 6.0) { continue; }
         let px = b.view.wide_px(at);
         let seed = p.id.0 as i32;
-        if p.afloat {
-            // A white wake.
-            let d = p.dir.normalize_or(Vec2::X);
-            for i in 0..5 { let q = p.pos - d * (0.7 + i as f32 * 0.55); let (y, deep) = s.ground.water(q); if deep < 0.1 { break; } let y = y + 0.04; b.put(Sprite::new(vec3(q.x, y, q.y), 0.28 + 0.13 * i as f32, vec3(0.9, 0.95, 0.97) * b.amb, 0.30 * (1.0 - i as f32 / 5.0), Pic::Mist).flat()); }
-            continue;
-        }
+        if p.afloat { continue; }
         let r = 0.6 + (p.n as f32).sqrt() * 0.22;
         if p.fighting {
             for i in 0..8 {
@@ -1580,7 +1580,9 @@ fn mushroom(b: &mut Brush, p: Vec2, r: f32, t: f32, life: f32, seed: i32) {
         let (major, minor) = (cap * 0.60, cap * 0.36);
         let q = mid + vec3(a.cos() * (major + minor * turn.cos()), minor * 0.80 * turn.sin(), a.sin() * (major + minor * turn.cos()));
         let top = turn.sin() * 0.5 + 0.5;
-        let heat = (glow * (1.25 - 0.95 * top)).min(1.0) * (0.55 + 0.75 * h(seed, i, 763));
+        // The fire shows from below and around the stem. A single puff of it on the outside would look like a cloud of its own.
+        let inner = 0.5 - 0.5 * turn.cos();
+        let heat = (glow * (1.15 - 0.85 * top)).min(1.0) * (0.62 + 0.46 * inner) * (0.82 + 0.34 * h(seed, i, 763));
         b.hot(q, cap * (0.34 + 0.10 * e), body * (0.72 + 0.50 * top), blaze(heat * 0.85), 0.92 * k, i, roll * (e - 0.5));
     }
     for i in 0..13 {

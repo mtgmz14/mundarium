@@ -324,8 +324,9 @@ impl Painter<'_> {
                     let mut c = [[0.0f32; 4]; 3];
                     let mut on = [0.0f32; 4];
                     for q in 0..4 { if let Some(v) = self.field(vec2(xs[q], z), vec2(wxa[q], wza[q]), gr[q], cl[q], mg[q], step, green0) { on[q] = 1.0; for s in 0..3 { c[s][q] = v[s]; } } }
-                    tilled = F4::read(&on);
-                    if tilled.lt(F4::all(0.5)).bits() != 15 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], tilled); }
+                    // Nobody ploughs the water: along a bank the strip and its balk end where the ground gets wet.
+                    tilled = F4::read(&on) * (F4::all(1.0) - sm(-0.10, 0.03, depth));
+                    if F4::all(0.001).lt(tilled).bits() != 0 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], tilled); }
                 }
                 // Bare rock does not turn into mud, however many feet pass over it.
                 fade(&mut col, mul3(pal(11), grain * 0.35 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled) * (F4::all(1.0) - rock * 0.75));
@@ -389,7 +390,7 @@ impl Painter<'_> {
                     let e = 0.035f32.max(step);
                     let hx = four(fint, x + e, z, 0.71)[0] - f[0];
                     let hz = four(fint, x, z + e, 0.71)[0] - f[0];
-                    let k = (rock * 0.26 * not(steep) + worn * 0.10 + 0.16) * (if lv == 3 { 0.5 } else { 1.0 } * 3.0 * (0.035 / e));
+                    let k = (rock * 0.26 * not(steep) + worn * 0.10 + 0.16) * (match lv { 3 => 0.5, 4 | 5 => 1.0, 6 => 0.80, _ => 0.60 } * 3.0 * (0.035 / e));
                     nx = nx - hx * k - relief[0]; nz = nz - hz * k - relief[1];
                     let l = (nx * nx + nz * nz + ny * ny).sqrt();
                     nx = nx / l; nz = nz / l;
@@ -414,11 +415,11 @@ impl Painter<'_> {
                     let body = mix3(pal(17), pal(18), deep);
                     // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
                     let body = mix3(body, [F4::all(0.0012), F4::all(0.0145), F4::all(0.052)], sm(4.6, 12.5, d + broad * 8.0 + (m[1] - 0.5) * 1.6) * 0.82);
-                    let body = mix3(body, [F4::all(0.040), F4::all(0.115), F4::all(0.120)], sm(0.02, 0.10, run) * 0.60);
+                    let body = mix3(body, [F4::all(0.040), F4::all(0.115), F4::all(0.120)], sm(0.02, 0.24, run) * 0.60);
                     let body = mix3(body, [F4::all(0.16), F4::all(0.20), F4::all(0.13)], mb[1] * 0.30 * sm(0.03, 0.2, run + 0.03));
                     // 1 - exp(-1.35 d), close enough for the eye.
                     // The bed of a river shows only along the banks.
-                    let q = (d + sm(0.02, 0.10, run) * sm(0.05, 0.40, d) * 1.6) * 1.35 * 0.25 + 1.0;
+                    let q = (d + sm(0.02, 0.24, run) * sm(0.05, 0.40, d) * 1.6) * 1.35 * 0.25 + 1.0;
                     let thick = sat((F4::all(1.0) - F4::all(1.0) / (q * q * q * q)) * 1.12);
                     // Whatever grew there has long since turned to dark silt.
                     let silt = lush + faded + woods;
@@ -448,7 +449,7 @@ impl Painter<'_> {
                     // a flooded meadow has none. That, too, is told by the number of the deep sea, and at once.
                     let rolls = (d * 1.4).max(F4::all(0.6)).lt(deepest);
                     let still = F4::pick(rolls, (d * 50.0).min(F4::all(DEEPEST as f32)), F4::all(DEEPEST as f32));
-                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.05), F4::all(125.0), still);
+                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.09), F4::all(125.0), still);
                     code = F4::pick(under, (F4::all(255.0) - surf + sand).max(F4::all(128.0)).min(F4::all(255.0)), code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();
@@ -635,8 +636,8 @@ fn overlay(o: [F4; 4], lines: bool, water: F4, over: f32) -> (F4, F4, C3) {
 }
 /// Colour of water as a whole, without its patches: what the painter above makes of a depth, a current and the ice of a winter.
 pub fn water_tone(depth: f32, run: f32, shallow: Vec3, deep: Vec3, degrees: f32) -> Vec3 {
-    let body = shallow.lerp(deep, smf(0.15, 5.5, depth).sqrt()).lerp(vec3(0.0012, 0.0145, 0.052), smf(4.6, 12.5, depth) * 0.82).lerp(vec3(0.040, 0.115, 0.120), smf(0.02, 0.10, run) * 0.60);
-    let q = (depth + smf(0.02, 0.10, run) * smf(0.05, 0.40, depth) * 1.6) * 1.35 * 0.25 + 1.0;
+    let body = shallow.lerp(deep, smf(0.15, 5.5, depth).sqrt()).lerp(vec3(0.0012, 0.0145, 0.052), smf(4.6, 12.5, depth) * 0.82).lerp(vec3(0.040, 0.115, 0.120), smf(0.02, 0.24, run) * 0.60);
+    let q = (depth + smf(0.02, 0.24, run) * smf(0.05, 0.40, depth) * 1.6) * 1.35 * 0.25 + 1.0;
     let ice = smf(1.0, -1.0, degrees + 3.2 + depth.min(2.0) * 2.4 + run * 9.0 + smf(2.0, 7.0, depth) * 5.0) * 0.85;
     vec3(0.30, 0.24, 0.15).lerp(body, ((1.0 - 1.0 / (q * q * q * q)) * 1.12).min(1.0)).lerp(vec3(0.78, 0.85, 0.92), ice)
 }

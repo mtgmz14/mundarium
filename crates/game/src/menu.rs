@@ -22,7 +22,7 @@ pub enum Screen { Title, Pause, New, Load, Settings, About }
 
 /// What the menus want from the game.
 #[derive(Clone, Debug)]
-pub enum Order { Resume, Start(Box<WorldCfg>), Load(PathBuf), Save, ToTitle, Quit, Tour }
+pub enum Order { Resume, /** A new world, and the years that pass before anybody looks. */ Start(Box<WorldCfg>, u32), Load(PathBuf), Save, ToTitle, Quit, Tour }
 
 /// Facts about the game that settings show.
 pub struct Facts { pub renderer: String, pub why: Option<String>, pub monitors: Vec<String>, pub fps: f32, pub newest: Option<(String, u32)> }
@@ -31,7 +31,7 @@ struct Preview { id: u64, side: usize, rgba: Vec<u8>, land: f32, ore: usize }
 
 pub struct Menu {
     pub stack: Vec<Screen>,
-    cfg: WorldCfg, seed: String,
+    past: u32, cfg: WorldCfg, seed: String,
     made: u64, wanted: u64, busy: bool, stir: f32, inbox: Option<Receiver<Preview>>, land: f32, ore: usize, shown: bool,
     saves: Vec<Entry>, picked: usize, doomed: Option<PathBuf>, anew: bool,
     tab: usize,
@@ -42,6 +42,8 @@ const PREVIEW: u64 = id("preview", 0);
 /// Name of the picture that belongs to a saved world.
 fn thumb(e: &Entry) -> u64 { e.path.to_string_lossy().bytes().fold(id("thumb", e.head.as_ref().map_or(0, |h| h.saved_at)), |a, b| (a ^ b as u64).wrapping_mul(0x100_0000_01b3)) }
 pub const SIZES: [u16; 4] = [256, 384, 512, 640];
+/// Years of history a new world can have before the player comes.
+const PASTS: [u32; 3] = [0, 50, 100];
 
 /// Pronounceable names for new worlds.
 pub fn world_name(seed: u64) -> String {
@@ -58,7 +60,7 @@ fn fresh_seed() -> u64 { let t = std::time::SystemTime::now().duration_since(std
 impl Default for Menu { fn default() -> Self { Self::new() } }
 impl Menu {
     pub fn new() -> Menu {
-        Menu { stack: vec![], cfg: WorldCfg::default(), seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, anew: false, tab: 0, binding: None }
+        Menu { stack: vec![], cfg: WorldCfg::default(), past: 0, seed: String::new(), made: 0, wanted: 0, busy: false, stir: 0.0, inbox: None, land: 0.0, ore: 0, shown: false, saves: vec![], picked: 0, doomed: None, anew: false, tab: 0, binding: None }
     }
     pub fn top(&self) -> Option<Screen> { self.stack.last().copied() }
     pub fn open(&mut self, s: Screen, store: &Store) {
@@ -153,7 +155,7 @@ impl Menu {
 
     // A new world
     fn new_world(&mut self, u: &mut Ui) -> Option<Order> {
-        let mut q = self.page(u, 1000.0, 690.0, t("Nowy świat", "New world"));
+        let mut q = self.page(u, 1000.0, 732.0, t("Nowy świat", "New world"));
         let mut right = q.far(u.u(420.0).min(q.w * 0.48));
         q.far(u.u(28.0));
         // In a small window the choices are longer than the page; the bar goes into the gap beside them.
@@ -223,6 +225,11 @@ impl Menu {
         label(u, a, t("Klęski", "Calamities"));
         let mut v = self.cfg.disasters as usize;
         if u.choice(id("disasters", 0), r, &[t("Nigdy", "Never"), t("Czasem", "Sometimes"), t("Często", "Often")], &mut v) { self.cfg.disasters = v as u8; }
+        let mut r = q.top(u.u(32.0)); q.top(u.u(8.0));
+        let a = r.left(u.u(118.0));
+        label(u, a, t("Początek", "Beginning"));
+        let mut v = PASTS.iter().position(|y| *y == self.past).unwrap_or(0);
+        if u.choice(id("past", 0), r, &[t("Pierwsi osadnicy", "First settlers"), t("50 lat później", "50 years later"), t("100 lat później", "100 years later")], &mut v) { self.past = PASTS[v]; }
         let r = q.top(u.u(26.0));
         label(u, r, t("Wymarłe ludy mogą kiedyś przypłynąć zza morza", "Lost peoples may one day return from over the sea"));
         u.switch(id("newcomers", 0), r, &mut self.cfg.newcomers);
@@ -243,7 +250,7 @@ impl Menu {
         if self.shown { let (l, n, o) = ((self.land * 100.0).round() as u32, self.cfg.map.size, self.ore); u.write(line, Face::Text, 13.0, MUTED, Align::Mid, &say!("{n} × {n} pól · ląd {l}% · pola ze złożami: {o}", "{n} × {n} cells · land {l}% · cells with ore: {o}")); }
         let go = right.low(u.u(50.0));
         let ok = !self.cfg.name.trim().is_empty();
-        if u.button_if(id("create", 0), go, Look::Brass, Some(Icon::Globe), t("Stwórz świat", "Create the world"), ok) { let mut c = self.cfg.clone(); c.name = c.name.trim().to_string(); self.seed.clear(); return Some(Order::Start(Box::new(c))); }
+        if u.button_if(id("create", 0), go, Look::Brass, Some(Icon::Globe), t("Stwórz świat", "Create the world"), ok) { let mut c = self.cfg.clone(); c.name = c.name.trim().to_string(); self.seed.clear(); return Some(Order::Start(Box::new(c), self.past)); }
         None
     }
     /// Draws the map in the background; only the last wish counts.

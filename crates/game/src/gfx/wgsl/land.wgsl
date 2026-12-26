@@ -81,7 +81,8 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
     var f = mix(g.pal[15].rgb * (0.80 + 0.30 * row + grain * 0.3), leaf * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12), cover);
     // Balks between strips.
     f = mix(f, green * 0.78, sm(0.34, 0.12, best - second) * 0.80);
-    col = f;
+    // Nobody ploughs the water: along a bank the strip and its balk end where the ground gets wet.
+    col = mix(col, f, 1.0 - sm(-0.10, 0.03, depth));
   }
   // Trodden earth and roads.
   let worn = sm(0.32, 0.72, c.r + clump * 0.55 + grain * 0.25);
@@ -221,12 +222,12 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
 
   let deep = sm(0.15, 5.5, d + (mid.g - 0.5) * 0.9);
   // The bed of a river shows only along the banks.
-  let thick = 1.0 - exp(-(d + sm(0.02, 0.10, run) * sm(0.05, 0.40, d) * 1.6) * 1.35);
+  let thick = 1.0 - exp(-(d + sm(0.02, 0.24, run) * sm(0.05, 0.40, d) * 1.6) * 1.35);
   // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
   let wide = textureSample(t_noise, s_rep, p / 83.0).g - 0.5;
   let abyss = sm(4.6, 12.5, d + wide * 8.0 + (mid.g - 0.5) * 1.6) * 0.82;
   var body = mix(mix(g.pal[17].rgb, g.pal[18].rgb, sqrt(deep)), vec3(0.0012, 0.0145, 0.052), abyss) * (0.90 + dot(q, vec2(0.75, 0.45)) * 1.15);
-  body = mix(body, vec3(0.040, 0.115, 0.120), sm(0.02, 0.10, run) * 0.60);
+  body = mix(body, vec3(0.040, 0.115, 0.120), sm(0.02, 0.24, run) * 0.60);
   body = mix(body, vec3(0.16, 0.20, 0.13), textureSample(t_m1, s_lin, p * g.map.zw).g * 0.30 * sm(0.03, 0.2, run + 0.03));
   let light = g.sun_col.rgb * max(g.sun.y, 0.0) * shade * 0.85 + g.sky.rgb * 0.95 + lamps(p) * 0.8;
   var col = body * light;

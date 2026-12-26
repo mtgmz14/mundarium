@@ -848,3 +848,77 @@ komunikatu. Gracz zobaczyłby czarne okno albo dziurę w świecie, a gra nie wie
 kończy się skopiowaniem jego numeru w pamięci karty, a gra odczytuje te numery z opóźnieniem jednej lub dwóch klatek. Gdy numer
 nie dotrze, karta jest otwierana od nowa razem z całym światem, tak samo jak po utracie sterownika, a przy drugim razie w ciągu
 pięciu minut dalej rysuje procesor. Kosztuje to cztery bajty na klatkę. Test gubi obraz celowo i sprawdza, czy gra to zauważy.
+
+## D129. Mur jest linią, a nie rzędem klocków
+Krytyk piątej rundy zobaczył, że na zakrętach mury rozchodzą się w osobne kawałki. Symulacja pilnuje, żeby przerwy były mniejsze niż
+krok człowieka, ale obraz rysował każdy kawałek prosto, tej samej długości i pod jego własnym kątem. Teraz rysunek najpierw
+odtwarza całą linię: każdy kawałek sięga od wspólnego punktu z poprzednim do wspólnego punktu z następnym, a wieże i bramy
+zostają na swoich miejscach. W zapisach nic się nie zmienia, więc stare światy też mają od razu równe mury. Ludzie obchodzą to,
+co widać.
+
+## D130. Most ma dwa brzegi, a droga znika w całości
+Mosty kończyły się w połowie rzeki, bo zasada usuwania zbędnych desek oceniała most, zanim go zwęziła, i w szerokich kładkach
+wycinała środek. Teraz most najpierw zostaje zwężony do jednej kratki, a dopiero potem gra sprawdza, czy łączy dwa prawdziwe
+brzegi. Ławica w nurcie nie jest brzegiem. Jeśli ulica urywa się nad strumieniem, a po drugiej stronie biegnie dalej, miasto
+dokłada most. Nieużywana droga zarasta od końców i od miejsc przerwanych, więc nie zostają po niej oderwane płaty bruku. Deski
+leżą wszędzie tam, gdzie obraz zalewa drogę, także gdy przecina ona strumień po przekątnej.
+
+## D131. Oddział wygląda jak oddział
+W bitwach ludzie stali jeden w drugim, a chorągwie wisiały nad ziemią bez chorążego. Teraz każdy odsuwa się od sąsiada na długość
+łokcia, chorągiew niesie konkretny człowiek z pierwszego szeregu (jeden na czternastu), a gdy padnie, bierze ją następny. W dwóch
+wielkich bitwach odsetek ludzi stojących sobie na nogach spadł z 16,8 % i 19,3 % do 4,6 % i 3,3 %. Symulacja zna domy tylko z
+dokładnością do kratki, więc ktoś idący wzdłuż ściany bywał w niej do połowy. To poprawia już sam obraz: postać stoi obok ściany, a
+na moście między poręczami. Udział ludzi widocznych w ścianie spadł z 0,8 % do 0,03 %.
+
+## D132. Rzeka kończy się w morzu, a pole przed wodą
+Prąd rzeki urywał się na granicy ostatniej kratki i u ujścia był widoczny szew. Teraz gaśnie w morzu na długości ośmiu kratek, w tę
+stronę, w którą płynęła rzeka. Pola blakną przy samej wodzie, zamiast wchodzić w nią prostokątem.
+
+## D133. Pierwsze stulecia mają być żywsze, a kto nie chce czekać, zaczyna później
+W pierwszych dwudziestu latach nowego świata stało osiem osad i nic się nie działo, a pierwsza wojna wybuchała około czterdziestego
+roku, czyli po czterdziestu minutach przy prędkości 1×. Zmiany:
+- lud zaczyna w 30 osób zamiast 22, a samotna osada szybciej zakłada drugą i trzecią;
+- w dwóch pierwszych epokach osada założona daleko od stolicy może wybrać własną głowę. Im dalej, tym chętniej. W pięciu światach
+  po 60 latach zrobiło tak 9 z 80 osad i jest 26 państw zamiast 19;
+- wyprawy łupieskie są u Tazgarów pierwszej epoki zwyczajem młodych, nie tylko skutkiem głodu;
+- dopóki osad jest mniej niż 40, o potyczkach i sojuszach mówi kronika i obserwator;
+- przy tworzeniu świata można wybrać początek: od pierwszych ognisk albo po 50 lub 100 latach. Lata mijają za kurtyną, z licznikiem
+  roku, osad i ludzi. W każdej chwili można wejść wcześniej. To zwykła symulacja, tylko nieoglądana, więc świat ma prawdziwą
+  kronikę.
+
+W sześciu sprawdzonych światach w dwudziestym roku stoi teraz 15-20 osad, a pierwsza bitwa wypada zwykle w pierwszych pięciu latach.
+
+## D134. Leśnicy
+Wielkie miasta miały po kilkudziesięciu drwali i puste składy drewna, bo w zasięgu nie zostało ani jedno duże drzewo. Drwale szli
+wtedy zbierać jagody. Od drugiej epoki drwal bez drzew sadzi nowy las, najchętniej obok młodego zagajnika na skraju ziem miasta. W
+teście, w którym wycinam wszystko wokół dwóch miast, po trzydziestu latach rosną tam 82 drzewa bez leśników i 655 z nimi, a w
+składach zamiast zera jest kilkaset sztuk drewna.
+
+## D135. Stolica idzie za ludźmi
+Po wojnach stolicą wielkiego państwa bywała osada z siedmioma mieszkańcami. Teraz władca przenosi się do największego miasta, gdy
+w starej stolicy zostanie mniej niż jedna czwarta jego ludności, a szybko, gdy zostanie w niej garstka. Zapisuje to kronika.
+
+## D136. Nazwa jest najlepszą z czterdziestu ośmiu
+Poprzednia zasada brała pierwszą nazwę, która nie była zbyt podobna, i z czasem obniżała wymagania. Przy wielu osadach
+kończyło się to nazwami takimi jak Ulugan, Ulgur i Ulamar na jednej mapie. Teraz gra losuje 48 nazw i bierze tę, która najmniej przypomina używane.
+Najbardziej liczą się państwa, potem osady w pobliżu. Każdy lud dostał też kilkanaście nowych rdzeni. W teście żadna z 660 par
+państw nie różni się tylko dwiema literami.
+
+## D137. Co przecina granicę obrazów terenu, pojawia się w obu naraz
+Teren składa się z kwadratowych obrazów malowanych w tle, każdy w swojej kolejności. Gdy zmiana leżała na granicy dwóch, a jeden
+miał odświeżyć się wcześniej, przez sekundę lub kilka widać było ciemny prostokąt z ostrą krawędzią. Teraz obrazy, których
+zmienione części się stykają, wchodzą do jednej fali, a przed zmianą światła gra sprawdza, czy sąsiedzi pokazują to samo, i w razie
+potrzeby doświetla jednego z nich ponownie. Test wykrywa obie wady w starej wersji. Kosztu nie widać: 57,8 klatki na sekundę wobec
+57,2 przed zmianą, czyli różnica mieści się w rozrzucie.
+
+## D138. Domy i zwierzęta stoją tam, gdzie mogłyby stać naprawdę
+Dom musi mieć wszystkie cztery rogi na suchym gruncie, nie opiera się o mur miejski, a na gołej skale potrzebuje półki. Wcześniej
+wystarczyło, że sucha była większość kratek. Wieże murów nadal mogą wyrastać z rzeki, bo pierścień musi się domknąć. Zwierzęta
+wchodzą do wody najwyżej po kolana, chyba że uciekają. W trzech światach po 120 latach żaden z 912 domów nie stoi rogiem w wodzie.
+
+## D139. Do żniw idzie cała osada
+Test zbiorów przestał przechodzić po ożywieniu pierwszych stuleci. Zamiast ruszać próg, sprawdziłem, co się dzieje z polami. Co
+czwarte pole dojrzewało i gniło, bo rolnicy nie zdążali przed mrozem. Teraz jesienią co drugi drwal, górnik, budowniczy, rzemieślnik,
+kupiec, łowca i rybak idzie najpierw do dojrzałego zboża, a niedojrzałe ratuje się wcześniej, nie w ostatniej chwili. Kto nie
+znajdzie drogi na pole, od razu zostawia je komuś z drugiego brzegu. W 32 młodych światach do stodół trafia 63 % pól zamiast 57 %,
+a z głodu umiera o jedną ósmą mniej ludzi.

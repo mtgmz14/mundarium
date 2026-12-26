@@ -169,7 +169,7 @@ impl World {
         w.land = label_land(&w.map);
         w.stock_beasts();
         for (k, n) in w.cfg.tribes.into_iter().enumerate() {
-            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 22, true); } }
+            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 30, true); } }
         }
         w.index();
         w.record_year();
@@ -248,8 +248,12 @@ impl World {
     /// Writes something into the chronicle. What is worth a line depends on what else is going on: after a quiet year and a half
     /// a skirmish, a bear at the edge of a village or a craft learnt from the neighbours is news as well.
     pub fn note(&mut self, pos: Vec2, weight: u8, state: Id, fact: Fact) {
-        let quiet = weight == 1 && !self.chronicle.entries.iter().rev().take_while(|e| e.tick + YEAR * 3 / 2 > self.tick).any(|e| e.weight > 1);
-        self.chronicle.add(Entry { tick: self.tick, pos, weight: weight + quiet as u8, fact, state });
+        // Among a few villages any fight is talked about, and the silence lasts less long before small news are told.
+        let young = self.towns.len() < 40;
+        let silence = if young && !matches!(fact, Fact::TownFounded { .. }) { YEAR * 7 / 10 } else { YEAR * 3 / 2 };
+        let told = weight == 1 && (young && matches!(fact, Fact::Raid { .. } | Fact::Battle { .. } | Fact::Alliance { .. } | Fact::AllianceBroken { .. })
+            || !self.chronicle.entries.iter().rev().take_while(|e| e.tick + silence > self.tick).any(|e| e.weight > 1));
+        self.chronicle.add(Entry { tick: self.tick, pos, weight: weight + told as u8, fact, state });
     }
     pub fn town_name(&self, id: Id) -> String { self.towns.get(id).map(|t| t.name.clone()).unwrap_or_default() }
     pub fn state_name(&self, id: Id) -> String { self.states.get(id).map(|s| s.name.clone()).unwrap_or_default() }

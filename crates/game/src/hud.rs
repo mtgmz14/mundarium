@@ -65,6 +65,8 @@ impl Hud {
 
 /// Height of a line in the menu of maps.
 const MAPS_ROW: f32 = 30.0;
+/// What the mouse does with a power.
+fn how(p: Power) -> &'static str { if p.aimed() { t("przeciągnij, żeby wskazać kierunek", "drag to set the direction") } else if p.brush() { t("przytrzymaj i maluj", "hold and paint") } else { t("kliknij świat", "click the world") } }
 fn layer_name(l: Layer) -> &'static str {
     match l { Layer::None => t("Bez mapy", "No map layer"), Layer::Realms => t("Państwa", "Realms"), Layer::Fertility => t("Żyzność", "Fertility"), Layer::Warmth => t("Ciepło", "Warmth"), Layer::Wet => t("Wilgoć", "Moisture"), Layer::Ore => t("Złoża", "Ore"), Layer::Radiation => t("Skażenie", "Radiation") }
 }
@@ -436,7 +438,8 @@ impl Hud {
             let i = c.centre(u.u(30.0), u.u(30.0)).moved(0.0, if hit.held { k } else { 0.0 });
             u.p.icon(story::power_icon(*p), i, blend(rgb(0xe3dac6), rgb(0xfffaf0), hit.warm.max(lit)), col);
             let (name, text) = story::power(*p);
-            if hit.hover { u.tip(id("power", *p as u64), c, name, text, false); }
+            // The strip that says what to do with the chosen power stays in sight.
+            if hit.hover { let above = if self.power.is_some() { q.y - r.y + u.u(38.0) } else { 0.0 }; u.tip(id("power", *p as u64), rect(c.x, c.y - above, c.w, c.h + above), name, &format!("{text}\n{}.", story::upper(how(*p))), false); }
             if hit.click { u.ticks.push(Tick::Press); self.power = if on { None } else { Some(*p) }; self.aim = None; }
         }
         // Three sizes
@@ -455,10 +458,9 @@ impl Hud {
         u.p.fade = was;
         // What the chosen power does with the mouse
         if let Some(p) = self.power {
-            let how = if p.aimed() { t("przeciągnij, żeby wskazać kierunek", "drag to set the direction") } else if p.brush() { t("przytrzymaj i maluj", "hold and paint") } else { t("kliknij świat", "click the world") };
             let end = t("prawy przycisk kończy", "right button to finish");
             let name = story::power(p).0;
-            let rest = format!("{how} · {end}");
+            let rest = format!("{} · {end}", how(p));
             let (a, b) = (u.text_width(Face::Bold, 13.5, name), u.text_width(Face::Text, 13.5, &rest));
             let c = rect((u.size.x - a - b - u.u(36.0)) * 0.5, r.y - u.u(38.0), a + b + u.u(36.0), u.u(28.0));
             u.p.fill(c, u.u(14.0), alpha(INK, 0.72));
@@ -684,8 +686,10 @@ impl Hud {
     pub fn message(&mut self, u: &mut Ui) {
         let Some((text, icon, age)) = &mut self.message else { return };
         *age += u.dt;
-        let show = smooth(0.0, 0.15, *age) * smooth(3.0, 2.5, *age);
-        if *age > 3.0 { self.message = None; return; }
+        // Long enough to be read.
+        let last = 3.0 + (text.chars().count() as f32 - 30.0).max(0.0) * 0.06;
+        let show = smooth(0.0, 0.15, *age) * smooth(last, last - 0.5, *age);
+        if *age > last { self.message = None; return; }
         let w = u.text_width(Face::Bold, 14.5, text) + u.u(58.0);
         let r = rect((u.size.x - w) * 0.5, u.u(74.0), w, u.u(38.0));
         u.p.fade = show;

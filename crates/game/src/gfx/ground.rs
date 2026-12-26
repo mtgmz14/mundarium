@@ -2,7 +2,7 @@
 //! mixture of materials in every cell. Both renderers draw from these tables and objects stand on the same surface.
 use glam::{Vec2, Vec3, vec2, vec3};
 use mundarium_sim::map::*;
-use mundarium_sim::bridge::over_water;
+use mundarium_sim::bridge::{over_water, planked};
 use mundarium_sim::util::{hash01, lerp, sat, smooth};
 use mundarium_sim::view::Chunk;
 
@@ -14,11 +14,17 @@ pub const ROAD: usize = 4;
 pub const DRY: f32 = -8.0;
 /// Greatest depth that is told apart when looking for deep water near a shore.
 pub const SOUND: f32 = 3.0;
+/// So many cells the water of a river runs on into the sea before nobody can tell it any more.
+const PLUME: i32 = 8;
 
 pub struct Ground {
     pub map: Map,
     /// Water surface per cell, continued a little under the shore so that the coastline is cut by the terrain itself.
     pub level: Vec<f32>,
+    /// Current per cell. That of a river does not stop where the sea begins but dies away in it.
+    drift: Vec<[f32; 2]>,
+    /// Chunks with running water.
+    runs: Vec<bool>,
     /// Size of the fine grid; it has a sample on every border.
     pub fw: usize,
     pub fh: usize,
@@ -53,7 +59,7 @@ pub struct Ground {
 /// Cells of a chunk: a row of bits along x for every z.
 pub type Cells = [u16; CHUNK];
 /// The one bit of a cell given by its place in the chunk.
-fn cell(x: usize, y: usize) -> Cells { let mut c = [0; CHUNK]; c[y] = 1 << x; c }
+pub(super) fn cell(x: usize, y: usize) -> Cells { let mut c = [0; CHUNK]; c[y] = 1 << x; c }
 /// The cell on which a fine point of a chunk lies; those on the far border count for the last one.
 fn mark(m: &mut Cells, i: usize, j: usize) { m[(j / FINE).min(CHUNK - 1)] |= 1 << (i / FINE).min(CHUNK - 1); }
 
@@ -107,7 +113,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -135,6 +141,7 @@ impl Ground {
                 if what & DIRTY_SHAPE != 0 {
                     moved = true;
                     self.note(x, y, 2, MIX | LAY);
+                    if !first && self.map.water[y * w + x].abs() < 0.2 { self.note(x, y, PLUME as usize, MIX); }
                     for (r, bit) in [(3, 1u8), (9, 2)] {
                         for b in y.saturating_sub(r) / CHUNK..=(y + r).min(h - 1) / CHUNK { for a in x.saturating_sub(r) / CHUNK..=(x + r).min(w - 1) / CHUNK { shape[b * cols + a] |= bit; } }
                     }
@@ -172,7 +179,7 @@ impl Ground {
             self.todo[c] |= what;
         } }
     }
-    fn touch(&mut self, i: usize, cells: Cells, how: u8) {
+    pub(super) fn touch(&mut self, i: usize, cells: Cells, how: u8) {
         if cells == [0; CHUNK] { return; }
         self.news[i] |= how;
         let m = &mut self.marks[i];
@@ -191,7 +198,7 @@ impl Ground {
         let m = &mut self.map;
         let mut what = if first { DIRTY_SHAPE | DIRTY_GROUND | DIRTY_TREES | ROADS } else { 0 };
         let ([h, l], f, o, b) = (k.shape[i], k.flow[i], k.owner[i], &k.bytes[i]);
-        if first || (h - m.height[c]).abs() > 0.02 || (l - m.water[c]).abs() > 0.02 || f != m.flow[c] { (m.height[c], m.water[c], m.flow[c]) = (h, l, f); what |= DIRTY_SHAPE; }
+        if first || (h - m.height[c]).abs() > 0.02 || (l - m.water[c]).abs() > 0.02 || f != m.flow[c] { (m.height[c], m.water[c], m.flow[c]) = (h, l, f); what |= DIRTY_SHAPE; if f != [0, 0] { self.runs[k.index as usize] = true; } }
         if o != m.owner[c] { m.owner[c] = o; what |= DIRTY_GROUND; }
         let mut j = 0;
         let mut take = |v: &mut u8, bit: u8| {
@@ -219,6 +226,8 @@ impl Ground {
             // Where the bank falls away below the stream, the surface dives just under the ground instead of ending in a step.
             if n > 0.0 { (s / n).min(h - 0.05 - 0.14 * (near.sqrt() - 1.0)) } else { NO_WATER }
         };
+        self.drift[c] = self.pull(x as i32, y as i32);
+        let m = &self.map;
         let slope = (m.height[at(1, 0)] - m.height[at(-1, 0)]).hypot(m.height[at(0, 1)] - m.height[at(0, -1)]) * 0.5;
         // Woodland darkens the floor below and around the trees.
         let mut wood = 0.0;
@@ -238,6 +247,30 @@ impl Ground {
         new
     }
 
+    /// Current of the water in a cell. Before the mouth of a river it is what is left of the river's.
+    fn pull(&self, x: i32, y: i32) -> [f32; 2] {
+        let m = &self.map;
+        let c = y as usize * m.w + x as usize;
+        let own = m.flow[c].map(|v| v as f32);
+        if m.water[c] != 0.0 || own != [0.0; 2] { return own; }
+        let side = CHUNK as i32;
+        let near = |v: i32, most: usize| (v - PLUME).max(0) / side..=((v + PLUME) / side).min(most as i32 - 1);
+        if !near(y, self.rows()).any(|b| near(x, self.cols()).any(|a| self.runs[b as usize * self.cols() + a as usize])) { return own; }
+        let (mut best, mut out) = (0.0, own);
+        for dy in -PLUME..=PLUME { for dx in -PLUME..=PLUME {
+            let far = (dx * dx + dy * dy) as f32;
+            let (a, b) = (x - dx, y - dy);
+            if far >= (PLUME * PLUME) as f32 || a < 0 || b < 0 || a >= m.w as i32 || b >= m.h as i32 { continue; }
+            let n = b as usize * m.w + a as usize;
+            // Only a river that has come down to the sea; one behind a dam or a spit of land lies higher.
+            if m.flow[n] == [0, 0] || !(-0.2..0.2).contains(&m.water[n]) { continue; }
+            let f = vec2(m.flow[n][0] as f32, m.flow[n][1] as f32);
+            let ahead = vec2(dx as f32, dy as f32).dot(f) / (far.sqrt() * f.length());
+            let k = (1.0 - far.sqrt() / PLUME as f32).powi(2) * (0.30 + 0.70 * smooth(-0.2, 0.7, ahead));
+            if k > best { (best, out) = (k, [f.x * k, f.y * k]); }
+        } }
+        out
+    }
     /// Smooth surface and water over one chunk. Returns the cells that look different now.
     fn raise(&mut self, cx: usize, cy: usize) -> Cells {
         let mut seen = [0; CHUNK];
@@ -255,7 +288,7 @@ impl Ground {
                 s += k * self.map.height[c];
                 rocky += k * self.mats[0][c][3] as f32;
                 if self.map.water[c] > NO_WATER { pool += k; if self.map.flow[c] != [0, 0] { run += k; } }
-                if self.level[c] > NO_WATER { let l = self.level[c]; ls += k * l; lq += k * l * l; ln += k; fx += k * self.map.flow[c][0] as f32; fy += k * self.map.flow[c][1] as f32; }
+                if self.level[c] > NO_WATER { let l = self.level[c]; ls += k * l; lq += k * l * l; ln += k; fx += k * self.drift[c][0]; fy += k * self.drift[c][1]; }
             } }
             // Bare rock is broken up into crags and ledges.
             let r = rocky / 255.0;
@@ -404,11 +437,15 @@ impl Ground {
         let (deep, q) = near.map(|(dx, dy)| { let q = mid + vec2(dx, dy) * 0.42; (self.water(q).1, q) }).into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
         (deep < BANK).then_some(q)
     }
+    /// Whether a road over this cell runs on planks. It may only cut a corner of the cell.
+    pub fn planks(&self, c: usize) -> bool { over_water(&self.map, c) || planked(&self.map, c) || self.map.road[c] != 0 && self.sunk(c) }
+    /// Whether the smoothed land lies under water in the middle of a cell: a strip between two arms of a river does.
+    fn sunk(&self, c: usize) -> bool { let (x, y) = (c % self.map.w, c / self.map.w); self.wet[(y * FINE + FINE / 2) * self.fw + x * FINE + FINE / 2][1] > 0.06 }
     /// Ground and water at one point, for several questions about it.
     #[inline]
     pub fn here(&self, p: Vec2) -> Here {
         let (land, (level, deep)) = (self.height(p), self.water(p));
-        Here { land, level, deep, deck: deep > 0.0 && self.map.on_road(p) && over_water(&self.map, self.map.cell(p)) }
+        Here { land, level, deep, deck: deep > 0.0 && self.map.on_road(p) && self.planks(self.map.cell(p)) }
     }
     /// Where feet or keels rest: ground, water or the deck of a bridge.
     pub fn surface(&self, p: Vec2) -> f32 { self.here(p).surface() }

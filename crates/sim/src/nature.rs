@@ -9,6 +9,9 @@ use crate::util::*;
 use crate::world::World;
 use glam::{Vec2, vec2};
 
+/// Animals drink and wade no deeper than this.
+const KNEE: f32 = 0.22;
+
 impl World {
     // ---- weather -----------------------------------------------------------------------------------------
 
@@ -394,6 +397,8 @@ impl World {
 
     // ---- plants and soil ---------------------------------------------------------------------------------
 
+    /// Whether a road goes no farther than this.
+    fn road_ends(&self, c: usize) -> bool { self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).count() < 2 }
     /// Visits every cell four times a year, one strip per tick.
     pub(crate) fn ecology_step(&mut self) {
         const PARTS: usize = 150;
@@ -412,7 +417,11 @@ impl World {
                 // Fords are forgotten when nobody wades there any more.
                 let wear = self.map.wear[c];
                 if wear > 0 && self.map.road[c] == 0 { self.map.wear[c] = wear.saturating_sub(self.rng.round(0.6 + wear as f32 * 0.045) as u8); }
-                if self.map.road[c] != 0 && crate::bridge::over_water(&self.map, c) && self.rng.chance(0.10) { self.mind_bridge(c); }
+                if self.map.road[c] != 0 && self.rng.chance(0.10) {
+                    if crate::bridge::over_water(&self.map, c) { self.mind_bridge(c); }
+                    // A street may lead through the shallows, but not into them.
+                    else if self.road_ends(c) { self.map.road[c] = 0; self.map.mark(c, DIRTY_GROUND); }
+                }
                 continue;
             }
             let wear = self.map.wear[c];
@@ -424,8 +433,13 @@ impl World {
                 if self.map.road[c] == 1 && self.map.wear[c] < 18 && self.rng.chance(0.20) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
                 if (wear / 16) != (self.map.wear[c] / 16) { dirty |= DIRTY_GROUND; }
             }
-            // Paved roads that nobody uses any more fall apart as well, only slower. Bridges stand.
-            else if self.map.road[c] != 0 && self.rng.chance(if self.map.road[c] == 1 { 0.10 } else { 0.012 }) { self.map.road[c] -= 1; dirty |= DIRTY_GROUND; }
+            // A road that nobody uses any more breaks somewhere, and grass creeps over it from the break and from its ends. So it
+            // goes as a whole instead of lying about in scraps for decades.
+            if self.map.road[c] != 0 && wear < 12 {
+                let k = if self.road_ends(c) { if wear == 0 { 0.9 } else { 0.3 } } else if wear == 0 { 0.002 } else { 0.0 };
+                if k > 0.0 && self.rng.chance(k) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
+            }
+            if self.map.road[c] != 0 && wear > 30 && self.map.neighbors8(c).any(|n| self.map.road[n] == 0 && crate::bridge::over_water(&self.map, n)) && self.rng.chance(0.08) { self.join_banks(c); }
             // Of ways side by side the least used one goes. Slabs that lie alone are carried off.
             if self.map.road[c] != 0 && self.rng.chance(0.4) {
                 if streets::needless(&self.map, c) { self.map.road[c] = 0; dirty |= DIRTY_GROUND; }
@@ -476,15 +490,45 @@ impl World {
             }
         } else if t > 5.0 && blight < 120.0 && self.rng.chance(0.0009) { self.sprout(c, 1.0); }
     }
+    /// Whether a sapling can take root there.
+    fn soil(&self, c: usize) -> bool {
+        self.map.tree[c] == 0 && self.map.occ[c] == 0 && self.map.road[c] == 0 && self.map.crop[c] == 0 && self.map.wear[c] <= 60 && !self.map.is_water(c) && self.map.scorch[c] <= 150 && self.map.flood[c] <= 0.1
+    }
     /// Plants a sapling if the place suits it. `luck` above 1 overrides the natural density.
     pub fn sprout(&mut self, c: usize, luck: f32) -> bool {
-        if self.map.tree[c] != 0 || self.map.occ[c] != 0 || self.map.road[c] != 0 || self.map.crop[c] != 0 || self.map.wear[c] > 60 || self.map.is_water(c) || self.map.scorch[c] > 150 || self.map.flood[c] > 0.1 { return false; }
+        if !self.soil(c) { return false; }
         let (kind, cover) = self.map.natural_tree(c);
         if kind == Tree::None || !self.rng.chance(cover * luck) { return false; }
         self.map.tree[c] = kind as u8;
         self.map.tree_size[c] = 12;
         self.map.mark(c, DIRTY_TREES);
         true
+    }
+    /// Where a forester of this town would plant: open ground around it, best beside a young wood.
+    pub(crate) fn clearing(&mut self, town: Id) -> Option<usize> {
+        let (pos, radius) = { let t = &self.towns[town]; (t.pos, t.radius) };
+        let mut best: Option<(f32, usize)> = None;
+        for _ in 0..18 {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let p = pos + vec2(m::cos(a), m::sin(a)) * (radius * self.rng.range(0.75, 1.0) + self.rng.range(0.0, 13.0));
+            if !self.map.inside(p) { continue; }
+            let c = self.map.cell(p);
+            if !self.soil(c) || self.map.rad[c] > 60 || self.map.owner[c] != 0 && self.map.owner[c] as usize != town.slot() || self.map.natural_tree(c).0 == Tree::None || self.map.slope(c) > 0.8 { continue; }
+            let near = self.map.disc(p, 3.0).into_iter().filter(|&(n, _)| self.map.tree[n] != 0 && self.map.tree[n] != Tree::Dead as u8).count();
+            let v = near.min(9) as f32 - p.distance(pos) * 0.05;
+            if best.is_none_or(|b| v > b.0) { best = Some((v, c)); }
+        }
+        best.map(|b| b.1)
+    }
+    /// Sets a few saplings around a place, denser than they would come by themselves.
+    pub(crate) fn plant_wood(&mut self, at: usize) {
+        for (c, _) in self.map.disc(self.map.center(at), 1.8) {
+            if !self.soil(c) || !self.rng.chance(0.45) { continue; }
+            let kind = self.map.natural_tree(c).0;
+            if kind == Tree::None { continue; }
+            self.map.tree[c] = kind as u8; self.map.tree_size[c] = 12;
+            self.map.mark(c, DIRTY_TREES);
+        }
     }
 
     // ---- animals -----------------------------------------------------------------------------------------
@@ -536,7 +580,9 @@ impl World {
                 let dir = d / l;
                 let p = a.pos + dir * v.min(l);
                 let c = self.map.cell(p);
-                if !self.map.inside(p) || self.map.depth(c) > 0.55 || self.map.occ[c] != 0 { a.goal = a.pos; }
+                // Up to the knees. Deeper only when they flee or stand there already.
+                let most = if a.run || self.map.depth(self.map.cell(a.pos)) > KNEE { 0.55 } else { KNEE };
+                if !self.map.inside(p) || self.map.depth(c) > most || self.map.occ[c] != 0 { a.goal = a.pos; }
                 else { a.pos = p; a.dir = dir; a.act = if a.run { Act::Run } else { Act::Walk }; }
             } else if a.act != Act::Graze { a.act = if a.food < 0.95 && !a.kind.hunter() { Act::Graze } else { Act::Stand }; }
             if now >= a.until { think.push(slot); }
@@ -630,7 +676,7 @@ impl World {
     /// Whether an animal can walk there in a straight line.
     fn open_way(&self, a: Vec2, b: Vec2) -> bool {
         let n = (a.distance(b) / 0.8).ceil().max(1.0) as i32;
-        (1..=n).all(|i| { let p = a.lerp(b, i as f32 / n as f32); self.map.inside(p) && { let c = self.map.cell(p); self.map.depth(c) < 0.5 && self.map.occ[c] == 0 } })
+        (1..=n).all(|i| { let p = a.lerp(b, i as f32 / n as f32); self.map.inside(p) && { let c = self.map.cell(p); self.map.depth(c) <= KNEE && self.map.occ[c] == 0 } })
     }
     fn part_herd(&mut self, pos: Vec2, herd: u32) -> bool {
         let mut best = (90.0, Vec2::ZERO);

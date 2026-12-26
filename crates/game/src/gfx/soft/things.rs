@@ -307,7 +307,8 @@ impl Sun<'_> {
         // Parts smaller than a point or two of the window only flicker.
         let n = m.sizes.partition_point(|s| s * size * self.view.fine > 1.9).max(m.sizes.partition_point(|s| *s >= m.sizes[0] * 0.999));
         let at = Vec3::from_array(k.pos);
-        let turn = Affine3A::from_cols(vec3a(k.rot[0], 0.0, k.rot[1]), Vec3A::Y, vec3a(-k.rot[1], 0.0, k.rot[0]), Vec3A::from(at));
+        let [cs, sn] = k.heading();
+        let turn = Affine3A::from_cols(vec3a(cs, 0.0, sn), Vec3A::Y, vec3a(-sn, 0.0, cs), Vec3A::from(at));
         let slant = Affine3A::from_cols(vec3a(k.rot[0], k.lean(), k.rot[1]), turn.matrix3.y_axis, turn.matrix3.z_axis, turn.translation);
         let world = slant * Affine3A::from_scale(Vec3::splat(k.scale));
         let clip: Mat4 = self.view.vp * Mat4::from(world);
@@ -385,7 +386,8 @@ impl Sun<'_> {
             if mt == mat::HAIR as usize && flags & fl::OLD != 0 { col = vec3a(0.52, 0.51, 0.49); }
             if d.soot > 0.0 { col = mix(col, vec3a(0.022, 0.019, 0.017), d.soot * 0.78); }
             if flags & fl::RUIN != 0 { col = mix(col, vec3a(0.085, 0.115, 0.035), smooth(0.05, 0.75, ny) * 0.6); }
-            if d.snow > 0.0 && mt != 2 && mt != 4 { col = mix(col, vec3a(0.86, 0.90, 0.95), d.snow * smooth(0.25, 0.70, ny)); }
+            // Leaves that stay all winter hold little of it: a crown white all over looks like a boulder.
+            if d.snow > 0.0 && mt != 2 && mt != 4 { col = mix(col, vec3a(0.86, 0.90, 0.95), d.snow * smooth(0.25, 0.70, ny) * if mt == mat::EVER as usize { 0.50 } else { 1.0 }); }
             let ao = m.ao[i];
             let h = ny * 0.5 + 0.5;
             let sun = d.sun * (spot.sun[0] + (spot.sun[1] - spot.sun[0]) * (p.y.min(cut) * d.rise).clamp(0.0, 1.0));
@@ -418,7 +420,7 @@ impl Sun<'_> {
                         let d = DENSITY[w as usize];
                         let s = [1.0, 0.5, 0.25, 0.125][l];
                         // Snow lies over tiles and thatch.
-                        let deep = if k_snow == 0 { 0 } else { let i = t[0] as usize; ((k_snow as f32 / 255.0 * smooth(0.25, 0.70, m.nrm[i].dot(bones[m.joint[i] as usize].up)) * 3.0) as usize).min(2) };
+                        let deep = if k_snow == 0 || m.mat[t[0] as usize] == mat::EVER { 0 } else { let i = t[0] as usize; ((k_snow as f32 / 255.0 * smooth(0.25, 0.70, m.nrm[i].dot(bones[m.joint[i] as usize].up)) * 3.0) as usize).min(2) };
                         ((w as usize + deep * PATTERNS) as u8, l as u8, t.map(|i| { let q = m.uv[i as usize]; [(q[0] * d[0] + shift[0]) * s, (q[1] * d[1] + shift[1]) * s] }))
                     }
                 }

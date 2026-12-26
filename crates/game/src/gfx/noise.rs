@@ -33,7 +33,7 @@ pub const SHEET: usize = 512;
 pub const CELL: usize = SHEET / 4;
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pic { Glow, Smoke, Flame, Spark, Ring, Drop, Flake, Cloud, Smoke2, Cloud2, Star, Shadow, Splash, Leaf, Mist, Dust }
+pub enum Pic { Glow, Smoke, Flame, Spark, Ring, Foam, Flake, Cloud, Smoke2, Cloud2, Star, Shadow, Splash, Leaf, Mist, Dust }
 
 /// How dark a soft shadow is at a share `r` of the way from its middle to its edge.
 pub fn blot(r: f32) -> f32 { smooth(1.0, 0.15, r) * 0.75 }
@@ -52,7 +52,13 @@ pub fn sheet() -> Vec<[u8; 4]> {
                 2 => { let w = 0.52 * smooth(-1.0, 0.25, v) * smooth(1.05, 0.55, v) + 0.03; let n = fbm(u * 0.5 + 0.5, v * 0.5 + 0.5, 5, 3, 19) - 0.5; (smooth(1.0, 0.15, (u + n * 0.45 * (1.0 - v)).abs() / w) * smooth(1.0, 0.7, v), 0.72 + 0.28 * smooth(-0.4, 0.8, v)) }
                 3 => (smooth(1.0, 0.0, u.abs() * 1.3) * smooth(1.0, 0.2, v.abs()), 1.0),
                 4 => (smooth(0.16, 0.0, (r - 0.80).abs()), 1.0),
-                5 => (smooth(1.0, 0.2, u.abs() * 1.3) * smooth(-1.0, 0.9, -v) * smooth(1.0, 0.85, v.abs()), 1.0),
+                // Water beaten white: threads drawn out along the current, with holes between them, not a cloud.
+                5 => {
+                    let (x, y) = (u * 0.5 + 0.5, v * 0.5 + 0.5);
+                    let bend = (fbm(x, y, 3, 2, 219) - 0.5) * 0.22;
+                    let (n, thread) = (fbm(x, y, 4, 3, 211), fbm(x + bend, y * 0.30, 9, 3, 223));
+                    (sat(smooth(0.47, 0.68, thread) * 0.95 + smooth(0.62, 0.80, n) * 0.35) * smooth(0.96, 0.25, r + (n - 0.5) * 0.9) * edge, 1.0)
+                }
                 6 => { let s = ((a * 3.0).cos().abs()).powf(6.0); (smooth(0.9, 0.2, r) * (0.35 + 0.65 * s), 1.0) }
                 10 => { let s = (0.05 / (u.abs() + 0.02)).min(1.0) * (1.0 - v.abs()).max(0.0) + (0.05 / (v.abs() + 0.02)).min(1.0) * (1.0 - u.abs()).max(0.0); ((s * 0.5 + (1.0 - r).max(0.0).powi(4)) * edge, 1.0) }
                 11 => (blot(r), 0.0),

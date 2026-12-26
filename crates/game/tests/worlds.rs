@@ -14,7 +14,7 @@ impl Table {
         Table { stage, canvas, paint: Paint::new(), link: Link::start(), last: Instant::now() }
     }
     fn begin(&mut self, seed: u64, size: u16) {
-        self.link.send(Cmd::New(Box::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, ..Default::default() })));
+        self.link.send(Cmd::New(Box::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, ..Default::default() }), 0));
         loop { if let Note::Ready { era, w, h, cfg, .. } = self.link.notes.recv_timeout(Duration::from_secs(60)).unwrap() { self.stage.open(era, w, h, *cfg); self.canvas.reset(); return; } }
     }
     /// One picture, made just as the game makes it: the time that has really passed counts, however slow the computer is.

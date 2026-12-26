@@ -12,6 +12,32 @@
 - When a graphics card silently throws a picture away, as Metal may do, the game notices and opens the card again instead of
   showing a black window. / Gdy karta graficzna po cichu odrzuci obraz, co na macOS się zdarza, gra to zauważa i otwiera kartę
   od nowa, zamiast pokazywać czarne okno.
+- Town walls run as one line round every bend, from tower to tower. / Mury miast biegną na zakrętach jedną linią, od wieży do
+  wieży.
+- Bridges are one step wide and join two real banks; a road nobody uses any more goes as a whole instead of in scraps. / Mosty
+  są wąskie i łączą dwa prawdziwe brzegi, a nieużywana droga znika w całości, a nie po kawałku.
+- In battle men no longer stand inside each other, and every banner is carried by somebody. Nobody is drawn inside a wall or
+  beside the railing of a bridge. / W bitwie ludzie nie stoją już jeden w drugim, a każdą chorągiew ktoś niesie. Nikogo nie
+  widać w ścianie domu ani za poręczą mostu.
+- A new world can begin with the first camp fires, or after 50 or 100 years that pass behind the curtain. The first decades are
+  livelier: more towns, first raids, daughters that choose a head of their own. / Nowy świat może zacząć się od pierwszych
+  ognisk albo po 50 lub 100 latach, które mijają za kurtyną. Pierwsze dziesięciolecia są żywsze: więcej osad, wcześniejsze
+  wyprawy i osady, które wybierają własną głowę.
+- In autumn the whole village goes out to bring in the harvest. / Jesienią do żniw wychodzi cała osada.
+- Foresters plant new woods where the axe has been everywhere. / Leśnicy sadzą nowe lasy tam, gdzie wszystko wycięto.
+- The seat of a state moves to its greatest town when the old one is left empty. / Stolica przenosi się do największego miasta,
+  gdy stara pustoszeje.
+- Names of states no longer sound alike, and none of them is nearly black on the map. / Nazwy państw nie są już do siebie
+  podobne i żadne nie jest na mapie prawie czarne.
+- From very near, rivers carry threads of foam round worn boulders, rain and willows are finer, and snow lies on evergreen
+  trees. / Z bardzo bliska rzeka niesie nitki piany wokół obłych głazów, deszcz i wierzby są delikatniejsze, a na drzewach
+  iglastych leży śnieg.
+- Fleets no longer sail in a grid of identical ships: old ones sail beside new ones, each with its own wake and smoke. / Floty
+  nie płyną już w równej siatce jednakowych statków: stare żaglowce płyną obok parowców, a każdy ciągnie własny kilwater i dym.
+- Houses stand on dry ground with all four corners, and animals wade no deeper than their knees. / Domy stoją na suchym gruncie
+  wszystkimi czterema rogami, a zwierzęta wchodzą do wody najwyżej po kolana.
+- The note on a power tells how to use it. The game explains why the interface goes away when the camera starts to look around by
+  itself. / Opis mocy mówi, jak jej użyć. Gra wyjaśnia, dlaczego znikają przyciski, gdy kamera zaczyna rozglądać się sama.
 
 ## 0.9.0-beta.5
 

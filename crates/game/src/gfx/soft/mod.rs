@@ -266,7 +266,7 @@ impl Soft {
                             let vis = if house || round {
                                 let low = real + Vec3::Y * (model.height * 0.30);
                                 let foot = if round { land.sun(low + aside * (model.radius * k.scale + gap)) } else {
-                                    let [(a, wa), (b, wb)] = model.fronts(k.rot, k.scale, aside, gap);
+                                    let [(a, wa), (b, wb)] = model.fronts(k.heading(), k.scale, aside, gap);
                                     (land.sun(low + a) * wa + land.sun(low + b) * wb) / (wa + wb)
                                 };
                                 [foot, land.sun(real + Vec3::Y * (model.height * k.scale.max(1.0) * 1.03))]
@@ -573,7 +573,7 @@ fn casters<'a>(casts: &'a [OnceLock<Cast>], sorts: &'a [Sort], scene: &'a Scene)
                             else if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, tall, *sharp, bare); }
                         }
                         Cast::Solid(_) if s.last() => {}
-                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * k.rot[1], p.y.min(top) + p.x * k.lean(), p.x * k.rot[1] + p.z * k.rot[0]) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
+                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let [cs, sn] = k.heading(); let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * sn, p.y.min(top) + p.x * k.lean(), p.x * k.rot[1] + p.z * cs) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
                         Cast::None => {}
                     }
                 }

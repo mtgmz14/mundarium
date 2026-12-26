@@ -118,11 +118,15 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
     let (mut all, mut gone, mut fresh, mut later) = (0, 0, 0, 0);
     for seed in [5, 7, 9, 11, 13, 15, 16, 17, 19, 21, 23, 25] {
         let (mut w, id, p) = settled(seed, 14);
-        let n = w.towns[id].buildings.len();
+        // Four pegs in the ground are no house yet.
+        let houses: Vec<Id> = w.towns[id].buildings.iter().copied().filter(|&b| w.buildings[b].done > 0.3).collect();
+        let n = houses.len();
         let before = w.map.height.clone();
         w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
         run(&mut w, 200);
-        let left = w.towns.get(id).map_or(0, |t| t.buildings.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count());
+        // Herders whose great tent has come down pack up the others and move on. What they take along is not lost.
+        if w.towns.get(id).is_none_or(|t| t.moving) { continue; }
+        let left = houses.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count();
         let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
         assert!(moved > 20, "only {moved} cells moved");
         // Every house is accounted for: written down with the earthquake, or still being counted, as when a fire has started.
@@ -163,12 +167,16 @@ fn a_fire_that_goes_out_has_a_reason() {
 #[test]
 fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     let (mut idle, mut all) = (0, 0);
-    let (mut stood, mut left) = (0, 0);
-    for seed in [16, 21, 9] {
+    let (mut stood, mut left, mut towns) = (0, 0, 0);
+    for seed in [16, 21, 9, 11, 13, 15, 17] {
+        if towns == 3 { break; }
         let (mut w, id, p) = settled(seed, 70);
         // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
         let stand = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && b.pos.distance(p) < 15.0).count();
         let houses = stand(&w);
+        // Of ten houses three ruins tell nothing. Three proper towns are enough.
+        if houses < 20 { continue; }
+        towns += 1;
         let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
         let before = near(&w, 15.0);
         w.cast(Power::Atom, p, p, 0).unwrap();
@@ -194,7 +202,7 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         }
         println!("{idle} of {all} idle in the crater so far");
     }
-    assert!(left * 3 >= stood, "{left} ruins of {stood} buildings in all");
+    assert!(towns == 3 && left * 3 >= stood, "{left} ruins of {stood} buildings in {towns} towns");
     assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }
 #[test]

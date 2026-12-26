@@ -1,6 +1,6 @@
 //! Whole worlds left to themselves: do people really live, trade, quarrel and differ from each other?
 use glam::{Vec2, vec2};
-use mundarium_sim::{culture::*, map::*, model::*, util::{Id, m}, world::*};
+use mundarium_sim::{culture::*, map::*, model::*, util::{Id, m}, view::*, world::*};
 
 fn world(seed: u64, size: u16, tribes: [u8; 4]) -> World { World::new(WorldCfg { map: MapCfg { seed, size, ..Default::default() }, tribes, disasters: 0, ..Default::default() }) }
 fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.clear(); } }
@@ -252,6 +252,47 @@ fn a_crew_lands_together() {
     assert!(slow == 0, "{slow} men stay in deep water after a landing");
 }
 
+/// A troop at war stays a troop: its men do not stand on each other's feet, its banner is always in somebody's hand, and
+/// nobody in the picture is stuck in the wall of a house.
+#[test]
+fn a_troop_keeps_its_order() {
+    let mut w = world(9, 256, [3; 4]);
+    run(&mut w, 60);
+    let mut frame = Frame::default();
+    let (mut men, mut tight, mut seen, mut stuck, mut banners, mut battles) = (0, 0, 0, 0, 0, 0);
+    for t in 0..6 * YEAR {
+        if t % YEAR == 0 {
+            // Everybody against everybody, year after year.
+            let all: Vec<Id> = w.states.iter().map(|s| s.0).collect();
+            for (i, &a) in all.iter().enumerate() { for &b in &all[i + 1..] { if !w.at_war(a, b) { w.declare(a, b, mundarium_sim::chronicle::Cause::Discord); } } }
+        }
+        w.tick();
+        w.fx.clear();
+        if t % 5 != 0 { continue; }
+        w.frame(Focus::None, 0, &mut frame);
+        for (_, p) in w.parties.iter().filter(|(_, p)| !p.afloat && p.mustered && matches!(p.errand, Errand::Conquer | Errand::Raid | Errand::Defend)) {
+            battles += (p.fighting > 0) as u32;
+            let at: Vec<(Id, Vec2)> = p.men.iter().filter_map(|&m| w.people.get(m).map(|q| (m, q))).filter(|(_, q)| !q.inside && matches!(q.plan, Plan::Party | Plan::Fight) && q.pos.distance(p.pos) < 12.0).map(|(m, q)| (m, q.pos)).collect();
+            men += at.len();
+            tight += at.iter().enumerate().filter(|(i, a)| at.iter().enumerate().any(|(j, b)| j != *i && b.1.distance(a.1) < 0.16)).count();
+            let held = frame.people.iter().filter(|q| q.flags & pf::BEARER != 0 && at.iter().any(|m| m.0 == q.id)).count();
+            assert!(at.is_empty() || (1..=4).contains(&held), "{held} banners over {} men", at.len());
+            banners += held;
+        }
+        for q in &frame.people {
+            seen += 1;
+            stuck += frame.buildings.iter().filter(|b| b.ruin == 0 && b.done >= 1.0 && b.pos.distance_squared(q.pos) < 4.0).any(|b| b.kind.walls().is_some_and(|(ahead, half)| {
+                let (front, d) = (vec2(m::cos(b.angle), m::sin(b.angle)), q.pos - b.pos);
+                (d.dot(front) - ahead).abs() < half.x - 0.05 && d.dot(front.perp()).abs() < half.y - 0.05
+            })) as usize;
+        }
+    }
+    println!("{men} men in {battles} moments of battle, {banners} banners; {tight} on somebody's feet; {stuck} of {seen} in a wall");
+    assert!(men > 2000 && battles > 50, "{men} men, {battles} moments of battle");
+    assert!(tight * 100 < men * 9, "{tight} of {men} men stand on somebody's feet");
+    assert!(stuck * 1000 < seen, "{stuck} of {seen} people stand in a wall");
+}
+
 /// Places between two neighbouring pieces of a town's wall where anybody could walk in: dry and without a house.
 fn breaches(w: &World, town: Id) -> (usize, usize) {
     let t = &w.towns[town];
@@ -425,4 +466,106 @@ fn a_lost_hall_is_built_again() {
     w.remove_building(old);
     let years = (1..=15).find(|_| { run(&mut w, 1); hall(&w, id).is_some_and(|b| w.buildings[b].ready() && dry(&w, b)) });
     assert!(years.is_some(), "fifteen years later {} still has no hall", w.towns[id].name);
+}
+
+/// Nobody rules for ever from a place that its people have left.
+#[test]
+fn the_seat_follows_the_people() {
+    let mut w = world(2, 256, [1; 4]);
+    run(&mut w, 70);
+    let (state, small, big) = w.states.iter().filter_map(|(id, s)| {
+        let mut t: Vec<Id> = s.towns.clone();
+        t.sort_by_key(|t| w.towns[*t].people.len());
+        (t.len() > 1 && w.towns[*t.last()?].people.len() > 40).then(|| (id, t[0], *t.last().unwrap()))
+    }).max_by_key(|x| w.towns[x.2].people.len()).expect("no state with two towns");
+    // Hardly anybody is left in the old seat.
+    w.states[state].capital = small;
+    for p in w.towns[small].people.clone().into_iter().skip(5) { w.kill(p, mundarium_sim::chronicle::Fate::Age); }
+    let mut left = 0;
+    while w.states.get(state).is_some_and(|s| s.capital == small) && w.towns.has(small) && left < 12 { run(&mut w, 1); left += 1; }
+    assert!(left < 12, "five people still rule over {}", w.towns[big].people.len());
+    let Some(s) = w.states.get(state) else { return };
+    assert!(w.towns[s.capital].people.len() > 20, "the new seat is no better");
+}
+
+/// Where the axe has been everywhere, a wood grows again: from the second age on people plant one.
+#[test]
+fn foresters_bring_the_wood_back() {
+    let (mut before, mut after, mut wood) = (0, 0, vec![]);
+    for seed in [2, 5] {
+        let mut w = world(seed, 256, [1; 4]);
+        run(&mut w, 110);
+        let mut towns: Vec<Id> = w.towns.iter().filter(|(_, t)| t.epoch >= 1 && t.people.len() > 40).map(|t| t.0).collect();
+        towns.sort_by_key(|t| std::cmp::Reverse(w.towns[*t].people.len()));
+        let town = *towns.first().expect("no great town");
+        let (pos, r) = (w.towns[town].pos, w.towns[town].radius + 14.0);
+        let near = w.map.disc(pos, r);
+        for &(c, _) in &near { w.map.tree[c] = 0; w.map.tree_size[c] = 0; }
+        run(&mut w, 4);
+        before += near.iter().filter(|(c, _)| w.map.tree[*c] != 0).count();
+        run(&mut w, 26);
+        after += near.iter().filter(|(c, _)| w.map.tree[*c] != 0).count();
+        if let Some(t) = w.towns.get(town) { wood.push(t.stock[1]); }
+    }
+    println!("{before} trees after four years, {after} after thirty; wood {wood:?}");
+    assert!(after > 300, "only {after} trees after thirty years");
+}
+
+/// In the first ages a daughter far from home soon has a head of her own, and the chronicle tells of it.
+#[test]
+fn daughters_go_their_own_way() {
+    let (mut parted, mut towns, mut states) = (0, 0, 0);
+    for seed in 1..=5 {
+        let mut w = world(seed, 320, [1; 4]);
+        run(&mut w, 60);
+        parted += w.chronicle.entries.iter().filter(|e| matches!(e.fact, mundarium_sim::chronicle::Fact::Seceded { .. })).count();
+        towns += w.towns.len(); states += w.states.len();
+        for (id, s) in w.states.iter() { assert!(s.towns.contains(&s.capital) && s.towns.iter().all(|t| w.towns[*t].state == id), "a state in disorder"); }
+    }
+    println!("{parted} daughters went their own way; {towns} towns in {states} states");
+    assert!(parted >= 3, "{parted} in five worlds");
+    assert!(states * 4 > towns && towns > states * 5 / 4, "{towns} towns in {states} states");
+}
+
+/// Everybody can tell the states of a world apart by their names.
+#[test]
+fn no_two_states_sound_alike() {
+    let (mut pairs, mut close) = (0, 0);
+    for seed in 1..=4 {
+        let mut w = world(seed, 256, [2; 4]);
+        for _ in 0..6 {
+            run(&mut w, 20);
+            let names: Vec<&str> = w.states.iter().map(|(_, s)| s.name.as_str()).collect();
+            for (i, a) in names.iter().enumerate() { for b in &names[i + 1..] { pairs += 1; let k = alike(a, b); assert!(k < 3, "two states called {a}"); close += (k == 2) as usize; } }
+        }
+    }
+    println!("{close} of {pairs} pairs of states sound alike");
+    assert!(pairs > 200 && close * 200 <= pairs, "{close} of {pairs} pairs of states sound alike");
+}
+
+/// A house stands on dry ground with all its corners, and apart from the wall of the town; animals drink from the bank.
+#[test]
+fn everything_stands_where_it_can() {
+    let (mut wet, mut leaning, mut houses, mut deep, mut beasts) = (0, 0, 0, 0, 0);
+    for (seed, shape) in [(3, Shape::Highlands), (4, Shape::InnerSea), (6, Shape::Archipelago)] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, tribes: [2; 4], disasters: 0, ..Default::default() });
+        for _ in 0..12 {
+            run(&mut w, 10);
+            deep += w.beasts.iter().filter(|(_, a)| !a.run && w.map.depth(w.map.cell(a.pos)) > 0.3).count();
+            beasts += w.beasts.len();
+        }
+        // Towers of the town wall may rise from a river: the ring has to close.
+        for (_, b) in w.buildings.iter().filter(|(_, b)| b.ruin == 0 && !b.kind.barrier()) {
+            let Some((ahead, half)) = b.kind.walls() else { continue };
+            let front = vec2(m::cos(b.angle), m::sin(b.angle));
+            houses += 1;
+            wet += [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)].iter().any(|&(x, z)| { let q = b.pos + front * (ahead + x * half.x) + front.perp() * (z * half.y); w.map.depth(w.map.cell(q)) > 0.25 }) as usize;
+            leaning += w.map.disc(b.pos, b.kind.half() + 0.3).iter().any(|(c, _)| w.buildings.at(w.map.occ[*c] as usize).is_some_and(|o| o.kind.barrier())) as usize;
+        }
+    }
+    println!("{houses} houses, {wet} with a corner in the water, {leaning} against a wall; {deep} of {beasts} animals in deep water");
+    assert!(houses > 400 && beasts > 2000, "{houses} houses, {beasts} animals");
+    assert!(wet * 500 <= houses, "{wet} of {houses} houses stand in the water");
+    assert!(leaning * 100 <= houses, "{leaning} of {houses} houses lean against a wall");
+    assert!(deep * 100 <= beasts, "{deep} of {beasts} animals stand in deep water");
 }

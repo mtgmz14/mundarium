@@ -85,9 +85,10 @@ fn thing(v: Thing) -> ThingV {
     q.p += vec3(sin(ph), 0.0, cos(ph * 0.83)) * k + vec3(sin(ph * 3.1 + v.pos.x * 9.0), 0.0, cos(ph * 2.7 + v.pos.z * 9.0)) * k * 0.25;
   }
   q.p.y = min(q.p.y, v.rot.z / v.at.w);
-  // A piece of a wall leans with the ground: its phase says how steeply.
-  if ((v.anim.w & 64u) != 0u) { q.p.y += q.p.x * v.rot.w; }
-  let c = v.rot.x; let s = v.rot.y;
+  // A piece of a wall is stretched along its heading and leans with the ground: its phase says how steeply.
+  var long = 1.0;
+  if ((v.anim.w & 64u) != 0u) { long = max(length(v.rot.xy), 0.001); q.p.y += q.p.x * v.rot.w; q.p.x *= long; }
+  let c = v.rot.x / long; let s = v.rot.y / long;
   let l = q.p * v.at.w;
   var o: ThingV;
   o.pos = v.at.xyz + vec3(l.x * c - l.z * s, l.y, l.x * s + l.z * c);
@@ -197,7 +198,7 @@ fn dye(seed: f32) -> vec3<f32> {
   // A spruce holds as much snow near as far away, where fewer and steeper cones stand for its branches, and stays green
   // between it. Twigs without leaves hold little.
   let hold = select(0.0, mix(-0.15, -0.05, in.extra.w), mat == 8u);
-  let bare = select(1.0, 1.0 - 0.7 * g.sun_col.w, mat == 3u);
+  let bare = select(select(1.0, 0.62, mat == 15u), 1.0 - 0.7 * g.sun_col.w, mat == 3u);
   if (mat != 2u && mat != 4u) { col = mix(col, vec3(0.86, 0.90, 0.95), snow * bare * sm(0.30, 0.72, n.y + grain.r * 0.25 - 0.1 + hold)); }
   var c = lit(col, n, in.pos, ao, 1.0 - 0.72 * sm(0.05, 0.75, n.y), snow);
   let v = normalize(g.eye.xyz - in.pos);

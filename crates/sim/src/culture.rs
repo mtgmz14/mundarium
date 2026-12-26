@@ -108,13 +108,17 @@ impl Culture {
     pub fn place_name(self, seed: u32) -> String {
         let mut r = Rng::new(seed as u64 ^ 0x77aa);
         let (a, m, b): (&[&str], &[&str], &[&str]) = match self {
-            Culture::Halmar => (&["Alder", "Ash", "Bel", "Bram", "Cor", "Cress", "Dal", "Elm", "Ember", "Fal", "Hal", "Hart", "Jor", "Kes", "Lark", "Lin", "Marl", "Mel", "Nor", "Ol", "Pel", "Quill", "Ros", "Sel", "Stan", "Thorn", "Tor", "Ul", "Ves", "Wex", "Wil"], &["", "", "a", "e", "i", "en"],
+            Culture::Halmar => (&["Alder", "Ash", "Bel", "Bram", "Cor", "Cress", "Dal", "Elm", "Ember", "Fal", "Hal", "Hart", "Jor", "Kes", "Lark", "Lin", "Marl", "Mel", "Nor", "Old", "Pel", "Quill", "Ros", "Sel", "Stan", "Thorn", "Tor", "Upp", "Ves", "Wex", "Wil",
+                "Ard", "Birch", "Cald", "Dray", "East", "Gil", "Hazel", "Ivel", "Ken", "Lam", "Moss", "Nether", "Oak", "Pem", "Rush", "Sher", "Tam", "Wal", "Whit", "Yew"], &["", "", "a", "e", "i", "en"],
                 &["ford", "mar", "ton", "wick", "holm", "by", "sted", "dale", "mere", "bridge", "field", "haven", "hurst", "stow", "worth", "well"]),
-            Culture::Tazgar => (&["Ak", "Alt", "Bar", "Bek", "Chag", "Dar", "Dzun", "Erd", "Gur", "Ils", "Jal", "Kar", "Kesh", "Khur", "Kyz", "Nog", "Oi", "Or", "Qad", "Sar", "Sham", "Tab", "Tar", "Tem", "Tog", "Ul", "Ur", "Yar", "Zam"], &["", "a", "u", "o"],
+            Culture::Tazgar => (&["Akm", "Alt", "Bar", "Bek", "Chag", "Dar", "Dzun", "Erd", "Gur", "Ils", "Jal", "Kar", "Kesh", "Khur", "Kyz", "Nog", "Oir", "Ork", "Qad", "Sar", "Sham", "Tab", "Tar", "Tem", "Tog", "Ulan", "Urg", "Yar", "Zam",
+                "Arag", "Bat", "Chim", "Dash", "Elt", "Han", "Irt", "Jur", "Merk", "Nar", "Suk", "Tul", "Turg", "Us", "Zhar"], &["", "a", "u", "o"],
                 &["dai", "gan", "khot", "gur", "tash", "zar", "bulak", "tai", "bash", "kent", "kul", "mir", "sarai", "tau"]),
-            Culture::Yrven => (&["Ael", "Bryn", "Cael", "Cer", "Dyf", "Eir", "Elw", "Fael", "Fen", "Glyn", "Gwyl", "Hel", "Ilm", "Llyr", "Lor", "Myr", "Naer", "Nim", "Orl", "Oth", "Pen", "Rhos", "Sil", "Tal", "Ven", "Yth"], &["", "a", "e", "ia", "y"],
+            Culture::Yrven => (&["Ael", "Bryn", "Cael", "Cer", "Dyf", "Eir", "Elw", "Fael", "Fen", "Glyn", "Gwyl", "Hel", "Ilm", "Llyr", "Lor", "Myr", "Naer", "Nim", "Orl", "Oth", "Pen", "Rhos", "Sil", "Tal", "Ven", "Yth",
+                "Aer", "Cory", "Drys", "Esyl", "Fir", "Gael", "Ith", "Kel", "Mael", "Nant", "Oel", "Ryn", "Tyl", "Una", "Wen"], &["", "a", "e", "ia", "y"],
                 &["dwen", "lith", "mor", "ros", "thel", "vanna", "wyn", "nor", "gwen", "loth", "meth", "nael", "rhil", "saen", "veth"]),
-            Culture::Skarn => (&["Bal", "Bolm", "Brak", "Drav", "Dun", "Eld", "Fjal", "Garn", "Grim", "Ham", "Hrod", "Jarn", "Kald", "Kol", "Krag", "Lund", "Mol", "Orn", "Rand", "Rok", "Skar", "Stal", "Steg", "Thrum", "Ulv", "Vard"], &["", "", "a", "u"],
+            Culture::Skarn => (&["Bal", "Bolm", "Brak", "Drav", "Dun", "Eld", "Fjal", "Garn", "Grim", "Ham", "Hrod", "Jarn", "Kald", "Kol", "Krag", "Lund", "Mol", "Orn", "Rand", "Rok", "Skar", "Stal", "Steg", "Thrum", "Ulv", "Vard",
+                "Aln", "Bjar", "Dorn", "Eik", "Fros", "Geir", "Hvit", "Isen", "Jot", "Kvern", "Lang", "Mjor", "Odr", "Rag", "Sig", "Svar", "Tyr", "Vind"], &["", "", "a", "u"],
                 &["berg", "dal", "fast", "gard", "heim", "holt", "nir", "stad", "tind", "borg", "fell", "haug", "mark", "ness", "skog", "vik", "voll"]),
         };
         format!("{}{}{}", a[r.below(a.len())], m[r.below(m.len())], b[r.below(b.len())])

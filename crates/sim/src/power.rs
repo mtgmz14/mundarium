@@ -234,7 +234,8 @@ impl World {
             Power::Bomb => self.hazards.push(Hazard::Bomb { pos, fuse: 16, atom: false, r }),
             Power::Atom => self.hazards.push(Hazard::Bomb { pos, fuse: 34, atom: true, r }),
             Power::Lance => { let to = if to.distance(pos) > 1.0 { pos + (to - pos).clamp_length_max(46.0) } else { pos + Vec2::new(0.0, 8.0) }; self.hazards.push(Hazard::Beam { pos, to, age: 0, dead: Toll::default() }); }
-            Power::Mist => for (c, d) in self.map.disc(pos, r) { self.add_gas(c, 0.16 * smooth(r, r * 0.3, d)); },
+            // The first puff can be seen by itself; whoever holds on thickens it little by little.
+            Power::Mist => for (c, d) in self.map.disc(pos, r) { let first = self.map.gas[c] < 0.1; self.add_gas(c, if first { 0.75 } else { 0.16 } * smooth(r, r * 0.3, d)); },
         }
         Ok(())
     }

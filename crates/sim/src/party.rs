@@ -26,11 +26,16 @@ impl Arm {
     }
 }
 
+/// Closer than this nobody stands beside a comrade or before an enemy.
+const ROOM: f32 = 0.34;
+
 fn armed(e: Errand) -> bool { matches!(e, Errand::Conquer | Errand::Raid | Errand::Defend) }
+/// How many of so many warriors march side by side.
+pub(crate) fn rank(n: usize) -> usize { ((n as f32).sqrt() * 1.35).ceil().clamp(3.0, 10.0) as usize }
 /// Place in the column or battle line: forward and sideways.
 fn place(errand: Errand, i: usize, n: usize) -> Vec2 {
     if armed(errand) {
-        let w = ((n as f32).sqrt() * 1.35).ceil().clamp(3.0, 10.0) as usize;
+        let w = rank(n);
         vec2(-((i / w) as f32) * 0.68, ((i % w) as f32 - (w as f32 - 1.0) * 0.5) * 0.62)
     } else {
         vec2(-((i / 3) as f32) * 0.85 - hash01(i as i32, 1, 5) * 0.4, ((i % 3) as f32 - 1.0) * 0.8 + (hash01(i as i32, 2, 5) - 0.5) * 0.5)
@@ -214,6 +219,7 @@ impl World {
             let heavy = matches!(errand, Errand::Settle | Errand::Refuge | Errand::Move);
             self.shift(m, to, v, if heavy { Act::Carry } else { Act::Walk });
             if far < 0.12 && !moving { let q = &mut self.people[m]; q.dir = dir; q.act = Act::Stand; }
+            self.elbow(m);
         }
     }
     /// One step with the ships, or on the beach towards them.
@@ -270,6 +276,28 @@ impl World {
         q.pos = from + dir * v.min(l) * 0.5; q.act = act;
     }
 
+    /// Two in one place make room for one another, each of them half of the way.
+    fn elbow(&mut self, id: Id) {
+        let from = self.people[id].pos;
+        let mut push = Vec2::ZERO;
+        for (s, _) in self.crowd.near(from, ROOM + 0.2) {
+            if s as usize == id.slot() { continue; }
+            // Those outside a troop go about their work and give way by themselves.
+            let Some(q) = self.people.at(s as usize).filter(|q| matches!(q.plan, Plan::Party | Plan::Fight)) else { continue };
+            let d = from - q.pos;
+            let l = d.length();
+            if l >= ROOM { continue; }
+            let away = if l > 0.01 { d / l } else { let a = hash01(id.slot() as i32, s as i32, 17) * std::f32::consts::TAU; vec2(m::cos(a), m::sin(a)) };
+            push += away * (ROOM - l) * 0.5;
+        }
+        if push == Vec2::ZERO { return; }
+        let to = from + push.clamp_length_max(0.18);
+        if !self.map.inside(to) { return; }
+        let (here, there) = (self.map.cell(from), self.map.cell(to));
+        if there != here && (self.map.occ[there] != 0 && self.map.occ[here] == 0 || self.wet(to) && !self.wet(from)) { return; }
+        self.people[id].pos = to;
+    }
+
     // ---- battle ------------------------------------------------------------------------------------------
 
     fn battle(&mut self, id: Id, me: &Party, foes: &[Id]) {
@@ -300,6 +328,7 @@ impl World {
             let target = self.people.get(foe).map(|f| f.pos);
             // One can shoot from a ship, but nobody jumps into the deep to get at somebody on the beach.
             if me.afloat && self.map.depth(self.map.cell(pos)) > FORD && target.is_none_or(|t| t.distance(pos) > range * 0.95) { self.sail_with(m, berth(base, dir, i, n)); continue; }
+            self.elbow(m);
             let Some(target) = target else {
                 let o = place(me.errand, i, n);
                 self.shift(m, base + dir * (o.x + 1.0) + side * o.y, 0.13, Act::Walk);
@@ -536,6 +565,7 @@ impl World {
         self.towns[town].stock[0] += n as f32 * 7.0;
         if culture == Culture::Tazgar || self.knows(state, Tech::Herding) { let (k, kind) = match culture { Culture::Tazgar => (7, Beast::Horse), Culture::Skarn => (4, Beast::Goat), _ => (3, Beast::Cattle) }; self.spawn_herd(kind, p.pos + vec2(3.0, 2.0), k, town); self.towns[town].herd = k as u16; }
         if let Some(chief) = self.chief(town) { let year = self.year(); let q = &mut self.people[chief]; q.renown = q.renown.saturating_add(12); q.story.push((year, Life::Founded)); }
+        self.part_ways(town);
     }
 
     /// A town has fallen to an army.

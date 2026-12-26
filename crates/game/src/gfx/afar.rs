@@ -200,3 +200,21 @@ fn shrine(b: &mut Builder, k: &Kit, c: Culture) {
         _ => { b.col(k.wall2).boxy(Vec3::ZERO, vec3(1.7, 0.18, 1.7)).col(k.wall).block(vec3(-0.12, 0.18, 0.0), vec3(1.15, 1.0, 1.25), vec2(0.62, 0.66)).col(k.wall2).block(vec3(-0.12, 1.18, 0.0), vec3(0.74, 0.40, 0.84), vec2(0.5, 0.5)); }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// People keep clear of the walls the world knows of, so these have to be where the walls are drawn.
+    #[test]
+    fn walls_stand_where_people_walk_round_them() {
+        for kind in Kind::ALL {
+            for v in 0..VARIANTS as u32 {
+                let Some(p) = plan(kind, v).filter(|_| kind != Kind::Dock) else { continue };
+                let (ahead, half) = kind.walls().unwrap_or_else(|| panic!("one may walk through {kind:?}"));
+                assert!((p.at.x - ahead).abs() < 0.02, "{kind:?} stands {} ahead, not {ahead}", p.at.x);
+                assert!((p.w * 0.5 - half.x).abs() < 0.10 && (p.l * 0.5 - half.y).abs() < 0.13, "{kind:?} {v}: {} by {}, not {half}", p.w * 0.5, p.l * 0.5);
+            }
+        }
+    }
+}

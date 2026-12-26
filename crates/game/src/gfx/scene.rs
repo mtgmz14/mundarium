@@ -7,12 +7,13 @@ use super::mesh::{Mesh, bone};
 use super::models;
 use super::noise::Pic;
 use super::shells::{self, Way};
+use super::walls::{self, Walls};
 use crate::pool::{Pool, Split};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
+use mundarium_sim::bridge::over_water;
 use mundarium_sim::culture::{Culture, EPOCHS};
 use mundarium_sim::map::*;
-use mundarium_sim::bridge::over_water;
 use mundarium_sim::model::*;
 use mundarium_sim::party::{Arm, arm_of};
 use mundarium_sim::util::{Id, hash01, smooth};
@@ -49,9 +50,6 @@ fn decks(near: impl Fn(usize) -> Bank) -> u8 {
         _ => sum(&piers),
     }
 }
-/// Half the length of a piece of wall.
-const WALL: f32 = 0.52;
-
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct Inst {
@@ -68,8 +66,10 @@ pub struct Inst {
 impl Inst {
     /// How much a thing rises along its own length.
     #[inline] pub fn lean(&self) -> f32 { if self.anim[3] & fl::LEAN != 0 { self.phase } else { 0.0 } }
+    /// Cosine and sine of the heading. A piece of a wall is stretched along it, which the length of `rot` tells.
+    #[inline] pub fn heading(&self) -> [f32; 2] { if self.anim[3] & fl::LEAN == 0 { self.rot } else { let k = 1.0 / vec2(self.rot[0], self.rot[1]).length().max(1e-3); [self.rot[0] * k, self.rot[1] * k] } }
 }
-pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; /** Leans along the ground; the phase says how steeply. */ pub const LEAN: u8 = 64; }
+pub mod fl { pub const LIT: u8 = 1; pub const RUIN: u8 = 2; pub const SICK: u8 = 4; pub const GLOW: u8 = 8; pub const PICKED: u8 = 16; pub const OLD: u8 = 32; /** Reaches from joint to joint and leans along the ground; the phase says how steeply. */ pub const LEAN: u8 = 64; }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -125,7 +125,7 @@ pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: us
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding }
+pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding, Boulder }
 /// Great works are kept under this age only.
 const GREAT: u8 = 2;
 /// Where a building is found among those of its sort: the houses with all their variants first, then everything else.
@@ -167,7 +167,7 @@ impl Library {
         let ships = m.len();
         for e in 0..EPOCHS as u8 { m.push(Box::new(move || models::ship(e))); }
         let misc = m.len();
-        for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding] { m.push(Box::new(f)); }
+        for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding, models::boulder] { m.push(Box::new(f)); }
         let mut meshes: Vec<Mesh> = (0..m.len()).map(|_| Mesh::default()).collect();
         let pool = Pool::new(std::thread::available_parallelism().map_or(2, |n| n.get()).min(8));
         { let s = Split::new(&mut meshes); pool.run(m.len(), |_, i| unsafe { *s.at(i) = m[i]() }); }
@@ -225,6 +225,7 @@ pub struct Scene {
     /// Trees per chunk, rebuilt only when the chunk changes.
     trees: Vec<(u32, Vec<(u8, u8, Inst)>)>,
     bridges: Vec<Vec<(Misc, Inst)>>,
+    walls: Walls,
     /// What can be seen of every chunk, see `seen`.
     open: Vec<u8>,
     pub lamps: Lamps,
@@ -296,20 +297,20 @@ impl Scene {
     pub fn build(&mut self, s: &Shot, fx: &super::fx::Fx, pool: Option<&Pool>) {
         self.survey(s);
         follow(&mut self.fleets, &s.frame.parties, s.clock);
-        let Scene { lists, sprites, trees, bridges, open, lamps, cloud, drawn, parts, fleets } = self;
+        let Scene { lists, sprites, trees, bridges, walls, open, lamps, cloud, drawn, parts, fleets } = self;
         for p in parts.iter_mut() { p.lists.resize_with(s.lib.meshes.len(), Vec::new); p.sprites.clear(); p.drawn = Stats::default(); }
         // The first part has most of the things, so they stay where it puts them.
         std::mem::swap(lists, &mut parts[0].lists);
         std::mem::swap(sprites, &mut parts[0].sprites);
         let [a, b, c, d] = parts;
         let (mut glows, mut glints) = (std::mem::take(&mut lamps.glows), std::mem::take(&mut lamps.glints));
-        let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges)), Mutex::new((&mut *b, &mut *lamps)), Mutex::new(&mut *c), Mutex::new((&mut *d, &mut glows, &mut glints, cloud)));
+        let (a, b, c, d) = (Mutex::new((&mut *a, trees, bridges, walls)), Mutex::new((&mut *b, &mut *lamps)), Mutex::new(&mut *c), Mutex::new((&mut *d, &mut glows, &mut glints, cloud)));
         let (open, fleets) = (&open[..], &fleets[..]);
         let people = &s.frame.people[..];
         // Animals are quicker to place than people.
         let half = people.len() / 2 + s.frame.beasts.len().min(people.len()) / 8;
         let job = |k: usize| match k {
-            0 => { let (part, trees, bridges) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); part.houses(s, open); }
+            0 => { let (part, trees, bridges, walls) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); walls.follow(&s.frame.buildings); part.houses(s, open, walls); }
             1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, s.env, s.alpha, open, s.view.fine <= 1.0); }
             2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); }
             _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
@@ -401,11 +402,16 @@ impl Part {
                 list.push((t, (r(5) * 3.0) as u8, Inst { pos: [p.x, g.height(p) - 0.03, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (r(6) * 255.0) as u8, 0], extra: [0, (r(7) * 255.0) as u8, 0, 0] }));
             }
             if g.map.road[c] > 0 {
-                let wet = |c: usize| over_water(&g.map, c);
+                let wet = |c: usize| g.planks(c);
                 let high = |c: usize| g.level[c].max(g.map.water[c]) + 0.16;
                 let mut put = |m: Misc, dx: f32, dy: f32, y0: f32| bridges.push((m, Inst { pos: [x as f32 + 0.5 + dx * 0.5, y0, y as f32 + 0.5 + dy * 0.5], scale: 1.0, rot: if m == Misc::Pier { [1.0, 0.0] } else { let l = dx.hypot(dy); [dx / l, dy / l] }, cut: 1e6, phase: 0.0, tint: [255, 255, 255, 0], anim: [0, 0, (hash01(x as i32, y as i32, 9) * 255.0) as u8, 0], extra: [0; 4] }));
+                let near = |k: usize| g.map.idx(x as i32 + RING[k].0, y as i32 + RING[k].1);
+                // A road that crosses a stream from corner to corner never touches a wet cell, and still nobody gets over dry-shod.
+                if !wet(c) { for k in [1, 3] {
+                    let water = |k: usize| near(k).filter(|&n| g.map.road[n] == 0 && over_water(&g.map, n));
+                    if let (Some(n), Some(a), Some(b)) = (near(k), water(k - 1), water(k + 1)) && g.map.road[n] > 0 && !wet(n) { put(Misc::BridgeLong, RING[k].0 as f32, RING[k].1 as f32, high(a).max(high(b))); }
+                } }
                 if wet(c) {
-                    let near = |k: usize| g.map.idx(x as i32 + RING[k].0, y as i32 + RING[k].1);
                     let decks = decks(|k| near(k).map_or(Bank::None, |n| match (g.map.road[n] > 0, wet(n)) { (true, true) => Bank::Pier, (true, _) => Bank::Road, (_, true) => Bank::None, _ => Bank::Dry }));
                     if decks != 0 { put(Misc::Pier, 0.0, 0.0, high(c)); }
                     for k in (0..8).filter(|k| decks >> k & 1 != 0) {
@@ -448,8 +454,8 @@ impl Part {
                     let size = (2.2 + 2.0 * r(0, 3)) * near;
                     let a = r(0, 4) * std::f32::consts::TAU;
                     let snow = s.soil.snow(g.map.celsius(c));
-                    self.lists[s.lib.tuft(2)].push(Inst { pos: [p.x, top - 0.035 * size, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow * 255.0) as u8], anim: [0, 0, (r(0, 5) * 255.0) as u8, 0], extra: [0; 4] });
-                    if !frozen { let mut q = Sprite::new(vec3(p.x + d.x * 0.06 * size, top + 0.03, p.y + d.y * 0.06 * size), 0.11 * size, light, 0.75 * near, Pic::Mist).along(way, 1.9); q.mode = 3.0; self.sprites.push(q); }
+                    self.lists[s.lib.misc(Misc::Boulder)].push(Inst { pos: [p.x, top - 0.012 * size, p.y], scale: size, rot: [a.cos(), a.sin()], cut: 1e6, phase: 0.0, tint: [255, 255, 255, (snow * 255.0) as u8], anim: [0, 0, (r(0, 5) * 255.0) as u8, 0], extra: [0; 4] });
+                    if !frozen { let mut q = Sprite::new(vec3(p.x + d.x * 0.06 * size, top + 0.03, p.y + d.y * 0.06 * size), 0.13 * size, light, 0.85 * near, Pic::Foam).along(way, 2.0); q.mode = 3.0; self.sprites.push(q); }
                 }
             }
             if frozen { continue; }
@@ -458,7 +464,7 @@ impl Part {
                 let p = mid + d * (t - 0.5) * 1.5 + side * (r(k, 8) - 0.5) * 0.9;
                 let (top, deep) = g.water(p);
                 if deep < 0.05 { continue; }
-                let mut q = Sprite::new(vec3(p.x, top + 0.035, p.y), 0.10 + 0.09 * r(k, 9), light, (t * std::f32::consts::PI).sin() * (0.35 + 0.40 * rush) * near, Pic::Mist).along(way, 1.9);
+                let mut q = Sprite::new(vec3(p.x, top + 0.035, p.y), 0.12 + 0.13 * r(k, 9), light, (t * std::f32::consts::PI).sin() * (0.40 + 0.45 * rush) * near, Pic::Foam).along(way, 2.2);
                 q.mode = 3.0;
                 self.sprites.push(q);
             }
@@ -495,8 +501,8 @@ impl Part {
         } }
     }
 
-    fn houses(&mut self, s: &Shot, open: &[u8]) {
-        for b in &s.frame.buildings {
+    fn houses(&mut self, s: &Shot, open: &[u8], walls: &Walls) {
+        for (i, b) in s.frame.buildings.iter().enumerate() {
             if open[s.ground.chunk_at(b.pos)] & seen::SOME == 0 { continue; }
             let y = s.ground.height(b.pos);
             let p = vec3(b.pos.x, y, b.pos.y);
@@ -526,14 +532,15 @@ impl Part {
             if b.ruin > 3 { flags |= fl::RUIN; }
             if s.focus == Focus::Building(b.id) { flags |= fl::PICKED; }
             let deck = if b.kind == Kind::Dock { s.ground.water(b.pos).0.max(y) } else { y };
-            let (dir, mut deck, mut phase) = (vec2(b.angle.cos(), b.angle.sin()), deck, s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32);
+            let (mut dir, mut at, mut phase) = (vec2(b.angle.cos(), b.angle.sin()), vec3(p.x, deck, p.z), s.clock * (0.5 + s.frame.wind.length() * 9.0) + b.seed as f32);
             if b.kind == Kind::Wall {
-                // Its ends stand where those of the next pieces stand, so that a wall goes down a slope in one line.
-                let (h0, h1) = (s.ground.height(b.pos - dir * WALL), s.ground.height(b.pos + dir * WALL));
-                (deck, phase) = ((h0 + h1) * 0.5, ((h1 - h0) / (WALL * 2.0)).clamp(-1.2, 1.2));
+                // It ends where the next pieces begin, so that a wall goes round a corner and down a slope in one line.
+                let [e0, e1] = walls.ends(i);
+                let (h0, h1, mid) = (s.ground.height(e0), s.ground.height(e1), (e0 + e1) * 0.5);
+                (dir, at, phase) = ((e1 - e0) / (walls::HALF * 2.0), vec3(mid.x, (h0 + h1) * 0.5, mid.y), ((h1 - h0) / (walls::HALF * 2.0)).clamp(-1.6, 1.6));
                 flags |= fl::LEAN;
             }
-            self.lists[id].push(Inst { pos: [p.x, deck - 0.02 - sunk, p.z], scale, rot: [dir.x, dir.y], cut, phase, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 30.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
+            self.lists[id].push(Inst { pos: [at.x, at.y - 0.02 - sunk, at.z], scale, rot: [dir.x, dir.y], cut, phase, tint: [k[0], k[1], k[2], snow], anim: [0, 0, b.seed as u8, flags], extra: [((1.0 - b.hp) * 190.0 + if b.ruin > 0 { 30.0 } else { 0.0 }).min(255.0) as u8, (b.seed >> 8) as u8, 0, 0] });
             if b.done < 1.0 && b.ruin == 0 && px > 12.0 && !matches!(b.kind, Kind::Wall | Kind::Gate | Kind::Monument) && (b.kind != Kind::Wonder || b.culture != Culture::Yrven) {
                 // Around a great work the scaffold grows storey by storey with the walls.
                 let great = b.kind == Kind::Wonder;
@@ -554,12 +561,20 @@ impl Part {
     fn people(&mut self, s: &Shot, open: &[u8], people: &[PersonView]) {
         let clock = s.clock;
         for p in people {
-            if p.flags & pf::AFLOAT != 0 || !shows_folk(open[s.ground.chunk_at(p.pos)]) { continue; }
+            // A banner is seen from farther away than whoever carries it.
+            let (view, bearer) = (open[s.ground.chunk_at(p.pos)], p.flags & pf::BEARER != 0);
+            if p.flags & pf::AFLOAT != 0 || !(shows_folk(view) || bearer && view & seen::SOME != 0) { continue; }
             let q = p.prev.lerp(p.pos, s.alpha);
             let here = s.ground.here(q);
             let mut at = vec3(q.x, here.surface(), q.y);
             if !s.view.sees(at, 1.0) { continue; }
             let px = s.view.wide_px(at);
+            if bearer {
+                let (d, k, grow) = (p.dir.normalize_or(Vec2::X), hue(p.hue), (15.0 / px).clamp(1.0, 3.2));
+                // In the left hand, a little before the shoulder.
+                let hand = q + vec2(d.y, -d.x) * 0.12 + d * 0.07;
+                self.lists[s.lib.misc(Misc::Standard)].push(Inst { pos: [hand.x, at.y + 0.05, hand.y], scale: grow, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + p.seed as u8 as f32, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.seed as u8, 0], extra: [0; 4] });
+            }
             if px < 3.2 { continue; }
             // Figures shrink more slowly than the land, so that a crowd stays readable from above.
             let grow = (7.5 / (px * 0.42)).clamp(1.0, 2.1) * smooth(3.2, 4.6, px);
@@ -649,9 +664,14 @@ impl Part {
             let d = p.dir.normalize_or(Vec2::X);
             let side = vec2(-d.y, d.x);
             let inst = |q: Vec2, y: f32, scale: f32| Inst { pos: [q.x, y, q.y], scale, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.id.0 as u8, 0], extra: [0; 4] };
-            match p.errand {
-                Errand::Settle | Errand::Move | Errand::Refuge => { let n = (p.n as usize / 7).clamp(1, 5); let id = s.lib.misc(Misc::Cart); for i in 0..n { let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 }; let (at, grow) = (s.ground.place(q), (8.0 / px).clamp(1.0, 2.0)); self.lists[id].push(inst(q, at.y, grow)); if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.36 * grow, 0.46 * grow, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); } } }
-                _ => { let id = s.lib.misc(Misc::Standard); let n = (p.n as usize / 14).clamp(1, 4); for i in 0..n { let q = p.pos + d * 0.3 + side * ((i as f32 - (n as f32 - 1.0) * 0.5) * 1.3); self.lists[id].push(inst(q, s.ground.surface(q), (15.0 / px).clamp(1.0, 3.2))); } }
+            if matches!(p.errand, Errand::Settle | Errand::Move | Errand::Refuge) {
+                let (n, id) = ((p.n as usize / 7).clamp(1, 5), s.lib.misc(Misc::Cart));
+                for i in 0..n {
+                    let q = p.pos - d * (0.9 + i as f32 * 1.5) + side * 0.95 * if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let (at, grow) = (s.ground.place(q), (8.0 / px).clamp(1.0, 2.0));
+                    self.lists[id].push(inst(q, at.y, grow));
+                    if px > 9.0 && s.over { self.sprites.push(Sprite::shadow(at, s.env.sun, 0.36 * grow, 0.46 * grow, 0.62 * (1.0 - s.env.night * 0.55), s.ground)); }
+                }
             }
         }
     }
@@ -669,14 +689,41 @@ impl Part {
             for i in 0..n {
                 // Side by side where there is room for it, else one behind the other. Whoever has no water yet has not put to sea.
                 let (row, right) = ((i / 2) as f32, (i % 2) as f32);
-                let berth = |f: f32| p.pos - d * (row * 2.3 + right * 1.15 * (1.0 - f)) + side * ((right - 0.5) * 1.7 * f * (n > 1) as u8 as f32);
+                // Every captain keeps the distance in his own way, and nobody sails quite the same course as the others.
+                let own = |j: u32| hash01(p.party.0 as i32, i as i32, 640 + j) - 0.5;
+                let sway = |j: u32, slow: f32| (s.clock * slow + own(j) * 40.0).sin();
+                let (fore, wide) = (0.9 * own(1) + 0.28 * sway(2, 0.21), 1.9 + 0.7 * own(3) + 0.16 * sway(4, 0.17));
+                let berth = |f: f32| p.pos - d * (row * 2.6 + right * (0.7 + 0.5 * (1.0 - f)) - fore * (i > 0) as u8 as f32) + side * ((right - 0.5) * wide * f * (n > 1) as u8 as f32);
                 let mut f = 1.0;
                 if keel(berth(f)) < 0.35 { let mut step = 0.5; f = 0.0; for _ in 0..5 { if keel(berth(f + step)) >= 0.35 { f += step; } step *= 0.5; } }
                 let q = berth(f);
                 let size = if i == 0 { 1.0 } else { smooth(0.12, 0.35, keel(q)) } * whole;
                 if size <= 0.0 { continue; }
                 let y = s.ground.water(q).0 + (s.clock * 1.7 + i as f32 * 2.0).sin() * 0.03;
-                self.lists[s.lib.ship(p.epoch)].push(Inst { pos: [q.x, y, q.y], scale: grow * size, rot: [d.x, d.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.party.0 as u8, 0], extra: [0; 4] });
+                let course = d.rotate(Vec2::from_angle(0.07 * own(5) + 0.035 * sway(6, 0.4)));
+                // A white wake.
+                if p.until.is_none() && s.over {
+                    let light = (s.env.sun_col * s.env.sun.y.max(0.15) * 0.45 + s.env.sky) * 0.9;
+                    for k in 0..6 {
+                        let back = q - course * grow * (0.80 + k as f32 * 0.50);
+                        let (y, deep) = s.ground.water(back);
+                        if deep < 0.1 { break; }
+                        let mut f = Sprite::new(vec3(back.x, y + 0.03, back.y), (0.20 + 0.085 * k as f32) * grow, light, 0.62 * (1.0 - k as f32 / 6.0) * size.min(1.0), Pic::Foam).along(vec3(course.x, 0.0, course.y), 1.5);
+                        f.mode = 3.0;
+                        self.sprites.push(f);
+                    }
+                }
+                // Older ships serve on beside the new ones.
+                let built = if i % 3 == 1 { p.epoch.saturating_sub(1) } else { p.epoch };
+                if built == 4 && s.over && size > 0.5 {
+                    let light = (s.env.sun_col * s.env.sun.y.max(0.15) * 0.45 + s.env.sky) * 0.24;
+                    for k in 0..6 {
+                        let t = (s.clock * 0.16 + k as f32 / 6.0 + own(8)).fract();
+                        let at = q - course * grow * (0.12 + 2.3 * t) + vec2(own(9), own(10)) * t;
+                        self.sprites.push(Sprite::new(vec3(at.x, y + grow * (0.92 + 1.0 * t - 0.35 * t * t), at.y), grow * (0.10 + 0.34 * t), light, 0.55 * smooth(0.0, 0.08, t) * (1.0 - t).powf(1.3), if k % 2 == 0 { Pic::Smoke } else { Pic::Smoke2 }).spin(k as f32 * 1.7 + t));
+                    }
+                }
+                self.lists[s.lib.ship(built)].push(Inst { pos: [q.x, y, q.y], scale: grow * size * if i == 0 { 1.06 } else { 0.97 + 0.16 * own(7) }, rot: [course.x, course.y], cut: 1e6, phase: s.clock * 2.0 + q.x, tint: [k[0], k[1], k[2], 0], anim: [0, 0, p.party.0 as u8, 0], extra: [0; 4] });
             }
         }
     }

@@ -273,7 +273,7 @@ impl Director {
                 Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. } => (46.0, 16.0, true),
                 Fact::War { .. } | Fact::Peace { .. } | Fact::Alliance { .. } | Fact::AllianceBroken { .. } | Fact::United { .. } | Fact::Split { .. } => (120.0, 2.0, false),
                 Fact::Epoch { .. } | Fact::DarkAge { .. } | Fact::StateFell { .. } => (62.0, 4.0, false),
-                Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } => (24.0, 6.0, false),
+                Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } => (24.0, 6.0, false),
                 Fact::Contact { .. } | Fact::Idea { .. } => (24.0, 2.0, false),
                 // People gather in the square.
                 Fact::Revolt { .. } | Fact::TownFreed { .. } | Fact::Coup { .. } => (21.0, 8.0, true),

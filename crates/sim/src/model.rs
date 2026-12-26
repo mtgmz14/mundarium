@@ -2,7 +2,7 @@
 use crate::chronicle::{Cause, Peril};
 use crate::culture::{Culture, Known, Tech};
 use crate::util::Id;
-use glam::Vec2;
+use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
 /// Simulation steps per second at normal speed.
@@ -143,10 +143,22 @@ pub enum Kind { Hall, House, Granary, Smithy, Craft, Market, Barracks, Shrine, S
 impl Kind {
     pub const ALL: [Kind; 18] = [Kind::Hall, Kind::House, Kind::Granary, Kind::Smithy, Kind::Craft, Kind::Market, Kind::Barracks, Kind::Shrine, Kind::School,
         Kind::Dock, Kind::Mine, Kind::Mill, Kind::Tower, Kind::Wall, Kind::Gate, Kind::Factory, Kind::Monument, Kind::Wonder];
+    /// Pieces of a town wall.
+    pub fn barrier(self) -> bool { matches!(self, Kind::Wall | Kind::Tower | Kind::Gate) }
     /// Half of the ground side, in cells.
     pub fn half(self) -> f32 {
         match self { Kind::Hall => 1.5, Kind::House => 0.95, Kind::Granary | Kind::Smithy | Kind::Craft | Kind::Shrine | Kind::Mill | Kind::Mine | Kind::Dock => 1.05, Kind::Market | Kind::Barracks | Kind::School => 1.4,
             Kind::Factory => 1.6, Kind::Tower => 0.6, Kind::Wall | Kind::Gate => 0.5, Kind::Monument => 0.9, Kind::Wonder => 2.4 }
+    }
+    /// Walls of a finished building as seen from above: how far their middle lies before that of its ground, and half their depth
+    /// and width. `None` for whatever one walks over, under or through.
+    pub fn walls(self) -> Option<(f32, Vec2)> {
+        Some(match self {
+            Kind::House => (-0.06, vec2(0.65, 0.77)), Kind::Hall => (-0.12, vec2(1.01, 1.15)), Kind::Granary => (0.0, vec2(0.66, 0.74)), Kind::Smithy => (-0.30, vec2(0.51, 0.75)), Kind::Craft => (-0.18, vec2(0.60, 0.80)),
+            Kind::Barracks => (-0.50, vec2(0.55, 1.20)), Kind::Shrine => (-0.25, vec2(0.48, 0.65)), Kind::School => (-0.25, vec2(0.78, 1.05)), Kind::Mine => (-0.35, vec2(0.66, 0.90)), Kind::Mill => (0.0, vec2(0.50, 0.50)),
+            Kind::Tower => (0.0, vec2(0.48, 0.48)), Kind::Factory => (-0.15, vec2(0.98, 1.23)), Kind::Monument => (0.0, vec2(0.53, 0.53)),
+            Kind::Market | Kind::Dock | Kind::Wall | Kind::Gate | Kind::Wonder => return None,
+        })
     }
     /// Years a ruin of it can still be seen.
     pub fn lasts(self, epoch: u8) -> u8 { [9, 16, 34, 40, 44][epoch as usize & 7] + match self { Kind::Monument => 60, Kind::Wonder => 160, _ => 0 } }

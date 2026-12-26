@@ -531,6 +531,9 @@ impl World {
 
     /// Picks a concrete task for the job. Returns false when there is nothing to do.
     fn find_work(&mut self, id: Id, job: Job, pos: Vec2, town: Id, tpos: Vec2, radius: f32) -> bool {
+        // When the grain stands ripe, every other pair of hands leaves its own trade for the fields.
+        let spare = matches!(job, Job::Woodcutter | Job::Miner | Job::Builder | Job::Artisan | Job::Trader | Job::Hunter | Job::Fisher);
+        if spare && (0.50..0.94).contains(&self.season()) && self.rng.chance(0.5) && let Some(f) = self.field_to_work(town, pos, false) { return self.go_to_field(id, f); }
         match job {
             Job::Farmer => {
                 if let Some(f) = self.field_to_work(town, pos, true) { return self.go_to_field(id, f); }
@@ -590,8 +593,11 @@ impl World {
                     let v = self.map.tree_size[c] as f32 / (q.distance(pos) + 8.0) * if self.map.tree[c] == Tree::Dead as u8 { 1.6 } else { 1.0 };
                     if v > best.0 { best = (v, c); }
                 }
-                // Where the axe has been everywhere, its owner gathers what is left.
-                if best.0 <= 0.0 { return self.find_work(id, Job::Forager, pos, town, tpos, radius); }
+                // Where the axe has been everywhere, foresters plant a new wood. Before their time people gather what is left.
+                if best.0 <= 0.0 {
+                    if self.towns[town].epoch >= 1 && self.rng.chance(0.6) && let Some(c) = self.clearing(town) && self.go(id, c, Plan::Work, 5) { return true; }
+                    return self.find_work(id, Job::Forager, pos, town, tpos, radius);
+                }
                 self.go(id, best.1, Plan::Work, 5)
             }
             Job::Miner => {
@@ -640,17 +646,19 @@ impl World {
     fn field_to_work(&self, town: Id, pos: Vec2, sow: bool) -> Option<Id> {
         let (season, now) = (self.season(), self.tick);
         // What the first frosts have caught will not grow any more and is saved as it stands.
-        let ripe = |f: &Field| f.sown && (f.grown > 0.92 || f.grown > 0.3 && season > 0.5 && (season > 0.80 || self.celsius_now(f.cells[0] as usize) < 3.5));
+        let ripe = |f: &Field| f.sown && (f.grown > 0.92 || f.grown > 0.3 && season > 0.5 && (season > 0.72 || self.celsius_now(f.cells[0] as usize) < 3.5));
         let far = |f: &Field| f.pos.distance(pos) - if ripe(f) { 30.0 } else { 0.0 };
         self.towns[town].fields.iter().filter_map(|&i| self.fields.get(i).map(|f| (i, f)))
             .filter(|(_, f)| f.worked <= now && !f.cells.is_empty() && (ripe(f) || sow && !f.sown && !(0.36..0.60).contains(&season) && season < 0.90))
             .min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|x| x.0)
     }
     fn go_to_field(&mut self, id: Id, field: Id) -> bool {
-        self.fields[field].worked = self.tick + 160;
         let c = { let f = &self.fields[field]; f.cells[self.rng.below(f.cells.len())] as usize };
         self.people[id].goal = field;
-        self.go(id, c, Plan::Work, 0)
+        let on = self.go(id, c, Plan::Work, 0);
+        // Nobody else sets out for it for a while. Whoever found no way there leaves it to somebody on the other side.
+        self.fields[field].worked = self.tick + if on { 160 } else { 12 };
+        on
     }
     pub fn forage(&self, c: usize) -> f32 {
         if self.map.occ[c] != 0 || self.map.crop[c] != 0 || self.map.fire[c] != 0 || self.map.rad[c] > 50 || self.map.depth(c) > 0.3 { return 0.0; }
@@ -758,7 +766,7 @@ impl World {
                         // From the second age on, foresters put a sapling where the old tree stood.
                         if known.epoch() >= 1 && self.rng.chance(0.25 + 0.15 * known.epoch() as f32) { self.sprout(cell, 2.0); }
                     }
-                }
+                } else if known.epoch() >= 1 { self.plant_wood(cell); }
             }
             6 => {
                 let deep = if known.has(Tech::Steam) { 2.2 } else if known.has(Tech::Iron) { 1.5 } else { 1.0 } * if culture == Culture::Skarn { 1.35 } else { 1.0 };
@@ -864,7 +872,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let here = map.cell(p.pos);
     let last = p.path.len() == 1;
     // Everyone keeps to a slightly different line, so that crowds do not merge into one figure. A bridge is narrow, though.
-    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if map.road[c] != 0 && crate::bridge::over_water(map, c) { 0.24 } else { 0.55 };
+    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if crate::bridge::planked(map, c) { 0.24 } else { 0.55 };
     let aim = off(next);
     let d = aim - p.pos;
     let l = d.length();

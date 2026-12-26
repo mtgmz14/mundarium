@@ -36,7 +36,7 @@ static DEMO: &[u8] = include_bytes!("../assets/demo.mun");
 pub struct Args { pub data: Option<PathBuf>, pub load: Option<PathBuf>, pub script: Option<String>, pub size: Option<(u32, u32)>, /** No window; pictures stay in memory. */ pub blind: bool, pub renderer: Option<Renderer>, pub threads: usize, pub log: Option<PathBuf>, pub play: bool, pub observe: bool, pub mute: bool, /** Records the sound into a file instead of playing it. */ pub wav: Option<PathBuf> }
 
 #[derive(Clone, Copy)]
-struct Drag { button: usize, from: Vec2, last: Vec2, moved: bool }
+struct Drag { button: usize, from: Vec2, last: Vec2, moved: bool, /** Whoever was under the hand when it came down: at high speed they are gone before it is lifted. */ hit: Focus }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Keep { Manual, Auto, Leave }
 
@@ -263,7 +263,7 @@ impl App {
     fn order(&mut self, o: Order) {
         match o {
             Order::Resume | Order::Tour => { self.menu.stack.clear(); if !self.playing { self.playing = true; self.watch(matches!(o, Order::Tour)); self.since_auto = 0.0; } self.idle = 0.0; }
-            Order::Start(c) => { self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c)); }
+            Order::Start(c, past) => { self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c, past)); }
             Order::Load(p) => { self.menu.stack.clear(); self.playing = true; self.file = self.store.own(&p); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
             Order::Save => { self.keep = Some(Keep::Manual); self.menu.stack.clear(); }
             Order::ToTitle => { self.keep = Some(Keep::Auto); self.playing = false; self.menu.stack = vec![Screen::Title]; self.newest = Some((self.name.clone(), self.stage.year())); self.hud.reset(&self.stage); self.observer = false; self.paused = false; }
@@ -271,6 +271,27 @@ impl App {
         }
     }
     fn wait_for(&mut self, c: Cmd) { self.waiting = true; self.curtain = 1.0; self.behind = 0.0; self.stage.parcel = None; self.link.send(c); }
+    /// How many years a new world is to have when the curtain opens, and how many it has by now.
+    fn passing(&self) -> Option<(u32, u32)> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (years, year) = (self.link.past.years.load(Relaxed), self.link.past.year.load(Relaxed));
+        (self.waiting && years > 0 && year > 0).then_some((years, year))
+    }
+    /// Behind the curtain: how far the history of a new world has come, and a way to go in at once.
+    fn years_pass(&mut self, y: f32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some((years, year)) = self.passing() else { return };
+        let past = self.link.past.clone();
+        let u = &mut self.ui;
+        let (w, k) = (u.size.x, u.u(1.0));
+        let bar = rect((w - 300.0 * k) * 0.5, y, 300.0 * k, 4.0 * k);
+        u.p.fill(bar, 2.0 * k, alpha(rgb(0xd8c79c), 0.18));
+        u.p.fill(rect(bar.x, bar.y, bar.w * (year as f32 / years as f32).min(1.0), bar.h), 2.0 * k, rgb(0xd8a94a));
+        let (towns, people) = (past.towns.load(Relaxed) as u64, past.people.load(Relaxed) as u64);
+        let line = format!("{} · {} · {}", story::year(year + 1), story::count(towns, ["osada", "osady", "osad"], ["town", "towns"]), story::folk(people));
+        u.write(rect(0.0, y + 14.0 * k, w, 22.0 * k), Face::Text, 14.0, rgb(0xb9ab8c), Align::Mid, &line);
+        if u.button(crate::ui::id("enough", 0), rect((w - 190.0 * k) * 0.5, y + 54.0 * k, 190.0 * k, 38.0 * k), crate::ui::Look::Plain, None, t("Wejdź już teraz", "Go in now")) { past.enough.store(true, Relaxed); }
+    }
     fn leave(&mut self) { if self.playing && self.stage.parcel.is_some() && self.leaving.is_none() { self.keep = Some(Keep::Leave); self.leaving = Some(Instant::now()); } else { self.exit = true; } }
     fn wish(&mut self, w: Wish) {
         match w {
@@ -367,7 +388,8 @@ impl App {
                     self.ui.input.down[0] = false;
                     return;
                 }
-                self.drag = Some(Drag { button: b, from: m, last: m, moved: false });
+                let hit = if b == 0 && self.hud.power.is_none() { self.stage.pick(m, self.ui.k) } else { Focus::None };
+                self.drag = Some(Drag { button: b, from: m, last: m, moved: false, hit });
                 self.brush = 0.0;
                 if b == 0 && let Some(p) = self.hud.power { if p.aimed() { self.hud.aim = self.stage.under(m); } else { self.cast(p, None); } }
             }
@@ -376,7 +398,7 @@ impl App {
         if !i.down[d.button] {
             self.drag = None;
             let Some(p) = self.hud.power.filter(|_| d.button == 0) else {
-                if !d.moved { self.tap(d.button, m); }
+                if !d.moved { self.tap(d.button, m, d.hit); }
                 return;
             };
             if let Some(a) = self.hud.aim.take() { let to = self.stage.under(m).unwrap_or(a); self.link.send(Cmd::Cast { power: p, pos: a, to, size: self.hud.size }); self.learn(2); }
@@ -399,13 +421,13 @@ impl App {
         self.drag = Some(d);
     }
     /// A click without a drag.
-    fn tap(&mut self, b: usize, m: Vec2) {
+    fn tap(&mut self, b: usize, m: Vec2, hit: Focus) {
         if self.mode == Mode::Mini { return; }
         let watched = self.observer;
         if watched { self.before = None; self.watch(false); if b != 0 { return; } }
         match b {
             0 => {
-                let f = self.stage.pick(m, self.ui.k);
+                let f = if hit != Focus::None { hit } else { self.stage.pick(m, self.ui.k) };
                 // The click that ends the observer takes hold of whoever it hits; open country is no answer to it.
                 if watched && f == Focus::None { return; }
                 self.hud.select(f);
@@ -489,6 +511,8 @@ impl App {
             let old = (Instant::now(), self.stage.cam, self.hud.focus);
             self.watch(true);
             (self.before, self.quiet) = (Some(old), 60.0);
+            // Whoever is new here would wonder where everything has gone.
+            if self.set.hints { self.hud.say(t("Kamera rozgląda się teraz sama. Ruch myszy pokaże przyciski, a kliknięcie odda ci kamerę.", "The camera looks around by itself now. Move the mouse for the buttons, click to take it back.").into(), Icon::Eye); }
         }
         let leads = self.observer || !self.playing;
         let speed = if stop { 0.0 } else if !self.playing { 1.0 } else { SPEEDS[self.speed] * if self.observer && self.set.tempo { self.director.tempo } else { 1.0 } };
@@ -543,7 +567,7 @@ impl App {
             if let Some(l) = self.hud.want_layer.take() { self.stage.layer = l; }
             for w in wishes { self.wish(w); }
         }
-        if self.curtain > 0.0 { let a = self.curtain; let s = self.ui.screen(); self.ui.p.fill(s, 0.0, alpha(rgb(0x0a0706), a)); if self.menu.top() != Some(Screen::Title) { self.ui.p.fade = a; let c = s.mid(); let r = self.ui.u(46.0); crate::emblem::draw(&mut self.ui, c - vec2(0.0, r), r); self.ui.write(rect(0.0, c.y + r * 0.5, w, r), Face::Slant, 17.0, rgb(0xd8c79c), Align::Mid, t("Układam świat na stole…", "Setting the world on the table…")); self.ui.p.fade = 1.0; } }
+        if self.curtain > 0.0 { let a = self.curtain; let s = self.ui.screen(); self.ui.p.fill(s, 0.0, alpha(rgb(0x0a0706), a)); if self.menu.top() != Some(Screen::Title) { self.ui.p.fade = a; let c = s.mid(); let r = self.ui.u(46.0); crate::emblem::draw(&mut self.ui, c - vec2(0.0, r), r); self.ui.write(rect(0.0, c.y + r * 0.5, w, r), Face::Slant, 17.0, rgb(0xd8c79c), Align::Mid, t("Układam świat na stole…", "Setting the world on the table…")); self.years_pass(c.y + r * 1.6); self.ui.p.fade = 1.0; } }
         if self.menu.top().is_some() && self.mode != Mode::Mini {
             let facts = Facts { renderer: self.canvas.as_ref().map(|c| c.name.clone()).unwrap_or_default(), why: self.canvas.as_ref().and_then(|c| c.why.clone()), monitors: self.monitors.clone(), fps: self.fps, newest: self.newest.clone() };
             if let Some(o) = self.menu.draw(&mut self.ui, &mut self.set, &self.store, &facts) { self.order(o); }
@@ -741,7 +765,9 @@ impl App {
             }
             return;
         }
-        if self.waiting || self.picture.is_some() || self.filing.is_some() || self.keep.is_some() || self.stage.parcel.is_none() { return; }
+        if self.picture.is_some() || self.filing.is_some() || self.keep.is_some() { return; }
+        // A script waits for a new world to be ready, unless its first years are passing and the player could go in at once.
+        if (self.waiting || self.stage.parcel.is_none()) && self.passing().is_none() { return; }
         let year = self.stage.year();
         let Some(c) = self.script.as_mut().and_then(|s| s.next(dt, year)) else { return };
         println!("> {}", c.join(" "));
@@ -759,7 +785,7 @@ impl App {
             "click" => if let Some(p) = xy(1) { let b = button(word(3)); self.puppet = vec![Puppet::Move(p), Puppet::Pause, Puppet::Press(b), Puppet::Pause, Puppet::Release(b)]; },
             "drag" => if let (Some(a), Some(z)) = (xy(1), xy(3)) { let b = button(word(5)); self.puppet = vec![Puppet::Move(a), Puppet::Pause, Puppet::Press(b), Puppet::Glide(a, z, 0.0, num(6).unwrap_or(0.5)), Puppet::Pause, Puppet::Release(b)]; },
             "wheel" => if let Some(p) = xy(1) { self.ui.input.mouse = p; self.ui.input.inside = true; self.ui.input.wheel += num(3).unwrap_or(1.0); self.quiet = 0.0; self.idle = 0.0; },
-            "key" => if let (true, Some(e)) = (self.ui.focus != 0, Edit::named(word(1))) { self.ui.input.edit.push(e); } else if word(1) == "Escape" { self.key(KeyCode::Escape, true, false); } else if let Some(k) = crate::keys::code(word(1)) { self.key(k, true, false); self.held.remove(&k); },
+            "key" => if let (true, Some(e)) = (self.ui.focus != 0, Edit::named(word(1))) { self.ui.input.edit.push(e); } else if word(1) == "Escape" { self.key(KeyCode::Escape, true, false); } else if let Some(k) = crate::keys::code(word(1)) { self.key(k, true, false); self.held.remove(&k); } else { println!("no key called {}", word(1)); },
             "text" => self.ui.input.text += &c[1..].join(" "),
             "shot" => self.picture = Some((PathBuf::from(word(1)), word(2) != "clean")),
             "size" => if let (Some(w), Some(h)) = (num(1), num(2)) { if let Some(x) = &self.window { let _ = x.request_inner_size(PhysicalSize::new(w as u32, h as u32)); } else if let Some(x) = &mut self.canvas { x.resize(w as u32, h as u32); self.stale = true; } },
@@ -776,7 +802,7 @@ impl App {
             "casttown" => if let (Some(p), Some(x)) = (power(word(1)), towns.get(num(2).unwrap_or(0.0) as usize)) { self.link.send(Cmd::Cast { power: p, pos: x.1, to: x.1 + Vec2::X * 9.0, size: num(3).unwrap_or(1.0) as u8 }); },
             "observe" => self.watch(word(1) != "off"),
             "focus" => { self.pinned = true; self.focused = word(1) != "off"; }
-            "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg))); }
+            "new" => { let mut cfg = WorldCfg::default(); cfg.map.seed = num(1).unwrap_or(1.0) as u64; if let Some(s) = num(2) { cfg.map.size = s as u16; } cfg.name = world_name(cfg.map.seed); self.order(Order::Start(Box::new(cfg), num(3).unwrap_or(0.0) as u32)); }
             // A world opened with a pause stays exactly as it was saved.
             "load" => { self.order(Order::Load(PathBuf::from(word(1)))); self.paused = word(2) == "paused"; }
             "lose" => if let Some(c) = &self.canvas { c.lose(); },

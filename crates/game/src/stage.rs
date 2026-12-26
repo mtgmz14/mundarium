@@ -417,18 +417,18 @@ impl Stage {
         let Some(f) = self.frame() else { return Focus::None };
         let a = self.alpha.min(1.0);
         let mut best = (f32::MAX, Focus::None);
-        let mut test = |p: Vec2, tall: f32, reach: f32, bias: f32, what: Focus| {
+        let mut test = |p: Vec2, tall: f32, reach: f32, least: f32, bias: f32, what: Focus| {
             let w = vec3(p.x, self.ground.surface(p) + tall * 0.5, p.y);
             let Some((q, _)) = self.view.project(w) else { return };
-            let r = (self.view.px(w) * reach).max(9.0 * k);
+            let r = (self.view.px(w) * reach).max(least * k);
             let d = q.distance(px) / r;
             if d < 1.0 && d * bias < best.0 { best = (d * bias, what); }
         };
         if self.cam.dist < 130.0 {
-            for p in &f.people { test(p.prev.lerp(p.pos, a), 0.6, 0.45, 0.6, Focus::Person(p.id)); }
-            for b in &f.beasts { test(b.prev.lerp(b.pos, a), 0.5, 0.5, 0.8, Focus::Beast(b.id)); }
+            for p in &f.people { test(p.prev.lerp(p.pos, a), 0.6, 0.5, 13.0, 0.6, Focus::Person(p.id)); }
+            for b in &f.beasts { test(b.prev.lerp(b.pos, a), 0.5, 0.5, 12.0, 0.8, Focus::Beast(b.id)); }
         }
-        if self.cam.dist < 170.0 { for b in &f.buildings { if !matches!(b.kind, Kind::Wall) { test(b.pos, 1.0, b.kind.half() * 1.15, 1.0, Focus::Building(b.id)); } } }
+        if self.cam.dist < 170.0 { for b in &f.buildings { if !matches!(b.kind, Kind::Wall) { test(b.pos, 1.0, b.kind.half() * 1.15, 9.0, 1.0, Focus::Building(b.id)); } } }
         best.1
     }
     /// Where a chosen thing is now.

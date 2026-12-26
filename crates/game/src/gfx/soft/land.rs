@@ -45,7 +45,29 @@ fn around(a: Option<[usize; 4]>, b: [usize; 4]) -> [usize; 4] { a.map_or(b, |a| 
 #[derive(Default)]
 struct Pic { part: Option<Part>, lv: usize, tx: usize, tz: usize, paint: Paint, lit: Vec<u32>, lit_id: u32, /** Light for which it was lit. */ was: Shine, /** Samples to a cell of the shadows on it, 0 for those of the whole map. */ fine: f32, next: Vec<u32>, next_id: u32, next_fine: f32, used: u64, /** Frame in which it was on the screen. */ shown: u64, full: bool, busy: bool, dirty: Option<[usize; 4]>, /** Time from which the changed part should be painted. */ due: f32, /** The part that is painted, but laid only in the next light: it will be shown together with that. */ ahead: Option<[usize; 4]>, /** Belongs to the wave of changes that is being painted, see `gather`. */ wave: bool, /** What it will show together with the others of its wave. */ hold: Vec<u32>, held: bool }
 
+/// A part of a picture: which one, and where it lies on the land.
+type Place = (u16, [f32; 4]);
+/// Which pictures have a part among the `late` that meets one of the `first` in another picture, directly or through each other.
+fn joined(mut first: Vec<Place>, late: &[Place]) -> Vec<u16> {
+    /// Boxes in pictures side by side end at the same line, but for the rounding.
+    const NEAR: f32 = 0.05;
+    let (mut left, mut all) = (late.to_vec(), vec![]);
+    while let Some((of, a)) = first.pop() {
+        left.retain(|&(k, b)| {
+            let meet = k != of && a[0] <= b[2] + NEAR && b[0] <= a[2] + NEAR && a[1] <= b[3] + NEAR && b[1] <= a[3] + NEAR;
+            if meet { all.push(k); first.push((k, b)); }
+            !meet
+        });
+    }
+    all
+}
+
 impl Pic {
+    /// Where a part of the picture lies on the land: from corner to corner, in cells.
+    fn on_land(&self, r: [usize; 4]) -> [f32; 4] {
+        let (t, x, z) = (texels(self.lv), (self.tx * span(self.lv)) as f32, (self.tz * span(self.lv)) as f32);
+        [x + r[0] as f32 / t, z + r[1] as f32 / t, x + r[2] as f32 / t, z + r[3] as f32 / t]
+    }
     /// The next light will not come, or came without this picture: what has been painted for it has yet to be shown.
     fn fall_back(&mut self) { if let Some(r) = self.ahead.take() { self.dirty = Some(around(self.dirty, r)); } }
 }
@@ -122,7 +144,7 @@ pub struct Land {
     /// The land has moved since the last shadows were begun. They fall far beyond the place that moved.
     shifted: bool,
     /// Number of the first moment with the map that lies over the land now. Pictures lit before it must not be shown.
-    since: u32, recast: bool,
+    since: u32, recast: bool, /** The last light for which pictures side by side were compared, see `unlike`. */ alike: u32,
     /// Something laid over the land has changed and has to be shown; the second is set while the player waits for it.
     asked: bool,
     pub hasty: bool,
@@ -183,7 +205,7 @@ impl Dip {
     }
 }
 #[derive(Default, Clone, Copy, Debug)]
-pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** Pictures in view that were lit for another moment. */ pub stale: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** How far apart the seasons of two pictures in view are, and how far that of all is behind the time, see `Shine::turned`. */ pub odd: f32, pub late: f32, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
+pub struct LandStats { pub items: usize, pub quads: usize, pub painted: usize, pub lit: usize, /** Pictures that had to be lit again to match those beside them. */ pub unlike: usize, /** Pictures in view that are not there in the sharpness they should have. */ pub missing: usize, /** Pictures in view that were lit for another moment. */ pub stale: usize, /** The same for the view that comes next. */ pub coming: usize, /** The light has just changed. */ pub turned: bool, /** How far apart the seasons of two pictures in view are, and how far that of all is behind the time, see `Shine::turned`. */ pub odd: f32, pub late: f32, /** Milliseconds: planning, choosing pictures, the net, water. */ pub ms: [f32; 4] }
 
 fn stream(x: f32) -> f32 { x - x.floor() }
 /// Puts a used buffer aside. A few dozen are enough for the largest wave.
@@ -224,7 +246,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -634,8 +656,16 @@ impl Land {
         let soon = self.next.is_some() || self.turned.elapsed().as_secs_f32() < 0.8;
         if !self.heaved && (self.swift || soon && !self.stirred && self.stay < 3.0) { return; }
         let (frame, clock) = (self.frame, self.clock);
-        for (k, s) in self.slots.iter_mut().enumerate() { if s.full && s.shown == frame && s.dirty.is_some() && s.due <= clock { s.wave = true; self.wave.push(k as u16); } }
+        // What crosses from one picture to the next comes with both at once, even if the turn of one has not come yet. Until then
+        // it would end in a sharp edge between them.
+        let (mut first, mut late) = (vec![], vec![]);
+        for (k, s) in self.slots.iter().enumerate() {
+            let Some(r) = s.dirty.filter(|_| s.full && s.shown == frame) else { continue };
+            if s.due <= clock { self.wave.push(k as u16); first.push((k as u16, s.on_land(r))); } else { late.push((k as u16, s.on_land(r))); }
+        }
         if self.wave.is_empty() { return; }
+        self.wave.append(&mut joined(first, &late));
+        for &k in &self.wave { self.slots[k as usize].wave = true; }
         self.risen = Instant::now();
         self.pushed = self.risen;
         let (jump, stir) = (std::mem::take(&mut self.heaved), std::mem::take(&mut self.stirred));
@@ -664,6 +694,21 @@ impl Land {
             (s.wave, s.held) = (false, false);
             keep(&mut self.spare, std::mem::take(&mut s.hold));
         }
+    }
+
+    /// Whether some pictures have the next light but not a change of the land that others beside them already show in it. They
+    /// get it again. Once is enough for every light: while seconds pass there is always something new.
+    fn unlike(&mut self, id: u32) -> bool {
+        if self.swift || std::mem::replace(&mut self.alike, id) == id { return false; }
+        let (frame, mut first, mut late) = (self.frame, vec![], vec![]);
+        for (k, s) in self.slots.iter().enumerate().filter(|(_, s)| s.full && s.next_id == id && s.shown + 2 > frame && s.lv >= 2) {
+            if let Some(r) = s.ahead { first.push((k as u16, s.on_land(r))); }
+            if let Some(r) = s.dirty { late.push((k as u16, s.on_land(r))); }
+        }
+        let again = joined(first, &late);
+        for &k in &again { let s = &mut self.slots[k as usize]; (s.next_id, s.due) = (0, 0.0); }
+        self.stats.unlike += again.len();
+        !again.is_empty()
     }
 
     // ---- work in the background --------------------------------------------------------------------------------
@@ -783,7 +828,7 @@ impl Land {
         // When every picture in view has the new light, all change at once.
         let frame = self.frame;
         if let Some((id, all, was)) = self.next.as_ref().filter(|n| n.ready && !rest).map(|n| (n.light.id, n.recast, Shine::of(&n.light.env))) {
-            if (self.wave.is_empty() || all) && !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) {
+            if (self.wave.is_empty() || all) && !self.slots.iter().any(|s| Self::wants(s, id, frame, all)) && !self.unlike(id) {
                 self.reveal(true);
                 if all { self.since = id; }
                 for s in &mut self.slots { if s.next_id == id { std::mem::swap(&mut s.lit, &mut s.next); s.lit_id = id; s.was = was; s.fine = s.next_fine; s.next_id = 0; s.ahead = None; } else { s.fall_back(); } }
@@ -1304,6 +1349,76 @@ mod tests {
         assert!(a.2 == 0 && b.2 > 100 && b.3 > a.3, "put aside {} and {}, waited {} and {}", a.2, b.2, a.3, b.3);
         assert!(a.0 == b.0, "pictures differ before the flood");
         assert!(a.1 == b.1, "pictures differ after the flood");
+    }
+    /// Something that lies across the border of two pictures is seen in both or in none, whether it comes in a wave or with a new
+    /// light, and no matter when the turn of either picture comes.
+    #[test]
+    fn what_crosses_a_border_is_seen_on_both_sides() {
+        let box_ = |x: f32, z: f32| [x, z, x + 2.0, z + 2.0];
+        let late = [(1, box_(2.0, 0.0)), (2, box_(4.0, 1.0)), (3, box_(9.0, 0.0)), (4, box_(0.0, 5.0))];
+        assert_eq!(joined(vec![(0, box_(0.0, 0.0))], &late), [1, 2], "from one to the next");
+        assert!(joined(vec![(3, box_(9.0, 0.0))], &late).is_empty(), "a picture does not wait for itself");
+
+        let (art, scene, pool) = (Art::new(), Scene::default(), Pool::new(2));
+        let env = Env::new(0.0, 0.45, 0.4, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0);
+        for with_light in [false, true] {
+            let mut g = Ground::new(96, 96);
+            // Dry land.
+            for w in &mut g.wet { *w = [-3.0, -3.0, 0.0, 0.0]; }
+            let mut cam = Camera::new(vec2(96.0, 96.0));
+            (cam.at, cam.dist) = (vec2(48.0, 48.0), 40.0);
+            cam.settle(&g, 10.0);
+            let v = cam.view(vec2(1280.0, 720.0));
+            let mut land = Land::new();
+            let round = |land: &mut Land, g: &mut Ground, spare: f32| -> bool {
+                land.soil(g);
+                land.prepare(g, &scene, &env, &v, None, &art, &pool, cam.at, cam.dist, (0.0, 0.0));
+                let (mut shop, mut desks) = land.plan(g, &scene, &|_: &mut Shade| {}, &env, &v, &art, cam.at, cam.dist, 0.0, spare, 1e6, 1e6);
+                let mut next = shop.moment();
+                { let (n, k) = (Split::new(&mut next), Split::new(&mut desks)); for i in 0..k.len() { unsafe { land.work(k.at(i), &shop, &n, 1e6) } } }
+                drop(shop);
+                let idle = desks.is_empty() && next.is_empty();
+                land.collect(g, next.pop(), desks);
+                idle
+            };
+            let mut rest = 0;
+            for _ in 0..20_000 { rest = if round(&mut land, &mut g, 1e6) { rest + 1 } else { 0 }; if rest > 3 { break; } }
+            assert!(rest > 3, "there is no end of work");
+            // Two pictures side by side in the middle of the view.
+            let at = |land: &Land, x: usize, z: usize| (0..LEVELS).rev().find_map(|lv| { let k = land.index[lv][z / span(lv) * Land::cols(&g, lv) + x / span(lv)]; (k != NONE && land.slots[k as usize].full && land.slots[k as usize].shown == land.frame).then_some(k as usize) });
+            let (a, b, x) = (40..56).find_map(|x| { let (a, b) = (at(&land, x, 48)?, at(&land, x + 1, 48)?); (a != b && land.slots[a].lv == land.slots[b].lv && land.slots[a].lv < 7).then_some((a, b, x)) }).expect("no two pictures side by side");
+            let print = |land: &Land, k: usize| { let mut f = mundarium_sim::util::Fnv::default(); for c in &land.slots[k].lit { f.bytes(&c.to_le_bytes()); } f.0 };
+            let before = [print(&land, a), print(&land, b)];
+            let rock = |g: &mut Ground, x: usize, how: u8| { let c = 48 * 96 + x; g.mats[0][c] = [0, 0, 0, 255]; g.touch(48 / CHUNK * g.cols() + x / CHUNK, cell(x % CHUNK, 48 % CHUNK), how); };
+            let mut seen = 0;
+            let mut look = |land: &Land| {
+                let new = [print(land, a) != before[0], print(land, b) != before[1]];
+                assert!(new[0] == new[1], "a sharp edge between two pictures, light: {with_light}");
+                seen += new[0] as usize;
+            };
+            if with_light {
+                // Nothing flows, so what changes waits for the light.
+                (land.asked, land.stirred, land.heaved) = (true, false, false);
+                // As soon as one of them has the next light and the other has not, the land changes on the border.
+                let half = (0..20_000).any(|_| { round(&mut land, &mut g, 1.0); look(&land); (land.slots[a].next_id != 0) != (land.slots[b].next_id != 0) });
+                assert!(half, "both pictures were lit at the same time, which proves nothing");
+                rock(&mut g, x, HASTE);
+                rock(&mut g, x + 1, HASTE);
+                for _ in 0..200 { round(&mut land, &mut g, 1.0); look(&land); }
+            } else {
+                // The first one changes somewhere else before both change on their border: its turn comes earlier.
+                rock(&mut g, x + 1 - span(land.slots[a].lv).min(4), 0);
+                let t = Instant::now();
+                let mut both = false;
+                while t.elapsed().as_secs_f32() < PATIENCE * 2.2 {
+                    if !both && t.elapsed().as_secs_f32() > PATIENCE * 0.6 { rock(&mut g, x, 0); rock(&mut g, x + 1, 0); both = true; }
+                    round(&mut land, &mut g, 1e6);
+                    look(&land);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            assert!(seen > 0, "the change was never seen, light: {with_light}");
+        }
     }
     /// While years go by in seconds, changes of the land come with the next light and not in waves of their own. None may get lost
     /// on the way, not even when a light that has been prepared is given up. In the end the land looks as if painted at once.

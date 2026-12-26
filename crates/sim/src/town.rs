@@ -92,7 +92,7 @@ impl World {
         town
     }
     pub fn new_town(&mut self, culture: Culture, state: Id, pos: Vec2, folk: Vec<Id>, colony: bool) -> Id {
-        let name = self.new_name(culture);
+        let name = self.new_name(culture, pos, false);
         let angle = self.rng.range(0.0, std::f32::consts::TAU);
         let epoch = self.states.get(state).map_or(0, |s| s.epoch);
         let id = self.towns.add(Town {
@@ -110,7 +110,12 @@ impl World {
         let n = self.towns[id].people.len();
         for _ in 0..(n / 7).max(1) { if let Some((p, a)) = self.find_site(id, Kind::House) { self.add_building(Kind::House, id, p, a, culture, epoch, 0.55); } }
         self.tally.founded += 1;
-        if colony { let st = self.state_name(state); self.note(pos, 2, state, Fact::TownFounded { town: name, state: st, culture, colony }); }
+        if colony {
+            // The first daughter of a town is news, and so is one on a new shore. After that they are counted in fives.
+            let (st, seat, many) = (self.state_name(state), self.states.get(state).map(|s| s.capital), self.states.get(state).map_or(0, |s| s.towns.len()));
+            let shore = seat.and_then(|c| self.towns.get(c)).is_some_and(|c| self.land[self.map.cell(c.pos)] != self.land[self.map.cell(pos)]) && self.towns.iter().filter(|(i, t)| *i != id && t.state == state && self.land[self.map.cell(t.pos)] == self.land[self.map.cell(pos)]).count() == 0;
+            self.note(pos, if many == 2 || many % 5 == 0 || shore { 2 } else { 1 }, state, Fact::TownFounded { town: name, state: st, culture, colony });
+        }
         id
     }
     /// Gives up a settlement. Its houses stay behind as ruins.
@@ -617,14 +622,18 @@ impl World {
         // Nobody builds on a mountain that is spitting fire. Once it sleeps, its slopes are as good as any.
         if self.hazards.iter().any(|h| matches!(h, Hazard::Volcano { pos, age, r, erupt, .. } if (*age <= 75 || *erupt > 0) && pos.distance(p) < r * 1.15)) { return false; }
         let slot = town.slot() as u16;
-        let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, 0);
-        for (c, d) in self.map.disc(p, h + 0.45) {
+        let (mut lo, mut hi, mut wet, mut rock) = (f32::MAX, f32::MIN, 0, false);
+        for (c, d) in self.map.disc(p, h + 0.95) {
+            // No house leans against a wall, whoever built it.
+            if d > h + 0.45 { if matches!(self.map.occ[c], o if o != 0 && self.buildings.at(o as usize).is_some_and(|b| b.kind.barrier())) { return false; } continue; }
             if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] > 70 { return false; }
             if self.map.road[c] != 0 && d < h { return false; }
             if self.map.depth(c) > 0.04 { wet += 1; if kind != Kind::Dock { return false; } }
             lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]);
+            rock |= matches!(self.map.biome(c), Biome::Rock | Biome::Snow) || self.map.slope(c) > 0.7;
         }
-        if !(if kind == Kind::Dock { wet > 0 && self.moors(p) } else { hi - lo < 1.5 }) { return false; }
+        // Bare rock is more rugged than its cells tell: a house needs a ledge.
+        if !(if kind == Kind::Dock { wet > 0 && self.moors(p) } else { hi - lo < if rock { 1.05 } else { 1.5 } }) { return false; }
         // Nor does anybody build where the wall runs, even if that piece of it is missing just now.
         !self.in_wall_line(town, p, h)
     }
@@ -635,8 +644,17 @@ impl World {
         let h = kind.half();
         let near = self.towns[town].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|x| x.pos.distance_squared(p) < (h + x.kind.half() + 1.7).powi(2) && !matches!(x.kind, Kind::Wall | Kind::Tower | Kind::Gate)));
         for b in near { if self.door(b).is_some_and(|d| d.distance_squared(p) < (h + 0.5).powi(2)) { return None; } }
-        let open = |a: &f32| { let q = p + vec2(m::cos(*a), m::sin(*a)) * (h + 0.75); self.map.inside(q) && { let c = self.map.cell(q); self.map.occ[c] == 0 && self.map.depth(c) < 0.1 } };
+        let open = |a: &f32| { let q = p + vec2(m::cos(*a), m::sin(*a)) * (h + 0.75); self.map.inside(q) && { let c = self.map.cell(q); self.map.occ[c] == 0 && self.map.depth(c) < 0.1 } } && self.footed(kind, p, *a);
         [0.0, FRAC_PI_2, -FRAC_PI_2, PI].into_iter().map(|t| wish + t).find(open)
+    }
+    /// Whether all four corners of a building stand on dry ground.
+    fn footed(&self, kind: Kind, p: Vec2, a: f32) -> bool {
+        let Some((ahead, half)) = kind.walls() else { return true };
+        let front = vec2(m::cos(a), m::sin(a));
+        [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)].into_iter().all(|(x, z)| {
+            let q = p + front * (ahead + x * (half.x + 0.2)) + front.perp() * (z * (half.y + 0.2));
+            self.map.inside(q) && self.map.depth(self.map.cell(q)) <= 0.04
+        })
     }
     /// Finds a place for a building following the habits of the people.
     pub fn find_site(&mut self, id: Id, kind: Kind) -> Option<(Vec2, f32)> {
@@ -782,7 +800,7 @@ impl World {
                     let Some(n) = map.idx(x + dx * k * side, y + dy * k * side) else { break };
                     if map.depth(n) > 0.12 { if map.depth(n) > 1.9 { break; } way.push(n); continue; }
                     // The planks may end at the edge of a field, but they do not cover it.
-                    if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 { banks.push(n); if map.crop[n] == 0 { way.push(n); } }
+                    if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 && crate::bridge::solid(map, n, &way) { banks.push(n); if map.crop[n] == 0 { way.push(n); } }
                     break;
                 }
             }
@@ -790,10 +808,7 @@ impl World {
             // Whoever fishes in the surf wants no planks: there is dry sand from one end to the other.
             if banks.len() == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) && !crate::bridge::ashore(map, banks[0], banks[1], (long * 2.2 + 8.0) as usize) { best = Some((long, way)); }
         }
-        // One bridge over a river serves everybody around, and a brook has one every few steps. Side by side they would grow
-        // together into squares of planks.
-        let gap = map.disc(map.center(c), 6.0).iter().filter(|x| map.road[x.0] != 0 && map.depth(x.0) > SHALLOW).map(|x| x.1).fold(f32::MAX, f32::min);
-        let room = |way: &[usize]| gap > [0.0, 2.3, 3.3, 5.9][way.iter().filter(|&&n| map.depth(n) > 0.12).count().min(3)];
+        let room = |way: &[usize]| crate::bridge::room(map, c, way.iter().filter(|&&n| map.depth(n) > 0.12).count());
         let way = match best { Some((long, way)) if room(&way) => { t.stock[stuff as usize] -= long * 1.2; way } _ => { map.wear[c] = 0; return } };
         for n in way {
             map.road[n] = map.road[n].max(1);
@@ -955,7 +970,9 @@ impl World {
         let t = &self.towns[id];
         let pop = t.people.len();
         // A horde splits as soon as its herds get in each other's way. Those who build in timber and stone stay together longer.
-        let limit = (Self::village(t.culture, known.epoch()) * if t.culture == Culture::Tazgar { 0.55 } else { 1.0 }) as usize;
+        // The land around a lone town is empty and calls: its second and third are founded sooner.
+        let lone = match self.states.get(t.state).map_or(9, |s| s.towns.len()) { 0 | 1 => 0.62, 2 => 0.80, _ => 1.0 };
+        let limit = (Self::village(t.culture, known.epoch()) * if t.culture == Culture::Tazgar { 0.55 + (1.0 - lone) * 0.3 } else { 1.0 } * lone) as usize;
         let crowded = pop > limit * 3 / 2;
         if pop < limit || years < 0.38 && !crowded || t.unrest > 0.5 || self.tick - t.settled < YEAR * 7 || !self.rng.chance(0.055) { return; }
         let (state, culture, pos) = (t.state, t.culture, t.pos);

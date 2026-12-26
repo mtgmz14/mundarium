@@ -85,6 +85,10 @@ pub enum Fact {
     WonderBegun { town: String, culture: Culture },
     WonderDone { town: String, culture: Culture, years: u16 },
     WonderLost { town: String, culture: Culture, peril: Option<Peril> },
+    /// The ruler moves from a town that its people have left to the greatest of the state.
+    SeatMoved { state: String, from: String, to: String },
+    /// Settlers far from home choose a head of their own.
+    Seceded { town: String, state: String, from: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

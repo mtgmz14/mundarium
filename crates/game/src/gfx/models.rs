@@ -377,6 +377,8 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
             }
             Kind::Dock => {
                 b.col(PALEWOOD).boxy(vec3(0.55, 0.16, 0.0), vec3(2.1, 0.05, 0.52)); for i in 0..5 { for s in [1.0f32, -1.0] { b.col(DARKWOOD).beam(vec3(-0.35 + i as f32 * 0.46, -0.9, s * 0.26), vec3(-0.35 + i as f32 * 0.46, 0.30, s * 0.26), 0.07); } } for i in 0..9 { b.col(WOOD).boxy(vec3(-0.42 + i as f32 * 0.24, 0.205, 0.0), vec3(0.03, 0.012, 0.52)); }
+                // The shore falls away under the house: it stands on a quay of its own.
+                b.col(DARKSTONE).mat(mat::STONE).boxy(vec3(-0.62, -0.95, -0.66), vec3(0.90, 0.99, 0.96));
                 body(b, c, e, vec3(-0.62, 0.0, -0.66), 0.80, 0.86, 0.58, 1, false); barrel(b, vec3(-0.22, 0.20, 0.16)); crate_(b, vec3(0.14, 0.20, -0.14), 0.17); b.col(DARKWOOD).beam(vec3(0.95, 0.2, 0.16), vec3(0.95, 1.12, 0.16), 0.06).beam(vec3(0.95, 1.08, 0.16), vec3(1.45, 1.30, 0.30), 0.045).col(0xcfc4a8).beam(vec3(1.45, 1.28, 0.30), vec3(1.45, 0.55, 0.30), 0.014);
             }
             Kind::Mine => {
@@ -657,7 +659,15 @@ pub fn tree(t: Tree, v: u32, far: bool) -> Mesh {
                 let k = if far { 7 } else { 19 };
                 let rod = |i: usize| { let r = hash01(i as i32, v as i32, 77); let (a, out) = ((i as f32 + 0.5 * r) / k as f32 * TAU, 0.49 + 0.05 * (i % 3) as f32); let d = side(a); (d.0, d.1, out, 0.26 + 0.34 * r) };
                 if !far { for i in 0..7 { let d = side(i as f32 * 0.9 + v as f32).0; let q = d * 0.32 + Vec3::Y * 1.08; b.col(0x5d4a33).beam(vec3(0.0, 0.62, 0.0), q, 0.030); }
-                    for i in (0..k).step_by(2) { let (d, _, out, low) = rod(i); b.col(0x6d6238).beam(d * 0.34 + Vec3::Y * 1.10, d * (out - 0.02) + Vec3::Y * 0.80, 0.012).beam(d * (out - 0.02) + Vec3::Y * 0.80, d * out + Vec3::Y * (low + 0.06), 0.009); } }
+                    // Many thin ones in soft arcs: a few thick ones with one bend look like the wires of an umbrella.
+                    for i in 0..k * 2 {
+                        let r = hash01(i as i32, v as i32, 78);
+                        let (d, _, out, low) = rod(i / 2);
+                        let d = (d + side(i as f32 * 2.7).0 * 0.16 * r).normalize();
+                        let out = out * (0.72 + 0.28 * r);
+                        let (from, top, turn, end) = (d * 0.16 + Vec3::Y * (0.98 + 0.12 * r), d * (out * 0.72) + Vec3::Y * (1.13 + 0.06 * r), d * out + Vec3::Y * (0.90 + 0.05 * r), d * (out + 0.02) + Vec3::Y * (low + 0.10 * r));
+                        b.col(if i % 3 == 0 { 0x8a7a44 } else { 0x6d6238 }).beam(from, top, 0.010).beam(top, turn, 0.0075).beam(turn, end, 0.0055);
+                    } }
                 b.col(0x7f9a48).mat(mat::LEAF).blob(vec3(0.0, 1.02, 0.0), vec3(0.52, 0.37, 0.52), rings, n, 0.18);
                 for i in 0..k {
                     let (d, s, out, low) = rod(i);
@@ -711,7 +721,25 @@ pub fn ship(e: u8) -> Mesh {
         b.col(WOOD).boxy(vec3(-l * 0.38, 0.18, 0.0), vec3(l * 0.18, 0.22, 0.40));
         if e == 4 { b.col(0xd9d2c0).boxy(vec3(-0.10, 0.17, 0.0), vec3(0.62, 0.24, 0.30)).col(0x2f3136).cyl(vec3(-0.12, 0.40, 0.0), 0.09, 0.08, 0.48, 8).col(BANNER).mat(mat::BANNER).lathe(vec3(-0.12, 0.40, 0.0), 8, &[(0.092, 0.26), (0.088, 0.38)], true); }
         let masts: &[(f32, f32)] = if e >= 3 { &[(0.34, 1.35), (-0.28, 1.15)] } else if e == 2 { &[(0.10, 1.30)] } else { &[(0.05, 1.10)] };
-        if e < 4 { for &(x, h) in masts { b.col(DARKWOOD).beam(vec3(x, 0.10, 0.0), vec3(x, h + 0.14, 0.0), 0.045); let rows = if e >= 3 { 2 } else { 1 }; for r in 0..rows { let (y0, y1) = (0.34 + r as f32 * (h - 0.34) / rows as f32, 0.30 + (r + 1) as f32 * (h - 0.34) / rows as f32); let w = 0.42 - r as f32 * 0.08; for j in 0..4 { let z0 = -w + j as f32 * w * 0.5; if j % 2 == 0 { b.col(BANNER).mat(mat::BANNER); } else { b.col(0xeee5d0); } let bulge = |z: f32| 0.13 * (1.0 - (z / w).powi(2)); let (a, c) = (z0, z0 + w * 0.5); b.quad(vec3(x + 0.03 + bulge(a), y0, a), vec3(x + 0.03 + bulge(c), y0, c), vec3(x + 0.03, y1, c), vec3(x + 0.03, y1, a)).quad(vec3(x + 0.03 + bulge(c), y0, c), vec3(x + 0.03 + bulge(a), y0, a), vec3(x + 0.03, y1, a), vec3(x + 0.03, y1, c)); } b.col(DARKWOOD).beam(vec3(x + 0.02, y1, -w * 1.05), vec3(x + 0.02, y1, w * 1.05), 0.03); } } }
+        if e < 4 { for &(x, h) in masts {
+            b.col(DARKWOOD).beam(vec3(x, 0.10, 0.0), vec3(x, h + 0.14, 0.0), 0.045);
+            // The yards are braced round, so that some sail shows from every side.
+            b.with(glam::Affine3A::from_rotation_translation(glam::Quat::from_rotation_y(0.62), vec3(x, 0.0, 0.0)), |b| {
+                let rows = if e >= 3 { 2 } else { 1 };
+                for r in 0..rows {
+                    let (y0, y1) = (0.34 + r as f32 * (h - 0.34) / rows as f32, 0.30 + (r + 1) as f32 * (h - 0.34) / rows as f32);
+                    let w = 0.42 - r as f32 * 0.08;
+                    for j in 0..4 {
+                        let (a, c) = (-w + j as f32 * w * 0.5, -w + (j + 1) as f32 * w * 0.5);
+                        if j % 2 == 0 { b.col(BANNER).mat(mat::BANNER); } else { b.col(0xeee5d0); }
+                        let bulge = |z: f32| 0.03 + 0.13 * (1.0 - (z / w).powi(2));
+                        let [p, q, u, v] = [vec3(bulge(a), y0, a), vec3(bulge(c), y0, c), vec3(0.03, y1, c), vec3(0.03, y1, a)];
+                        b.quad(p, q, u, v).quad(q, p, v, u);
+                    }
+                    b.col(DARKWOOD).beam(vec3(0.02, y1, -w * 1.05), vec3(0.02, y1, w * 1.05), 0.03);
+                }
+            });
+        } }
         banner(b, vec3(-l * 0.44, 0.30, 0.0), 0.55, 0.20);
     })
 }
@@ -740,6 +768,13 @@ pub fn standard() -> Mesh {
 /// Unit cube and ball used for debris, bombs and meteors.
 pub fn cube() -> Mesh { mesh(|b| { b.col(0xffffff).boxy(vec3(0., -0.5, 0.), Vec3::ONE); }) }
 pub fn rock() -> Mesh { mesh(|b| { b.seed(5).col(0x5a4a40).blob(Vec3::ZERO, Vec3::ONE, 6, 9, 0.35); }) }
+/// A stone in a river, worn round, dark where the water wets it, with a smaller one beside it.
+pub fn boulder() -> Mesh {
+    mesh(|b| {
+        b.seed(9).col(0x5d584f).blob(vec3(0.0, -0.022, 0.0), vec3(0.116, 0.052, 0.092), 5, 11, 0.16).col(0x8d877b).blob(vec3(0.004, -0.004, 0.002), vec3(0.104, 0.074, 0.080), 7, 11, 0.20);
+        b.col(0x5d584f).blob(vec3(0.125, -0.022, 0.056), vec3(0.055, 0.036, 0.046), 4, 8, 0.18).col(0x958f83).blob(vec3(0.126, -0.012, 0.056), vec3(0.047, 0.044, 0.040), 5, 8, 0.22);
+    })
+}
 pub fn bomb() -> Mesh { mesh(|b| { b.col(0x4b5240).mat(mat::METAL).lathe(vec3(0., -0.9, 0.), 10, &[(0.0, 0.0), (0.26, 0.14), (0.34, 0.55), (0.26, 1.2), (0.12, 1.6)], true).col(0xc9a63c).lathe(vec3(0., -0.9, 0.), 10, &[(0.345, 0.55), (0.335, 0.70)], true).col(0x3a4033); for i in 0..4 { let a = i as f32 * FRAC_PI_2; b.at(Vec3::Y * 0.45, a, |b| { b.boxy(vec3(0.20, 0.0, 0.0), vec3(0.28, 0.42, 0.03)); }); } }) }
 /// Deck of a wooden bridge from one pier to the next, running along x; the long one goes from corner to corner of a cell.
 pub fn bridge(long: bool) -> Mesh {

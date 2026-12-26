@@ -1,16 +1,17 @@
 //! Snapshots of the world for whoever draws it. Copies only what can be seen or read, so the simulation may run
 //! on its own thread and never waits for the picture.
+use crate::bridge::planked;
 use crate::chronicle::{Cause, Entry, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
 use crate::util::*;
 use crate::world::{Tally, World, YearStat};
-use glam::Vec2;
+use glam::{Vec2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PersonView { pub id: Id, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub seed: u32, pub culture: Culture, pub epoch: u8, pub hue: u8, pub job: Job, pub act: Act, pub plan: Plan, pub load: u8, pub flags: u16, pub age: u8, pub hp: u8 }
-pub mod pf { pub const FEMALE: u16 = 1; pub const CHILD: u16 = 2; pub const SICK: u16 = 4; pub const LEADER: u16 = 8; pub const FAVOURITE: u16 = 16; pub const PARTY: u16 = 32; pub const OLD: u16 = 64; pub const AFLOAT: u16 = 128; pub const GLOW: u16 = 256; pub const FIGHTER: u16 = 512; pub const INSIDE: u16 = 1024; }
+pub mod pf { pub const FEMALE: u16 = 1; pub const CHILD: u16 = 2; pub const SICK: u16 = 4; pub const LEADER: u16 = 8; pub const FAVOURITE: u16 = 16; pub const PARTY: u16 = 32; pub const OLD: u16 = 64; pub const AFLOAT: u16 = 128; pub const GLOW: u16 = 256; pub const FIGHTER: u16 = 512; pub const INSIDE: u16 = 1024; /** Carries the banner of a troop. */ pub const BEARER: u16 = 2048; }
 
 #[derive(Clone, Copy, Debug)]
 pub struct BeastView { pub id: Id, pub kind: Beast, pub pos: Vec2, pub prev: Vec2, pub dir: Vec2, pub act: Act, pub seed: u32, pub size: f32, pub owned: bool }
@@ -75,7 +76,61 @@ pub struct Records { pub years: Vec<YearStat>, pub tally: Tally }
 /// again, and that is much quicker one after the other.
 fn near<T>(list: &mut [T], at: impl Fn(&T) -> Vec2) { list.sort_by_cached_key(|x| { let p = at(x); (p.y as u32 / 8) << 16 | p.x as u32 / 8 }); }
 
+/// How far the middle of somebody stays away from a wall.
+const SHOULDER: f32 = 0.13;
+
 impl World {
+    /// Where somebody at `p` is seen: beside the walls that the way there cuts through. The world itself knows houses only by the
+    /// cells they take, and their corners reach beyond those. Who is about to go in at `into` is not kept away from there.
+    fn beside_walls(&self, p: Vec2, broad: f32, into: u32) -> Vec2 {
+        let c = self.map.cell(p);
+        if self.map.owner[c] == 0 { return p; }
+        let mut q = p;
+        let mut last = 0;
+        for n in std::iter::once(c).chain(self.map.neighbors8(c)) {
+            let o = self.map.occ[n];
+            if o == 0 || o == last || o == into { continue; }
+            last = o;
+            let Some(b) = self.buildings.at(o as usize).filter(|b| b.ready()) else { continue };
+            let Some((ahead, half)) = b.kind.walls() else { continue };
+            let front = vec2(m::cos(b.angle), m::sin(b.angle));
+            let d = q - b.pos;
+            let at = vec2(d.dot(front) - ahead, d.dot(front.perp()));
+            let deep = half + broad - at.abs();
+            if deep.x <= 0.0 || deep.y <= 0.0 { continue; }
+            q += if deep.x < deep.y { front * deep.x * at.x.signum() } else { front.perp() * deep.y * at.y.signum() };
+        }
+        q
+    }
+    /// Whoever crosses a bridge stays between its railings, however wide the herd or the troop is.
+    pub(crate) fn between_rails(&self, p: Vec2) -> Vec2 {
+        /// Half of the way that is left for them.
+        const HALF: f32 = 0.24;
+        let c = self.map.cell(p);
+        if self.map.road[c] == 0 || self.map.water[c] <= self.map.height[c] || !planked(&self.map, c) { return p; }
+        let mid = self.map.center(c);
+        // Of the decks that lead from here the one that is nearest.
+        let on = self.map.neighbors8(c).filter(|&n| self.map.road[n] != 0).map(|n| { let d = self.map.center(n) - mid; mid + d * ((p - mid).dot(d) / d.length_squared()).clamp(0.0, 0.5) });
+        let on = on.fold(mid, |a, b| if b.distance_squared(p) < a.distance_squared(p) { b } else { a });
+        let off = p - on;
+        if off.length_squared() > HALF * HALF { on + off * (HALF / off.length()) } else { p }
+    }
+    /// Who carries the banners of the troops: one for every fourteen men, the first in the middle of the front rank. When one
+    /// of them falls, the next takes it up.
+    fn bearers(&self) -> Vec<usize> {
+        let mut all = vec![];
+        for (_, p) in self.parties.iter().filter(|(_, p)| !p.afloat && !matches!(p.errand, Errand::Settle | Errand::Move | Errand::Refuge)) {
+            let n = p.men.len();
+            let there = |i: usize| self.people.get(p.men[i]).is_some_and(|q| !q.inside && matches!(q.plan, Plan::Party | Plan::Fight) && q.pos.distance_squared(p.pos) < 144.0);
+            let count = (n / 14).clamp(1, 4);
+            for k in 0..count {
+                let first = (k * n / count + crate::party::rank(n) / 2).min(n.max(1) - 1);
+                if let Some(i) = (0..n).map(|j| (first + j) % n).find(|&i| there(i) && !all.contains(&p.men[i].slot())) { all.push(p.men[i].slot()); }
+            }
+        }
+        all.sort_unstable();
+        all
+    }
     /// Fills `out` with the current picture of the world. `seen` is the number of chronicle entries already delivered.
     pub fn frame(&mut self, focus: Focus, seen: u64, out: &mut Frame) {
         out.tick = self.tick; out.day = self.day; out.season = self.season(); out.heat = self.season_heat(); out.night = self.night();
@@ -84,13 +139,17 @@ impl World {
         let look = |t: Id| self.towns.get(t).and_then(|t| self.states.get(t.state)).map_or((0, 0), |s| (s.hue, s.epoch));
         // Resolve colours per town once; most people live in a few dozen towns.
         let looks: Vec<(u8, u8)> = (0..self.towns.slots()).map(|s| self.towns.id_at(s).map_or((255, 0), look)).collect();
+        let bearers = self.bearers();
         out.people.clear();
         out.inside = 0;
-        for (id, p) in self.people.iter_mut() {
+        for s in 1..self.people.slots() {
+            let Some(p) = self.people.at(s) else { continue };
+            if p.inside { self.people.at_mut(s).unwrap().seen = Vec2::ZERO; out.inside += 1; continue; }
+            let pos = self.between_rails(self.beside_walls(p.pos, SHOULDER, p.path.first().map_or(0, |&goal| self.map.occ[goal as usize])));
+            let (id, p) = (self.people.id_at(s).unwrap(), self.people.at_mut(s).unwrap());
             // A person who was out of sight appears on the spot; nobody slides across half the map.
-            let prev = if p.seen == Vec2::ZERO || p.seen.distance_squared(p.pos) > 64.0 { p.pos } else { p.seen };
-            p.seen = if p.inside { Vec2::ZERO } else { p.pos };
-            if p.inside { out.inside += 1; continue; }
+            let prev = if p.seen == Vec2::ZERO || p.seen.distance_squared(pos) > 64.0 { pos } else { p.seen };
+            p.seen = pos;
             let (mut hue, epoch) = if self.towns.has(p.town) { looks[p.town.slot()] } else { (255, 0) };
             let age = p.age(now);
             let mut f = 0u16;
@@ -107,13 +166,21 @@ impl World {
                 if q.afloat && matches!(p.plan, Plan::Party | Plan::Fight) && self.map.depth(self.map.cell(p.pos)) > crate::path::SHALLOW { f |= pf::AFLOAT; }
                 if matches!(q.errand, Errand::Conquer | Errand::Raid | Errand::Defend) || (q.errand == Errand::Home && p.job == Job::Soldier) { f |= pf::FIGHTER; }
                 if let Some(s) = self.states.get(q.state) { hue = s.hue; epoch = s.epoch; }
+                if bearers.binary_search(&id.slot()).is_ok() { f |= pf::BEARER; }
             }
             if p.job == Job::Soldier { f |= pf::FIGHTER; }
-            out.people.push(PersonView { id, pos: p.pos, prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
+            out.people.push(PersonView { id, pos, prev, dir: p.dir, seed: p.seed, culture: p.culture, epoch, hue, job: p.job, act: p.act, plan: p.plan, load: p.load.map_or(0, |l| l.0 as u8 + 1), flags: f, age: age.min(255.0) as u8, hp: p.hp.max(0.0) as u8 });
         }
         out.total = self.people.len() as u32;
         out.beasts.clear();
-        out.beasts.extend(self.beasts.iter_mut().map(|(id, a)| { let prev = if a.seen == Vec2::ZERO || a.seen.distance_squared(a.pos) > 64.0 { a.pos } else { a.seen }; a.seen = a.pos; BeastView { id, kind: a.kind, pos: a.pos, prev, dir: a.dir, act: a.act, seed: a.seed, size: 0.55 + 0.45 * smooth(0.0, 1.6, (now as i64 - a.born) as f32 / YEAR as f32), owned: a.town.some() } }));
+        for s in 1..self.beasts.slots() {
+            let Some(a) = self.beasts.at(s) else { continue };
+            let pos = self.between_rails(self.beside_walls(a.pos, SHOULDER * 1.9, 0));
+            let (id, a) = (self.beasts.id_at(s).unwrap(), self.beasts.at_mut(s).unwrap());
+            let prev = if a.seen == Vec2::ZERO || a.seen.distance_squared(pos) > 64.0 { pos } else { a.seen };
+            a.seen = pos;
+            out.beasts.push(BeastView { id, kind: a.kind, pos, prev, dir: a.dir, act: a.act, seed: a.seed, size: 0.55 + 0.45 * smooth(0.0, 1.6, (now as i64 - a.born) as f32 / YEAR as f32), owned: a.town.some() });
+        }
         out.buildings.clear();
         out.buildings.extend(self.buildings.iter().map(|(id, b)| BuildingView { id, kind: b.kind, pos: b.pos, angle: b.angle, culture: b.culture, epoch: b.epoch, seed: b.seed, done: b.done, hp: b.hp, burning: b.fire > 0.0, ruin: b.ruin, hue: if self.towns.has(b.town) { looks[b.town.slot()].0 } else { 255 }, lit: b.ready() && (b.kind != Kind::House || b.tenants > 0) }));
         out.towns.clear();
