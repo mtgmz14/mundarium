@@ -5,6 +5,7 @@ pub mod look;
 pub mod mixer;
 pub mod music;
 pub mod synth;
+use crate::gfx::whales::Swimmer;
 use crate::stage::Stage;
 use crate::store::Settings;
 use crate::ui::Tick;
@@ -56,6 +57,8 @@ pub struct Sound {
     stood: Vec<Id>, puff: f32,
     /// Seconds until the screws of the nearest airship are heard anew.
     hum: f32,
+    /// Until when whales and dolphins have been listened to.
+    swam: f32,
     tape: Option<look::Wav>, owed: f64,
 }
 impl Sound {
@@ -75,7 +78,7 @@ impl Sound {
         let bank = Arc::new(OnceLock::new());
         if !quiet { let b = bank.clone(); std::thread::Builder::new().name("sounds".into()).spawn(move || { let _ = b.set(Bank::new()); }).ok(); } else { let _ = bank.set(Bank::new()); }
         let zero = Levels { all: -1.0, music: 0.0, air: 0.0, fx: 0.0 };
-        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, stood: vec![], puff: 0.0, hum: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
+        Sound { tx, on: Arc::new(AtomicBool::new(false)), was_on: false, mixer: Arc::new(Mutex::new(Mixer::new(bank, rx, seed))), #[cfg(feature = "sound")] device: None, levels: zero, air: Air::default(), since: 0.0, rest: [0.0; SOUNDS], news_rest: 0.0, stood: vec![], puff: 0.0, hum: 0.0, swam: 0.0, era: 0, fresh: 0, beams: 0, tape: None, owed: 0.0 }
     }
     /// True when something would be heard.
     pub fn alive(&self) -> bool { self.on.load(Ordering::Relaxed) }
@@ -114,7 +117,7 @@ impl Sound {
         if self.tape.is_some() { self.owed += dt as f64 * synth::RATE as f64; let n = self.owed as usize; self.owed -= n as f64; let mut b = vec![0.0; n * 2]; self.mixer.lock().unwrap().render(&mut b); if let Some(t) = &mut self.tape { t.add(&b); } }
     }
 
-    /// Engines at work: the nearest one puffs with every stroke, and each whistles when it sets off.
+    /// Engines at work: the nearest one puffs with every stroke, and each whistles when it sets off. Whales breathe.
     fn engines(&mut self, ear: &Ear, stage: &Stage, f: &Frame, dt: f32) {
         for t in &f.trains { if !t.stands && self.stood.contains(&t.line) { self.from(ear, t.pos, 85.0, Snd::Whistle, 0.24, 0.94 + 0.05 * (t.culture as u8 as f32), 0.0, 5.0); } }
         self.stood.clear();
@@ -124,6 +127,11 @@ impl Sound {
             let rate = [1.0, 1.10, 0.94, 0.84][a.culture as usize];
             self.hum = 1.8 / rate;
             self.from(ear, a.pos, 44.0, Snd::Drone, 0.13 + 0.12 * smooth(0.0, 0.25, a.speed), rate, 0.0, 0.0);
+        }
+        for b in stage.blows(&mut self.swam, ear.at, 60.0) {
+            let whale = b.what == Swimmer::Whale;
+            if whale && !b.leap { self.from(ear, b.at, 46.0, Snd::Spout, 0.24 * b.size, 1.0 / b.size.powf(0.45), 0.0, 0.1); }
+            if b.leap { self.from(ear, b.at, if whale { 60.0 } else { 20.0 }, Snd::Splash, if whale { 0.55 } else { 0.12 }, if whale { 0.62 } else { 1.35 }, 0.0, 0.08); }
         }
         let Some(t) = f.trains.iter().filter(|t| t.speed > 0.01).min_by(|a, b| a.pos.distance_squared(ear.at).total_cmp(&b.pos.distance_squared(ear.at))) else { return };
         // In fast time the strokes would run into one another.

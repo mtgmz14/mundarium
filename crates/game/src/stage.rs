@@ -1,6 +1,6 @@
 //! The world as the window sees it: the newest picture from the simulation, the camera and everything drawn between
 //! two pictures.
-use crate::gfx::{Overlay, cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain};
+use crate::gfx::{Overlay, cam::*, env::Env, fx::Fx, ground::Ground, scene::*, soft::loom::Grain, whales::{self, Blow, Swimmer}};
 use crate::link::{BEAT, Link, Parcel};
 use glam::{Vec2, vec2, vec3};
 use std::collections::BTreeMap;
@@ -479,6 +479,19 @@ impl Stage {
         let (Focus::Airship(i), Some(f)) = (what, self.frame()) else { return 0.0 };
         f.airships.iter().find(|s| s.id == i).map_or(0.0, |s| (s.high - self.ground.surface(s.pos)).max(0.0))
     }
+    /// Schools of whales and dolphins that are about to come up: which it is and where they will be seen.
+    pub fn schools(&self) -> Vec<(Swimmer, u64, Vec2)> {
+        let soon = whales::pods(&self.ground, self.clock).filter(|p| (-7.0..2.0).contains(&p.up));
+        soon.filter_map(|p| p.place(&self.ground, self.clock, self.env.warm).map(|at| (p.what, p.key(), at))).collect()
+    }
+    /// Breaths of whales and leaps that can be heard at `ear` and have happened since the last question. `last` keeps its moment.
+    pub fn blows(&self, last: &mut f32, ear: Vec2, reach: f32) -> Vec<Blow> {
+        let was = std::mem::replace(last, self.clock);
+        // The clock starts anew from time to time, and nothing of a long silence is made up for.
+        if (0.0..0.5).contains(&(self.clock - was)) { whales::blows(&self.ground, self.env.warm, was, self.clock, ear, reach) } else { vec![] }
+    }
+    /// Where the school with this number swims now.
+    pub fn school(&self, key: u64) -> Option<Vec2> { whales::pods(&self.ground, self.clock).find(|p| p.key() == key).map(|p| p.at) }
     pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
     pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
     /// The town whose land this is, or the closest one within `r`.

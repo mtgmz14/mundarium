@@ -6,6 +6,13 @@
   vehicles drawn anew. Flights over a large world run at 59 pictures a second instead of 56. / Bez karty graficznej klatka, która
   by się spóźniła, to poprzedni obraz przesunięty razem z kamerą, a ludzie, zwierzęta i pojazdy rysują się na nim od nowa.
   Przeloty nad dużym światem mają 59 klatek na sekundę zamiast 56.
+- Whales in the deep sea and dolphins nearer the shore. They come up for a few breaths, roll, dive with their flukes in the air
+  and sometimes leap, and the observer swims along. / Wieloryby na głębinie i delfiny bliżej brzegu. Wynurzają się na kilka
+  oddechów, nurkują z ogonem w górze, a czasem wyskakują z wody. Obserwator potrafi za nimi popłynąć.
+- From close by the ground shows blades of grass, grains of sand and pebbles instead of a soft blur. / Z bliska na ziemi widać
+  źdźbła trawy, ziarna piasku i kamyki, a nie rozmytą plamę.
+- The deep sea has currents and clearer patches, and with a graphics card its white horses run in gusts of the wind. / Głębokie
+  morze ma prądy i jaśniejsze płaty, a na karcie graficznej grzywy fal biegną z podmuchami wiatru.
 
 ## 0.9.0-beta.6
 

@@ -9,6 +9,7 @@ use super::models;
 use super::noise::Pic;
 use super::shells::{self, Way};
 use super::airships::Flyer;
+use super::whales::Swimmer;
 use super::trains;
 use super::walls::{self, Walls};
 use crate::pool::{Pool, Split};
@@ -130,7 +131,7 @@ pub struct Library { pub meshes: Vec<Mesh>, house: usize, shells: usize, far: us
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { House, HouseFar, Person, PersonFar, Beast, Tree(u8, u8), Tuft, Ship, Misc }
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding, Boulder }
+pub enum Misc { Boat, Cart, Cannon, Standard, Cube, Rock, Bomb, Scaffold, Bridge, BridgeLong, Pier, Plinth, Scaffolding, Boulder, Whale, Dolphin }
 /// The age under which a building is kept: great works look the same in all of them, and stations are built in the last one.
 fn era(k: Kind, e: u8) -> u8 { match k { Kind::Wonder => 2, Kind::Station => EPOCHS as u8 - 1, _ => e } }
 /// Where a building is found among those of its sort: the houses with all their variants first, then everything else.
@@ -172,7 +173,7 @@ impl Library {
         let ships = m.len();
         for e in 0..EPOCHS as u8 { m.push(Box::new(move || models::ship(e))); }
         let misc = m.len();
-        for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding, models::boulder] { m.push(Box::new(f)); }
+        for f in [models::boat, models::cart, models::cannon, models::standard, models::cube, models::rock, models::bomb, models::scaffold, || models::bridge(false), || models::bridge(true), models::pier, Mesh::default, models::scaffolding, models::boulder, || Swimmer::Whale.model(), || Swimmer::Dolphin.model()] { m.push(Box::new(f)); }
         let rails = m.len();
         for p in trains::Piece::ALL { m.push(Box::new(move || p.model())); }
         let flyers = m.len();
@@ -250,7 +251,7 @@ pub struct Scene {
 }
 /// The ships of a party. Once it has landed they wait on the beach for a while.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Fleet { party: Id, pos: Vec2, dir: Vec2, men: u16, hue: u8, epoch: u8, /** How far it has sailed. */ way: f32, /** When it goes away, after a landing. */ until: Option<f32> }
+pub(super) struct Fleet { party: Id, pub(super) pos: Vec2, dir: Vec2, men: u16, hue: u8, epoch: u8, /** How far it has sailed. */ way: f32, /** When it goes away, after a landing. */ until: Option<f32> }
 impl Fleet {
     /// How long ships wait for those who have landed, and how long for those who are far away by now.
     const WAIT: [f32; 2] = [50.0, 4.0];
@@ -325,7 +326,7 @@ impl Scene {
         let job = |k: usize| match k {
             0 => { let (part, trees, bridges, walls) = &mut *a.lock().unwrap(); part.nature(s, trees, bridges); walls.follow(&s.frame.buildings); part.houses(s, open, walls); }
             1 => { let (part, lamps) = &mut *b.lock().unwrap(); part.people(s, open, &people[..half]); lamps.paint(s.frame, &s.ground.map, posts, s.env, s.alpha, open, s.view.fine <= 1.0); }
-            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); part.tracks(s, open); part.wires(s, open); part.lanterns(s, posts, open); part.trains(s); part.airships(s); }
+            2 => { let part = &mut *c.lock().unwrap(); part.people(s, open, &people[half..]); part.beasts(s, open); part.parties(s); part.ships(s, fleets); part.whales(s, fleets); part.tracks(s, open); part.wires(s, open); part.lanterns(s, posts, open); part.trains(s); part.airships(s); }
             _ => { let (part, glows, glints, cloud) = &mut *d.lock().unwrap(); fx.draw(part, glows, glints, cloud, s); }
         };
         if let Some(pool) = pool { pool.run(4, |_, k| job(k)); } else { for k in 0..4 { job(k); } }

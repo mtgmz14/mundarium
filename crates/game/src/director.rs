@@ -1,5 +1,5 @@
 //! The observer: finds interesting places by itself, flies there and tells in a line what is to be seen.
-use crate::gfx::cam::Camera;
+use crate::gfx::{cam::Camera, whales::Swimmer};
 use crate::stage::Stage;
 use crate::story::{self, count, epoch, folk, realm, say, t, tell, years};
 use crate::ui::Icon;
@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 /// What the camera keeps in the middle.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), /** The train of a line. */ Train(Id), Airship(Id), Tornado }
+pub enum Subject { World, Spot(Vec2), Town(Id), Person(Id), Beast(Id), Party(Id), /** The train of a line. */ Train(Id), Airship(Id), Tornado, /** Whales or dolphins; the number tells which. */ School(u64) }
 
 /// Label under the picture.
 #[derive(Clone, Debug)]
@@ -220,6 +220,7 @@ impl Director {
             Subject::Train(i) => s.goes(Focus::Line(i)),
             Subject::Airship(i) => s.place(Focus::Airship(i)),
             Subject::Party(i) => s.frame().and_then(|f| f.parties.iter().find(|p| p.id == i)).map(|p| p.heart),
+            Subject::School(i) => s.school(i),
             Subject::Tornado => s.frame().and_then(|f| f.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None })),
         };
         match at {
@@ -249,7 +250,7 @@ impl Director {
         if let Subject::Airship(i) = k.subject { let high = s.lofty(Focus::Airship(i)); s.want.chest += (high * 0.8 - s.want.chest) * (dt * 0.8).min(1.0); }
         let w = &mut s.want;
         // Whoever walks through the picture should stay in the middle of it.
-        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Train(_) | Subject::Airship(_) | Subject::Tornado) { 2.8 } else { 1.2 };
+        let keen = if matches!(k.subject, Subject::Person(_) | Subject::Beast(_) | Subject::Party(_) | Subject::Train(_) | Subject::Airship(_) | Subject::Tornado) { 2.8 } else if matches!(k.subject, Subject::School(_)) { 0.5 } else { 1.2 };
         w.at = w.at.lerp(at, 1.0 - (-dt * keen).exp());
         w.yaw += (k.turn + k.way.go) * dt * ease;
         w.dist = (w.dist * (k.grow * dt * ease).exp()).clamp(Camera::NEAR, w.farthest());
@@ -416,6 +417,12 @@ impl Director {
                 let place = f.beasts.iter().filter(|o| o.kind == b.kind && o.pos.distance(b.pos) < 12.0).map(|o| m.cell(o.pos)).find(|c| m.depth(*c) < 0.05).map_or(t("Przeprawa przez wodę", "Crossing the water"), |c| story::biome(m.biome(c)));
                 all.push(Shot { subject: Subject::Beast(b.id), key: key(8, place_key(b.pos)), at: b.pos, dist: 15.0 + n as f32 * 0.5, turn: swing(r, 0.03), time: 12.0, weight: 9.0 + (n as f32).min(12.0) * 0.6 + if hunter { 4.0 } else { 0.0 } + if b.act == Act::Run { 5.0 } else { 0.0 } + r.f() * 9.0 - f.night * 12.0, proof: Proof::Wild(b.id), caption: Caption { icon: Icon::Herd, title: if n > 2 { herd(b.kind, n) } else { story::beast(b.kind).into() }, text: place.into(), arms: None, place: b.pos }, slow: true, wide: 0, ..still.clone() });
             }
+        }
+        // Whales out at sea, and dolphins.
+        for (what, k, p) in s.schools() {
+            let whales = what == Swimmer::Whale;
+            let text = if s.town_at(p, 40.0).is_some() { near(p) } else { t("na otwartym morzu", "on the open sea").into() };
+            all.push(Shot { subject: Subject::School(k), key: key(14, k), at: p, dist: if whales { 19.0 } else { 13.0 } + 5.0 * r.f(), turn: swing(r, 0.022), /* Until they go down, with their flukes in the air. */ time: if whales { 23.0 } else { 17.0 }, weight: if whales { 7.5 } else { 6.5 } + r.f() * 9.0 - f.night * 14.0, caption: Caption { icon: Icon::Whale, title: if whales { t("Wieloryby", "Whales") } else { t("Delfiny", "Dolphins") }.into(), text, arms: None, place: p }, ..still.clone() });
         }
         // From time to time a step back to see the whole.
         let since = self.clock - self.last_world;

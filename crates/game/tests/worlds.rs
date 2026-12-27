@@ -141,7 +141,8 @@ fn the_title_opens_on_a_great_town() {
         assert!(place(&stage, at).distance(want) < 0.09, "the town stands at {}", place(&stage, at));
         for (aside, want) in [(0.12, want), (0.0, vec2(0.5, 0.5))] {
             d.aside = aside;
-            for _ in 0..300 { d.step(&mut stage, 0.016, false, 1.0); stage.move_camera(0.016); }
+            // Two and a half seconds are enough for this. After five the observer may turn to an army on the march.
+            for _ in 0..150 { d.step(&mut stage, 0.016, false, 1.0); stage.move_camera(0.016); }
             look(&mut stage);
             assert!(place(&stage, at).distance(want) < 0.10, "later the town stands at {} instead of {want}", place(&stage, at));
         }
@@ -175,6 +176,9 @@ fn a_still_picture_does_not_depend_on_how_it_is_made() {
     // light is laid for the hour that is about to come.
     for _ in 0..600 { t.stage.move_camera(0.016); }
     t.stage.follow(&t.link, 0.0, 0.0);
+    // The ground shows its changes a little later. All of them have to be there before two pictures can be compared.
+    let since = Instant::now();
+    while { t.draw(0.0).unwrap(); !t.canvas.settled() } { assert!(since.elapsed() < Duration::from_secs(60), "the ground never comes to rest"); }
     // Every picture is cut into 79 × 45 squares, the last column is left out.
     let squares = |p: &[u8], w: usize, by: usize| {
         let side = w / 80;

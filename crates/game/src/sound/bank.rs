@@ -8,14 +8,14 @@ pub enum Snd {
     Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide,
     Tine, Glass, Harp, Strings, Flute,
     Crow, Flies, Shower, Wings,
-    Chuff, Whistle, Drone,
+    Chuff, Whistle, Drone, Spout,
 }
 use Snd::*;
-pub const SOUNDS: usize = Drone as usize + 1;
+pub const SOUNDS: usize = Spout as usize + 1;
 impl Snd {
-    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute, Crow, Flies, Shower, Wings, Chuff, Whistle, Drone];
+    pub const ALL: [Snd; SOUNDS] = [Thunder, Boom, Blast, Atom, Cannon, Shot, Arrow, Clash, Hammer, Anvil, Chop, Fall, Splash, Crash, Bless, Curse, Cheer, Bell, Horn, Drum, Raise, Life, Steam, Beam, Gust, Bird, Gull, Owl, Cricket, Wolf, Tick, Press, Refuse, Slide, Tine, Glass, Harp, Strings, Flute, Crow, Flies, Shower, Wings, Chuff, Whistle, Drone, Spout];
     /// How many different versions there are. For instruments: how many notes.
-    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop | Crow | Chuff => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise | Wings | Whistle | Drone => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
+    pub fn takes(self) -> usize { match self { Bird => 9, Clash | Hammer | Arrow => 4, Thunder | Boom | Shot | Gull | Splash | Chop | Crow | Chuff => 3, Cannon | Fall | Crash | Owl | Cricket | Wolf | Cheer | Anvil | Raise | Wings | Whistle | Drone | Spout => 2, Tine => 7, Harp => 9, Glass => 6, Strings => 10, Flute => 6, _ => 1 } }
     /// Lowest note and distance between the notes of an instrument.
     fn zone(self) -> Option<(f32, f32)> { match self { Tine => Some((67.0, 4.0)), Harp => Some((45.0, 5.0)), Glass => Some((60.0, 5.0)), Strings => Some((36.0, 4.0)), Flute => Some((60.0, 5.0)), _ => None } }
     /// Which take plays a note, and how much faster it has to run.
@@ -225,6 +225,16 @@ fn make(s: Snd, take: usize) -> Vec<i16> {
                 });
             }
             t.done(0.42, 0.05)
+        }
+        // A whale breathes out: a blast of wet air from a wide hole, and then the spray comes down.
+        Spout => {
+            let mut t = Tape::new(2.1);
+            let k = r.range(0.90, 1.10);
+            let push = |x: f32| mundarium_sim::util::smooth(0.0, 0.11, x) * mundarium_sim::util::smooth(1.10, 0.22, x);
+            t.add(0.0, 1.2, |x| { let (v, e) = (n.n(), push(x)); f.run(v, tune((1150.0 * (-x * 2.2).exp() + 330.0) * k), 0.8)[1] * e * 1.3 + q.run(v, tune(235.0 * k), 0.30)[1] * e * 0.50 });
+            let mut g = Svf::default();
+            t.add(0.25, 1.8, |x| g.run(n.n(), tune(4700.0), 0.6)[1] * blow(x, 0.24, 0.36) * 0.17 * (0.7 + 0.3 * (x * 47.0).sin()));
+            t.done(0.5, 0.5)
         }
         // Three pipes in one bell, a little out of tune while the steam rises.
         Whistle => {

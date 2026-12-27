@@ -29,23 +29,25 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let c = textureSample(t_m2, s_lin, uv);
   let depth = textureSample(t_wet, s_lin, fine_uv(p)).g;
   let grain = fin.r - 0.5; let clump = mid.a - 0.5; let broad = big.g - 0.5;
+  // Blades of grass, and grains of earth with little stones among them.
+  let turf = textureSample(t_wave, s_rep, p / 1.9).ba - 0.5; let blade = turf.x; let speck = turf.y;
 
   var damp = sat(b.g + sm(-0.32, 0.05, depth) * 0.9);
-  var col = mix(g.pal[0].rgb, g.pal[1].rgb, damp) * (1.0 + grain * 0.35);
+  var col = mix(g.pal[0].rgb, g.pal[1].rgb, damp) * (1.0 + grain * 0.35 + speck * 0.75);
   // Sand lies in ripples, darker where the sea wets it.
   let sand = sm(0.30, 0.62, a.b + clump * 0.35);
   let ripple = sin((p.x * 0.6 + p.y + mid.g * 7.0) * 9.0) * 0.035 * sm(0.09, 0.02, g.low.w);
-  col = mix(col, g.pal[5].rgb * (1.0 + grain * 0.16 + broad * 0.22 + ripple) * (1.0 - 0.42 * sm(-0.22, 0.10, depth)), sand);
+  col = mix(col, g.pal[5].rgb * (1.0 + grain * 0.16 + speck * 0.45 + broad * 0.22 + ripple) * (1.0 - 0.42 * sm(-0.22, 0.10, depth)), sand);
   // Grass, from parched to juicy, in patches.
-  let grass = sm(0.16, 0.52, a.r + clump * 0.45 + grain * 0.22);
+  let grass = sm(0.16, 0.52, a.r + clump * 0.45 + grain * 0.22 + blade * 0.40);
   let green = mix(g.pal[3].rgb, g.pal[2].rgb, sat(a.g * 1.15 - 0.05 + broad * 0.50 + clump * 0.24));
   // Under water, whatever grew there has long since turned to dark silt.
   let drowned = sm(-0.02, 0.04, depth); let silt = vec3(0.082, 0.098, 0.060);
-  col = mix(col, mix(green * (1.0 + grain * 0.36 + clump * 0.30 + broad * 0.15), silt, drowned), grass * (1.0 - sand * 0.55));
+  col = mix(col, mix(green * (1.0 + grain * 0.36 + blade * 1.15 + clump * 0.30 + broad * 0.15), silt, drowned), grass * (1.0 - sand * 0.55));
   // Woods: litter below the trees, a closed canopy when seen from far away.
   let wood = sm(0.18, 0.75, b.r + clump * 0.35);
   let crown = 0.62 + 0.75 * fin.b * mid.r + (mid.b - 0.5) * 0.3;
-  col = mix(col, mix(mix(g.pal[4].rgb * (1.0 + grain * 0.4), g.pal[10].rgb * crown, g.opts.w), silt, drowned), wood * mix(0.80, 0.92, g.opts.w));
+  col = mix(col, mix(mix(g.pal[4].rgb * (1.0 + grain * 0.4 + (blade + speck) * 0.60), g.pal[10].rgb * crown, g.opts.w), silt, drowned), wood * mix(0.80, 0.92, g.opts.w));
   col *= 1.0 - 0.2 * drowned;
   // Rock shows its layers on slopes. The grain of a steep face is seen from the side it looks to, not from above.
   let rock = sm(0.34, 0.66, a.a + clump * 0.35 + grain * 0.2);
@@ -55,7 +57,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let face = mix(fin, mix(face_z, face_x, turn), steep);
   let layer = sin(y * 2.4 + mid.b * 3.0 + broad * 9.0) * 0.5 + 0.5;
   let stone = mix(g.pal[7].rgb, g.pal[6].rgb, sat(0.34 + layer * 0.30 * steep + (face.g - 0.5) * 0.5 + broad * 0.6 + (mid.r - 0.5) * 0.6));
-  col = mix(col, stone * (0.84 + 0.30 * face.a) * (1.0 - 0.34 * sm(0.86, 0.99, face.b)), rock);
+  col = mix(col, stone * (0.84 + 0.30 * face.a + speck * 0.45 * (1.0 - steep)) * (1.0 - 0.34 * sm(0.86, 0.99, face.b)), rock);
   col = mix(col, vec3(0.115, 0.108, 0.105) * (0.75 + fin.b * 0.6), sm(0.2, 0.7, c.a) * 0.85);
 
   // Fields: furrows follow the strip, every strip has its own crop.
@@ -78,7 +80,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
     if (kind == 3u) { ripe = vec3(0.24, 0.27, 0.06); young = young * vec3(0.62, 0.86, 0.60); }
     let leaf = mix(young, ripe, sm(0.52, 0.92, crop + grain * 0.10));
     let cover = sm(0.02, 0.45, crop) * (0.25 + 0.75 * sm(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
-    var f = mix(g.pal[15].rgb * (0.80 + 0.30 * row + grain * 0.3), leaf * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12), cover);
+    var f = mix(g.pal[15].rgb * (0.80 + 0.30 * row + grain * 0.3 + speck * 0.90), leaf * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12 + blade * 0.80), cover);
     // Balks between strips.
     f = mix(f, green * 0.78, sm(0.34, 0.12, best - second) * 0.80);
     // Nobody ploughs the water: along a bank the strip and its balk end where the ground gets wet.
@@ -87,7 +89,7 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   // Trodden earth and roads.
   let worn = sm(0.32, 0.72, c.r + clump * 0.55 + grain * 0.25);
   // Bare rock does not turn into mud, however many feet pass over it.
-  col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + clump * 0.2), worn * 0.88 * step(crop, 0.0) * (1.0 - rock * 0.75));
+  col = mix(col, g.pal[11].rgb * (0.80 + grain * 0.35 + speck * 0.80 + clump * 0.2), worn * 0.88 * step(crop, 0.0) * (1.0 - rock * 0.75));
   let rd = textureSample(t_road, s_lin, (p + (vec2(fin.g, fin.a) - 0.5) * 0.10) * g.map.zw);
   // Under water nobody sees whether the ground was paved.
   // Broken stone under rails has 0, trodden earth 90, paving 190 or 255.
@@ -95,19 +97,19 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
   let way = sm(0.30, 0.62, rd.r + (grain * 0.5 + clump * 0.25) * (1.0 - paved * 0.7)) * (1.0 - sm(0.02, 0.16, depth));
   if (way > 0.0) {
     let ruts = 1.0 - 0.16 * sm(0.55, 0.75, rd.r) * sm(0.98, 0.80, rd.r);
-    let dirt = g.pal[11].rgb * (0.92 + grain * 0.35) * ruts;
+    let dirt = g.pal[11].rgb * (0.92 + grain * 0.35 + speck * 0.80) * ruts;
     // Setts: rows of stones, each a little different, with dark joints.
     let cp = p * vec2(3.1, 3.9) + (vec2(mid.g, mid.a) - 0.5) * 1.2; let cr = floor(cp.y); let cu = cp.x + hash(vec2(cr, 3.7)) * 4.0;
-    let cc = vec2(floor(cu), cr); let cd = abs(vec2(fract(cu), fract(cp.y)) - 0.5) * 2.0; let joint = sm(0.98, 0.72, max(cd.x, cd.y));
+    let cc = vec2(floor(cu), cr); let cd = abs(vec2(fract(cu), fract(cp.y)) - 0.5) * 2.0; let joint = sm(0.98, mix(0.86, 0.72, sm(0.006, 0.020, g.low.w)), max(cd.x, cd.y));
     let near = sm(0.075, 0.022, g.low.w);
     // Setts would slide down a steep slope. Steps are cut there instead, each at one height.
     let stairs = sm(0.85, 0.72, n0.y); let tread = y * 4.6 + (mid.g - 0.5) * 0.7;
     let stone = mix((0.72 + 0.42 * hash(cc)) * (0.42 + 0.58 * joint), (0.80 + 0.26 * hash(vec2(floor(tread), 5.3))) * (0.40 + 0.60 * sm(0.0, 0.30, fract(tread))), stairs);
-    let sett = g.pal[12].rgb * mix(0.86, stone, near) * (0.96 + grain * 0.22) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
+    let sett = g.pal[12].rgb * mix(0.86, stone, near) * (0.96 + grain * 0.22 + speck * 0.45) * mix(vec3(1.0), vec3(1.05, 1.0, 0.90), hash(cc + 7.0));
     let kerb = 1.0 - 0.28 * sm(0.62, 0.42, rd.r) * paved;
     let one = mix(0.5, hash(floor(p * 12.0 + vec2(mid.g, mid.a))), near);
     // Oil and rust between the rails.
-    let gravel = vec3(0.235, 0.208, 0.170) * (0.62 + 0.42 * one + grain * 0.55) * (1.0 - 0.22 * sm(0.80, 1.0, rd.r));
+    let gravel = vec3(0.235, 0.208, 0.170) * (0.62 + 0.42 * one + grain * 0.55 + speck * 0.60) * (1.0 - 0.22 * sm(0.80, 1.0, rd.r));
     col = mix(col, mix(mix(dirt, sett * kerb, sm(0.35, 0.65, paved)), gravel, stones), way);
   }
   // Scars: burnt ground, poisoned ground.
@@ -232,8 +234,11 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let thick = 1.0 - exp(-(d + sm(0.02, 0.24, run) * sm(0.05, 0.40, d) * 1.6) * 1.35);
   // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
   let wide = textureSample(t_noise, s_rep, p / 83.0).g - 0.5;
-  let abyss = sm(4.6, 12.5, d + wide * 8.0 + (mid.g - 0.5) * 1.6) * 0.82;
-  var body = mix(mix(g.pal[17].rgb, g.pal[18].rgb, sqrt(deep)), vec3(0.0012, 0.0145, 0.052), abyss) * (0.90 + dot(q, vec2(0.75, 0.45)) * 1.15);
+  let abyss = sm(4.6, 12.5, d + wide * 8.0 + (mid.g - 0.5) * 1.6);
+  var body = mix(mix(g.pal[17].rgb, g.pal[18].rgb, sqrt(deep)), vec3(0.0012, 0.0145, 0.052), abyss * 0.82) * (0.90 + dot(q, vec2(0.75, 0.45)) * 1.15);
+  // Even there no two miles are alike: currents and clearer water run through it.
+  let stream = textureSample(t_noise, s_rep, vec2(p.x + p.y * 0.35, p.y - p.x * 0.35) / 197.0 + 0.53);
+  body *= 1.0 + ((stream.g - 0.5) * 1.05 + (stream.b - 0.5) * 0.40) * abyss;
   body = mix(body, vec3(0.040, 0.115, 0.120), sm(0.02, 0.24, run) * 0.60);
   body = mix(body, vec3(0.16, 0.20, 0.13), textureSample(t_m1, s_lin, p * g.map.zw).g * 0.30 * sm(0.03, 0.2, run + 0.03));
   let light = g.sun_col.rgb * max(g.sun.y, 0.0) * shade * 0.85 + g.sky.rgb * 0.95 + lamps(p) * 0.8;
@@ -267,7 +272,11 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.30 * sm(0.14, 0.04, g.low.w) * sm(1.0, 0.6, run));
   let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.84 - 0.30 * rush;
   foam = max(foam, sm(top - 0.13, top + 0.17, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
-  foam = max(foam, sm(0.86, 0.99, mid.b * 0.35 + lace.a * 0.45 + lace.b * 0.25) * 0.24 * sm(2.0, 4.0, d) * sm(0.02, 0.10, length(g.wind.xy)) * sm(0.16, 0.05, g.low.w));
+  // White horses: thin crests across the wind. They come in patches, where a gust runs over the open sea.
+  let blow = length(g.wind.xy); let ahead = g.wind.xy / max(blow, 0.001); let sea = vec2(dot(p, ahead), dot(p, vec2(-ahead.y, ahead.x)));
+  let gust = sm(0.50, 0.78, textureSample(t_noise, s_rep, sea / vec2(31.0, 57.0) - vec2(t * 0.010, 0.0)).g);
+  let crest = textureSample(t_noise, s_rep, sea / vec2(3.3, 8.9) - vec2(t * 0.030, 0.0)).b; let torn = textureSample(t_noise, s_rep, sea / vec2(5.9, 7.7) + vec2(0.31 - t * 0.022, 0.57)).a;
+  foam = max(foam, sm(0.86, 0.99, crest) * sm(0.52, 0.80, torn) * gust * 0.34 * sm(2.0, 4.0, d) * sm(0.02, 0.10, blow) * sm(0.12, 0.03, g.low.w));
   var alpha = max(sat(thick * 1.12), f);
   let white = g.pal[19].rgb * (g.sun_col.rgb * max(g.sun.y, 0.15) * shade * 0.80 + g.sky.rgb + lamps(p));
   // Winter closes still water with ice.

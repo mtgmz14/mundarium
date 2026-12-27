@@ -70,6 +70,8 @@ impl Canvas {
     pub fn busy(&self) -> bool { matches!(&self.back, Back::Mill { soft, .. } if soft.land.busy()) }
     pub fn waves(&self) -> [usize; 3] { if let Back::Mill { soft, .. } = &self.back { soft.land.waves } else { [0; 3] } }
     pub fn missing(&self) -> usize { if let Back::Mill { soft, .. } = &self.back { soft.land.stats.missing } else { 0 } }
+    /// Whether the ground in view shows everything that has happened to it.
+    pub fn settled(&self) -> bool { if let Back::Mill { soft, .. } = &self.back { soft.land.settled() } else { true } }
     pub fn weaving(&self) -> Option<[f32; 5]> { if let Back::Mill { soft, .. } = &self.back { Some(soft.loom.spent) } else { None } }
     /// Megabytes kept for the next pictures: ground, tables of shadows, trees, people from afar, colours of things.
     pub fn kept(&self) -> [f32; 5] {

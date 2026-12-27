@@ -79,7 +79,7 @@ impl Soft {
         let pool = Pool::new(threads);
         let n = lib.meshes.len();
         let sorts: Vec<Sort> = (0..n).map(|i| lib.sort(i)).collect();
-        let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb, Misc::Rock].map(|m| lib.misc(m));
+        let moving = [Misc::Boat, Misc::Cart, Misc::Cannon, Misc::Standard, Misc::Bomb, Misc::Rock, Misc::Whale, Misc::Dolphin].map(|m| lib.misc(m));
         let alive = (0..n).map(|i| matches!(sorts[i], Sort::Person | Sort::PersonFar | Sort::Beast | Sort::Ship) || moving.contains(&i) || Piece::ALL.iter().any(|p| p.fine() && lib.rail(*p) == i) || Flyer::all().any(|f| lib.flyer(f) == i)).collect();
         let outs = (0..pool.size()).map(|_| Out::default()).collect();
         let actors = (0..pool.size()).map(|_| Out::default()).collect();

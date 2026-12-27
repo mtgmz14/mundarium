@@ -1,15 +1,21 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. W `main` jest wersja 0.9.0-beta.6: koleje, telegraf, elektryczne latarnie i sterowce (D140–D146),
-format zapisu 4 z wzorcowym światem w testach. Runda krytyki 5 nie znalazła poważnych problemów, a wszystkie jej uwagi są
-naprawione albo poprawione i opisane w `CRITIQUE.md`. Nowości powstały później, więc nikt z zewnątrz ich jeszcze nie ocenił:
-robi to runda 6, na programie zbudowanym z tej wersji.
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.6: koleje, telegraf, elektryczne latarnie i sterowce (D140–D146),
+format zapisu 4 z wzorcowym światem w testach. Po nim w `main` doszły: spóźniona klatka jako przesunięty poprzedni obraz (D147),
+grunt ze źdźbłami i ziarnami (D148) oraz wieloryby i delfiny (D149).
+
+Runda krytyki 5 nie znalazła poważnych problemów, a wszystkie jej uwagi są naprawione albo poprawione i opisane w `CRITIQUE.md`.
+Nowości powstały później, więc nikt z zewnątrz ich jeszcze nie ocenił: robi to runda 6.
+
+Zostało: runda 6 i poprawki po niej, obie serie światów z ostatecznej wersji (`BALANCE.md`), końcowe pomiary programu zbudowanego
+jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego
+klona i 1.0.0.
 
 Ostatnie wyniki: seria 400 lat z nowymi wynalazkami i nowymi cenami
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51990348029)): udziały ludów 28/19/29/24 %, żaden nie spada poniżej 5 %, najdłuższa cisza 4
-lata, sterowiec lata w 11 z 24 światów, średnio od roku 360. Pięć godzin bety 5 na Windowsie bez błędu, 60,0 kl./s. Obserwator na
-dużej mapie ma tyle samo klatek co w becie 5, z dokładnością do 1 kl./s (`PERFORMANCE.md`).
+lata, sterowiec lata w 11 z 24 światów, średnio od roku 360. Pięć godzin bety 5 na Windowsie bez błędu, 60,0 kl./s. Przeloty nad
+dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mieszkańców 55,6 zamiast 49 (`PERFORMANCE.md`).
 
 ## Zrobione
 - Etap 1: rozpoznanie maszyny, prototypy obu dróg rysowania, wybór stacku, nazwa.

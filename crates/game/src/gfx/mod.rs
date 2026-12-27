@@ -17,6 +17,7 @@ pub mod streets;
 pub mod shells;
 pub mod trains;
 pub mod walls;
+pub mod whales;
 pub mod wonders;
 pub mod soft;
 

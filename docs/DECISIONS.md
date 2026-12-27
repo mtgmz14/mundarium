@@ -1001,3 +1001,24 @@ tego nie rozmywa. Dziennik `--log` podaje ich udział i czas w polach `glances` 
 Gdy procesor nie nadąża stale, a nie chwilami (w 4K każda klatka trwa 29 ms), lekkich klatek nie ma. Dałyby 39 zamiast 34 na
 sekundę, ale na zmianę długie i krótkie, a taki ruch szarpie bardziej niż równy, choć wolniejszy. Granicą jest średnia praca
 większa o 40 % niż czas klatki.
+
+## D148. Grunt z bliska ma źdźbła i ziarna
+Krytyk piątej rundy zauważył, że tuż przed kamerą ziemia jest rozmyta: łagodne plamy koloru bez niczego drobnego. Doszedł więc
+drugi, gęsty wzór 256 × 256: w jednym kanale źdźbła, w drugim ziarna piasku i kamyki. Powtarza się co 1,9 kratki, a z daleka
+znika w średniej, więc nie widać rastra. Każda powierzchnia bierze z niego coś innego: łąka źdźbła, ściółka jedno i drugie, pole i
+polna droga ziarna, bruk i skała tylko trochę. Fugi bruku są z bliska ostrzejsze. Karta graficzna czyta ten sam wzór z wolnych
+kanałów tekstury fal, bo limit szesnastu tekstur jest już wykorzystany. Malowanie najdokładniejszych obrazów terenu trwa o 4 %
+dłużej, pozostałych tyle samo.
+
+## D149. Wieloryby i delfiny
+Otwarte morze było puste i to też wytknął krytyk. Teraz po głębokiej wodzie pływają stada wielorybów, a po płytszej delfiny.
+Wynurzają się co 50 sekund na kilka oddechów: najpierw głowa i fontanna pary, potem grzbiet, na końcu ogon w górze. Co czwarty czy
+piąty wieloryb zamiast nurkować wyskakuje z wody. Delfiny skaczą cały czas.
+
+Symulacja nic o nich nie wie, tak jak o ptakach: gdzie są, wynika z samego zegara obrazu. Nie da się na nie polować, a zapis
+świata ich nie zawiera. Omijają mielizny, lód, statki i skażoną wodę. Ciało wygięte jest po łuku i obraca się wokół punktu pod
+powierzchnią, więc jeden prosty ruch daje całe wynurzenie. Obserwator pokazuje je mniej więcej co pięć minut i płynie razem ze
+stadem, aż ogony znikną pod wodą. Z bliska słychać oddech.
+
+Przy okazji na głębinie pojawiły się szerokie jaśniejsze i ciemniejsze płaty, a na karcie graficznej równe białe plamki piany
+zamieniły się w cienkie grzywy, które wiatr goni pasmami.

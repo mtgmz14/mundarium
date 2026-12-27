@@ -139,6 +139,8 @@ pub const FINEST: [f32; PATTERNS] = [5.9307, 6.1293, 6.0875, 5.8480, 5.8074, 6.1
 
 pub struct Art {
     pub noise: Vec<Tiled>,
+    /// What covers the ground from close by, see [`noise::turf`], in halves, quarters and eighths.
+    turf: Vec<Tiled>,
     /// Pattern pictures with half, quarter and eighth sizes; 128 leaves the colour as it is. All of them come three times:
     /// bare, under thin snow and under thick snow, where little of them shows.
     pub cloth: Vec<Vec<Vec<u8>>>,
@@ -170,6 +172,7 @@ impl Art {
         let base = noise::noise();
         let mips = noise::mips(base.clone(), noise::NOISE);
         let noise: Vec<Tiled> = mips.iter().enumerate().map(|(i, p)| Tiled::new(p, noise::NOISE >> i)).collect();
+        let turf = noise::mips(noise::turf().into_iter().map(|[a, b]| [a, b, 0, 0]).collect(), noise::NOISE).iter().take(4).enumerate().map(|(i, p)| Tiled::new(p, noise::NOISE >> i)).collect();
         let raw = |x: usize, y: usize, c: usize| base[(y % noise::NOISE) * noise::NOISE + x % noise::NOISE][c] as f32 / 255.0;
         let q = |v: f32| (v * 128.0).clamp(0.0, 255.0) as u8;
         let mut cloth = vec![];
@@ -210,13 +213,18 @@ impl Art {
         let sheet = super::raster::Sheet::new(&noise::sheet());
         let curve: Vec<f32> = (0..TONE + 4).map(|i| { let r = i as f32 / TONE as f32 * TONE_TOP; tone(r * r) }).collect();
         let tone = curve.iter().map(|v| (v * 255.0 + 0.5) as u8).collect();
-        Art { noise, cloth, chop, lace: noise::lace(LACE), sway: noise::sway(SWAY), sheet, tone, curve }
+        Art { noise, turf, cloth, chop, lace: noise::lace(LACE), sway: noise::sway(SWAY), sheet, tone, curve }
     }
     /// Noise that repeats every `period` cells, at the sharpness that suits a sampling distance of `step` cells.
     pub fn noise(&self, period: f32, step: f32) -> (&Tiled, f32) {
         let m = (step / (period / noise::NOISE as f32)).log2().round().clamp(0.0, 6.0) as usize;
         let t = &self.noise[m];
         (t, t.side as f32 / period)
+    }
+    /// Blades of grass and grains of earth for a sampling distance of `step` cells, or nothing if they are too small to be seen.
+    pub fn turf(&self, step: f32) -> Option<(&Tiled, f32)> {
+        let m = (step / (noise::TURF / noise::NOISE as f32)).log2().round().max(0.0) as usize;
+        self.turf.get(m).map(|t| (t, t.side as f32 / noise::TURF))
     }
     /// Display colour of linear light.
     pub fn show(&self, c: glam::Vec3) -> [u8; 3] { c.to_array().map(|v| self.tone[((v.max(0.0).sqrt() * (TONE as f32 / TONE_TOP)) as usize).min(TONE)]) }

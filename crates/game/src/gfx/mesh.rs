@@ -207,6 +207,22 @@ impl Builder {
         }
         self
     }
+    /// A body round a bent middle line, from its front to its back. Every ring tells where its middle is, how far it reaches to the
+    /// right, up and down. `paint` gets the number of a ring and of one of the `n` strips that run from end to end.
+    pub fn loft(&mut self, rings: &[(Vec3, Vec3, Vec3, Vec3)], n: usize, paint: impl Fn(usize, usize) -> (u32, u8)) -> &mut Self {
+        let last = rings.len() - 1;
+        let at = |k: usize, j: usize| { let (c, side, up, down) = rings[k]; let (s, x) = ((j % n) as f32 / n as f32 * std::f32::consts::TAU).sin_cos(); c + side * x + if s > 0.0 { up } else { down } * s };
+        let normal = |k: usize, j: usize| (at((k + 1).min(last), j) - at(k.saturating_sub(1), j)).cross(at(k, j + 1) - at(k, j + n - 1)).normalize_or(rings[k].2);
+        for k in 0..last { for j in 0..n {
+            self.col(paint(k, j));
+            let q = [(k, j), (k + 1, j), (k + 1, j + 1), (k, j + 1)];
+            let (p, m) = (q.map(|(k, j)| at(k, j)), q.map(|(k, j)| normal(k, j)));
+            self.smooth([p[0], p[1], p[2]], [m[0], m[1], m[2]], [1.0; 3]);
+            self.smooth([p[0], p[2], p[3]], [m[0], m[2], m[3]], [1.0; 3]);
+        } }
+        for (k, turn) in [(0, false), (last, true)] { self.col(paint(k.min(last - 1), n / 4)); for j in 0..n { if turn { self.tri(rings[k].0, at(k, j + 1), at(k, j)); } else { self.tri(rings[k].0, at(k, j), at(k, j + 1)); } } }
+        self
+    }
     /// A long body of gas along the x axis, from `-half` to `half`. `radius` tells how thick it is at a place between -1 and 1, and
     /// `paint` its colour there, for each of the `n` strips that run from end to end. Its underside is a little darker.
     pub fn skin(&mut self, half: f32, rings: usize, n: usize, radius: impl Fn(f32) -> f32, paint: impl Fn(f32, usize) -> (u32, u8)) -> &mut Self {

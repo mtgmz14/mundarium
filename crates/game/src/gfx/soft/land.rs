@@ -690,6 +690,8 @@ impl Land {
     }
     /// Whether a wave is being painted. The land should not change again before it is shown.
     pub fn busy(&self) -> bool { !self.wave.is_empty() }
+    /// Whether all of the ground in view is there and shows everything that has happened to it.
+    pub fn settled(&self) -> bool { !self.busy() && self.stats.missing == 0 && self.slots.iter().all(|s| s.shown != self.frame || s.dirty.is_none() && s.part.is_none()) }
     /// Shows a wave that is painted. One that does not get on, or that something greater overtakes, is shown as far as it is.
     fn reveal(&mut self, now: bool) {
         let frame = self.frame;

@@ -1,6 +1,6 @@
 //! Pictures without a window: grows a world (or loads one), places the camera and saves what it sees.
 //! `mundarium studio --seed 3 --years 80 --views "far;town:0,60;at:120,200,30" --out dir`
-use crate::gfx::{cam::{Camera, View}, env::Env, fx::Fx, gpu::*, ground::Ground, scene::*, soft::{Soft, blaze::Blaze, finish::double}};
+use crate::gfx::{cam::{Camera, View}, env::Env, fx::Fx, gpu::*, ground::Ground, scene::*, soft::{Soft, blaze::Blaze, finish::double}, whales};
 use glam::{Vec2, vec2};
 use mundarium_sim::{map::*, model::*, power::Power, save, view::*, world::*};
 
@@ -35,7 +35,7 @@ fn grown() -> World {
 
 pub fn run() {
     if std::env::args().any(|a| a == "--help") {
-        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--half] [--pan SPEED] [--frames N]] [--from DAY]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
+        println!("mundarium studio --out FOLDER [--views \"far;town:0,40;at:X,Y,DIST[,YAW[,TILT]];train:0,DIST;air:0,DIST;pod:0,DIST,SECONDS;power:INDEX,SIZE,TICKS,DIST;sheet:EPOCH\"] [--soft [--threads N]] [--bench FRAMES] [--weave GRAIN [--half] [--pan SPEED] [--frames N]] [--from DAY]\n    [--load FILE | --seed N --size N --shape N --years N --tribes N] [--store FILE] [--day D] [--season S] [--w W --h H] [--icons] [--emblem FOLDER] [--hear FILE]\nDraws pictures without a window into the folder: 00.png, 01.png and so on.");
         return;
     }
     if std::env::args().any(|a| a == "--icons") { return icons(); }
@@ -72,13 +72,25 @@ pub fn run() {
         let mut cam = Camera::new(size);
         let (kind, rest) = v.split_once(':').unwrap_or((v, ""));
         let n: Vec<f32> = rest.split(',').filter_map(|x| x.parse().ok()).collect();
+        // How much later than the world itself the picture is taken.
+        let mut later = 0.0;
         match kind {
             "town" => { let t = towns.get(n[0] as usize).copied().unwrap_or((0, size * 0.5)); cam.at = t.1; cam.dist = n[1]; cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             "at" => { cam.at = vec2(n[0], n[1]); cam.dist = n[2]; cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0); }
             // train:index follows one of the trains
-            "train" => { w.frame(Focus::None, 0, &mut frame); let t = &frame.trains[n[0] as usize % frame.trains.len().max(1)]; (cam.at, cam.dist) = (t.pos, n[1]); cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
+            "train" => { w.frame(Focus::None, 0, &mut frame); if frame.trains.is_empty() { println!("{i} {v}: there is no train in this world"); continue; } let t = &frame.trains[n[0] as usize % frame.trains.len()]; (cam.at, cam.dist) = (t.pos, n[1]); cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
             // air:index the same with the airships, at their height
-            "air" => { w.frame(Focus::None, 0, &mut frame); ground.update(&frame.chunks); let a = &frame.airships[n[0] as usize % frame.airships.len().max(1)]; (cam.at, cam.dist, cam.chest) = (a.pos, n[1], a.high - ground.surface(a.pos)); cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
+            "air" => { w.frame(Focus::None, 0, &mut frame); ground.update(&frame.chunks); if frame.airships.is_empty() { println!("{i} {v}: there is no airship in this world"); continue; } let a = &frame.airships[n[0] as usize % frame.airships.len()]; (cam.at, cam.dist, cam.chest) = (a.pos, n[1], a.high - ground.surface(a.pos)); cam.yaw = n.get(2).copied().unwrap_or(0.0); cam.tilt = n.get(3).copied().unwrap_or(0.0); }
+            // pod:index,distance,seconds follows a school of whales or dolphins so long after it has come up
+            "pod" => {
+                w.frame(Focus::None, 0, &mut frame); ground.update(&frame.chunks);
+                let (now, k) = (w.tick as f32 * 0.1 % 4000.0, n[0] as usize);
+                let all: Vec<_> = whales::pods(&ground, now).collect();
+                if all.is_empty() { println!("{i} {v}: there is no sea for whales or dolphins in this world"); continue; }
+                println!("{} schools, {} of them whales; this one is at {:.0}, {:.0} s after it came up", all.len(), all.iter().filter(|p| p.what == whales::Swimmer::Whale).count(), all[k % all.len()].at, all[k % all.len()].up);
+                later = (n[2] - all[k % all.len()].up).rem_euclid(all[k % all.len()].what.round());
+                (cam.at, cam.dist) = (whales::pods(&ground, now + later).nth(k % all.len()).unwrap().at, n[1]); cam.yaw = n.get(3).copied().unwrap_or(0.0); cam.tilt = n.get(4).copied().unwrap_or(0.0);
+            }
             // power:index,size,ticks,distance uses a power next to the largest town
             "power" => { if std::env::args().any(|a| a == "--fresh") { w = world(); w.frame(Focus::None, 0, &mut frame); if let Some(d) = arg("--day") { w.day = d.parse().unwrap(); } if let Some(s) = arg("--season") { let s: f32 = s.parse().unwrap(); w.tick = w.tick / YEAR * YEAR + (s * YEAR as f32) as u64; } } let t = towns.first().map_or(size * 0.5, |t| t.1) + vec2(4.0, 2.0); fx.clear(); if let Err(e) = w.cast(Power::ALL[n[0] as usize], t, t + vec2(12.0, 6.0), n[1] as u8) { println!("refused: {e:?}"); } fx.feed(&std::mem::take(&mut w.fx)); let p = Power::ALL[n[0] as usize]; for i in 0..n[2] as u32 { if p.brush() && i < 25 { let _ = w.cast(p, t, t, n[1] as u8); } w.tick(); fx.step(0.1, w.wind); fx.feed(&std::mem::take(&mut w.fx)); } /* What moves away is followed. */ cam.at = w.hazards.iter().find_map(|h| if let Hazard::Tornado { pos, .. } = h { Some(*pos) } else { None }).unwrap_or(t); cam.dist = n[3]; }
             // sheet:epoch shows every building of an age, people and animals on a bare plain
@@ -91,7 +103,7 @@ pub fn run() {
         ground.molten(&frame.lava);
         ground.lay(&frame.tracks);
         for _ in 0..60 { cam.settle(&ground, 0.2); }
-        let time = w.tick as f32 * 0.1;
+        let time = w.tick as f32 * 0.1 % 4000.0 + later;
         let gloom = (frame.gloom + Fx::overcast(&frame.clouds, cam.at, cam.dist)).min(0.8);
         let lit = Env::new(time, frame.day, frame.season, frame.heat, frame.warm, gloom, frame.wind, fx.drift, fx.flash);
         // The processor lays lightning over the finished picture.

@@ -73,12 +73,65 @@ pub fn sheet() -> Vec<[u8; 4]> {
     out
 }
 
-/// Slopes of small water waves, tiling.
+/// Slopes of small water waves, tiling, and in the other two channels what covers the ground, see [`turf`].
 pub fn wave() -> Vec<[u8; 4]> {
     let n = NOISE;
     let h: Vec<f32> = (0..n * n).map(|i| { let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32); fbm(x, y, 7, 4, 301) + 0.6 * (1.0 - (fbm(x, y, 5, 3, 377) * 2.0 - 1.0).abs()) }).collect();
     let at = |x: usize, y: usize| h[(y % n) * n + x % n];
-    (0..n * n).map(|i| { let (x, y) = (i % n, i / n); let k = 14.0; let q = |v: f32| (sat(v * k * 0.5 + 0.5) * 255.0) as u8; [q(at(x + 1, y) - at(x + n - 1, y)), q(at(x, y + 1) - at(x, y + n - 1)), (sat(at(x, y) - 0.4) * 255.0) as u8, 255] }).collect()
+    let turf = turf();
+    (0..n * n).map(|i| { let (x, y) = (i % n, i / n); let k = 14.0; let q = |v: f32| (sat(v * k * 0.5 + 0.5) * 255.0) as u8; [q(at(x + 1, y) - at(x + n - 1, y)), q(at(x, y + 1) - at(x, y + n - 1)), turf[i][0], turf[i][1]] }).collect()
+}
+/// The picture of [`turf`] repeats after so many cells; the shader has the same number.
+pub const TURF: f32 = 1.9;
+/// What covers the ground from close by, tiling: blades of grass lying one over the other, and grains of earth with little stones
+/// among them. Seen from afar both are an even grey.
+pub fn turf() -> Vec<[u8; 2]> {
+    let n = NOISE as i32;
+    let at = |x: i32, y: i32| (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+    let (mut blades, mut grains) = (vec![0.0f32; (n * n) as usize], vec![0.0f32; (n * n) as usize]);
+    // Blades lean in one direction, more or less, and get lighter towards the tip.
+    for k in 0..3400 {
+        let r = |s: u32| hash(k, 7, 500 + s);
+        let (x, y) = (r(0) * n as f32, r(1) * n as f32);
+        let (lean, bend, long) = ((r(2) - 0.5) * 2.3, (r(3) - 0.5) * 0.09, 7.0 + 11.0 * r(4));
+        let shade = (r(5) - 0.5) * 1.5;
+        let mut t = 0.0;
+        while t < long {
+            let a = lean + bend * t;
+            let (px, py) = (x + a.sin() * t, y - a.cos() * t);
+            let (ix, iy) = (px.floor() as i32, py.floor() as i32);
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let near = (1.15 - (px - (ix + i) as f32).hypot(py - (iy + j) as f32)).clamp(0.0, 1.0) * (1.0 - t / long * 0.45);
+                let o = &mut blades[at(ix + i, iy + j)];
+                *o += (shade + t / long * 0.55 - 0.28 - *o) * near * 0.75;
+            }
+            t += 0.6;
+        }
+    }
+    for (i, o) in grains.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % n) as f32 / n as f32, (i as i32 / n) as f32 / n as f32);
+        *o = (fbm(x, y, 61, 2, 611) - 0.5) * 1.7 + (hash(i as i32, 3, 617) - 0.5) * 0.35;
+    }
+    // Stones have a light side and a dark one, and a shadow beside them.
+    for k in 0..900 {
+        let r = |s: u32| hash(k, 9, 700 + s);
+        let (x, y, size, shade) = (r(0) * n as f32, r(1) * n as f32, 0.9 + 2.6 * r(2) * r(2), (r(3) - 0.45) * 0.7);
+        let (turn, flat) = (r(4) * 3.1, 0.62 + 0.38 * r(5));
+        let m = size.ceil() as i32 + 1;
+        for j in -m..=m { for i in -m..=m {
+            let (dx, dy) = ((x.floor() as i32 + i) as f32 - x, (y.floor() as i32 + j) as f32 - y);
+            let (u, v) = (dx * turn.cos() + dy * turn.sin(), (dy * turn.cos() - dx * turn.sin()) / flat);
+            let inside = sat(size + 0.5 - u.hypot(v));
+            if inside > 0.0 { let o = &mut grains[at(x.floor() as i32 + i, y.floor() as i32 + j)]; *o += (shade - (dx + dy) / size * 0.42 - *o) * inside; }
+        } }
+    }
+    // The mean has to be the middle, or the ground would change its colour with the distance.
+    let even = |v: &[f32], deep: f32| -> Vec<u8> {
+        let mean = v.iter().sum::<f32>() / v.len() as f32;
+        let wide = (v.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / v.len() as f32).sqrt();
+        v.iter().map(|v| (sat(0.5 + (v - mean) / wide * deep) * 255.0 + 0.5) as u8).collect()
+    };
+    even(&blades, 0.19).into_iter().zip(even(&grains, 0.17)).map(|(a, b)| [a, b]).collect()
 }
 /// Slopes of small waves as light from one side shows them, `n` points wide and repeating, usually between -1 and 1. The crests
 /// are drawn out across the light.
@@ -111,4 +164,24 @@ pub fn mips(base: Vec<[u8; 4]>, side: usize) -> Vec<Vec<[u8; 4]>> {
         n = m;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_covers_the_ground_repeats_without_a_seam() {
+        let (n, t) = (NOISE, turf());
+        for k in 0..2 {
+            let at = |x: usize, y: usize| t[(y % n) * n + x % n][k] as i32;
+            // From afar only the mean is left. It must not make the ground lighter or darker.
+            let mean = t.iter().map(|p| p[k] as f32).sum::<f32>() / t.len() as f32;
+            assert!((mean - 127.5).abs() < 2.0, "{k}: {mean}");
+            // Across the edge neighbours differ no more than anywhere else.
+            let step = |x: usize| (0..n).map(|y| (at(x + 1, y) - at(x, y)).abs() + (at(y, x + 1) - at(y, x)).abs()).sum::<i32>() as f32 / n as f32;
+            let inside = (0..n - 1).map(step).sum::<f32>() / (n - 1) as f32;
+            assert!(inside > 10.0, "{k} has something to show: {inside}");
+            assert!((step(n - 1) - inside).abs() < inside * 0.35, "{k}: {} at the edge, {inside} inside", step(n - 1));
+        }
+    }
 }

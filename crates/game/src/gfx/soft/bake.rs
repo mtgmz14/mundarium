@@ -187,7 +187,8 @@ fn smf(a: f32, b: f32, x: f32) -> f32 { smooth(a, b, x) }
 
 impl Painter<'_> {
     /// Colour of a field strip, if there is one here.
-    fn field(&self, p: Vec2, warp: Vec2, grain: f32, clump: f32, midg: f32, step: f32, green: [f32; 3]) -> Option<[f32; 3]> {
+    #[allow(clippy::too_many_arguments)]
+    fn field(&self, p: Vec2, warp: Vec2, grain: f32, [blade, speck]: [f32; 2], clump: f32, midg: f32, step: f32, green: [f32; 3]) -> Option<[f32; 3]> {
         let g = self.g;
         let (w, h) = (g.map.w as i32, g.map.h as i32);
         let f = p + warp * 0.10 - 0.5;
@@ -216,8 +217,8 @@ impl Painter<'_> {
         let furrow = c(15);
         let edge = smf(0.34, 0.12, best - second) * 0.80;
         Some(std::array::from_fn(|i| {
-            let leaf = (young[i] + (ripe[i] - young[i]) * t) * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12);
-            let f = furrow[i] * (0.80 + 0.30 * row + grain * 0.3);
+            let leaf = (young[i] + (ripe[i] - young[i]) * t) * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12 + blade * 0.80);
+            let f = furrow[i] * (0.80 + 0.30 * row + grain * 0.3 + speck * 0.90);
             let v = f + (leaf - f) * cover;
             v + (green[i] * 0.78 - v) * edge
         }))
@@ -247,6 +248,10 @@ impl Painter<'_> {
         let (w, h) = (g.map.w, g.map.h);
         let (big, midt, fint) = (self.art.noise(83.0, step), self.art.noise(13.0, step), self.art.noise(2.9, step));
         let (floet, wallt) = (self.art.noise(67.0, step), self.art.noise(8.6, step));
+        let turf = self.art.turf(step);
+        let stream = self.art.noise(197.0, step);
+        // From close by the joints between setts are cut more sharply.
+        let joint = match lv { 7.. => 0.86, 6 => 0.80, _ => 0.72 };
         let mats = [Still::new(&g.mats[0], w, h), Still::new(&g.mats[1], w, h), Still::new(&g.mats[2], w, h)];
         let far = canopy(lv);
         let pal = |i: usize| c3(self.pal[i]);
@@ -278,20 +283,22 @@ impl Painter<'_> {
                 let ny = (F4::all(1.0) - nx * nx - nz * nz).max(F4::all(0.02)).sqrt();
                 let ao = F4::read(&row.open[i..]);
                 let (grain, clump, broad) = (f[0] - 0.5, m[3] - 0.5, b[1] - 0.5);
+                // Blades of grass, and grains of earth with little stones among them.
+                let [blade, speck] = match turf { Some(t) => { let v = four(t, x, z, 0.0); [v[0] - 0.5, v[1] - 0.5] } None => [F4::all(0.0); 2] };
 
                 let damp = sat(mb[1] + sm(-0.32, 0.05, depth) * 0.9);
-                let mut col = mul3(mix3(pal(0), pal(1), damp), grain * 0.35 + 1.0);
+                let mut col = mul3(mix3(pal(0), pal(1), damp), grain * 0.35 + speck * 0.75 + 1.0);
                 let sand = sm(0.30, 0.62, ma[2] + clump * 0.35);
                 let ripple = if lv >= 3 { (sway((x * 0.6 + z + m[1] * 7.0) * 1.43) - 0.5) * 0.07 } else { F4::all(0.0) };
-                col = mix3(col, mul3(pal(5), (grain * 0.16 + broad * 0.22 + ripple + 1.0) * (F4::all(1.0) - sm(-0.22, 0.10, depth) * 0.42)), sand);
-                let grass = sm(0.16, 0.52, ma[0] + clump * 0.45 + grain * 0.22) * (F4::all(1.0) - sand * 0.55);
+                col = mix3(col, mul3(pal(5), (grain * 0.16 + speck * 0.45 + broad * 0.22 + ripple + 1.0) * (F4::all(1.0) - sm(-0.22, 0.10, depth) * 0.42)), sand);
+                let grass = sm(0.16, 0.52, ma[0] + clump * 0.45 + grain * 0.22 + blade * 0.40) * (F4::all(1.0) - sand * 0.55);
                 let juicy = sat(ma[1] * 1.15 - 0.05 + broad * 0.50 + clump * 0.24);
-                let gb = grain * 0.36 + clump * 0.30 + broad * 0.15 + 1.0;
+                let gb = grain * 0.36 + blade * 1.15 + clump * 0.30 + broad * 0.15 + 1.0;
                 col = mul3(col, not(grass));
                 let (mut lush, mut faded) = (grass * gb * juicy, grass * gb * not(juicy));
                 let wood = sm(0.18, 0.75, mb[0] + clump * 0.35) * (0.80 + 0.12 * far);
                 let crown = f[2] * m[0] * 0.75 + (m[2] - 0.5) * 0.3 + 0.62;
-                let wb = mix(grain * 0.4 + 1.0, crown, F4::all(far));
+                let wb = mix(grain * 0.4 + (blade + speck) * 0.60 + 1.0, crown, F4::all(far));
                 let k = not(wood);
                 col = mul3(col, k); lush = lush * k; faded = faded * k;
                 let mut woods = wood * wb;
@@ -317,7 +324,7 @@ impl Painter<'_> {
                     }
                 }
                 let layer = sway(y * 0.382 + m[2] * 0.477 + broad * 1.432);
-                let stone = mul3(mix3(pal(7), pal(6), sat(layer * 0.30 * steep + (rough[0] - 0.5) * 0.5 + broad * 0.6 + (m[0] - 0.5) * 0.6 + 0.34)), (rough[2] * 0.30 + 0.84) * (F4::all(1.0) - sm(0.86, 0.99, rough[1]) * 0.34));
+                let stone = mul3(mix3(pal(7), pal(6), sat(layer * 0.30 * steep + (rough[0] - 0.5) * 0.5 + broad * 0.6 + (m[0] - 0.5) * 0.6 + 0.34)), (rough[2] * 0.30 + speck * 0.45 * not(steep) + 0.84) * (F4::all(1.0) - sm(0.86, 0.99, rough[1]) * 0.34));
                 let mut fade = |col: &mut C3, over: C3, t: F4| { *col = mix3(*col, over, t); let k = not(t); lush = lush * k; faded = faded * k; woods = woods * k; };
                 fade(&mut col, stone, rock);
                 let worn = sm(0.32, 0.72, mc[0] + clump * 0.55 + grain * 0.25);
@@ -325,19 +332,19 @@ impl Painter<'_> {
                 if scars { fade(&mut col, mul3([F4::all(0.115), F4::all(0.108), F4::all(0.105)], f[2] * 0.6 + 0.75), sm(0.2, 0.7, mc[3]) * 0.85); }
                 let cells = [(i as f32 * step) as usize, ((i + 3).min(LAND - 1) as f32 * step) as usize];
                 if tilth.any(cells) {
-                    let (wxa, wza, gr, cl, mg) = (wx.arr(), wz.arr(), grain.arr(), clump.arr(), m[1].arr());
+                    let (wxa, wza, gr, bl, sp, cl, mg) = (wx.arr(), wz.arr(), grain.arr(), blade.arr(), speck.arr(), clump.arr(), m[1].arr());
                     let mut c = [[0.0f32; 4]; 3];
                     let mut on = [0.0f32; 4];
-                    for q in 0..4 { if let Some(v) = self.field(vec2(xs[q], z), vec2(wxa[q], wza[q]), gr[q], cl[q], mg[q], step, green0) { on[q] = 1.0; for s in 0..3 { c[s][q] = v[s]; } } }
+                    for q in 0..4 { if let Some(v) = self.field(vec2(xs[q], z), vec2(wxa[q], wza[q]), gr[q], [bl[q], sp[q]], cl[q], mg[q], step, green0) { on[q] = 1.0; for s in 0..3 { c[s][q] = v[s]; } } }
                     // Nobody ploughs the water: along a bank the strip and its balk end where the ground gets wet.
                     tilled = F4::read(&on) * (F4::all(1.0) - sm(-0.10, 0.03, depth));
                     if F4::all(0.001).lt(tilled).bits() != 0 { fade(&mut col, [F4::read(&c[0]), F4::read(&c[1]), F4::read(&c[2])], tilled); }
                 }
                 // Bare rock does not turn into mud, however many feet pass over it.
-                fade(&mut col, mul3(pal(11), grain * 0.35 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled) * (F4::all(1.0) - rock * 0.75));
+                fade(&mut col, mul3(pal(11), grain * 0.35 + speck * 0.80 + clump * 0.2 + 0.80), worn * 0.88 * not(tilled) * (F4::all(1.0) - rock * 0.75));
                 let mut way = F4::all(0.0);
                 if ways.any(cells) {
-                    let (fa, fb, gr, cl, mg, ma_) = (f[1].arr(), f[3].arr(), grain.arr(), clump.arr(), m[1].arr(), m[3].arr());
+                    let (fa, fb, gr, sp, cl, mg, ma_) = (f[1].arr(), f[3].arr(), grain.arr(), speck.arr(), clump.arr(), m[1].arr(), m[3].arr());
                     let (up, tall) = (ny.arr(), y.arr());
                     let mut c = [[0.0f32; 4]; 3];
                     let mut on = [0.0f32; 4];
@@ -350,7 +357,7 @@ impl Painter<'_> {
                         on[q] = smf(0.30, 0.62, rr + (gr[q] * 0.5 + cl[q] * 0.25) * (1.0 - rg * 0.7));
                         if on[q] <= 0.0 { continue; }
                         let ruts = 1.0 - 0.16 * smf(0.55, 0.75, rr) * smf(0.98, 0.80, rr);
-                        let dirt = (0.92 + gr[q] * 0.35) * ruts;
+                        let dirt = (0.92 + gr[q] * 0.35 + sp[q] * 0.80) * ruts;
                         let (mut sett, mut warm) = (0.86, 0.0);
                         if rg > 0.0 && lv >= 3 {
                             let (cu, cv) = (px * 3.1 + (mg[q] - 0.5) * 1.2, pz * 3.9 + (ma_[q] - 0.5) * 1.2);
@@ -359,7 +366,7 @@ impl Painter<'_> {
                             let cc = cu.floor();
                             let d = ((cu - cc - 0.5).abs() * 2.0).max((cv - cr - 0.5).abs() * 2.0);
                             let near = if lv == 3 { 0.35 } else { 1.0 };
-                            let mut stone = (0.72 + 0.42 * hash2(cc, cr)) * (0.42 + 0.58 * smf(0.98, 0.72, d));
+                            let mut stone = (0.72 + 0.42 * hash2(cc, cr)) * (0.42 + 0.58 * smf(0.98, joint, d));
                             // Setts would slide down a steep slope. Steps are cut there instead, each at one height.
                             let steep = smf(0.85, 0.72, up[q]);
                             if steep > 0.0 {
@@ -370,14 +377,14 @@ impl Painter<'_> {
                             sett += (stone - 0.86) * near;
                             warm = hash2(cc + 7.0, cr + 7.0) * (1.0 - steep);
                         }
-                        sett *= (0.96 + gr[q] * 0.22) * (1.0 - 0.28 * smf(0.62, 0.42, rr) * rg);
+                        sett *= (0.96 + gr[q] * 0.22 + sp[q] * 0.45) * (1.0 - 0.28 * smf(0.62, 0.42, rr) * rg);
                         let k = smf(0.35, 0.65, rg);
                         let tint = [1.0 + 0.05 * warm, 1.0, 1.0 - 0.10 * warm];
                         for s in 0..3 { let (a, b) = (self.pal[11][s] * dirt, self.pal[12][s] * sett * tint[s]); c[s][q] = a + (b - a) * k; }
                         if stones > 0.0 {
                             let one = if lv >= 4 { hash2((px * 12.0 + mg[q]).floor(), (pz * 12.0 + ma_[q]).floor()) } else { 0.5 };
                             // Oil and rust between the rails.
-                            let v = (0.62 + 0.42 * one + gr[q] * 0.55) * (1.0 - 0.22 * smf(0.80, 1.0, rr));
+                            let v = (0.62 + 0.42 * one + gr[q] * 0.55 + sp[q] * 0.60) * (1.0 - 0.22 * smf(0.80, 1.0, rr));
                             for s in 0..3 { c[s][q] += (GRAVEL[s] * v - c[s][q]) * stones; }
                         }
                     }
@@ -427,7 +434,14 @@ impl Painter<'_> {
                     let deep = sm(0.15, 5.5, d + (m[1] - 0.5) * 0.9).sqrt();
                     let body = mix3(pal(17), pal(18), deep);
                     // Beyond the shelf the floor drops away: darker water with slow, wide patches in it.
-                    let body = mix3(body, [F4::all(0.0012), F4::all(0.0145), F4::all(0.052)], sm(4.6, 12.5, d + broad * 8.0 + (m[1] - 0.5) * 1.6) * 0.82);
+                    let abyss = sm(4.6, 12.5, d + broad * 8.0 + (m[1] - 0.5) * 1.6);
+                    let mut body = mix3(body, [F4::all(0.0012), F4::all(0.0145), F4::all(0.052)], abyss * 0.82);
+                    // Even there no two miles are alike: currents and clearer water run through it.
+                    if F4::all(0.01).lt(abyss).bits() != 0 {
+                        let (k, o) = (stream.1, 0.53 * stream.0.side as f32 - 0.5);
+                        let s = stream.0.four((x + z * 0.35) * k + o, (F4::all(z) - x * 0.35) * k + o);
+                        body = mul3(body, ((s[1] - 0.5) * 1.05 + (s[2] - 0.5) * 0.40) * abyss + 1.0);
+                    }
                     let body = mix3(body, [F4::all(0.040), F4::all(0.115), F4::all(0.120)], sm(0.02, 0.24, run) * 0.60);
                     let body = mix3(body, [F4::all(0.16), F4::all(0.20), F4::all(0.13)], mb[1] * 0.30 * sm(0.03, 0.2, run + 0.03));
                     // 1 - exp(-1.35 d), close enough for the eye.
