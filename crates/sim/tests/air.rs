@@ -88,6 +88,26 @@ fn an_airship_is_built_and_flies_from_town_to_town() {
     assert!(over > 50 && brushed == 0, "it brushed {brushed} of {over} roofs on its way");
 }
 /// Lightning sets it on fire. It sinks and is lost, and those who were aboard are either dead or stand on the ground.
+/// Trestles stand on firm ground. Where a town has none, no ship is begun, however much people would like one.
+#[test]
+fn it_is_built_on_dry_and_open_ground() {
+    let (mut begun, mut towns) = (0, 0);
+    for seed in [3u64, 8] {
+        let mut w = grown(seed);
+        for town in w.towns.iter().filter(|(_, t)| w.states.has(t.state)).map(|x| x.0).collect::<Vec<_>>() {
+            towns += 1;
+            let Some(id) = w.build_airship(town) else { continue };
+            begun += 1;
+            let a = &w.fleet.ships[id];
+            for x in -4..=4i32 { for z in -1..=1i32 {
+                let c = w.map.cell(a.pos + a.dir * x as f32 + a.dir.perp() * z as f32);
+                assert!(w.map.depth(c) < 0.05 && w.map.occ[c] == 0 && w.map.rail[c] == 0, "seed {seed}: water, a house or rails under a new airship");
+            } }
+        }
+    }
+    println!("{begun} ships in {towns} towns");
+    assert!(begun * 3 > towns, "only {begun} of {towns} towns have room for one");
+}
 #[test]
 fn lightning_brings_it_down() {
     let mut w = grown(3);
@@ -109,6 +129,24 @@ fn lightning_brings_it_down() {
     assert!(matches!(e.fact, Fact::AirshipLost { peril: Peril::Storm, .. }) && e.pos.distance(p) < 40.0, "{e:?}");
     assert_eq!((w.fleet.ships.has(id), w.fleet.lost), (false, 1));
     nobody_is_lost(&w);
+}
+/// Nobody's house stays whole beside a burning airship.
+#[test]
+fn it_falls_among_houses_and_hurts_them() {
+    let mut w = grown(3);
+    let id = built(&mut w);
+    aloft(&mut w, id);
+    // The house with most others around it.
+    let near = |w: &World, p: Vec2| w.buildings.iter().filter(|(_, b)| b.ready() && b.ruin == 0 && b.pos.distance(p) < 3.4).map(|(i, b)| (i, b.hp)).collect::<Vec<_>>();
+    let p = w.buildings.iter().map(|(_, b)| b.pos).max_by_key(|&p| near(&w, p).len()).unwrap();
+    let before = near(&w, p);
+    let high = w.map.surface(w.map.cell(p)) + 1.0;
+    let a = &mut w.fleet.ships[id];
+    (a.pos, a.high, a.speed, a.down) = (p, high, 0.0, Some(Peril::Storm));
+    while w.fleet.ships.has(id) { run(&mut w, 1); }
+    let hurt = before.iter().filter(|(i, hp)| w.buildings.get(*i).is_none_or(|b| b.ruin > 0 || b.hp < hp - 0.10)).count();
+    println!("{hurt} of {} houses", before.len());
+    assert!(before.len() >= 3 && hurt * 3 >= before.len() * 2, "{hurt} of {} houses around it are hurt", before.len());
 }
 /// What is left of it lies where it fell until it has been carried off, or until water or a new house takes its place.
 #[test]
@@ -168,6 +206,8 @@ fn it_bombs_a_town_of_the_enemy() {
         let state = w.fleet.ships[id].state;
         let home = w.fleet.ships[id].pos;
         let Some(foe) = w.towns.iter().filter(|(_, t)| t.state != state && w.states.has(t.state) && t.people.len() > 30).min_by(|a, b| a.1.pos.distance(home).total_cmp(&b.1.pos.distance(home))).map(|(_, t)| t.state) else { continue };
+        // Guns on the ground may bring it down before it has dropped anything. Here nobody else has any.
+        for s in w.states.iter().map(|s| s.0).filter(|&s| s != state).collect::<Vec<_>>() { w.states[s].known.drop(Tech::Powder); }
         // Other states have ships of their own by now, and wars.
         let name = w.fleet.ships[id].name.clone();
         let (mut shells, mut raided) = (0, false);

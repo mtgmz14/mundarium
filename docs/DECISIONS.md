@@ -1022,3 +1022,69 @@ stadem, aż ogony znikną pod wodą. Z bliska słychać oddech.
 
 Przy okazji na głębinie pojawiły się szerokie jaśniejsze i ciemniejsze płaty, a na karcie graficznej równe białe plamki piany
 zamieniły się w cienkie grzywy, które wiatr goni pasmami.
+
+Oddech stada liczy osobny zegar, który nigdy nie biegnie szybciej niż w rzeczywistości. Przy 5× i 10× wieloryb dalej płynie
+spokojnie, zamiast podskakiwać jak korek.
+
+## D150. Most prowadzi od suchego brzegu do suchego brzegu
+Krytyk szóstej rundy znalazł mosty, które kończyły się w wodzie, przed brzegiem albo wracały na ten sam. Przyczyny były dwie.
+Symulacja liczyła płytką wodę za brzeg, a obraz rysował przęsła z kratek, choć narysowany brzeg biegnie między nimi po łuku. Teraz
+przez każdą wodę głębszą niż 2 cm prowadzi most, także przez strumień, a obraz szuka suchego gruntu tam, gdzie rysuje go ziemia.
+Dziesięć światów przeliczonych testem `count_the_bridges` nie ma ani jednego mostu bez brzegu.
+
+Drogi nie biegną już korytem strumienia: osada przekłada taki odcinek na brzeg, a kładki, do których nic nie prowadzi, znikają.
+Droga obok wody dostaje własny nasyp. Kładka łączy też brzegi na ukos i tak samo chodzą po niej wszyscy.
+
+## D151. Tory i mury ustępują sobie miejsca
+Pociągi przejeżdżały przez mury miast. Mur nie staje już bliżej niż 1,10 kratki od torów, a tam, gdzie linia go przecina, stoi
+brama z łukiem, pod którą mieści się komin parowozu. Wiadukt przechodzi nad murem. Bramy powstają tam, gdzie ulica naprawdę
+wychodzi z miasta. Na przejeździe droga wspina się rampą na nasyp i schodzi po drugiej stronie.
+
+Na zboczach stromszych niż 1,0 muru się nie buduje, bo rozpadał się tam na pojedyncze płyty. Skalne garby, które obraz dodaje na
+nagiej skale, znikają tam, gdzie ktoś coś postawił.
+
+## D152. Część budynku istnieje dopiero wtedy, gdy budowa do niej doszła
+Niedokończony budynek był wyższym budynkiem przyciętym z góry, więc wszystko nad linią budowy leżało na niej płasko. Najgorzej
+wyglądał sterowiec: jego poszycie leżało na ziemi jak dywan. Teraz każda połączona część modelu pojawia się, gdy linia dojdzie do
+jej podstawy, a poszycie sterowca przybywa odcinek po odcinku. Sterowiec zaczyna się budować tylko na suchym, wolnym i równym
+miejscu, a drzewa nie rosną przez ściany i place budowy.
+
+## D153. Ludzie i zwierzęta w wodzie
+Rozbitek na mieliźnie stał tam latami, bo wracać miał pieszo, a dookoła było głęboko. Teraz płynie do brzegu. Oddział nie walczy
+w rzece: każdy szuka miejsca na suchym albo na moście, a dowódca nie prowadzi ludzi w nurt. Łodzi nikt nie spuszcza na wodę obok
+mostu. Zwierzę odpoczywa tylko na suchym, przed głęboką wodą się zatrzymuje, a ścigane ucieka wzdłuż brzegu.
+
+Pływający ma pianę przy ramionach i słaby ślad za sobą zamiast białej obręczy. Zwierzę zanurza się do połowy ciała.
+
+## D154. Piana płynie z prądem
+Bez karty graficznej piana na bystrzu była szarą plamą. Składa się teraz z pasm i nitek ciągnących się z nurtem, tak samo w obu
+sposobach rysowania. Barwy miesza się tak, jak widzi je oko, a nie w liczbach ekranu, dlatego piana jest biała. Koniec fali
+przybrzeżnej zostaje poszarpany i twardy: miękkie przejście rysowało cienkie białe linie.
+
+## D155. Znacznik, który wygląda jak przycisk, jest przyciskiem
+Okrągłe znaki bitew i uchodźców nic nie robiły. Pokazują teraz, kto idzie i dokąd, a kliknięcie prowadzi kamerę na miejsce. Tak
+samo działa z daleka nazwa miasta. Przewinięta karta zachowuje u góry nazwę i przycisk zamykania, a karta państwa rozwija opis
+wszystkich poznanych wynalazków.
+
+## D156. Kolory rzeczy, które odeszły, są zapominane
+Gra bez karty pamięta przez kilka klatek kolory narysowanych rzeczy. Tych, które zniknęły z kadru, nie zwalniała i w pięciogodzinnym
+teście bety 6 przybywało przez to 12 MB na godzinę. Teraz miejsce odzyskuje się po kilku obrazach. Pilnuje tego test.
+Spóźniona klatka (D147) bierze kolory takie, jakie są, i nie odświeża ich.
+
+## D157. Każda katastrofa zostawia ślad
+Jedno kliknięcie największej powodzi znikało po 2–6 sekundach i nie ruszało domów. Teraz woda napływa jeszcze przez 5–9 sekund,
+więc na sześć miast w teście ślady nosi 109 ze 170 domów, a woda stoi średnio 17 sekund. W zagłębieniach zostaje staw. Czarna mgła
+jest gęstsza, wyższa i szersza, bo wcześniej zabijała pięćdziesiąt osób, wyglądając jak cień. Spadający sterowiec uszkadza i
+podpala także domy obok, a nie tylko te pod kadłubem. Budynek pali się prawie dwa razy dłużej niż trawa.
+
+## D158. Garstka ludzi to nie państwo
+Na mapie zostawały „państwa” z dwiema czy trzema osobami. Państwo starsze niż 20 lat, w którym żyje mniej niż 10 osób, prosi teraz
+o opiekę sąsiada, któremu najbardziej ufa, a najchętniej własny lud. Nowe osady gracza mają więc czas urosnąć.
+
+Kto przyszedł sojusznikowi z pomocą, kończy walkę razem z wojną, do której dołączył. Wcześniej takie wojny ciągnęły się osobno
+przez lata i po dwóch stuleciach trwało ich kilkanaście naraz. Kronika nie pisze o nich, bo pisze o wojnie głównej, dlatego
+Pojednanie kończyło sześć wojen, a zapisany był jeden pokój.
+
+## D159. Podpis obserwatora przychodzi w połowie lotu
+Krytyk uznał, że połowa ujęć nie ma podpisu: to były przeloty, bo podpis zjawiał się dopiero na miejscu. Teraz pojawia się w
+połowie drogi. Ujęcia tuż przy krawędzi makiety są rzadsze, bo pół obrazu zajmuje tam rama.

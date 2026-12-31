@@ -1,5 +1,5 @@
 //! A* over cells. Prefers roads, avoids water, cliffs, fire and other people's houses.
-use crate::bridge::bridged;
+use crate::bridge::over_water;
 use crate::map::*;
 use crate::util::m;
 use glam::Vec2;
@@ -62,6 +62,13 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     k
 }
 
+/// Whether planks lead from one of two cells to the other, which touch only at a corner: to the next cell of a bridge, or to
+/// its bank.
+fn planks_join(map: &Map, a: usize, b: usize) -> bool {
+    let leads = |a: usize, b: usize| map.road[a] != 0 && (map.road[b] != 0 || over_water(map, a) && !over_water(map, b));
+    leads(a, b) || leads(b, a)
+}
+
 impl Pather {
     /// A way for rails that leaves in one direction and arrives in another, give or take an eighth of a turn.
     pub fn find_rails(&mut self, map: &Map, from: usize, goal: usize, out: Vec2, on: Vec2, limit: usize) -> Option<Vec<u32>> {
@@ -108,10 +115,11 @@ impl Pather {
             if seen > limit || f > most { return None; }
             let (x, y) = map.xy(c);
             if x == 0 || y == 0 || x as usize == map.w - 1 || y as usize == map.h - 1 { continue; }
-            let mut open = 0;
+            let (mut open, mut slow) = (0, 0);
             for (k, &o) in off.iter().enumerate() {
-                if open & SIDES[k] != SIDES[k] { continue; }
                 let i = (c as isize + o) as usize;
+                // Nobody squeezes through between two cells of deep water, but a bridge leads across the corner.
+                if open & SIDES[k] != SIDES[k] && (way == Way::Rail || !planks_join(map, c, i)) { continue; }
                 let mut to = self.node[i];
                 if to.mark >> 4 != self.run {
                     // Start and goal are always allowed, even inside a building or at the water's edge.
@@ -120,7 +128,7 @@ impl Pather {
                     self.node[i] = to;
                 }
                 if to.cost == BLOCKED { continue; }
-                if k < 4 { open |= 1 << k; }
+                if k < 4 { open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; }
                 let rise = to.level - here.level;
                 let steep = rise.abs();
                 if way == Way::Rail {
@@ -141,8 +149,12 @@ impl Pather {
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
                 let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 6.0) * long;
+                // Between two houses, or across a brook that runs aslant, a step over the corner is no better than one through them.
+                if k >= 4 && slow & SIDES[k] == SIDES[k] && way != Way::Build && !planks_join(map, c, i) { g += 9.0; }
+                // Nobody loads a boat to get over a river beside a bridge.
+                if way == Way::Sail && map.road[i] == 0 && map.depth(i) > FORD && (map.road[c] != 0 || map.depth(c) <= FORD) { g += 10.0; }
                 // A bridge is worth a long way round, and it runs straight from one bank to the other.
-                if way == Way::Build { g += match (map.road[c] == 0 && bridged(map, c), map.road[i] == 0 && bridged(map, i)) { (false, true) => 14.0, (true, _) if here.mark & 15 != k as u32 => 7.0, _ => 0.0 }; }
+                if way == Way::Build { g += match (map.road[c] == 0 && over_water(map, c), map.road[i] == 0 && over_water(map, i)) { (false, true) => 14.0, (true, _) if here.mark & 15 != k as u32 => 7.0, _ => 0.0 }; }
                 if g < to.g - 1e-4 {
                     self.node[i].g = g;
                     self.node[i].mark = tag | k as u32;
@@ -165,9 +177,9 @@ pub fn label_land(map: &Map) -> Vec<u16> {
         tag[s] = next;
         stack.push(s);
         while let Some(c) = stack.pop() {
-            for i in map.neighbors4(c) {
-                if tag[i] == 0 && enter(map, i, Way::Foot) != BLOCKED && (map.surface(i) - map.surface(c)).abs() <= 2.3 { tag[i] = next; stack.push(i); }
-            }
+            let mut join = |i: usize| if tag[i] == 0 && enter(map, i, Way::Foot) != BLOCKED && (map.surface(i) - map.surface(c)).abs() <= 2.3 { tag[i] = next; stack.push(i); };
+            for i in map.neighbors4(c) { join(i); }
+            for i in map.neighbors8(c).filter(|&i| planks_join(map, c, i)) { join(i); }
         }
     }
     tag
@@ -194,6 +206,41 @@ mod tests {
         assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, Way::Sail, 10_000).is_some());
         let l = label_land(&m);
         assert_ne!(l[24 * 4 + 2], l[24 * 4 + 20]);
+    }
+    /// A bridge that runs aslant over a deep river touches itself only at the corners. It bears people all the same, and joins
+    /// what lies on both sides.
+    #[test]
+    fn a_bridge_leads_across_corners() {
+        let mut m = flat(32);
+        for y in 0..32 { for x in 14..18 { let c = y * 32 + x; m.height[c] = -2.0; m.water[c] = 0.0; } }
+        let (a, b) = (10 * 32 + 8, 14 * 32 + 24);
+        assert!(Pather::default().find(&m, a, b, Way::Foot, 10_000).is_none());
+        // On one side the road goes on, on the other the planks end at the bank.
+        for k in 0..5 { m.road[(10 + k) * 32 + 13 + k] = 1; }
+        let p = Pather::default().find(&m, a, b, Way::Foot, 10_000).expect("a way over the bridge");
+        assert!(p.iter().all(|&c| c as usize == b || m.depth(c as usize) == 0.0 || m.road[c as usize] != 0));
+        assert_eq!(p.iter().filter(|&&c| m.depth(c as usize) > 0.0).count(), 4);
+        let l = label_land(&m);
+        assert_eq!(l[a], l[b]);
+    }
+    /// A brook that runs aslant can be stepped over at the corners, but nobody does that if there are planks close by.
+    #[test]
+    fn nobody_hops_over_a_brook_beside_a_bridge() {
+        let mut m = flat(32);
+        for k in 0..32 { let c = k * 32 + 31 - k; m.height[c] = 0.7; m.water[c] = 1.0; }
+        let (a, b) = (13 * 32 + 13, 18 * 32 + 18);
+        // Whether every step has dry land or planks under it, or at least on one side.
+        let dry = |m: &Map, p: &[u32]| {
+            let bare = |x: i32, y: i32| { let c = m.idx(x, y).unwrap(); m.depth(c) > 0.0 && m.road[c] == 0 };
+            let mut at = a;
+            p.iter().rev().all(|&c| { let ((x, y), (u, v)) = (m.xy(at), m.xy(c as usize)); at = c as usize; !bare(u, v) && !(x != u && y != v && bare(x, v) && bare(u, y)) })
+        };
+        let p = Pather::default().find(&m, a, b, Way::Foot, 10_000).unwrap();
+        assert!(!dry(&m, &p));
+        assert!(!crate::bridge::ashore(&m, 15 * 32 + 15, 16 * 32 + 16, 12));
+        for x in 18..21 { m.road[12 * 32 + x] = 1; }
+        let p = Pather::default().find(&m, a, b, Way::Foot, 10_000).unwrap();
+        assert!(dry(&m, &p), "{:?}", p.iter().map(|&c| m.xy(c as usize)).collect::<Vec<_>>());
     }
     /// Every step leads to a neighbour, no step enters deep water, and nobody walks far round for a small errand.
     #[test]

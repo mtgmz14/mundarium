@@ -81,6 +81,8 @@ fn a_hurried_picture_shows_the_same_world() {
             while !t.turn(at, 18.0, 16.0) {}
             if i < 20 { continue; }
             assert!(!t.canvas.glanced);
+            // Somebody who has just turned round is shown by a picture that comes close until the right one is painted.
+            for _ in 0..3 { t.show(16.0, false).unwrap(); }
             let new = t.picture();
             // Nothing has happened since.
             t.show(16.0, true).unwrap();

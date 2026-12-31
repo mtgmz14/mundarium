@@ -27,6 +27,7 @@ impl World {
                 Hazard::Wave { pos, front, reach, power, .. } => { self.peril = Some(Peril::Tsunami); self.wave(*pos, front, *reach, *power) }
                 Hazard::Beam { pos, to, age, .. } => { self.peril = Some(Peril::Beam); self.beam(*pos, *to, age) }
                 Hazard::Fallout { pos, vel, r, age, power } => { self.fallout(pos, vel, r, age, *power) }
+                Hazard::Surge { pos, r, left } => { *left = left.saturating_sub(1); self.surge(*pos, *r, *left); *left > 0 }
                 Hazard::Drought { pos, r, age, left, rained, .. } => { self.peril = None; self.drought(*pos, *r, age, left, rained) }
             };
             let lost = (self.tally.deaths - before.0, self.razed - before.1);
@@ -48,6 +49,13 @@ impl World {
         let Some(at) = self.towns.at(from).map(|t| t.pos) else { return };
         let told = Hazard::Tornado { pos: at, vel: Vec2::ZERO, r: *r, age: 0, life: 0, fire: 0.0, dead: std::mem::take(dead) };
         self.epilogue(&told);
+    }
+    /// A flood that falls once is gone at once, so it keeps coming for a while.
+    fn surge(&mut self, pos: Vec2, r: f32, left: u32) {
+        self.peril = None;
+        let more = 0.17 * smooth(0.0, 40.0, left as f32);
+        for (c, d) in self.map.disc(pos, r) { self.add_flood(c, more * smooth(r, r * 0.3, d)); }
+        if left % 9 == 4 { let p = pos + self.in_disc(r * 0.7); if self.map.inside(p) { self.fx.push(Fx::Splash(p, 1.0)); } }
     }
     /// A meteorite and a bomb share the shock wave; the crater tells them apart.
     fn shock_of(&self, pos: Vec2, atom: bool) -> Peril { if atom { Peril::Atom } else if self.scars.iter().any(|s| s.0 == pos && s.1 < 0.0) { Peril::Meteor } else { Peril::Bomb } }

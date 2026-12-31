@@ -222,6 +222,9 @@ zmianę, 1920×1080, profil `fast`:
 
 Bez ograniczenia z ostatniego akapitu D147 przeloty mają 59,1, a 4K 39,2 kl./s, ale w 4K lekka jest wtedy co druga klatka.
 
+Źdźbła i ziarna na gruncie (D148) oraz wieloryby (D149) nie kosztują klatek. Dwie rundy na zmianę: przeloty nad kontynentem 59,4 i
+59,2 bez nich, 59,0 i 59,4 z nimi; widoki na morze 59,4 i 59,1 bez nich, 59,6 i 58,8 z nimi.
+
 Czego próbowałem wcześniej, żeby skrócić same klatki, i co wycofałem, bo nic nie dało (każdy pomiar na tej samej trasie):
 
 | Próba | wynik |
@@ -304,6 +307,20 @@ To samo z wersją 0.9.0-beta.5, lata 126–869 ([zadanie](https://github.com/mtg
 | 99 % klatek | do 17,2 ms |
 | pamięć, godzina po godzinie | 466, 478, 468, 477, 469 MB, najwyżej 538 MB; po pierwszych dziesięciu minutach trend −0,1 MB na godzinę |
 | najdłuższe klatki | 277–344 ms przy starcie i przy wczytaniach świata; poza nimi najwyżej 69 ms |
+
+Beta 6, lata 126–882 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/52013840627)), miała już wyciek:
+
+| | |
+|---|---|
+| czas pomiaru | 296,4 minuty, wyjście bez błędu |
+| mieszkańcy | od 6580 do 11 126 |
+| klatki na sekundę | średnio 59,9; najgorsza dwudziesta część 59,8, najgorsze 10 s 56,5 |
+| 99 % klatek | do 17,5 ms |
+| pamięć | od 447 do 614 MB, najwyżej 716 MB; trend +16,3 MB na godzinę |
+| najdłuższe klatki | 426–470 ms |
+
+Większość przyrostu to zapamiętane kolory rzeczy, które dawno zniknęły z kadru (+12 MB na godzinę, chwilami 201 MB). Poprawka
+jest opisana w D156. Resztę sprawdza długi test następnej wersji.
 
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).

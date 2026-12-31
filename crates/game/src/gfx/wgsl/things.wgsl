@@ -86,7 +86,10 @@ fn thing(v: Thing) -> ThingV {
     let k = (0.012 + w * 0.22) * v.pos.y * v.pos.y;
     q.p += vec3(sin(ph), 0.0, cos(ph * 0.83)) * k + vec3(sin(ph * 3.1 + v.pos.x * 9.0), 0.0, cos(ph * 2.7 + v.pos.z * 9.0)) * k * 0.25;
   }
-  q.p.y = min(q.p.y, v.rot.z / v.at.w);
+  // What is being built ends at a line, and a part that is above it has not been begun.
+  let line = v.rot.z / v.at.w;
+  let begun = v.joint.w * (127.0 / 16.0) < line;
+  q.p.y = min(q.p.y, line);
   // A piece of a wall is stretched along its heading and leans with the ground: its phase says how steeply.
   var long = 1.0;
   if ((v.anim.w & 64u) != 0u) { long = max(length(v.rot.xy), 0.001); q.p.y += q.p.x * v.rot.w; q.p.x *= long; }
@@ -94,7 +97,7 @@ fn thing(v: Thing) -> ThingV {
   let l = q.p * v.at.w;
   var o: ThingV;
   o.pos = v.at.xyz + vec3(l.x * c - l.z * s, l.y, l.x * s + l.z * c);
-  if (!q.seen) { o.pos = v.at.xyz; }
+  if (!q.seen || !begun) { o.pos = v.at.xyz; }
   o.n = vec3(q.n.x * c - q.n.z * s, q.n.y, q.n.x * s + q.n.z * c);
   o.color = v.color.rgb; o.local = v.pos; o.tint = v.tint; o.extra = v.extra;
   o.kind = vec4(mat, v.anim.w, v.anim.z, v.anim.x);

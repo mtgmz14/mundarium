@@ -470,8 +470,12 @@ fn canopy(b: &mut Builder, near: bool, x: f32, y: f32, z: f32, [trim, roof, post
 
 // ---- where everything is placed ----------------------------------------------------------------------------
 
-/// Whether the road under a length of track leads over it, and not along it.
-fn crosses(g: &Ground, p: Vec2, d: Vec2) -> bool {
+/// Whether a road leads over a length of track, and not along it. One that meets the end of a length belongs to the next.
+pub fn crossing_at(t: &Track, g: &Ground, i: usize) -> bool {
+    let mid = |i: usize| (t.course[i] + t.course[i + 1]) * 0.5;
+    let here = |p: Vec2| g.map.road[g.map.cell(p)] > 0;
+    let p = if here(mid(i)) { mid(i) } else if i > 0 && here(t.course[i]) && !here(mid(i - 1)) { t.course[i] } else { return false };
+    let d = (t.course[i + 1] - t.course[i]).normalize_or(Vec2::X);
     let road = |q: Vec2| g.map.disc(q, 0.75).iter().any(|c| g.map.road[c.0] > 0);
     [1.0, -1.0].into_iter().all(|s| road(p + d.perp() * s * 1.35)) && !(road(p + d * 1.45) && road(p - d * 1.45))
 }
@@ -541,7 +545,7 @@ impl Part {
                 });
                 // Every second piece of a bridge is turned round, so that two halves of an arch meet.
                 let (d, rise) = if bridge && i % 2 == 1 { (a - b, ha - hb) } else { (b - a, hb - ha) };
-                put(match what { track::PIERS => Piece::Viaduct(t.culture), track::WRECK => Piece::Wreck, _ if g.map.road[c] > 0 && crosses(g, mid, (b - a).normalize_or(Vec2::X)) => Piece::Crossing, _ => Piece::Rails }, at, d, rise, 0.35);
+                put(match what { track::PIERS => Piece::Viaduct(t.culture), track::WRECK => Piece::Wreck, _ if crossing_at(t, g, i) => Piece::Crossing, _ => Piece::Rails }, at, d, rise, 0.35);
                 if px < 6.0 { continue; }
                 // Nothing goes on beyond the first point and the last.
                 for (k, end, d) in [(0, i == 0, a - b), (i + 1, i + 1 == t.laid.len(), b - a)] {

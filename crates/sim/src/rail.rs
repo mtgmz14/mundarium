@@ -471,13 +471,23 @@ impl World {
         self.map.rail.fill(0);
         for (id, l) in self.rails.lines.iter() {
             let slot = id.slot() as u16;
-            let mut own: Vec<usize> = l.course.iter().flat_map(|&p| self.map.disc(p, STRIP)).map(|c| c.0).collect();
+            // Around the middle of every length as well: a cell may touch the rails there and be too far from both ends.
+            let middles = l.course.windows(2).map(|s| (s[0] + s[1]) * 0.5);
+            let mut own: Vec<usize> = l.course.iter().copied().chain(middles).flat_map(|p| self.map.disc(p, STRIP)).map(|c| c.0).collect();
             for s in &l.stops {
                 let (at, on) = l.place(s.at as f32);
                 for k in -(YARD as i32) * 2..=YARD as i32 * 2 { for q in [1.0, PLATFORM] { let p = at + on * (k as f32 * 0.5) + on.perp() * s.side * q; if self.map.inside(p) { own.push(self.map.cell(p)); } } }
             }
             for c in own { if self.map.rail[c] == 0 { self.map.rail[c] = slot; } }
         }
+    }
+    /// How far a place is from the middle of the nearest track, if that is nearer than `most`.
+    pub(crate) fn off_rails(&self, p: Vec2, most: f32) -> Option<f32> {
+        let mut near: Vec<u16> = self.map.disc(p, most + STRIP).iter().map(|c| self.map.rail[c.0]).filter(|&s| s != 0).collect();
+        near.sort_unstable();
+        near.dedup();
+        let far = |l: &Line| l.course.windows(2).map(|s| { let d = s[1] - s[0]; p.distance(s[0] + d * sat((p - s[0]).dot(d) / d.length_squared().max(1e-4))) }).fold(f32::MAX, f32::min);
+        near.into_iter().filter_map(|s| self.rails.lines.at(s as usize)).map(far).min_by(f32::total_cmp).filter(|&d| d < most)
     }
     /// Levels the ground of a stop: the yard, the platform and the place of the house. Trees and fields there have to go.
     fn level_court(&mut self, id: Id, k: usize) {

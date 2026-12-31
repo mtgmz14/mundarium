@@ -85,14 +85,20 @@ fn a_meteor_on_land_leaves_a_crater() {
 }
 #[test]
 fn a_tornado_tears_down_what_stands_in_its_way() {
-    let (mut w, id, p) = settled(5, 14);
-    let all: Vec<Id> = w.towns[id].buildings.clone();
-    let hp: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| b.ruin == 0).map(|b| b.hp).sum();
-    w.cast(Power::Tornado, p - vec2(6.0, 0.0), p + vec2(20.0, 0.0), 2).unwrap();
-    assert!(w.hazards.iter().any(|h| matches!(h, Hazard::Tornado { .. })));
-    run(&mut w, 260);
-    let now: f32 = all.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| b.ruin == 0).map(|b| b.hp).sum();
-    assert!(now < hp * 0.92, "{hp} -> {now}");
+    // It wanders as it likes and may only graze a town, so several of them count together.
+    let (mut hp, mut now) = (0.0, 0.0);
+    for seed in [5, 7, 11, 12] {
+        let (mut w, id, p) = settled(seed, 14);
+        let all: Vec<Id> = w.towns[id].buildings.clone();
+        let sum = |w: &World| all.iter().filter_map(|&b| w.buildings.get(b)).filter(|b| b.ruin == 0).map(|b| b.hp).sum::<f32>();
+        let before = sum(&w);
+        w.cast(Power::Tornado, p - vec2(6.0, 0.0), p + vec2(20.0, 0.0), 2).unwrap();
+        assert!(w.hazards.iter().any(|h| matches!(h, Hazard::Tornado { .. })));
+        run(&mut w, 260);
+        assert!(sum(&w) < before * 0.97, "world {seed}: {before} -> {}", sum(&w));
+        hp += before; now += sum(&w);
+    }
+    assert!(now < hp * 0.8, "{hp} -> {now}");
 }
 #[test]
 fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_town() {
@@ -173,12 +179,11 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     let (mut idle, mut all) = (0, 0);
     let (mut stood, mut left, mut towns) = (0, 0, 0);
     for seed in [16, 21, 9, 11, 13, 15, 17] {
-        if towns == 3 { break; }
         let (mut w, id, p) = settled(seed, 70);
         // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
         let stand = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && b.pos.distance(p) < 15.0).count();
         let houses = stand(&w);
-        // Of ten houses three ruins tell nothing. Three proper towns are enough.
+        // Of ten houses three ruins tell nothing. All proper towns of these seven count.
         if houses < 20 { continue; }
         towns += 1;
         let near = |w: &World, r: f32| w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < r).count();
@@ -206,7 +211,7 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         }
         println!("{idle} of {all} idle in the crater so far");
     }
-    assert!(towns == 3 && left * 3 >= stood, "{left} ruins of {stood} buildings in {towns} towns");
+    assert!(towns >= 5 && left * 3 >= stood, "{left} ruins of {stood} buildings in {towns} towns");
     assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }
 #[test]
@@ -326,6 +331,24 @@ fn a_flood_drowns_and_breaks_but_runs_off() {
     assert!((0.3..0.9).contains(&(after / before)), "{} of the houses is left", after / before);
 }
 
+/// One click is all that most people ever do.
+#[test]
+fn one_great_wave_leaves_its_mark() {
+    let (mut worn, mut long) = (0, 0);
+    for seed in 3..9 {
+        let (mut w, _, at) = settled(seed, 45);
+        let r = Power::Flood.radius(2);
+        let hp: Vec<(Id, f32)> = w.buildings.iter().filter(|(_, b)| b.pos.distance(at) < r * 1.5 && b.ruin == 0 && b.ready()).map(|(i, b)| (i, b.hp)).collect();
+        w.cast(Power::Flood, at, at, 2).unwrap();
+        let mut last = 0;
+        for t in 0..60 { run(&mut w, 10); if w.map.disc(at, r * 1.5).iter().filter(|x| w.map.flood[x.0] > 0.05).count() > 20 { last = t; } }
+        let hurt = hp.iter().filter(|(i, h)| w.buildings.get(*i).is_none_or(|b| b.ruin > 0 || b.hp < h - 0.05)).count();
+        println!("seed {seed}: {hurt} of {} houses bear marks, water for {last} s", hp.len());
+        worn += hurt; long += last;
+    }
+    assert!(worn >= 12, "only {worn} houses in six towns bear marks");
+    assert!(long >= 6 * 8, "the water stayed for {} seconds on average", long / 6);
+}
 #[test]
 fn floods_put_fires_out_and_lava_lights_them() {
     let mut w = empty(9, 160);

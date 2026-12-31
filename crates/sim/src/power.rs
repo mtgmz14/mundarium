@@ -61,7 +61,7 @@ impl Power {
             Power::Bomb => [4.5, 7.0, 10.0],
             Power::Atom => [15.0, 22.0, 32.0],
             Power::Lance => [2.0, 2.0, 2.0],
-            Power::Mist => [2.5, 4.5, 7.5],
+            Power::Mist => [3.0, 5.5, 9.0],
         };
         r[size.min(2) as usize]
     }
@@ -222,7 +222,15 @@ impl World {
                 if self.celsius_now(c) < -1.0 { return Err(Refusal::Snow); }
                 if cells.iter().all(|&(c, _)| self.map.fire[c] == 0 && self.fuel(c) <= 0.02) { return Err(Refusal::Bare); }
             }
-            Power::Flood => { for (c, d) in self.map.disc(pos, r) { self.add_flood(c, 0.25 * smooth(r, r * 0.4, d)); } self.sign(Fx::Splash(pos, 1.0)); }
+            // One touch brings a wave as high as a door, or a roof if it is a great one; whoever holds on feeds it.
+            Power::Flood => {
+                let wave = [0.6, 0.8, 1.0][size.min(2) as usize];
+                let long = [50, 70, 90][size.min(2) as usize];
+                let there = self.hazards.iter_mut().find_map(|h| match h { Hazard::Surge { pos: p, r: q, left } if p.distance(pos) < r * 0.6 && (*q - r).abs() < 0.1 => Some(left), _ => None });
+                if let Some(left) = there { *left = long; } else { self.hazards.push(Hazard::Surge { pos, r, left: long }); }
+                for (c, d) in self.map.disc(pos, r) { let first = self.map.flood[c] < 0.08; self.add_flood(c, if first { wave } else { 0.10 } * smooth(r, r * 0.4, d)); }
+                self.sign(Fx::Splash(pos, 1.0));
+            }
             Power::Tornado => self.start_tornado(pos, if to.distance(pos) > 1.0 { to - pos } else { self.wind }, k),
             Power::Quake => { let a = if to.distance(pos) > 1.0 { to - pos } else { self.in_disc(1.0) }; self.start_quake(pos, a, 0.35 + 0.49 * size as f32); }
             Power::Volcano => {
@@ -235,7 +243,7 @@ impl World {
             Power::Atom => self.hazards.push(Hazard::Bomb { pos, fuse: 34, atom: true, r }),
             Power::Lance => { let to = if to.distance(pos) > 1.0 { pos + (to - pos).clamp_length_max(46.0) } else { pos + Vec2::new(0.0, 8.0) }; self.hazards.push(Hazard::Beam { pos, to, age: 0, dead: Toll::default() }); }
             // The first puff can be seen by itself; whoever holds on thickens it little by little.
-            Power::Mist => for (c, d) in self.map.disc(pos, r) { let first = self.map.gas[c] < 0.1; self.add_gas(c, if first { 0.75 } else { 0.16 } * smooth(r, r * 0.3, d)); },
+            Power::Mist => for (c, d) in self.map.disc(pos, r) { let first = self.map.gas[c] < 0.1; self.add_gas(c, if first { 1.15 } else { 0.16 } * smooth(r, r * 0.4, d)); },
         }
         Ok(())
     }

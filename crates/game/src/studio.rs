@@ -111,7 +111,7 @@ pub fn run() {
         let view = cam.view(vec2(sw as f32, sh as f32));
         scene.clear(&lib);
         let t = std::time::Instant::now();
-        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo, over: soft.is_some(), glade: None }, &fx, None);
+        scene.build(&Shot { frame: &frame, ground: &ground, lib: &lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: time, calm: time, focus: Focus::None, zoom: cam.zoom(), detail: q.detail, halo, over: soft.is_some(), glade: None }, &fx, None);
         let t1 = t.elapsed();
         let px: Vec<u8> = if let Some(r) = &mut soft {
             // Pictures of the ground arrive bit by bit; wait for the last one. Shadows laid for another view would lack things.
@@ -186,7 +186,7 @@ fn woven(r: &mut Soft, w: &mut World, ground: &mut Ground, scene: &mut Scene, fx
         let mesh = (cloth.size.x as u32, cloth.size.y as u32);
         small.resize(if half { (mesh.0 * mesh.1) as usize } else { 0 }, 0);
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &cloth, alpha: (i % 6) as f32 / 6.0, clock: t, calm: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         r.sync(ground, None);
         let to: &mut [u32] = if half { &mut small } else { &mut out };
@@ -234,7 +234,7 @@ fn bench(r: &mut Soft, ground: &mut Ground, scene: &mut Scene, fx: &mut Fx, fram
         let view = cam.view(vec2(size.0 as f32, size.1 as f32));
         let t0 = std::time::Instant::now();
         scene.clear(lib);
-        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
+        scene.build(&Shot { frame, ground, lib, env: &env, soil: &env, view: &view, alpha: 1.0, clock: t, calm: t, focus: Focus::None, zoom: cam.zoom(), detail: 0.6, halo: crate::canvas::HALO, over: true, glade: None }, fx, None);
         fx.step(1.0 / 60.0, frame.wind);
         let t1 = t0.elapsed().as_secs_f32() * 1000.0;
         r.sync(ground, None);

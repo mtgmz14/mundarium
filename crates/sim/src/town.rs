@@ -3,7 +3,8 @@ use crate::chronicle::{Fact, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{PAVED, PITCH, SHALLOW, Way};
+use crate::bridge::over_water;
+use crate::path::{PAVED, PITCH, Way};
 use crate::streets::paved_by;
 use crate::people::RATION;
 use crate::util::*;
@@ -79,7 +80,9 @@ impl World {
             let age = if i < n * 2 / 3 { self.rng.range(17.0, 34.0) } else { self.rng.range(2.0, 13.0) };
             let q = pos + self.in_disc(3.0);
             let c = self.dry(q, pos);
-            let p = self.person(culture, self.map.center(c), age, i % 2 == 0);
+            // Whoever had to look for dry ground finds a spot of their own there, or a whole family would stand in one point.
+            let at = if c == self.map.cell(q) { q } else { self.map.center(c) + self.in_disc(0.42) };
+            let p = self.person(culture, at, age, i % 2 == 0);
             folk.push(self.people.add(p));
         }
         let state = self.new_state(culture, folk[0]);
@@ -552,7 +555,7 @@ impl World {
             // On a slanting line two pieces of a wall may share a cell.
             let c = self.map.cell(p);
             let free = self.map.occ[c] == 0 || self.buildings.id_at(self.map.occ[c] as usize).is_some_and(|b| self.buildings[b].town == id && matches!(self.buildings[b].kind, Kind::Wall | Kind::Tower | Kind::Gate));
-            if free && self.map.rail[c] == 0 && self.map.depth(c) < 0.05 { self.add_building(k, id, p, a, culture, epoch, 0.02); }
+            if free && self.clear_of_rails(p) && self.map.depth(c) < 0.05 { self.add_building(k, id, p, a, culture, epoch, 0.02); }
         }
     }
 
@@ -763,7 +766,7 @@ impl World {
             if t.stock[Good::Stone as usize] < 1.0 && l > 1 && !wet { t.roadwork.push((c, l)); break; }
             if l > 1 { let s = &mut t.stock[Good::Stone as usize]; *s = (*s - 0.12).max(0.0); }
             let c = c as usize;
-            wet = self.map.depth(c) > SHALLOW;
+            wet = over_water(&self.map, c);
             let l = if !wet && self.map.pitch(c) > PAVED { 1 } else { l };
             if self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] < l && self.map.pitch(c) < PITCH + 0.4 {
                 self.map.road[c] = l; self.map.wear[c] = self.map.wear[c].max(150);
@@ -795,7 +798,7 @@ impl World {
         let Some(stuff) = [Good::Wood, Good::Stone].into_iter().find(|&g| t.stock[g as usize] > 30.0) else { return };
         if t.people.len() < 16 { return; }
         let near = map.disc(t.pos, t.radius + 5.0);
-        let Some(c) = near.iter().map(|x| x.0).filter(|&c| map.wear[c] > 30 && map.road[c] == 0 && map.is_water(c) && map.depth(c) > 0.12).max_by_key(|&c| (map.wear[c], std::cmp::Reverse(c))) else { return };
+        let Some(c) = near.iter().map(|x| x.0).filter(|&c| map.wear[c] > 30 && map.road[c] == 0 && over_water(map, c)).max_by_key(|&c| (map.wear[c], std::cmp::Reverse(c))) else { return };
         let (x, y) = map.xy(c);
         let mut best: Option<(f32, Vec<usize>)> = None;
         for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
@@ -803,7 +806,7 @@ impl World {
             for side in [1, -1] {
                 for k in 1..=5 {
                     let Some(n) = map.idx(x + dx * k * side, y + dy * k * side) else { break };
-                    if map.depth(n) > 0.12 { if map.depth(n) > 1.9 { break; } way.push(n); continue; }
+                    if over_water(map, n) { if map.depth(n) > crate::bridge::PILES { break; } way.push(n); continue; }
                     // The planks may end at the edge of a field, but they do not cover it.
                     if map.occ[n] == 0 && (map.height[n] - map.water[c]).abs() < 1.2 && crate::bridge::solid(map, n, &way) { banks.push(n); if map.crop[n] == 0 { way.push(n); } }
                     break;
@@ -811,9 +814,9 @@ impl World {
             }
             let long = way.len() as f32 * if dx != 0 && dy != 0 { 1.414 } else { 1.0 };
             // Whoever fishes in the surf wants no planks: there is dry sand from one end to the other.
-            if banks.len() == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) && !crate::bridge::ashore(map, banks[0], banks[1], (long * 2.2 + 8.0) as usize) { best = Some((long, way)); }
+            if banks.len() == 2 && long < 8.0 && best.as_ref().is_none_or(|b| long < b.0) && !crate::bridge::ashore(map, banks[0], banks[1], (map.center(banks[0]).distance(map.center(banks[1])) * 1.6 + 4.0) as usize) { best = Some((long, way)); }
         }
-        let room = |way: &[usize]| crate::bridge::room(map, c, way.iter().filter(|&&n| map.depth(n) > 0.12).count());
+        let room = |way: &[usize]| crate::bridge::room(map, c, way.iter().filter(|&&n| over_water(map, n)).count());
         let way = match best { Some((long, way)) if room(&way) => { t.stock[stuff as usize] -= long * 1.2; way } _ => { map.wear[c] = 0; return } };
         for n in way {
             map.road[n] = map.road[n].max(1);
@@ -829,8 +832,7 @@ impl World {
         let path = self.pather.find(&self.map, self.map.cell(pa), self.map.cell(pb), Way::Build, 60_000)?;
         let mut run = 0;
         for &c in &path {
-            let d = self.map.depth(c as usize);
-            if d > SHALLOW { run += 1; if run > crate::bridge::SPAN { return None; } } else { run = 0; }
+            if over_water(&self.map, c as usize) { run += 1; if run > crate::bridge::SPAN { return None; } } else { run = 0; }
         }
         Some(path)
     }

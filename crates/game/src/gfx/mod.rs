@@ -1,6 +1,7 @@
 //! Everything that turns the world into a picture.
 mod afar;
 pub mod airships;
+pub mod bridges;
 pub mod cabinet;
 pub mod cam;
 pub mod env;

@@ -125,6 +125,7 @@ impl World {
 
         self.succession(id);
         if !self.states.has(id) { return; }
+        if self.take_shelter(id) { return; }
         self.learn(id);
         self.age_of(id);
         self.judge(id);
@@ -132,6 +133,22 @@ impl World {
         self.explore(id);
         self.plan_rails(id);
         self.plan_air(id);
+    }
+
+    /// A handful of people is no state. After a while they ask the neighbour whom they trust most to take them in.
+    fn take_shelter(&mut self, id: Id) -> bool {
+        let s = &self.states[id];
+        if s.people >= 10 || self.tick - s.founded < YEAR * 20 || !self.rng.chance(0.03) { return false; }
+        let s = &self.states[id];
+        let Some(home) = self.towns.get(s.capital).map(|t| t.pos) else { return false };
+        let trust = |r: &Relation| -> Option<(Id, f32)> {
+            let o = self.states.get(r.with)?;
+            let far = o.towns.iter().filter_map(|&t| self.towns.get(t)).map(|t| t.pos.distance(home)).fold(f32::MAX, f32::min);
+            (o.people > 60 && far < 120.0 && !self.at_war(id, r.with)).then(|| (r.with, r.opinion - far * 0.4 + if o.culture == s.culture { 80.0 } else { 0.0 }))
+        };
+        let Some((big, _)) = s.relations.iter().filter_map(trust).max_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+        self.unite(big, id);
+        true
     }
 
     // ---- rulers ------------------------------------------------------------------------------------------
@@ -640,7 +657,7 @@ impl World {
         let mut i = 0;
         while i < self.wars.len() {
             let w = self.wars[i].clone();
-            let (Some(a), Some(b)) = (self.states.get(w.a), self.states.get(w.b)) else { self.wars.remove(i); continue };
+            let (Some(a), Some(b)) = (self.states.get(w.a), self.states.get(w.b)) else { self.wars.remove(i); self.stand_down(&w); continue };
             let years = (self.tick - w.since) as f32 / YEAR as f32;
             let quiet = (self.tick - w.calm) as f32 / YEAR as f32;
             let tired = a.weariness.min(b.weariness) + a.weariness.max(b.weariness) * 0.4 + (a.horror + b.horror) * 0.7;
@@ -652,7 +669,16 @@ impl World {
             i += 1;
         }
     }
+    /// Friends who came to help have nothing left to fight for once the war they joined is over.
+    fn stand_down(&mut self, over: &War) {
+        if over.cause == Cause::Alliance { return; }
+        let helps = |w: &War| w.cause == Cause::Alliance && w.b == over.a && w.since == over.since;
+        let done: Vec<War> = self.wars.iter().filter(|w| helps(w)).cloned().collect();
+        self.wars.retain(|w| !helps(w));
+        for w in done { if self.states.has(w.a) && self.states.has(w.b) { self.make_peace(&w); } }
+    }
     pub fn make_peace(&mut self, w: &War) {
+        self.stand_down(w);
         let until = self.tick + YEAR * 14;
         self.set_pact(w.a, w.b, Pact::Truce, until);
         let (a, b) = (self.state_name(w.a), self.state_name(w.b));

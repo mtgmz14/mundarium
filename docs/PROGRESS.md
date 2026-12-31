@@ -1,14 +1,11 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.6: koleje, telegraf, elektryczne latarnie i sterowce (D140–D146),
-format zapisu 4 z wzorcowym światem w testach. Po nim w `main` doszły: spóźniona klatka jako przesunięty poprzedni obraz (D147),
-grunt ze źdźbłami i ziarnami (D148) oraz wieloryby i delfiny (D149).
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.6. Runda krytyki 6 znalazła trzy poważne problemy: pociągi w murach,
+mosty bez brzegów i mury na stokach. Są naprawione razem z resztą uwag (`CRITIQUE.md`, D150–D159) i czekają na ocenę nowego
+krytyka w rundzie 7.
 
-Runda krytyki 5 nie znalazła poważnych problemów, a wszystkie jej uwagi są naprawione albo poprawione i opisane w `CRITIQUE.md`.
-Nowości powstały później, więc nikt z zewnątrz ich jeszcze nie ocenił: robi to runda 6.
-
-Zostało: runda 6 i poprawki po niej, obie serie światów z ostatecznej wersji (`BALANCE.md`), końcowe pomiary programu zbudowanego
+Zostało: runda 7 i poprawki po niej, obie serie światów z ostatecznej wersji (`BALANCE.md`), końcowe pomiary programu zbudowanego
 jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego
 klona i 1.0.0.
 
@@ -33,7 +30,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Runda krytyki 6 i poprawki po niej, opis w `CRITIQUE.md`.
+- Runda krytyki 7 i poprawki po niej, opis w `CRITIQUE.md`.
 - Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.
@@ -41,6 +38,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   wydanie 1.0.0 i sprawdzenie jego instalatora.
 
 ## Znane problemy
+- Bez karty graficznej w światach z ponad 11 tysiącami mieszkańców widok z daleka ma 33–42 kl./s.
 - Bez karty graficznej w oknie 4K jest 25–48 kl./s, w 1080p około 56–60.
 - Bez karty grunt tuż przed kamerą jest miękki, a krawędzie dachów w 4K mają ząbki.
 

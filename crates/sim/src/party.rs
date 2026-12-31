@@ -205,23 +205,24 @@ impl World {
                 continue;
             }
             let o = place(errand, i, n);
-            let mut to = pos + dir * o.x + side * o.y;
-            let c = self.map.cell(to);
-            // Bridges and gates squeeze the ranks together; only in a ford everyone gets wet.
-            if self.map.occ[c] != 0 || if ford { self.map.depth(c) > FORD + 0.15 } else { self.wet(to) } {
-                // Two abreast, one pair behind the other.
-                let pair = pos - dir * (i / 2) as f32 * 0.42 + side * if i % 2 == 0 { 0.17 } else { -0.17 };
-                to = if self.map.inside(pair) && !self.wet(pair) && self.map.occ[self.map.cell(pair)] == 0 { pair } else { pos + dir * o.x * 0.2 + side * (o.y * 0.15).clamp(-0.22, 0.22) };
-                if !ford && self.wet(to) { to = pos; }
-            }
+            // Only in a ford they get wet.
+            let to = self.foothold(pos, dir, i, pos + dir * o.x + side * o.y, if ford { FORD + 0.15 } else { SHALLOW }, ford);
             let far = q.pos.distance(to);
-            to = self.around(m, to);
+            let to = self.around(m, to);
             let v = if far > 5.0 { 0.24 } else { 0.165 };
             let heavy = matches!(errand, Errand::Settle | Errand::Refuge | Errand::Move);
             self.shift(m, to, v, if heavy { Act::Carry } else { Act::Walk });
             if far < 0.12 && !moving { let q = &mut self.people[m]; q.dir = dir; q.act = Act::Stand; }
             self.elbow(m);
         }
+    }
+    /// A place in the ranks. Bridges, gates and fords squeeze them together: then all go two abreast, one pair behind the other.
+    /// Nobody stands in water deeper than `most`, unless there is nothing else.
+    fn foothold(&self, base: Vec2, dir: Vec2, i: usize, to: Vec2, most: f32, narrow: bool) -> Vec2 {
+        let free = |p: Vec2, most: f32| self.map.inside(p) && { let c = self.map.cell(p); self.map.occ[c] == 0 && (self.map.depth(c) <= most || self.map.on_road(p)) };
+        if free(to, if narrow { SHALLOW } else { most }) { return to; }
+        let pair = base + vec2(-dir.y, dir.x) * if i.is_multiple_of(2) { 0.17 } else { -0.17 };
+        (0..3).map(|k| pair - dir * ((i / 2) as f32 * 0.42 / (1 + k) as f32)).find(|&p| free(p, most)).unwrap_or(base)
     }
     /// One step with the ships, or on the beach towards them.
     fn sail_with(&mut self, id: Id, to: Vec2) {
@@ -308,7 +309,11 @@ impl World {
         let (epoch, arms, culture) = (state.epoch, state.arms(), state.culture);
         let t = culture.traits();
         let enemy = foes.iter().map(|&f| self.parties[f].pos).min_by(|a, b| a.distance_squared(me.pos).total_cmp(&b.distance_squared(me.pos))).unwrap();
-        { let p = &mut self.parties[id]; p.dir = p.dir.lerp((enemy - me.pos).normalize_or(p.dir), 0.08).normalize_or(Vec2::X); if me.errand != Errand::Defend && me.pos.distance(enemy) > 5.0 { p.pos += p.dir * 0.07; p.afloat &= self.map.depth(self.map.cell(p.pos)) > FORD; } }
+        let dir = me.dir.lerp((enemy - me.pos).normalize_or(me.dir), 0.08).normalize_or(Vec2::X);
+        let on = me.pos + dir * 0.07;
+        // Whoever has come on foot is not led into a river. The fight goes on over the bridge, or from one bank to the other.
+        let closer = me.errand != Errand::Defend && me.pos.distance(enemy) > 5.0 && (me.afloat || !self.wet(on) || self.wet(me.pos));
+        { let p = &mut self.parties[id]; p.dir = dir; if closer { p.pos = on; p.afloat &= self.map.depth(self.map.cell(on)) > FORD; } }
         let (dir, base) = { let p = &self.parties[id]; (p.dir, p.pos) };
         let side = vec2(-dir.y, dir.x);
         let n = me.men.len();
@@ -333,7 +338,9 @@ impl World {
             self.elbow(m);
             let Some(target) = target else {
                 let o = place(me.errand, i, n);
-                self.shift(m, base + dir * (o.x + 1.0) + side * o.y, 0.13, Act::Walk);
+                let to = self.foothold(base, dir, i, base + dir * (o.x + 1.0) + side * o.y, SHALLOW, false);
+                let to = self.around(m, to);
+                self.shift(m, to, 0.13, Act::Walk);
                 continue;
             };
             let d = target.distance(pos);

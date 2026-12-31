@@ -11,6 +11,8 @@ use glam::{Vec2, vec2};
 
 /// Animals drink and wade no deeper than this.
 const KNEE: f32 = 0.22;
+/// Nor do they rest where the ground is wetter than this.
+const SOLE: f32 = 0.04;
 
 impl World {
     // ---- weather -----------------------------------------------------------------------------------------
@@ -168,15 +170,17 @@ impl World {
             if f == 0 { continue; }
             let p = self.map.center(c);
             let rain = self.rain_at(p);
+            // Beams burn for longer than grass.
+            let o = self.map.occ[c] as usize;
+            let pace = if o != 0 { 0.55 } else { 1.0 };
             for n in self.map.neighbors8(c).collect::<Vec<_>>() {
                 if self.map.fire[n] != 0 || self.map.scorch[n] > 190 { continue; }
                 let dir = (self.map.center(n) - p).normalize();
                 // Damp country puts a fire out by itself, dry country feeds it.
                 let dry = self.dryness(n);
-                let k = 0.135 * self.fuel(n) * dry * dry * (1.0 + 0.85 * wind.dot(dir)).max(0.1) * (0.35 + f as f32 / 255.0) * (1.0 - rain * 1.4).max(0.02);
+                let k = 0.135 * pace * self.fuel(n) * dry * dry * (1.0 + 0.85 * wind.dot(dir)).max(0.1) * (0.35 + f as f32 / 255.0) * (1.0 - rain * 1.4).max(0.02);
                 if self.rng.chance(k) { self.ignite(n, 1.0); }
             }
-            let o = self.map.occ[c] as usize;
             if o != 0 && let Some(b) = self.buildings.id_at(o) {
                 self.buildings[b].fire = 1.0;
                 self.damage(b, 0.011 * self.fuel(c));
@@ -186,7 +190,7 @@ impl World {
                 for (s, _) in self.herd.near(p, 0.8) { if let Some(a) = self.beasts.at_mut(s as usize) { a.hp -= 12.0; } }
             }
             if call && self.map.owner[c] != 0 && self.rng.chance(0.30) { self.call_buckets(c); }
-            let burn = 6.0 + rain * 90.0 + if self.map.depth(c) > 0.05 { 255.0 } else { 0.0 };
+            let burn = 6.0 * pace + rain * 90.0 + if self.map.depth(c) > 0.05 { 255.0 } else { 0.0 };
             let left = f as i32 - self.rng.round(burn);
             if left > 0 { self.map.fire[c] = left as u8; self.burning.push(c as u32); } else { self.burn_out(c, rain > 0.05); }
         }
@@ -266,7 +270,7 @@ impl World {
                 if self.map.crop[c] != 0 { self.unplough(c); }
                 if self.map.fert[c] < 235 { self.map.fert[c] += 1; }
                 let o = self.map.occ[c] as usize;
-                if w > 0.3 && o != 0 && let Some(b) = self.buildings.id_at(o) { let soft = [2.2, 1.3, 0.8, 0.6, 0.5][self.buildings[b].epoch as usize & 7]; if self.buildings[b].kind != Kind::Dock { self.damage(b, 0.010 * w.min(2.5) * soft); } }
+                if w > 0.3 && o != 0 && let Some(b) = self.buildings.id_at(o) { let soft = [2.2, 1.3, 0.8, 0.6, 0.5][self.buildings[b].epoch as usize & 7]; if self.buildings[b].kind != Kind::Dock { self.damage(b, 0.030 * w.min(2.0) * soft); } }
                 if w > 0.45 {
                     let p = self.map.center(c);
                     for (s, _) in self.crowd.near(p, 0.7) { if let Some(id) = self.people.id_at(s as usize) { if !self.hurt(id, 11.0 * w.min(2.0), Fate::Peril(Peril::Flood)) && self.rng.chance(0.3) { self.flee(id, p, 50); } } }
@@ -418,11 +422,7 @@ impl World {
                 // Fords are forgotten when nobody wades there any more.
                 let wear = self.map.wear[c];
                 if wear > 0 && self.map.road[c] == 0 { self.map.wear[c] = wear.saturating_sub(self.rng.round(0.6 + wear as f32 * 0.045) as u8); }
-                if self.map.road[c] != 0 && self.rng.chance(0.10) {
-                    if crate::bridge::over_water(&self.map, c) { self.mind_bridge(c); }
-                    // A street may lead through the shallows, but not into them.
-                    else if self.road_ends(c) { self.map.road[c] = 0; self.map.mark(c, DIRTY_GROUND); }
-                }
+                if self.map.road[c] != 0 && crate::bridge::over_water(&self.map, c) && self.rng.chance(0.10) { self.mind_bridge(c); }
                 continue;
             }
             let wear = self.map.wear[c];
@@ -479,6 +479,8 @@ impl World {
             if s < 16 { self.map.tree[c] = 0; self.map.tree_size[c] = 0; *dirty |= DIRTY_TREES; } else { self.map.tree_size[c] = s - 4; }
         } else if kind != 0 {
             if self.map.rad[c] > 90 && self.rng.chance(0.16) || self.rng.chance(0.0011) { self.map.tree[c] = Tree::Dead as u8; *dirty |= DIRTY_TREES; return; }
+            // Whoever lives there does not wait until its branches come through the wall.
+            if self.map.by_house(c) && self.rng.chance(0.10) { (self.map.tree[c], self.map.tree_size[c]) = (0, 0); *dirty |= DIRTY_TREES; return; }
             if t < 2.0 { return; }
             let s = self.map.tree_size[c];
             let v = s.saturating_add(self.rng.int(2, 6) as u8);
@@ -493,7 +495,7 @@ impl World {
     }
     /// Whether a sapling can take root there.
     fn soil(&self, c: usize) -> bool {
-        self.map.tree[c] == 0 && self.map.occ[c] == 0 && self.map.road[c] == 0 && self.map.rail[c] == 0 && self.map.crop[c] == 0 && self.map.wear[c] <= 60 && !self.map.is_water(c) && self.map.scorch[c] <= 150 && self.map.flood[c] <= 0.1
+        self.map.tree[c] == 0 && self.map.occ[c] == 0 && !self.map.by_house(c) && self.map.road[c] == 0 && self.map.rail[c] == 0 && self.map.crop[c] == 0 && self.map.wear[c] <= 60 && !self.map.is_water(c) && self.map.scorch[c] <= 150 && self.map.flood[c] <= 0.1
     }
     /// Plants a sapling if the place suits it. `luck` above 1 overrides the natural density.
     pub fn sprout(&mut self, c: usize, luck: f32) -> bool {
@@ -579,8 +581,9 @@ impl World {
             if l > if self.map.rail[self.map.cell(a.pos)] != 0 { 0.04 } else { 0.25 } {
                 let v = a.kind.speed() * if a.run { 1.0 } else { 0.34 };
                 let dir = d / l;
-                // Up to the knees. Deeper only when they flee or stand there already.
-                let most = if a.run || self.map.depth(self.map.cell(a.pos)) > KNEE { 0.55 } else { KNEE };
+                // Up to the knees, and deeper when they flee. Whatever is in the deep already swims.
+                let here = self.map.depth(self.map.cell(a.pos));
+                let most = if here > if a.run { 0.55 } else { KNEE } { f32::INFINITY } else if a.run { 0.55 } else { KNEE };
                 let mut way = None;
                 // Along the wall of a house, if one stands in the way.
                 for turn in [0.0f32, 0.8, -0.8, 1.6, -1.6] {
@@ -641,9 +644,11 @@ impl World {
 
         if let Some(&(w, _)) = self.herd.near(pos, 6.5).iter().find(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter() && b.food < 0.6)) {
             let away = (pos - self.beasts.at(w as usize).unwrap().pos).normalize_or(Vec2::X);
-            let side = self.rng.range(-0.6, 0.6);
+            let away = away + vec2(-away.y, away.x) * self.rng.range(-0.6, 0.6);
+            // Along the bank rather than into the river, as long as there is a choice.
+            let run = [0.0f32, 0.8, -0.8, 1.5, -1.5].into_iter().map(|t| { let (s, c) = (m::sin(t), m::cos(t)); vec2(away.x * c - away.y * s, away.x * s + away.y * c) }).find(|&k| self.open_way(pos, pos + k * 4.0)).unwrap_or(away);
             let a = &mut self.beasts[id];
-            a.goal = pos + (away + vec2(-away.y, away.x) * side) * 11.0; a.run = true; a.until = self.tick + 28;
+            a.goal = pos + run * 11.0; a.run = true; a.until = self.tick + 28;
             return;
         }
         let g = self.map.grass[c];
@@ -677,22 +682,34 @@ impl World {
             if self.map.owner[c] != 0 && let Some(t) = self.towns.at(self.map.owner[c] as usize) { goal = pos + (pos - t.pos).normalize_or(Vec2::X) * 6.0; }
         }
         if g < 45 { let mut best = 0; for _ in 0..7 { let p = pos + self.in_disc(8.0); if self.map.inside(p) { let v = self.map.grass[self.map.cell(p)]; if v > best { best = v; goal = p; } } } }
-        self.beasts[id].goal = self.beside_rails(pos, goal);
+        self.beasts[id].goal = self.pasture(pos, goal);
         if self.beasts[id].food > 0.7 && age > 1.4 {
             let crowd = self.herd.near(pos, 11.0).len() as f32;
             let (rate, cap) = if town.some() { (0.34, 60.0) } else { (0.62, 15.0) };
             let full = if let Some(t) = self.towns.get(town) { let want = self.herd_goal(town); t.herd as f32 >= want || t.people.is_empty() } else { self.beasts.len() > self.map.len() / 120 };
-            if !full && self.rng.chance(rate * wait as f32 / YEAR as f32 * (1.0 - crowd / cap).max(0.0)) { let p = pos + self.in_disc(0.8); self.spawn_beast(kind, p, herd, town, true); if let Some(t) = self.towns.get_mut(town) { t.herd += 1; } }
+            if !full && self.rng.chance(rate * wait as f32 / YEAR as f32 * (1.0 - crowd / cap).max(0.0)) { let p = pos + self.in_disc(0.8); let p = if self.open_way(pos, p) { p } else { pos }; self.spawn_beast(kind, p, herd, town, true); if let Some(t) = self.towns.get_mut(town) { t.herd += 1; } }
         }
     }
-    /// The place itself, or one near it that is not on rails or on a platform: no animal stays there, and one that does looks for
-    /// a way out that is not barred by a house.
-    fn beside_rails(&self, from: Vec2, p: Vec2) -> Vec2 {
-        let on = |p: Vec2| self.map.inside(p) && self.map.rail[self.map.cell(p)] != 0;
-        if !on(p) && (!on(from) || self.open_way(from, p)) { return p; }
-        let free = |c: usize| self.map.rail[c] == 0 && self.map.occ[c] == 0 && self.map.depth(c) <= KNEE;
-        let near = if on(p) { p } else { from };
-        self.map.disc(near, 4.6).into_iter().filter(|x| free(x.0) && self.open_way(from, self.map.center(x.0))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map_or(p, |x| self.map.center(x.0))
+    /// The place itself, or one near it that is neither on rails or a platform nor in the water: no animal stays there, and one
+    /// that does looks for a way out that is not barred by a house. In front of water too deep for them they stop, and whatever
+    /// has got into it swims to the nearest shore.
+    fn pasture(&self, from: Vec2, p: Vec2) -> Vec2 {
+        let on = |p: Vec2| self.map.inside(p) && { let c = self.map.cell(p); self.map.rail[c] != 0 || self.map.depth(c) > SOLE };
+        let near = |at: Vec2, r: f32, swims: bool| {
+            let free = |c: usize| self.map.rail[c] == 0 && self.map.occ[c] == 0 && self.map.depth(c) <= SOLE;
+            self.map.disc(at, r).into_iter().filter(|x| free(x.0) && (swims || self.open_way(from, self.map.center(x.0)))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|x| self.map.center(x.0))
+        };
+        if self.map.depth(self.map.cell(from)) > KNEE { return near(from, 4.6, false).or_else(|| near(from, 16.0, true)).unwrap_or(p); }
+        if on(from) { return if !on(p) && self.open_way(from, p) { p } else { near(from, 4.6, false).unwrap_or(p) }; }
+        let p = if on(p) { near(p, 4.6, false).unwrap_or(from) } else { p };
+        let n = (from.distance(p) / 0.5).ceil().max(1.0) as i32;
+        let mut bank = from;
+        for i in 1..=n {
+            let q = from.lerp(p, i as f32 / n as f32);
+            if !self.map.inside(q) || self.map.depth(self.map.cell(q)) > KNEE { return bank; }
+            if !on(q) { bank = q; }
+        }
+        p
     }
     /// Whether an animal can walk there in a straight line.
     fn open_way(&self, a: Vec2, b: Vec2) -> bool {
@@ -763,7 +780,7 @@ impl World {
                 let q = self.beasts.at(s as usize).unwrap().pos;
                 let seed = self.beasts[id].seed;
                 // Prey is dragged off a railway before it is eaten.
-                let den = if d < 1.2 { self.beside_rails(pos, q) } else { q };
+                let den = if d < 1.2 { self.pasture(pos, q) } else { q };
                 let a = &mut self.beasts[id];
                 a.goal = den; a.run = true; a.until = self.tick + 7;
                 if d < 1.2 {
@@ -786,7 +803,7 @@ impl World {
             let trail = self.beasts.iter().filter(|(_, b)| !b.kind.hunter() && b.pos.distance_squared(pos) < 70.0 * 70.0).map(|(i, b)| (b.pos.distance_squared(pos), i, b.pos)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             if let Some((_, _, q)) = trail { let step = pos + (q - pos).clamp_length_max(8.0); goal = if self.open_way(pos, step) { step } else { pos + self.in_disc(12.0) }; self.beasts[id].run = food < 0.3; }
         }
-        self.beasts[id].goal = self.beside_rails(pos, goal);
+        self.beasts[id].goal = self.pasture(pos, goal);
         let around = self.herd.near(pos, 26.0);
         let hunters = around.iter().filter(|&&(s, _)| self.beasts.at(s as usize).is_some_and(|b| b.kind.hunter())).count();
         let prey = around.len() - hunters;

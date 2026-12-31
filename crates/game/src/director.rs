@@ -78,7 +78,7 @@ pub struct Director {
     /// Speed of time wanted by the observer.
     pub tempo: f32,
     /// The camera has arrived, and the line under the picture speaks about what is in it.
-    there: bool, since: f32,
+    there: bool, /** At least half of the way is done. */ near: bool, since: f32,
     /// How far to the right of the middle things are shown, as a part of the width of the window: the title covers the left side.
     pub aside: f32,
 }
@@ -87,9 +87,9 @@ fn key(a: u64, b: u64) -> u64 { a << 40 ^ b.wrapping_mul(0x9e37_79b9) }
 fn place_key(p: Vec2) -> u64 { key(1, (p.x / 14.0) as u64 * 1000 + (p.y / 14.0) as u64) }
 
 impl Director {
-    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, since: 0.0, aside: 0.0 } }
+    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, near: false, since: 0.0, aside: 0.0 } }
     /// Starts from the present view when the player hands the camera over.
-    pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; }
+    pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; self.near = false; }
     /// The first picture behind the title: a great town at once, without a flight from far away. The largest one is not taken
     /// every time, or every evening would begin the same way.
     pub fn open(&mut self, s: &mut Stage) {
@@ -113,7 +113,8 @@ impl Director {
     /// Where the camera has to look so that `at` stands in the middle of what is free of the title.
     fn aim(&self, s: &Stage, at: Vec2, dist: f32, yaw: f32) -> Vec2 { at - vec2(yaw.cos(), yaw.sin()) * self.aside * dist * s.view.size.x / s.view.scale }
     /// Nothing while the camera is on its way: a line about one place under a picture of another would be a lie.
-    pub fn caption(&self) -> Option<&Caption> { self.shot.as_ref().filter(|_| self.there).map(|s| &s.caption) }
+    /// Halfway there it already says where the journey goes: a long way over the sea without a word looks like a mistake.
+    pub fn caption(&self) -> Option<&Caption> { self.shot.as_ref().filter(|_| self.there || self.near).map(|s| &s.caption) }
     /// Who is meant by the line under the picture, as long as anybody is there to be pointed at.
     pub fn mark(&self, s: &Stage) -> Option<Mark> {
         let (k, f) = (self.shot.as_ref().filter(|_| self.there)?, s.frame()?);
@@ -146,6 +147,7 @@ impl Director {
 
         self.lead(s, dt);
         self.there |= s.flight.as_ref().is_none_or(|f| f.left() < 0.10);
+        self.near |= s.flight.as_ref().is_none_or(|f| f.left() < 0.55);
         self.since = if self.there { self.since + dt } else { 0.0 };
         if let Some(k) = &mut self.shot && !k.proof.holds(s) {
             // Too late: whatever was to be seen there is over. Still on the way, the camera turns to something else at once.
@@ -198,7 +200,7 @@ impl Director {
             c.hidden(&s.ground) + if k.dist < 24.0 { s.behind(&c) * 1.6 } else { 0.0 } + turn.abs() * 0.16
         };
         let yaw = yaw + [0.0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4].into_iter().min_by(|a, b| blind(*a).total_cmp(&blind(*b))).unwrap_or(0.0);
-        self.there = false;
+        (self.there, self.near) = (false, false);
         s.fly_over(self.aim(s, k.at, k.dist, yaw), k.dist, yaw, k.tilt, k.tall * 0.44, k.pace);
         self.shot = Some(k);
     }
@@ -317,6 +319,7 @@ impl Director {
                 Hazard::Blast { pos, atom: true, r, .. } => (*pos, Icon::Atom, t("Wybuch atomowy", "Atomic blast"), 60.0 + r * 2.2, 130.0),
                 Hazard::Meteor { pos, r, .. } => (*pos, Icon::Meteor, t("Nadlatuje meteoryt", "A meteorite is coming"), 46.0 + r * 2.0, 125.0),
                 Hazard::Wave { pos, .. } => (*pos, Icon::Flood, t("Fala nadciąga na brzeg", "A wave heads for the shore"), 90.0, 90.0),
+                Hazard::Surge { pos, r, .. } => (*pos, Icon::Flood, t("Powódź", "A flood"), 30.0 + r * 2.0, 86.0),
                 // Lasts for a year or two: worth a look now and then, seen from its nearest town.
                 Hazard::Drought { pos, r, age, .. } if *age > 200 => (f.towns.iter().map(|t| t.pos).filter(|p| p.distance(*pos) < *r).min_by(|a, b| a.distance_squared(*pos).total_cmp(&b.distance_squared(*pos))).unwrap_or(*pos), Icon::Drought, t("Susza", "Drought"), 38.0, 27.0),
                 Hazard::Quake { pos, .. } => (*pos, Icon::Quake, t("Ziemia drży", "The earth shakes"), 60.0, 88.0),
@@ -428,6 +431,8 @@ impl Director {
         let since = self.clock - self.last_world;
         all.push(Shot { subject: Subject::World, key: key(9, 0), at: s.cam.size * 0.5, dist: big * (1.5 + r.f() * 0.5), turn: swing(r, 0.012), time: 13.0, weight: 2.0 + (since / 9.0).min(26.0), pace: 0.8, caption: world_line(s, f), wide: 2, ..still.clone() });
         for k in &mut all {
+            // Close to the rim half of the picture is frame and table.
+            if k.dist < 60.0 { let rim = k.at.min(s.cam.size - k.at).min_element(); k.weight -= 12.0 * smooth(22.0, 8.0, rim); }
             // Even a war gets dull when nothing else is shown, and so does one corner of the world.
             for x in &self.recent {
                 let ago = self.clock - x.when;

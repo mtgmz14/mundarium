@@ -187,8 +187,8 @@ fn overlay(c: vec3<f32>, p: vec2<f32>, water: bool) -> vec3<f32> {
   return vec4(haze(c, in.pos), 1.0);
 }
 
-/// Foam drawn out along the current and carried down with it. The pattern lies along the nearest two of four directions: if
-/// it turned with every point, it would be torn wherever the river bends.
+/// Foam drawn out along the current and carried down with it: broad strands and thin threads in them. The pattern lies along
+/// the nearest two of four directions: if it turned with every point, it would be torn wherever the river bends.
 fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let l = max(dot(v, v), 1e-6);
   var sum = 0.0; var all = 1e-4;
@@ -196,7 +196,8 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
     let a = f32(i) * 0.7853982; let d = vec2(cos(a), sin(a));
     let along = dot(v, d);
     let w = max(along * along / l - 0.5, 0.0);
-    let k = textureSample(t_noise, s_rep, vec2((dot(p, d) - sign(along) * t * 1.1) * 0.42, dot(p, vec2(-d.y, d.x)) * 2.3) / 13.0 + vec2(0.23, 0.37) * f32(i));
+    let q = vec2((dot(p, d) - sign(along) * t * 1.1) * 0.18, dot(p, vec2(-d.y, d.x)));
+    let k = textureSample(t_noise, s_rep, q / 5.65 + vec2(0.23, 0.37) * f32(i)) * 0.45 + textureSample(t_noise, s_rep, q / 1.9 + vec2(0.23, 0.37) * f32(i)) * 0.55;
     sum += w * (k.g * 0.6 + k.a * 0.4); all += w;
   }
   return sum / all;
@@ -270,8 +271,8 @@ fn threads(p: vec2<f32>, v: vec2<f32>, t: f32) -> f32 {
   let w0 = textureSample(t_noise, s_rep, (p - dir * a0) / 2.7).b; let w1 = textureSample(t_noise, s_rep, (p - dir * a1) / 2.7 + 0.31).b;
   let thread = mix(w0, w1, mixer);
   foam = max(foam, sm(0.90 - 0.45 * sm(0.42, 1.1, run), 1.0, thread) * sm(0.18, 0.3, run) * 0.30 * sm(0.14, 0.04, g.low.w) * sm(1.0, 0.6, run));
-  let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.84 - 0.30 * rush;
-  foam = max(foam, sm(top - 0.13, top + 0.17, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
+  let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d); let top = 0.80 - 0.32 * rush;
+  foam = max(foam, sm(top - 0.10, top + 0.12, threads(p, w.ba, t)) * sqrt(rush) * 0.85);
   // White horses: thin crests across the wind. They come in patches, where a gust runs over the open sea.
   let blow = length(g.wind.xy); let ahead = g.wind.xy / max(blow, 0.001); let sea = vec2(dot(p, ahead), dot(p, vec2(-ahead.y, ahead.x)));
   let gust = sm(0.50, 0.78, textureSample(t_noise, s_rep, sea / vec2(31.0, 57.0) - vec2(t * 0.010, 0.0)).g);

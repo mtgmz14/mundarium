@@ -380,13 +380,15 @@ pub enum Hazard {
     Fallout { pos: Vec2, vel: Vec2, r: f32, age: u32, power: f32 },
     /// A region without rain. `left` runs out by itself, and faster when it does rain.
     Drought { pos: Vec2, r: f32, age: u32, left: f32, /** How much of it was taken away by rain. */ rained: f32, dead: Toll },
+    /// Water that wells up out of the ground for `left` more ticks.
+    Surge { pos: Vec2, r: f32, left: u32 },
 }
 impl Hazard {
     /// Where it is, or where it strikes.
     pub fn pos(&self) -> Vec2 {
         match self {
             Hazard::Beam { to, .. } => *to,
-            Hazard::Tornado { pos, .. } | Hazard::Quake { pos, .. } | Hazard::Volcano { pos, .. } | Hazard::Meteor { pos, .. } | Hazard::Bomb { pos, .. } | Hazard::Blast { pos, .. } | Hazard::Wave { pos, .. } | Hazard::Fallout { pos, .. } | Hazard::Drought { pos, .. } => *pos,
+            Hazard::Tornado { pos, .. } | Hazard::Quake { pos, .. } | Hazard::Volcano { pos, .. } | Hazard::Meteor { pos, .. } | Hazard::Bomb { pos, .. } | Hazard::Blast { pos, .. } | Hazard::Wave { pos, .. } | Hazard::Fallout { pos, .. } | Hazard::Drought { pos, .. } | Hazard::Surge { pos, .. } => *pos,
         }
     }
 }

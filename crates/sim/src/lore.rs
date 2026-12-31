@@ -279,7 +279,9 @@ mod tests {
         let mut w = grown();
         let (town, pos) = w.towns.iter().next().map(|(i, t)| (i, t.pos)).unwrap();
         (w.towns[town].dread, w.towns[town].scar) = (0.0, None);
+        // Nor has it just been plundered: then the fire would belong to that story.
         w.lore.grief.clear();
+        w.lore.looted.clear();
         let told = |w: &World| w.chronicle.entries.iter().filter(|e| matches!(&e.fact, Fact::Havoc { peril: Peril::Fire, dead: 3, ruins: 4, .. })).count();
         for _ in 0..3 { w.lose(Peril::Fire, pos, 1, 1); w.tick += YEAR / 10; w.reckon(); }
         w.lose(Peril::Fire, pos, 0, 1);

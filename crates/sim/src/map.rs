@@ -176,6 +176,8 @@ impl Map {
     #[inline] pub fn is_water(&self, c: usize) -> bool { self.water[c] > self.height[c] }
     /// How many of the eight cells around lie under water.
     pub fn shores(&self, c: usize) -> usize { self.neighbors8(c).filter(|&n| self.depth(n) > 0.02).count() }
+    /// Whether something is built right beside a cell.
+    pub fn by_house(&self, c: usize) -> bool { self.neighbors4(c).any(|n| self.occ[n] != 0) }
     /// Whether a place is on a road, or on the way across the corner between two cells of a road that touch only there:
     /// bridges run from corner to corner as well.
     pub fn on_road(&self, p: Vec2) -> bool {

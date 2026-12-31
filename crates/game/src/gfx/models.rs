@@ -526,13 +526,18 @@ pub fn coat(k: Beast, seed: u32) -> [u8; 3] {
 
 /// An animal; `simple` as with people. The neck grows out of the chest and narrows towards a long head: that outline, more
 /// than anything else, tells from afar what it is.
-pub fn beast(k: Beast, simple: bool) -> Mesh {
-    // length, height at the shoulder, girth, thickness of a hoof and of a thigh, colour of belly or mane
-    let (l, h, g, hoof, thigh, second): (f32, f32, f32, f32, f32, u32) = match k {
+/// Length, height at the shoulder, girth, thickness of a hoof and of a thigh, colour of belly or mane.
+fn build_of(k: Beast) -> (f32, f32, f32, f32, f32, u32) {
+    match k {
         Beast::Deer => (0.46, 0.44, 0.15, 0.032, 0.080, 0xe2d2b4), Beast::Bison => (0.64, 0.50, 0.27, 0.056, 0.115, 0x452f20), Beast::Goat => (0.36, 0.32, 0.14, 0.038, 0.080, 0x8d7f6a),
         Beast::Boar => (0.42, 0.28, 0.17, 0.038, 0.090, 0x33281f), Beast::Wolf => (0.42, 0.30, 0.12, 0.036, 0.078, 0xb8b2a8), Beast::Bear => (0.60, 0.42, 0.25, 0.085, 0.140, 0x3a281c),
         Beast::Sheep => (0.36, 0.28, 0.18, 0.040, 0.060, 0x3b332c), Beast::Cattle => (0.58, 0.44, 0.22, 0.052, 0.110, 0xe6d9c4), Beast::Horse => (0.56, 0.50, 0.17, 0.042, 0.105, 0x2b1d14),
-    };
+    }
+}
+/// How deep an animal lies in the water when it swims: up to the middle of its body, with all of its legs below.
+pub fn draught(k: Beast) -> f32 { let (_, h, g, ..) = build_of(k); h * 0.62 + g * 0.50 }
+pub fn beast(k: Beast, simple: bool) -> Mesh {
+    let (l, h, g, hoof, thigh, second) = build_of(k);
     // where the neck ends, seen from the chest; its thickness there and here; the muzzle, seen from the end of the neck; thickness of the head
     let (neck, n0r, n1r, nose, head): (Vec3, f32, f32, Vec3, f32) = match k {
         Beast::Deer => (vec3(0.10, 0.17, 0.0), 0.062, 0.036, vec3(0.12, -0.045, 0.0), 0.042), Beast::Horse => (vec3(0.15, 0.20, 0.0), 0.100, 0.054, vec3(0.15, -0.115, 0.0), 0.054),
@@ -777,25 +782,4 @@ pub fn boulder() -> Mesh {
     })
 }
 pub fn bomb() -> Mesh { mesh(|b| { b.col(0x4b5240).mat(mat::METAL).lathe(vec3(0., -0.9, 0.), 10, &[(0.0, 0.0), (0.26, 0.14), (0.34, 0.55), (0.26, 1.2), (0.12, 1.6)], true).col(0xc9a63c).lathe(vec3(0., -0.9, 0.), 10, &[(0.345, 0.55), (0.335, 0.70)], true).col(0x3a4033); for i in 0..4 { let a = i as f32 * FRAC_PI_2; b.at(Vec3::Y * 0.45, a, |b| { b.boxy(vec3(0.20, 0.0, 0.0), vec3(0.28, 0.42, 0.03)); }); } }) }
-/// Deck of a wooden bridge from one pier to the next, running along x; the long one goes from corner to corner of a cell.
-pub fn bridge(long: bool) -> Mesh {
-    let (l, n) = if long { (std::f32::consts::SQRT_2, 7) } else { (1.0, 5) };
-    let (w, e) = (l / n as f32, l * 0.5 - 0.17);
-    mesh(|b| {
-        for i in 0..n { b.col(if i % 2 == 0 { 0xa3825a } else { 0x957550 }).boxy(vec3((i as f32 + 0.5) * w - l * 0.5, 0.07, 0.0), vec3(w * 0.9, 0.035, 0.86)); }
-        for s in [1.0f32, -1.0] {
-            b.col(0x8a6a45).boxy(vec3(0., 0.0, s * 0.32), vec3(l, 0.07, 0.08));
-            b.col(0x7a5c3a).beam(vec3(-e, 0.0, s * 0.38), vec3(-e, 0.34, s * 0.38), 0.05).beam(vec3(e, 0.0, s * 0.38), vec3(e, 0.34, s * 0.38), 0.05).beam(vec3(-e - 0.06, 0.32, s * 0.38), vec3(e + 0.06, 0.32, s * 0.38), 0.035);
-        }
-    })
-}
-/// What carries the decks: piles in the water and a platform on which they may meet at any angle.
-pub fn pier() -> Mesh {
-    mesh(|b| {
-        b.col(0x7a5c3a);
-        for (x, z) in [(0.27f32, 0.27f32), (-0.27, 0.27), (0.27, -0.27), (-0.27, -0.27)] { b.beam(vec3(x * 1.25, -1.3, z * 1.25), vec3(x, 0.05, z), 0.09); }
-        // It lies under the planks and only shows where two decks meet at an angle.
-        b.col(0x86683f).lathe(vec3(0., 0.05, 0.), 8, &[(0.0, 0.0), (0.44, 0.0), (0.44, 0.036), (0.0, 0.036)], false);
-    })
-}
 pub const VARIANTS: usize = 6;

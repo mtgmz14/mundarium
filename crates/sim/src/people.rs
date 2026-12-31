@@ -84,7 +84,7 @@ impl World {
         if sick > 0 { if self.illness(id, known, tblessed) { return; } }
         let span = culture.traits().lifespan * if known.has(Tech::Vaccines) { 1.12 } else if known.has(Tech::Medicine) { 1.06 } else { 1.0 } + if self.people[id].is(tr::HARDY) { 4.0 } else if self.people[id].is(tr::FRAIL) { -5.0 } else { 0.0 };
         let frail = 0.003 + 0.12 * m::exp((age - span) / (span * 0.10)) + if age < 3.0 { if known.has(Tech::Medicine) { 0.010 } else { 0.028 } } else { 0.0 };
-        if self.rng.chance(frail * dt) { self.kill(id, if age < span * 0.80 { Fate::Sudden } else { Fate::Age }); return; }
+        if self.rng.chance(frail * dt) { self.kill(id, if age < (span * 0.80).max(45.0) { Fate::Sudden } else { Fate::Age }); return; }
 
         // Swept into deep water: swim for the nearest shore.
         if self.map.depth(c) > 0.75 && !self.map.on_road(pos) && !matches!(plan, Plan::Trade | Plan::Net | Plan::Party | Plan::Fight) && !self.people[id].inside {
@@ -402,12 +402,13 @@ impl World {
     }
 
     fn choose(&mut self, id: Id) {
-        // Whoever stands in the water and has found no way wades ashore first.
+        // Whoever stands in the water and has found no way wades ashore first, and from a shoal in deep water they swim.
         let (pos, lost) = { let p = &self.people[id]; (p.pos, p.plan == Plan::None && p.stage > 0) };
-        if lost && self.wet(pos) && let Some((c, _)) = self.map.disc(pos, 14.0).into_iter().filter(|&(c, _)| self.map.depth(c) < 0.05 && self.map.occ[c] == 0).min_by(|a, b| a.1.total_cmp(&b.1)) {
-            let now = self.tick;
+        if lost && self.wet(pos) && let Some((c, d)) = self.map.disc(pos, 14.0).into_iter().filter(|&(c, _)| self.map.depth(c) < 0.05 && self.map.occ[c] == 0).min_by(|a, b| a.1.total_cmp(&b.1)) {
+            let (now, shore) = (self.tick, self.map.center(c));
+            let deep = (0..=(d * 2.0) as usize).any(|k| self.map.depth(self.map.cell(pos + (shore - pos) * (k as f32 * 0.5 / d.max(0.5)).min(1.0))) > FORD);
             let p = &mut self.people[id];
-            (p.path, p.plan, p.stage, p.load, p.until) = (vec![c as u32], Plan::Flee, 0, None, now + 90);
+            (p.path, p.plan, p.stage, p.load, p.until) = (vec![c as u32], if deep { Plan::Swim } else { Plan::Flee }, 0, None, now + 90);
             return;
         }
         let band = self.people[id].party;

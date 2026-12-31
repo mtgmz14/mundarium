@@ -351,7 +351,9 @@ const DENSE: f32 = 28.0;
 impl Sea {
     /// Water without a wave.
     pub fn new() -> Sea {
-        let of = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        // Half a veil of foam over dark water gives half the light, and to the eye that is much more than half of white. Colours
+        // are mixed here as they are seen, so every share is raised accordingly.
+        let of = |v: f32| (v.clamp(0.0, 1.0).powf(0.72) * 255.0) as u8;
         let deep = |c: usize| c as f32 / 50.0;
         Sea {
             ripple: std::array::from_fn(|k| vec![0; (RIPPLE * RIPPLE >> (2 * k)) + 1]), code: [0; 256], white: [255; 3], sky: [0; 3], roll: 0, drift: [0; 2], lace: vec![[0; 2]; LACE * LACE], sway: vec![0; SWAY * SWAY],
@@ -663,17 +665,21 @@ unsafe fn swell(c0: std::arch::x86_64::__m128i, c1: std::arch::x86_64::__m128i, 
         let white = _mm_set_epi16(0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6, 0, s.white[2] << 6, s.white[1] << 6, s.white[0] << 6);
         let sky = _mm_set_epi16(0, s.sky[2] << 6, s.sky[1] << 6, s.sky[0] << 6, 0, s.sky[2] << 6, s.sky[1] << 6, s.sky[0] << 6);
         let green = _mm_set_epi8(-1, -1, 11, 10, 11, 10, 11, 10, -1, -1, 3, 2, 3, 2, 3, 2);
-        let mix = |c: __m128i, p: __m128i| {
+        let ripple = |c: __m128i, p: __m128i| {
             let c = _mm_adds_epi16(c, _mm_mulhrs_epi16(c, _mm_shuffle_epi8(d, p)));
             // More than white would not fit into sixteen bits later on.
             let c = _mm_min_epi16(_mm_max_epi16(c, _mm_setzero_si128()), _mm_set1_epi16(16383));
-            let c = _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(sky, c), _mm_shuffle_epi8(gleam, p)));
+            _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(sky, c), _mm_shuffle_epi8(gleam, p)))
+        };
+        let (c0, c1) = (ripple(c0, p0), ripple(c1, p1));
+        if _mm_testz_si128(w, w) != 0 { return (c0, c1); }
+        let foam = |c: __m128i, p: __m128i| {
             // Foam in the shade is no brighter than the shade allows, and greyer than the water.
             let grey = _mm_avg_epu16(c, _mm_shuffle_epi8(c, green));
-            let lit = _mm_min_epi16(white, _mm_adds_epi16(_mm_adds_epi16(grey, grey), _mm_add_epi16(_mm_srli_epi16::<2>(grey), _mm_set1_epi16(DUSK << 6))));
+            let lit = _mm_min_epi16(white, _mm_adds_epi16(_mm_adds_epi16(grey, grey), _mm_add_epi16(_mm_add_epi16(grey, _mm_srli_epi16::<2>(grey)), _mm_set1_epi16(DUSK << 6))));
             _mm_add_epi16(c, _mm_mulhrs_epi16(_mm_sub_epi16(lit, c), _mm_shuffle_epi8(w, p)))
         };
-        (mix(c0, p0), mix(c1, p1))
+        (foam(c0, p0), foam(c1, p1))
     }
 }
 /// # Safety
@@ -719,7 +725,7 @@ unsafe fn turf_<const BENT: bool>(cr: &mut [u32], dr: &mut [f32], n: usize, [a, 
                 let gleam = (((t * t * t * MIRROR[1]).min(1.0) - MIRROR[2]).max(0.0) * 32767.0) as i32;
                 for i in 0..3 { let v = (w[i] + (w[i] * d >> 15)).clamp(0, 255); w[i] = v + ((s.sky[i] as i32 - v) * gleam >> 15); }
                 let green = w[1];
-                for i in 0..3 { w[i] += (((s.white[i] as i32).min((w[i] + green) / 2 * 9 / 4 + DUSK as i32) - w[i]) * foam) >> 15; }
+                for i in 0..3 { w[i] += (((s.white[i] as i32).min((w[i] + green) / 2 * 13 / 4 + DUSK as i32) - w[i]) * foam) >> 15; }
             }
             for i in 0..3 {
                 let v = w[i] as f32;

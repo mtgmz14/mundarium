@@ -113,6 +113,8 @@ pub fn roof(k: Kind) -> f32 {
         Kind::House | Kind::Smithy | Kind::Craft | Kind::Barracks | Kind::Mill | Kind::Tower | Kind::Factory => 2.9, _ => 2.2,
     }
 }
+/// Places on the ground below a hull, from side to side.
+fn below(at: Vec2, dir: Vec2) -> impl Iterator<Item = Vec2> { (-4..=4).flat_map(move |x| [-1.0f32, 0.0, 1.0].map(|z| at + dir * x as f32 + dir.perp() * z)) }
 /// Seven places along a hull.
 fn hull(at: Vec2, dir: Vec2) -> impl Iterator<Item = Vec2> { (-3..=3).map(move |k| at + dir * (k as f32 * 1.1)) }
 
@@ -136,14 +138,16 @@ impl World {
         let own = self.fleet.ships.iter().filter(|(_, a)| a.state == id).count();
         if own >= (1 + s.people as usize / 1300).min(3) { return; }
         let rich = |t: &Town| t.people.len() >= 70 && !t.moving && t.stock[Good::Wood as usize] > 34.0 && t.stock[Good::Tools as usize] > 9.0 && t.stock[Good::Wares as usize] > 14.0;
-        let Some(town) = s.towns.iter().copied().filter(|&t| self.towns.get(t).is_some_and(rich)).max_by_key(|&t| (self.towns[t].people.len(), std::cmp::Reverse(t))) else { return };
-        if self.build_airship(town).is_none() { return; }
+        let mut towns: Vec<Id> = s.towns.iter().copied().filter(|&t| self.towns.get(t).is_some_and(rich)).collect();
+        towns.sort_by_key(|&t| (std::cmp::Reverse(self.towns[t].people.len()), t));
+        // Not every town has a dry and open place that is long enough.
+        let Some(town) = towns.into_iter().take(3).find(|&t| self.build_airship(t).is_some()) else { return };
         let t = &mut self.towns[town];
         for (g, n) in [(Good::Wood, 24.0), (Good::Tools, 6.0), (Good::Wares, 10.0)] { t.stock[g as usize] -= n; }
     }
     /// Begins an airship in a town, if there is room for one.
     pub fn build_airship(&mut self, town: Id) -> Option<Id> {
-        let berth = self.mooring(town)?;
+        let berth = self.mooring(town, true)?;
         let id = self.towns[town].state;
         let culture = self.states.get(id)?.culture;
         let high = self.map.surface(self.map.cell(berth)) + STOCKS;
@@ -170,9 +174,15 @@ impl World {
                 (if self.map.depth(c) > 0.05 { 1.3 } else { 0.0 }) + (if self.map.occ[c] != 0 { 0.9 } else { 0.0 }) + ((ground(q) - here).abs() - 0.3).clamp(0.0, 3.0) * 0.7
             }).sum();
             // The hull hangs lower than most roofs.
-            let under = (-4..=4).flat_map(|x| [-1.0f32, 0.0, 1.0].map(|z| p + d * x as f32 + d.perp() * z)).filter(|&q| !self.map.inside(q) || { let c = self.map.cell(q); self.map.occ[c] != 0 || self.map.rail[c] != 0 || ground(q) > here + 1.2 }).count();
-            (cost + under as f32 * 0.8, d)
+            let under = below(p, d).filter(|&q| !self.map.inside(q) || { let c = self.map.cell(q); self.map.occ[c] != 0 || self.map.rail[c] != 0 || ground(q) > here + 1.2 }).count();
+            let wet = below(p, d).filter(|&q| self.map.inside(q) && self.map.depth(self.map.cell(q)) > 0.05).count();
+            (cost + under as f32 * 0.8 + wet as f32 * 0.12, d)
         }).fold((f32::MAX, Vec2::X), |a, b| if b.0 < a.0 - 1e-4 { b } else { a })
+    }
+    /// Whether trestles can stand here for a new ship: the whole ground below it is dry, free and nearly level.
+    fn site(&self, p: Vec2) -> bool {
+        let ground = |q: Vec2| self.map.surface(self.map.cell(q));
+        below(p, self.lie(p).1).all(|q| self.map.inside(q) && { let c = self.map.cell(q); self.map.depth(c) < 0.03 && self.map.occ[c] == 0 && self.map.rail[c] == 0 && (ground(q) - ground(p)).abs() < 1.0 })
     }
     /// The people of a town make room for a ship: no trees below it, and firm ground where it is loaded.
     fn clear_mooring(&mut self, town: Id, berth: Vec2) {
@@ -189,8 +199,9 @@ impl World {
             if along < 2.4 && self.map.occ[c] == 0 && self.map.crop[c] == 0 && self.map.road[c] == 0 && self.map.wear[c] < 130 { self.map.wear[c] = 130; self.map.mark(c, DIRTY_GROUND); }
         }
     }
-    /// An open place in a town where an airship can hang low: away from towers, great works and other ships.
-    fn mooring(&self, town: Id) -> Option<Vec2> {
+    /// An open place in a town where an airship can hang low: away from towers, great works and other ships. One that is `new`
+    /// needs firm ground below it.
+    fn mooring(&self, town: Id, new: bool) -> Option<Vec2> {
         let t = self.towns.get(town)?;
         let tall = |k: Kind| match k { Kind::Wonder => 9.0, Kind::Hall | Kind::Tower | Kind::Mill | Kind::Factory | Kind::Shrine | Kind::Monument => 2.4, Kind::Gate | Kind::Granary => 1.2, _ => 0.3 };
         let houses: Vec<(Vec2, f32)> = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).map(|b| (b.pos, tall(b.kind))).collect();
@@ -199,7 +210,7 @@ impl World {
         // Nobody rows out to it, or climbs over a mountain.
         let land = self.land[self.map.cell(t.pos)];
         let open = |p: Vec2| p.x > 6.0 && p.y > 6.0 && p.x < self.map.w as f32 - 6.0 && p.y < self.map.h as f32 - 6.0 && { let c = self.map.cell(p); self.map.depth(c) < 0.05 && self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.land[c] == land };
-        (0..96).map(|k| { let a = (town.slot() + k) as f32 * 2.399; t.pos + vec2(m::cos(a), m::sin(a)) * t.radius.max(4.0) * (0.22 + 0.0145 * k as f32) }).filter(|&p| open(p))
+        (0..96).map(|k| { let a = (town.slot() + k) as f32 * 2.399; t.pos + vec2(m::cos(a), m::sin(a)) * t.radius.max(4.0) * (0.22 + 0.0145 * k as f32) }).filter(|&p| open(p) && (!new || self.site(p)))
             .map(|p| (cost(p), p)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
@@ -293,7 +304,7 @@ impl World {
             (a.to, a.berth, a.bombs, a.drop, a.toll, a.until, a.rest) = (town, over, BOMBS, None, (0, 0), now, now + YEAR * 2);
         } else {
             let Some(to) = self.course_of(id) else { self.fleet.ships[id].until = now + 300; return };
-            let Some(berth) = self.mooring(to).filter(|&p| !self.stormy(p)) else { self.fleet.ships[id].until = now + 120; return };
+            let Some(berth) = self.mooring(to, false).filter(|&p| !self.stormy(p)) else { self.fleet.ships[id].until = now + 120; return };
             self.load(id, to);
             self.clear_mooring(to, berth);
             let a = &mut self.fleet.ships[id];
@@ -332,7 +343,7 @@ impl World {
     /// The town it was bound for is gone, or its errand is done: to the nearest town of its own people.
     fn turn_back(&mut self, id: Id) {
         let to = self.nearest_own(id);
-        let berth = to.and_then(|t| self.mooring(t));
+        let berth = to.and_then(|t| self.mooring(t, false));
         if let (Some(t), Some(p)) = (to, berth) { self.clear_mooring(t, p); }
         let a = &mut self.fleet.ships[id];
         (a.bombs, a.drop) = (0, None);
@@ -542,6 +553,17 @@ impl World {
             self.map.mark(c, DIRTY_GROUND);
             if let Some(b) = self.buildings.id_at(self.map.occ[c] as usize) { self.damage(b, 0.45); }
             for (s, _) in self.crowd.near(p, 1.0) { if let Some(who) = self.people.id_at(s as usize) { self.hurt(who, 55.0, Fate::Peril(why)); } }
+        }
+        // Burning gas and beams fly among the houses around.
+        let mut near: std::collections::BTreeMap<usize, (usize, f32)> = Default::default();
+        for (c, d) in self.map.disc(a.pos, 4.6) {
+            let o = self.map.occ[c] as usize;
+            if o != 0 && near.get(&o).is_none_or(|x| d < x.1) { near.insert(o, (c, d)); }
+        }
+        for (slot, (c, d)) in near {
+            let k = smooth(4.6, 1.6, d);
+            if let Some(b) = self.buildings.id_at(slot) { self.damage(b, 0.38 * k); }
+            if self.rng.chance(0.25 + 0.5 * k) { self.ignite(c, 1.2); }
         }
         for who in a.riders {
             if !self.rides(who) { continue; }

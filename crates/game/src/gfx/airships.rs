@@ -15,6 +15,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Largest radius of a hull.
 const GIRTH: f32 = 1.0;
+/// Between these two numbers the parts of a new ship are added to its frame. No part of it is as high as that, so none is cut.
+const SKIN: [f32; 2] = [2.9, 6.1];
 
 /// Models that belong to the airships, in the order in which the library keeps them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,11 +81,13 @@ fn ship(c: Culture) -> Mesh {
                 Skarn => if u > 0.88 { (0xb0713f, mat::METAL) } else if (0.12..0.34).contains(&u) { state } else { ([0x6b7079, 0x626770, 0x5c6169][(j + (u * 7.0 + 9.0) as usize) % 3], mat::METAL) },
             }
         };
-        b.skin(HULL, 26, n, |u| girth(c, u), paint);
+        // A new ship gets its gondola first. Then the skin is drawn over the frame, one length after the other from the tail to
+        // the nose and each from below, and at last come fins and engines.
+        b.when(|p| SKIN[0] + (((p.x / HULL + 1.0) * 5.0).floor() + (p.y / GIRTH * 0.5 + 0.5) * 0.8) * 0.28, |b| { b.skin(HULL, 26, n, |u| girth(c, u), paint); });
         // Rings of its frame that stand out under the skin.
         let ring = match c { Halmar => (0x9a8a66, mat::PLAIN), Tazgar => (0x8f3a25, mat::PLAIN), Yrven => (0x4f6b41, mat::PLAIN), Skarn => (0xb0713f, mat::METAL) };
         let at: &[f32] = match c { Halmar => &[-0.62, -0.34, -0.06, 0.74], Tazgar => &[-0.44, 0.02, 0.42], Yrven => &[-0.60, -0.30, 0.04, 0.72], Skarn => &[-0.74, -0.42, -0.10, 0.42, 0.70] };
-        for &u in at { let (r, w) = (girth(c, u), 0.030f32); b.col(ring).with(Affine3A::from_rotation_translation(Quat::from_rotation_z(-FRAC_PI_2), vec3(u * HULL, 0.0, 0.0)), |b| { b.lathe(Vec3::ZERO, n, &[(r * 0.995, -w), (r + 0.022, -w * 0.6), (r + 0.022, w * 0.6), (r * 0.995, w)], true); }); }
+        for &u in at { let (r, w) = (girth(c, u), 0.030f32); b.when(|p| SKIN[0] + ((p.x / HULL + 1.0) * 5.0 + 1.0) * 0.28, |b| { b.col(ring).with(Affine3A::from_rotation_translation(Quat::from_rotation_z(-FRAC_PI_2), vec3(u * HULL, 0.0, 0.0)), |b| { b.lathe(Vec3::ZERO, n, &[(r * 0.995, -w), (r + 0.022, -w * 0.6), (r + 0.022, w * 0.6), (r * 0.995, w)], true); }); }); }
         // Fins at the tail. The upright ones carry the colour of the state.
         let near = |x: f32| girth(c, x / HULL) * 0.92;
         let shape = |k: f32| -> Vec<(f32, f32)> { match c {
@@ -93,10 +97,12 @@ fn ship(c: Culture) -> Mesh {
             Skarn => vec![(-2.75, near(-2.75)), (-2.90, 1.20 * k), (-3.92, 1.20 * k), (-3.86, near(-3.80))],
         } };
         let flat = match c { Halmar => (0xd8cba9, mat::PLAIN), Tazgar => (0x2c727c, mat::PLAIN), Yrven => (0x8fa66b, mat::PLAIN), Skarn => (0x54585f, mat::METAL) };
-        b.col(state);
-        for s in [1.0f32, -0.86] { fin(b, Vec3::Y * s.signum(), 0.055, &if s > 0.0 { shape(1.0) } else { shape(0.92) }); }
-        b.col(flat);
-        for s in [1.0f32, -1.0] { fin(b, Vec3::Z * s, 0.055, &shape(1.0)); }
+        b.when(|_| SKIN[1] - 0.10, |b| {
+            b.col(state);
+            for s in [1.0f32, -0.86] { fin(b, Vec3::Y * s.signum(), 0.055, &if s > 0.0 { shape(1.0) } else { shape(0.92) }); }
+            b.col(flat);
+            for s in [1.0f32, -1.0] { fin(b, Vec3::Z * s, 0.055, &shape(1.0)); }
+        });
         gondola(b, c);
     })
 }
@@ -129,8 +135,10 @@ fn gondola(b: &mut Builder, c: Culture) {
         b.beam(foot, top, 0.020);
     } }
     let (shell, screw, blades) = match c { Halmar => (0x2f5f45, PALEWOOD, 2), Tazgar => (0x9b3a28, 0xe0b553, 3), Yrven => (0x4d7263, 0xa98f5a, 3), Skarn => (0x3a3d44, 0xb0713f, 4) };
-    for s in [1.0f32, -1.0] { engine(b, vec3(x - 0.42, floor + 0.16, s * 0.68), vec3(x - 0.36, floor + 0.12, s * 0.26), shell, screw, blades); }
-    if c == Skarn { engine(b, vec3(x - 1.06, floor + 0.20, 0.0), vec3(x - 0.84, floor + 0.16, 0.0), shell, screw, blades); }
+    b.when(|_| SKIN[1] - 0.30, |b| {
+        for s in [1.0f32, -1.0] { engine(b, vec3(x - 0.42, floor + 0.16, s * 0.68), vec3(x - 0.36, floor + 0.12, s * 0.26), shell, screw, blades); }
+        if c == Skarn { engine(b, vec3(x - 1.06, floor + 0.20, 0.0), vec3(x - 0.84, floor + 0.16, 0.0), shell, screw, blades); }
+    });
 }
 /// The frame of a new ship before it gets its skin: rings and long spars, of wood or, among the Skarn, of iron.
 fn ribs(c: Culture) -> Mesh {
@@ -141,6 +149,7 @@ fn ribs(c: Culture) -> Mesh {
         for (i, &u) in rings.iter().enumerate() { b.col((hoops[i % 2], kind)); for j in 0..12 { b.beam(at(u, j, 12), at(u, j + 1, 12), 0.050); } }
         b.col((spars, kind));
         for j in 0..6 { let mut from = at(-0.99, j * 2, 12); for &u in rings.iter().chain(&[0.99]) { let to = at(u, j * 2, 12); b.beam(from, to, 0.038); from = to; } }
+        b.rising();
     })
 }
 /// The bare frame of a ship that has burnt, sunk down on the ground and broken in the middle.
@@ -177,6 +186,7 @@ fn wreck() -> Mesh {
             let [p, q, r, s] = [at(u, k), at(v, k), at(v, l), at(u, l)].map(|p| p * vec3(1.0, 1.02, 1.02));
             b.quad(p, q, r, s).quad(p, s, r, q);
         }
+        b.rising();
     })
 }
 /// Trestles so high that people walk through below, a ladder, and what the workers need.
@@ -246,7 +256,7 @@ impl Part {
             // The frame grows from below, then the gondola is hung in it and the skin is drawn over it.
             let skin = smooth(0.38, 0.86, a.full);
             if a.full < 0.86 { put(inst(Flyer::Ribs(a.culture), at, d, -1.1 + 2.3 * smooth(0.02, 0.36, a.full), 1.0)); }
-            if skin > 0.0 { put(inst(Flyer::Ship(a.culture), at, d, if skin < 1.0 { -KEEL + (KEEL + 1.4) * skin } else { 1e6 }, if a.full < 1.0 { 1.0 } else { grow })); }
+            if skin > 0.0 { put(inst(Flyer::Ship(a.culture), at, d, if skin < 1.0 { lerp(SKIN[0], SKIN[1], skin) } else { 1e6 }, if a.full < 1.0 { 1.0 } else { grow })); }
             let tall = at.y - land;
             if a.full < 1.0 { put(inst(Flyer::Stocks, vec3(g.x, land, g.y), a.dir, 1e6, 1.0)); }
             else if a.tied { put(inst(Flyer::Ropes, vec3(g.x, land + (tall - LOW) * 0.4, g.y), a.dir, 1e6, 1.0)); }

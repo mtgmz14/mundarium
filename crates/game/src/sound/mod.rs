@@ -260,6 +260,7 @@ pub fn surroundings(ear: &Ear, stage: &Stage, f: &Frame, paused: bool) -> Air {
             Hazard::Volcano { pos, .. } => a.rumble = a.rumble.max(sat(near(*pos, 130.0) * 0.9)),
             Hazard::Wave { pos, front, .. } => { let d = (pos.distance(ear.at) - front).abs(); a.sea = a.sea.max(smooth(r + 30.0, 4.0, d)); a.rumble = a.rumble.max(0.6 * smooth(r + 20.0, 2.0, d)); }
             Hazard::Blast { pos, .. } => a.rumble = a.rumble.max(sat(near(*pos, 160.0))),
+            Hazard::Surge { pos, r, .. } => a.sea = a.sea.max(sat(near(*pos, 30.0 + r * 4.0) * 1.2)),
             Hazard::Beam { pos, .. } => a.rumble = a.rumble.max(sat(near(*pos, 90.0) * 0.6)),
             _ => {}
         }

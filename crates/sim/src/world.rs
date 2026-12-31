@@ -512,6 +512,9 @@ impl World {
             self.map.grass[c] = self.map.grass[c].min(60);
             self.map.mark(c, DIRTY_GROUND | DIRTY_TREES);
         }
+        // So are the trees around it, whose branches would grow through its walls, and through the scaffolding before.
+        let around: Vec<usize> = cells.iter().flat_map(|&c| self.map.neighbors4(c)).chain(self.map.disc(pos, kind.half() + 0.7).into_iter().map(|x| x.0)).filter(|&c| self.map.tree[c] != 0).collect();
+        for c in around { (self.map.tree[c], self.map.tree_size[c]) = (0, 0); self.map.mark(c, DIRTY_TREES); }
         let seed = self.rng.next() as u16;
         let id = self.buildings.add(Building { kind, town, pos, angle, culture, epoch, seed, done, hp: 1.0, fire: 0.0, tenants: 0, ruin: 0, since: self.tick });
         if kind != Kind::Gate { for c in cells { self.map.occ[c] = id.slot() as u32; } }

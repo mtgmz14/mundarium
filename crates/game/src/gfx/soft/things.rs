@@ -21,6 +21,8 @@ const SLANT: f32 = 1.22;
 pub struct Model {
     joints: Vec<(u8, Vec3)>,
     pos: Vec<Vec3A>, nrm: Vec<Vec3A>, base: Vec<Vec3A>, ao: Vec<f32>, mat: Vec<u8>, joint: Vec<u8>, uv: Vec<[f32; 2]>,
+    /// How far the building has to be until a triangle is there, see `Vertex::joint`.
+    since: Vec<f32>,
     tris: Vec<[u16; 3]>, sizes: Vec<f32>, upto: Vec<u16>, /** Which surface a triangle belongs to. */ tags: Vec<u8>,
     /** Planes of the triangles, facing out. */ planes: Vec<Vec4>, /** The same corners four triangles at a time, for things without moving parts. */ packs: Vec<[F4; 9]>, /** Corners that always look alike share a number. */ same: Vec<u16>, looks: usize,
     pub height: f32, pub radius: f32, /** How far its walls stand from the middle, across and along. */ pub walls: [f32; 2],
@@ -45,7 +47,7 @@ impl Model {
         [(x, self.walls[0]), (z, self.walls[1])].map(|(n, far)| { let to = n.dot(way); (n * to.signum() * (far * scale + gap), to.abs()) })
     }
     pub fn new(m: &Mesh) -> Model {
-        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], packs: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, walls: [0, 2].map(|i| m.verts.iter().filter(|v| v.pos[1] < m.height * 0.4).map(|v| v.pos[i].abs()).fold(0.0, f32::max)), mean: [Vec3A::ONE; 2], tinted: [0.0; 2], beast: false, tris_total: m.index.len() / 3 , lively: false, body: false};
+        let mut o = Model { joints: vec![], pos: vec![], nrm: vec![], base: vec![], ao: vec![], mat: vec![], joint: vec![], uv: vec![], since: vec![], tris: vec![], sizes: vec![], upto: vec![], tags: vec![], planes: vec![], packs: vec![], same: vec![], looks: 0, height: m.height, radius: m.radius, walls: [0, 2].map(|i| m.verts.iter().filter(|v| v.pos[1] < m.height * 0.4).map(|v| v.pos[i].abs()).fold(0.0, f32::max)), mean: [Vec3A::ONE; 2], tinted: [0.0; 2], beast: false, tris_total: m.index.len() / 3 , lively: false, body: false};
         if m.index.is_empty() { return o; }
         // Pieces that share corners form one part.
         let key = |p: [f32; 3]| p.map(|v| (v * 400.0).round() as i32);
@@ -97,6 +99,7 @@ impl Model {
             let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).normalize_or(Vec3::Y) * 3.0;
             o.tags.push((n.x.round() as i32 * 7 + n.y.round() as i32 * 19 + n.z.round() as i32 * 43 + m.verts[t[0] as usize].color[3] as i32 * 11 + part[i] as i32 * 29) as u8);
             o.tris.push(tri);
+            o.since.push(m.verts[t[0] as usize].joint[3] as f32 / 16.0);
             { let p = at(t[0]); let n = (at(t[1]) - p).cross(at(t[2]) - p).normalize_or_zero(); o.planes.push(n.extend(-n.dot(p))); }
             o.sizes.push(size(i));
             o.upto.push(o.pos.len() as u16);
@@ -194,18 +197,21 @@ impl Grid {
 }
 
 /// Colours of the corners of things. They change so slowly that they are worked out anew only every few pictures.
-pub struct Tints { slots: Vec<Mutex<Tint>>, now: u32, on: bool }
+pub struct Tints { slots: Vec<Mutex<Tint>>, now: u32, on: bool, /** Old colours are good enough. */ keep: bool }
 #[derive(Default)]
 struct Tint { key: u64, at: u32, used: u32, known: Vec<u32> }
 impl Tints {
-    pub fn new() -> Tints { Tints { slots: (0..1 << 14).map(|_| Mutex::default()).collect(), now: 0, on: false } }
+    pub fn new() -> Tints { Tints { slots: (0..1 << 14).map(|_| Mutex::default()).collect(), now: 0, on: false, keep: false } }
     /// The next picture begins. Without `on` nothing is remembered.
     pub fn turn(&mut self, on: bool) {
-        self.now = self.now.wrapping_add(1); self.on = on;
-        // A few places are looked at in every picture; what has not been seen for half a minute is forgotten.
-        let from = self.now as usize * 64 % self.slots.len();
-        for t in &mut self.slots[from..from + 64] { let t = t.get_mut().unwrap_or_else(|e| e.into_inner()); if t.known.capacity() > 0 && self.now.wrapping_sub(t.used) > 1800 { *t = Tint::default(); } }
+        self.now = self.now.wrapping_add(1); self.on = on; self.keep = false;
+        // A few places are looked at in every picture, all of them in a second. Colours are of no use after half of one, so
+        // whatever has left the view gives its memory back.
+        let from = self.now as usize * 256 % self.slots.len();
+        for t in &mut self.slots[from..from + 256] { let t = t.get_mut().unwrap_or_else(|e| e.into_inner()); if t.known.capacity() > 0 && self.now.wrapping_sub(t.used) > 60 { *t = Tint::default(); } }
     }
+    /// The next picture is a hurried one: whoever has colours keeps them, for there is no time to mix new ones.
+    pub fn hold(&mut self, on: bool) { self.on = on; self.keep = true; }
     /// Memory in use, in bytes.
     pub fn weight(&self) -> usize { self.slots.iter().map(|t| t.lock().map_or(0, |t| t.known.capacity() * 4)).sum() }
     /// The colours of a thing as far as they are known; nothing if other things are using its places. They are kept for
@@ -219,7 +225,13 @@ impl Tints {
         let mut t = t?;
         let old = self.now.wrapping_sub(t.at);
         // Not all of them on the same day.
-        if t.key != key || old >= keep + (key >> 60) as u32 % (keep / 2) { (t.key, t.at) = (key, self.now); t.known.clear(); t.known.resize(looks, 0); }
+        if t.key != key || !self.keep && old >= keep + (key >> 60) as u32 % (keep / 2) {
+            (t.key, t.at) = (key, self.now);
+            t.known.clear();
+            // A post must not sit for hours on the room that a cathedral once needed.
+            if t.known.capacity() > looks * 2 { t.known = Vec::with_capacity(looks); }
+            t.known.resize(looks, 0);
+        }
         t.used = self.now;
         Some(t)
     }
@@ -364,6 +376,8 @@ impl Sun<'_> {
                 found.push(Found { i: i as u16, p, rim: [x0, y0, x1, y1] });
             }
         }
+        // What is above the line of building has not been begun.
+        if cut < f32::MAX { found.retain(|f| m.since[f.i as usize] < cut); }
         if found.is_empty() { return; }
         // Anything that changes at once makes it another thing. Whoever walks about is known by looks, direction and
         // whereabouts; limbs swing too fast to keep their colours for long.
@@ -688,6 +702,25 @@ mod tests {
     use super::*;
     use crate::gfx::{cam::Camera, ground::Ground, scene::Library};
     use mundarium_sim::{culture::Culture, model::Kind, util::Rng};
+    /// In a long game very many things pass by. Only those in view may hold on to memory.
+    #[test]
+    fn colours_of_things_that_have_left_the_view_are_forgotten() {
+        let mut t = Tints::new();
+        let mut picture = |from: u64, n: u64, looks: usize| {
+            t.turn(true);
+            for i in from..from + n { if let Some(mut c) = t.find((i + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15), looks, 18) { c.known[looks - 1] = 1; } }
+            t.weight() as f32 / 1048576.0
+        };
+        // An hour over great towns, with new houses in every picture.
+        let mut most = 0.0f32;
+        for p in 0..600 { let w = picture(p * 20, 2000, 6000); if p % 50 == 49 { most = most.max(w); } }
+        // What is in view needs 46 MB, and what has just left it may take as much again.
+        assert!((30.0..110.0).contains(&most), "{most:.0} MB");
+        // Then a village of small things, partly in the places that the large ones had.
+        let mut rest = 0.0;
+        for _ in 0..140 { rest = picture(5, 2000, 400); }
+        assert!((2.0..7.0).contains(&rest), "{rest:.1} MB are left");
+    }
     /// A large house asks for the sun before its walls, never inside them, however it is turned.
     #[test]
     fn light_is_asked_for_before_the_walls() {

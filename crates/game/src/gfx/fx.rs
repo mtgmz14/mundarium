@@ -699,15 +699,15 @@ fn mist(b: &mut Brush, s: &Shot) {
     // It creeps along the ground, black below. Its backs, higher up, catch some light, and here and there a wisp rises from it.
     let place = |p: Vec2, e: f32, by: f32, slow: f32| { let q = p + vec2((b.t * 0.35 * slow + e * 30.0).sin(), (b.t * 0.28 * slow + e * 50.0).cos()) * by; vec3(q.x, s.ground.surface(q), q.y) };
     let (low, high): (Vec<_>, Vec<_>) = (some.iter().map(|&(_, p, _, e)| place(p, e, 0.35, 1.0)).collect(), some.iter().map(|&(_, p, _, e)| place(p, e, 0.60, 0.7)).collect());
-    for (&(c, _, a, e), &q) in some.iter().zip(&low) { b.puff(q + Vec3::Y * (0.22 + 0.25 * e), (0.95 + 0.45 * e) * grow, vec3(0.038, 0.050, 0.042), 0.62 * a, c, b.t * 0.25 * (e - 0.5) + e * 6.0); }
+    for (&(c, _, a, e), &q) in some.iter().zip(&low) { b.puff(q + Vec3::Y * (0.24 + 0.45 * e * a), (1.10 + 0.55 * e) * grow, vec3(0.038, 0.050, 0.042), 0.80 * a, c, b.t * 0.25 * (e - 0.5) + e * 6.0); }
     let sun = b.sun * 0.22;
     for (&(c, _, a, e), &q) in some.iter().zip(&high) {
         let g = h(c, 1, 595);
-        if g < 0.42 { continue; }
-        let size = (0.55 + 0.50 * h(c, 2, 596)) * grow;
-        let at = q + Vec3::Y * (0.45 + 0.75 * g * a);
-        b.puff(at, size, vec3(0.055, 0.070, 0.057), 0.62 * a, c, b.t * 0.35 * (e - 0.5) + e * 9.0);
-        b.puff(at + sun * size, size * 0.78, vec3(0.108, 0.136, 0.102) * (0.8 + 0.4 * e), 0.36 * a, c + 1, b.t * 0.40 * (e - 0.5) + e * 5.0);
+        if g < 0.30 { continue; }
+        let size = (0.70 + 0.60 * h(c, 2, 596)) * grow;
+        let at = q + Vec3::Y * (0.50 + 1.15 * g * a);
+        b.puff(at, size, vec3(0.055, 0.070, 0.057), 0.70 * a, c, b.t * 0.35 * (e - 0.5) + e * 9.0);
+        b.puff(at + sun * size, size * 0.78, vec3(0.108, 0.136, 0.102) * (0.8 + 0.4 * e), 0.46 * a, c + 1, b.t * 0.40 * (e - 0.5) + e * 5.0);
         if g > 0.90 { for m in 0..4 {
             let f = (b.t * 0.16 + e * 7.0 + m as f32 * 0.25).fract();
             let sway = vec2((f * 5.0 + e * 20.0).sin(), (f * 4.0 + e * 33.0).cos()) * 0.30 * f + b.wind * f * 0.5;
@@ -749,6 +749,23 @@ fn hazard(b: &mut Brush, s: &Shot, z: &Hazard) {
         Hazard::Tornado { pos, vel, r, age, life, fire, .. } => tornado(b, s.env.sun, *pos - *vel * (1.0 - al), *r * smooth(0.0, 50.0, *age as f32) * smooth(*life as f32, *life as f32 - 60.0, *age as f32), *fire),
         // An earthquake shakes the whole picture; a drought is told by yellow fields and dust, see `parched`.
         Hazard::Quake { .. } => {}
+        // Water wells up: foam turns on it and spray stands over the middle.
+        Hazard::Surge { pos, r, left } => {
+            let k = smooth(0.0, 25.0, *left as f32 - al);
+            let foam = vec3(0.80, 0.88, 0.90) * b.amb;
+            for i in 0..(r * 5.0) as i32 {
+                let (turn, out) = (h(i, 0, 671), h(i, 1, 671).sqrt());
+                let life = (b.t * 0.45 + h(i, 2, 671)).fract();
+                let a = turn * TAU + b.t * 0.10;
+                let q = *pos + vec2(a.cos(), a.sin()) * r * (0.25 + 0.75 * out) * (0.80 + 0.25 * life);
+                if !b.g.map.inside(q) || !b.wet(q) { continue; }
+                let at = b.g.place(q);
+                if !b.view.sees(at, 2.0) { continue; }
+                let fade = (life * TAU * 0.5).sin() * k;
+                b.put(Sprite::new(at + Vec3::Y * 0.04, 0.5 + 0.9 * life, foam, 0.55 * fade, Pic::Foam).flat().spin(turn * 9.0));
+                if out < 0.6 { b.put(Sprite::new(at + Vec3::Y * (0.25 + 0.5 * life), 0.5 + 0.7 * life, foam, 0.35 * fade, Pic::Mist)); }
+            }
+        }
         Hazard::Drought { pos, r, age, left, rained, .. } => parched(b, *pos, *r, smooth(0.0, 60.0, *age as f32) * smooth(0.0, 40.0, *left) * (1.0 - *rained / 120.0).clamp(0.0, 1.0)),
         Hazard::Volcano { pos, age, r, peak, erupt, .. } => volcano(b, s, *pos, *age, *r, *peak, *erupt),
         Hazard::Meteor { pos, r, fuse } => {

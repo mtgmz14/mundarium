@@ -147,7 +147,7 @@ pub fn blows(g: &Ground, warm: f32, was: f32, now: f32, ear: Vec2, reach: f32) -
 impl Part {
     pub(super) fn whales(&mut self, s: &Shot, fleets: &[Fleet]) {
         let light = (s.env.sun_col * s.env.sun.y.max(0.15) * 0.45 + s.env.sky) * 0.9;
-        for pod in pods(s.ground, s.clock) {
+        for pod in pods(s.ground, s.calm) {
             let what = pod.what;
             let at = vec3(pod.at.x, 0.0, pod.at.y);
             let px = s.view.wide_px(at);
@@ -155,7 +155,7 @@ impl Part {
             if px < least || !s.view.sees(at, 9.0) { continue; }
             // They shrink more slowly than the sea, so that something is left of them from far above.
             let grow = (if what == Whale { 8.0 } else { 26.0 } / px).clamp(1.0, 1.7) * smooth(least, least * 1.4, px);
-            pod.rolls(s.ground, s.clock, s.env.warm, grow, |b| if fleets.iter().all(|f| f.pos.distance_squared(b.at) > 30.0) { self.swimmer(s, b, light); });
+            pod.rolls(s.ground, s.calm, s.env.warm, grow, |b| if fleets.iter().all(|f| f.pos.distance_squared(b.at) > 30.0) { self.swimmer(s, b, light); });
         }
     }
     fn swimmer(&mut self, s: &Shot, b: Roll, light: Vec3) {

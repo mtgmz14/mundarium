@@ -92,6 +92,8 @@ pub struct Stage {
     /// Share of the way between the last two pictures.
     pub alpha: f32,
     clock: f32,
+    /// Seconds that never run faster than real ones. Whales keep their pace when the years fly.
+    calm: f32,
     day: f32, day_step: f32, /** Years that pass in a second. */ pub pace: f32,
     pub news: Vec<Entry>,
     /// The land that is shown keeps still while its pictures are being painted. What changes meanwhile waits here.
@@ -178,7 +180,7 @@ impl Stage {
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: Overlay::default(), veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, countries: vec![], tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, calm: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: Overlay::default(), veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, countries: vec![], tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }
@@ -204,6 +206,7 @@ impl Stage {
         }
         let time = dt * speed.min(3.0);
         self.clock += time;
+        self.calm += dt * speed.min(1.0);
         let wind = self.frame().map_or(Vec2::ZERO, |f| f.wind);
         self.fx.step(time, wind);
         let due = waiting && (self.alpha >= 1.0 || speed == 0.0 || self.parcel.is_none());
@@ -215,7 +218,7 @@ impl Stage {
         self.alpha = if speed == 0.0 || self.fresh == 0 || p.frame.tick == p.from { 1.0 } else { (left / (p.frame.tick - p.from) as f32).min(0.9) };
         let f = &p.frame;
         self.day_step = (f.day - self.day + 0.5).rem_euclid(1.0) - 0.5;
-        if self.fresh == 0 { self.scene.forget(); self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
+        if self.fresh == 0 { self.scene.forget(); self.day_step = 0.0; self.clock = f.tick as f32 * 0.1 % 4000.0; self.calm = self.clock; self.fx = Fx::new(self.clock, f.wind * (f.tick % 100_000) as f32); }
         self.day = f.day;
         self.fx.feed(&f.fx);
         self.news.extend_from_slice(&f.news);
@@ -366,7 +369,7 @@ impl Stage {
         let Some(p) = &self.parcel else { return };
         let env = if over { self.env.calm() } else { self.env };
         let soil = self.laid.map_or(env, |l| Env { season: l.season, heat: l.heat, ..env });
-        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &env, over, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, focus, zoom: self.cam.zoom(), detail, halo, glade: self.glade };
+        let shot = Shot { frame: &p.frame, ground: &self.ground, lib: &self.lib, env: &env, over, soil: &soil, view: &self.drawn, alpha: self.alpha.min(1.0), clock: self.clock, calm: self.calm, focus, zoom: self.cam.zoom(), detail, halo, glade: self.glade };
         self.scene.build(&shot, &self.fx, pool);
     }
 
@@ -481,17 +484,17 @@ impl Stage {
     }
     /// Schools of whales and dolphins that are about to come up: which it is and where they will be seen.
     pub fn schools(&self) -> Vec<(Swimmer, u64, Vec2)> {
-        let soon = whales::pods(&self.ground, self.clock).filter(|p| (-7.0..2.0).contains(&p.up));
-        soon.filter_map(|p| p.place(&self.ground, self.clock, self.env.warm).map(|at| (p.what, p.key(), at))).collect()
+        let soon = whales::pods(&self.ground, self.calm).filter(|p| (-7.0..2.0).contains(&p.up));
+        soon.filter_map(|p| p.place(&self.ground, self.calm, self.env.warm).map(|at| (p.what, p.key(), at))).collect()
     }
     /// Breaths of whales and leaps that can be heard at `ear` and have happened since the last question. `last` keeps its moment.
     pub fn blows(&self, last: &mut f32, ear: Vec2, reach: f32) -> Vec<Blow> {
-        let was = std::mem::replace(last, self.clock);
+        let was = std::mem::replace(last, self.calm);
         // The clock starts anew from time to time, and nothing of a long silence is made up for.
-        if (0.0..0.5).contains(&(self.clock - was)) { whales::blows(&self.ground, self.env.warm, was, self.clock, ear, reach) } else { vec![] }
+        if (0.0..0.5).contains(&(self.calm - was)) { whales::blows(&self.ground, self.env.warm, was, self.calm, ear, reach) } else { vec![] }
     }
     /// Where the school with this number swims now.
-    pub fn school(&self, key: u64) -> Option<Vec2> { whales::pods(&self.ground, self.clock).find(|p| p.key() == key).map(|p| p.at) }
+    pub fn school(&self, key: u64) -> Option<Vec2> { whales::pods(&self.ground, self.calm).find(|p| p.key() == key).map(|p| p.at) }
     pub fn town(&self, id: Id) -> Option<&TownView> { self.frame()?.towns.iter().find(|t| t.id == id) }
     pub fn state(&self, id: Id) -> Option<&StateView> { self.frame()?.states.iter().find(|t| t.id == id) }
     /// The town whose land this is, or the closest one within `r`.

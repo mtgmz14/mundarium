@@ -173,7 +173,7 @@ fn water_does_not_part_people_for_ever() {
     const ISLE: f32 = 11.0;
     for wide in [5.0, 24.0] {
         let mut w = world(16, 256, [3; 4]);
-        run(&mut w, 20);
+        run(&mut w, 14);
         // A place in the middle of nowhere, within reach of a town that can spare a few people.
         let grown = |w: &World, t: Id| -> Vec<Id> { w.towns[t].people.iter().copied().filter(|&p| (16.0..40.0).contains(&w.people[p].age(w.tick)) && w.people[p].party.none()).take(8).collect() };
         let from = |w: &World, p: Vec2| w.towns.iter().map(|(_, t)| t.pos.distance(p)).fold(1e9, f32::min);
@@ -205,6 +205,28 @@ fn water_does_not_part_people_for_ever() {
     }
 }
 
+/// A shoal with deep water all around is no place to stay. Whoever has ended up there swims ashore, however far that is from
+/// the town.
+#[test]
+fn nobody_stands_on_a_shoal_for_years() {
+    let mut w = world(16, 256, [3; 4]);
+    run(&mut w, 10);
+    let mut stood = 0;
+    for town in w.towns.iter().map(|x| x.0).collect::<Vec<Id>>() {
+        let pos = w.towns[town].pos;
+        // Out in the water, some way from the land.
+        let Some((c, _)) = w.map.disc(pos, 45.0).into_iter().filter(|&(c, _)| w.map.depth(c) > 1.2 && w.map.water[c] == 0.0 && { let near = w.map.disc(w.map.center(c), 9.0); near.iter().any(|n| w.map.depth(n.0) < 0.02) && near.iter().all(|n| n.1 > 5.5 || w.map.depth(n.0) > 0.7) }).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        let at = w.map.center(c);
+        for (n, _) in w.map.disc(at, 1.6) { w.map.height[n] = -0.35; }
+        let lost: Vec<Id> = w.towns[town].people.iter().copied().filter(|&p| w.people[p].party.none() && !w.people[p].inside).take(4).collect();
+        for &p in &lost { let q = &mut w.people[p]; (q.pos, q.prev, q.plan, q.stage) = (at, at, Plan::None, 0); q.path.clear(); }
+        w.land = mundarium_sim::path::label_land(&w.map);
+        run(&mut w, 2);
+        for p in lost { let Some(q) = w.people.get(p) else { continue }; stood += 1; assert!(q.pos.distance(at) > 3.0, "{} still stands in the water off {}: {:?}, {:?}", q.name(), w.town_name(town), q.plan, q.act); }
+    }
+    println!("{stood} people swam ashore");
+    assert!(stood >= 6, "only {stood} people to look at");
+}
 /// Those who sail put to sea together and land together. Nobody swims after the ships, and nobody turns back into the sea
 /// for a path begun on the other shore.
 #[test]
@@ -345,6 +367,22 @@ fn untidy(w: &World) -> [usize; 4] {
     let count = |f: &dyn Fn(&(Id, Vec2)) -> bool| pieces.iter().filter(|p| f(p)).count();
     let own = |p: &(Id, Vec2), r: f32| pieces.iter().filter(|q| q.0 == p.0 && q.1.distance(p.1) < r).count();
     [pieces.len(), count(&|p| own(p, 1.45) > 4), count(&|p| pieces.iter().any(|q| q.0 != p.0 && q.1.distance(p.1) < 1.1)), count(&|p| own(p, 1.8) < 2)]
+}
+/// Trees are felled where something is built, and none grows so close to a house or a wall that its branches come through.
+#[test]
+fn no_branch_grows_through_a_wall() {
+    let near = |w: &World| (0..w.map.len()).filter(|&c| w.map.tree[c] != 0 && w.map.by_house(c)).count();
+    let mut w = world(16, 256, [2; 4]);
+    run(&mut w, 45);
+    let (houses, trees) = (w.buildings.len(), w.map.tree.iter().filter(|t| **t != 0).count());
+    println!("{} trees beside {houses} buildings, {trees} trees in all", near(&w));
+    assert!(houses > 150 && trees > 2000 && near(&w) * 50 <= houses);
+    // In worlds that are older than this rule they stand everywhere.
+    for c in 0..w.map.len() { if w.map.by_house(c) && w.map.occ[c] == 0 && w.map.road[c] == 0 && !w.map.is_water(c) { (w.map.tree[c], w.map.tree_size[c]) = (Tree::Oak as u8, 200); } }
+    let planted = near(&w);
+    run(&mut w, 6);
+    println!("{planted} planted, {} left", near(&w));
+    assert!(planted > 300 && near(&w) * 10 < planted);
 }
 /// Every town is surrounded by one line of wall. Lines of neighbours do not cross, and years of mending do not pile stones up.
 #[test]

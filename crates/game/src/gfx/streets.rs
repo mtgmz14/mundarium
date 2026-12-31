@@ -92,9 +92,11 @@ fn foot(t: &Track, g: &Ground, i: usize) -> Option<(Vec3, Vec2)> {
     let d = (t.course[(i + 1).min(last)] - t.course[i.saturating_sub(1)]).normalize_or(Vec2::X);
     // Away from the platforms.
     let side = -t.stops.iter().min_by_key(|s| s.0.abs_diff(i as u32)).map_or(1.0, |s| s.1);
-    let bridge = a == track::PIERS || b == track::PIERS;
-    let p = t.course[i] + d.perp() * side * if bridge { 0.38 } else { 0.62 };
-    if !g.map.inside(p) || !bridge && g.map.is_water(g.map.cell(p)) { return None; }
+    // On a bridge, or where the water comes up to the bank of the railway, they stand on its edge.
+    let beside = t.course[i] + d.perp() * side * 0.62;
+    if !g.map.inside(beside) { return None; }
+    let bridge = a == track::PIERS || b == track::PIERS || g.water(beside).1 > -0.04;
+    let p = if bridge { t.course[i] + d.perp() * side * 0.38 } else { beside };
     Some((vec3(p.x, if bridge { level(t, g, i) } else { g.height(p) }, p.y), d))
 }
 impl Part {

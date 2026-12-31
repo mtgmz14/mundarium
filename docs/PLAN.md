@@ -19,7 +19,7 @@ Stan: `[ ]` do zrobienia, `[x]` działa i sprawdzone, `[-]` wycięte (powód w D
 - [x] Ustawienia mapy: seed, rozmiar, typ, klimat, surowce
 - [x] Pory roku, pogoda, epoki klimatu, susze
 - [x] Rośliny: wzrost, rozsiewanie, wycinka, pożary
-- [x] Zwierzęta: roślinożercy, drapieżniki, rozmnażanie, polowania
+- [x] Zwierzęta: roślinożercy, drapieżniki, rozmnażanie, polowania; na morzu wieloryby i delfiny (D149)
 
 Cywilizacje
 - [x] Cztery ludy o różnym zachowaniu (Halmar, Tazgar, Yrven, Skarn)

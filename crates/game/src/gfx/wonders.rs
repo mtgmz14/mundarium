@@ -29,6 +29,7 @@ pub fn wonder(c: Culture, look: Look) -> Mesh {
             (Culture::Yrven, _) => elder(b, look),
             (Culture::Skarn, _) => guardian(b, look),
         }
+        if look == Look::Rising { b.rising(); }
     })
 }
 

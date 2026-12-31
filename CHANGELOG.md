@@ -13,6 +13,26 @@
   źdźbła trawy, ziarna piasku i kamyki, a nie rozmytą plamę.
 - The deep sea has currents and clearer patches, and with a graphics card its white horses run in gusts of the wind. / Głębokie
   morze ma prądy i jaśniejsze płaty, a na karcie graficznej grzywy fal biegną z podmuchami wiatru.
+- Every bridge leads from one dry bank to the other, and roads no longer run along the bed of a stream. / Każdy most prowadzi z
+  jednego suchego brzegu na drugi, a drogi nie biegną już korytem strumienia.
+- Railways pass through town walls under an arch or over them on a viaduct, streets have gates, and no wall is built on a slope
+  too steep for it. / Kolej przechodzi przez mury pod łukiem albo nad nimi wiaduktem, ulice mają bramy, a na zbyt stromym zboczu
+  muru się nie buduje.
+- Troops fight on dry ground or on the bridge instead of in the river, castaways swim ashore, and animals rest on dry ground. /
+  Wojsko walczy na suchym albo na moście, a nie w rzece, rozbitkowie płyną do brzegu, a zwierzęta odpoczywają na suchym.
+- River foam runs in strands along the current. / Piana na rzekach układa się w pasma płynące z prądem.
+- The markers of battles and refugees say who they are and take you there with a click. So does the name of a town from afar. The
+  panel of a state can describe everything it knows. / Znaczniki bitew i uchodźców mówią, kto to jest, i po kliknięciu prowadzą na
+  miejsce. Tak samo działa z daleka nazwa miasta. Panel państwa potrafi opisać wszystko, co ono zna.
+- An airship under construction gets its skin length by length. / Budowany sterowiec dostaje poszycie odcinek po odcinku.
+- Without a graphics card the memory in use no longer grows by the hour because of colours nobody needs. / Bez karty graficznej
+  zużycie pamięci nie rośnie już z godziny na godzinę przez niepotrzebne kolory.
+- A flood keeps rising for some seconds, breaks houses and leaves ponds behind; the black mist is thick enough to be feared; an
+  airship that falls among houses burns them. / Powódź wzbiera przez kilka sekund, niszczy domy i zostawia stawy. Czarna mgła jest
+  gęsta i groźna, a sterowiec, który spadnie między domy, podpala je.
+- A state of a handful of people asks a neighbour to take it in, and allies go home when the war they joined is over. / Państwo, w
+  którym zostało kilka osób, przyłącza się do sąsiada, a sojusznicy wracają do domu razem z końcem wojny.
+- The observer says where it is going while it is still on the way. / Obserwator mówi, dokąd leci, zanim tam dotrze.
 
 ## 0.9.0-beta.6
 

@@ -29,7 +29,7 @@ pub struct PartyView { pub id: Id, pub errand: Errand, /** Head of the column. *
 
 /// Copy of one 16x16 piece of the map.
 #[derive(Clone)]
-pub struct Chunk { pub index: u32, pub what: u8, pub shape: Vec<[f32; 2]>, pub flow: Vec<[i8; 2]>, pub owner: Vec<u16>, pub bytes: Vec<[u8; 14]> }
+pub struct Chunk { pub index: u32, pub what: u8, pub shape: Vec<[f32; 2]>, pub flow: Vec<[i8; 2]>, pub owner: Vec<u16>, pub bytes: Vec<[u8; 15]> }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Focus { #[default] None, Person(Id), Town(Id), State(Id), Building(Id), Beast(Id), /** A railway and its train. */ Line(Id), Airship(Id) }
@@ -336,7 +336,7 @@ impl Map {
             o.owner.push(self.owner[c]);
             // A road under flood water is out of sight; only real rivers get bridges.
             let road = if self.flood[c] > 0.03 && self.water[c] - self.height[c] < crate::path::SHALLOW { 0 } else { self.road[c] };
-            o.bytes.push([self.biome[c], self.temp[c], self.moist[c], self.fert[c], self.grass[c], self.tree[c], self.tree_size[c], self.ore[c] * (self.ore_left[c] > 0) as u8, self.wear[c], road, self.scorch[c], self.rad[c], self.crop[c], self.plot[c]]);
+            o.bytes.push([self.biome[c], self.temp[c], self.moist[c], self.fert[c], self.grass[c], self.tree[c], self.tree_size[c], self.ore[c] * (self.ore_left[c] > 0) as u8, self.wear[c], road, self.scorch[c], self.rad[c], self.crop[c], self.plot[c], (self.occ[c] != 0 || self.rail[c] != 0 || self.road[c] != 0) as u8]);
         } }
         o
     }

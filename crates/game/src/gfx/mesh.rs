@@ -44,7 +44,7 @@ pub mod bone {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
-pub struct Vertex { pub pos: [f32; 3], pub normal: [i8; 4], pub color: [u8; 4], /** Joint the bone turns around, in 1/60 of a unit. */ pub joint: [i8; 4] }
+pub struct Vertex { pub pos: [f32; 3], pub normal: [i8; 4], pub color: [u8; 4], /** Joint the bone turns around, in 1/60 of a unit. The last number tells how far the building of a thing has to be until this part of it is begun, in 1/16. */ pub joint: [i8; 4] }
 
 #[derive(Clone, Default)]
 pub struct Mesh { pub verts: Vec<Vertex>, pub index: Vec<u32>, pub height: f32, pub radius: f32, /** Branches of a tree, from where to where and how thick: they throw a shadow of their own when the leaves are gone. */ pub twigs: Vec<(Vec3, Vec3, f32)>, /** Where smoke comes out: the tops of chimneys. */ pub vents: Vec<Vec3> }
@@ -58,6 +58,8 @@ pub struct Builder { tris: Vec<[Vertex; 3]>, stack: Vec<Affine3A>, now: Affine3A
 
 impl Default for Builder { fn default() -> Self { Builder { tris: vec![], stack: vec![], now: Affine3A::IDENTITY, col: [200; 3], mat: 0, bone: 0, joint: Vec3::ZERO, seed: 1, simple: false, grown: false, twigs: vec![], vents: vec![] } } }
 
+/// See `Vertex::joint`. A part is there a little late rather than too early, when it would lie flat on what is below it.
+fn moment(t: f32) -> i8 { (t * 16.0).ceil().clamp(-128.0, 127.0) as i8 }
 fn pack(n: Vec3) -> [i8; 3] { let n = n.normalize_or(Vec3::Y) * 127.0; [n.x as i8, n.y as i8, n.z as i8] }
 
 impl Builder {
@@ -73,6 +75,30 @@ impl Builder {
     pub fn seed(&mut self, s: u32) -> &mut Self { self.seed = s | 1; self }
     /// Smoke comes out here.
     pub fn vent(&mut self, p: Vec3) -> &mut Self { self.vents.push(self.now.transform_point3(p)); self }
+
+    /// Everything that `f` makes is there only from the moment that `at` tells for its place, see `Vertex::joint`.
+    pub fn when(&mut self, at: impl Fn(Vec3) -> f32, f: impl FnOnce(&mut Self)) -> &mut Self {
+        let from = self.tris.len();
+        f(self);
+        for t in &mut self.tris[from..] { let k = moment(at(t.iter().map(|v| Vec3::from_array(v.pos)).sum::<Vec3>() / 3.0)); for v in t { v.joint[3] = k; } }
+        self
+    }
+    /// For whatever is built from the ground up: a part is begun when the line of building has come to its foot. A part is all
+    /// that hangs together.
+    pub fn rising(&mut self) -> &mut Self {
+        fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+        let mut up: Vec<usize> = (0..self.tris.len()).collect();
+        let mut corner: std::collections::HashMap<[i32; 3], usize> = Default::default();
+        for i in 0..self.tris.len() { for v in self.tris[i] {
+            let j = *corner.entry(v.pos.map(|x| (x * 1000.0).round() as i32)).or_insert(i);
+            let (a, b) = (top(&mut up, i), top(&mut up, j));
+            up[a] = b;
+        } }
+        let mut foot = vec![f32::MAX; self.tris.len()];
+        for i in 0..self.tris.len() { let r = top(&mut up, i); for v in self.tris[i] { foot[r] = foot[r].min(v.pos[1]); } }
+        for i in 0..self.tris.len() { let k = moment(foot[top(&mut up, i)]); for v in &mut self.tris[i] { v.joint[3] = k; } }
+        self
+    }
 
     fn vert(&self, p: Vec3, n: Vec3, shade: f32) -> Vertex {
         let n = pack(self.now.matrix3.inverse().transpose() * n);

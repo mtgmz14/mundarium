@@ -71,9 +71,9 @@ pub const DEEPEST: usize = 118;
 /// A soft wave between 0 and 1 with a period of one.
 #[inline(always)] fn sway(x: F4) -> F4 { let t = (x - x.floor() - 0.5).abs() * 2.0; t * t * (F4::all(3.0) - t * 2.0) }
 
-/// Foam drawn out along the current. The pattern lies along the nearest two of four directions: if it turned with every
-/// point, it would be torn wherever the river bends.
-fn threads(t: (&Tiled, f32), x: f32, z: f32, vx: f32, vz: f32) -> f32 {
+/// Foam drawn out along the current: broad strands and thin threads in them. The pattern lies along the nearest two of four
+/// directions: if it turned with every point, it would be torn wherever the river bends.
+fn threads(t: [(&Tiled, f32); 2], x: f32, z: f32, vx: f32, vz: f32) -> f32 {
     const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
     const AXES: [(f32, f32); 4] = [(1.0, 0.0), (D, D), (0.0, 1.0), (-D, D)];
     let l = (vx * vx + vz * vz).max(1e-6);
@@ -82,8 +82,11 @@ fn threads(t: (&Tiled, f32), x: f32, z: f32, vx: f32, vz: f32) -> f32 {
         let a = vx * c + vz * s;
         let w = a * a / l - 0.5;
         if w <= 0.0 { continue; }
-        let k = t.0.at((x * c + z * s) * 0.42 * t.1 + i as f32 * 31.0, (z * c - x * s) * 2.3 * t.1 + i as f32 * 17.0);
-        sum += w * ((k >> 8 & 255) as f32 * 0.6 + (k >> 24) as f32 * 0.4); all += w;
+        for ((t, fine), share) in t.into_iter().zip([0.45, 0.55]) {
+            let k = t.at((x * c + z * s) * 0.18 * fine + i as f32 * 31.0, (z * c - x * s) * fine + i as f32 * 17.0);
+            sum += w * share * ((k >> 8 & 255) as f32 * 0.6 + (k >> 24) as f32 * 0.4);
+        }
+        all += w;
     }
     sum / (all * 255.0)
 }
@@ -248,6 +251,7 @@ impl Painter<'_> {
         let (w, h) = (g.map.w, g.map.h);
         let (big, midt, fint) = (self.art.noise(83.0, step), self.art.noise(13.0, step), self.art.noise(2.9, step));
         let (floet, wallt) = (self.art.noise(67.0, step), self.art.noise(8.6, step));
+        let strands = [self.art.noise(5.65, step), self.art.noise(1.9, step)];
         let turf = self.art.turf(step);
         let stream = self.art.noise(197.0, step);
         // From close by the joints between setts are cut more sharply.
@@ -456,8 +460,8 @@ impl Painter<'_> {
                     let rush = sm(0.44, 1.12, run) * sm(0.0, 0.10, d);
                     if F4::all(0.01).lt(rush).bits() != 0 {
                         let (r, vx, vz) = (rush.arr(), vx.arr(), vz.arr());
-                        let s: [f32; 4] = std::array::from_fn(|q| if r[q] <= 0.01 { 0.0 } else if lv < 2 { r[q] * 0.42 } else { let top = 0.80 - 0.32 * r[q]; smf(top - 0.13, top + 0.17, threads(midt, xs[q], z, vx[q], vz[q])) * r[q].sqrt() });
-                        wet = mix3(wet, pal(19), F4::read(&s) * 0.80);
+                        let s: [f32; 4] = std::array::from_fn(|q| if r[q] <= 0.01 { 0.0 } else if lv < 2 { r[q] * 0.42 } else { let top = 0.80 - 0.32 * r[q]; smf(top - 0.10, top + 0.12, threads(strands, xs[q], z, vx[q], vz[q])) * r[q].sqrt() });
+                        wet = mix3(wet, pal(19), F4::read(&s) * 0.85);
                     }
                     for s in 0..3 { col[s] = F4::pick(under, wet[s], col[s]); }
                     let z0 = F4::all(0.0);
@@ -473,10 +477,11 @@ impl Painter<'_> {
                     // Rivers have a number of their own, far from those where surf rolls. They take it at once: a slow change
                     // would run through all of the others and draw a white thread across the water.
                     // Surf needs deeper water to come from. Along nineteen of twenty shores of a sea there is some within six cells,
-                    // a flooded meadow has none. That, too, is told by the number of the deep sea, and at once.
-                    let rolls = (d * 1.4).max(F4::all(0.6)).lt(deepest);
+                    // a flooded meadow has none. That, too, is told by the number of the deep sea, and at once. The end of the foam
+                    // is torn, or it would show how coarse the net of depths is.
+                    let rolls = (d * 1.4).max(F4::all(0.6)).lt(deepest * (m[3] * 0.7 + 0.65));
                     let still = F4::pick(rolls, (d * 50.0).min(F4::all(DEEPEST as f32)), F4::all(DEEPEST as f32));
-                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.09), F4::all(125.0), still);
+                    let surf = F4::pick(F4::all(0.07).lt(run + (m[1] - 0.5) * 0.09 + (m[3] - 0.5) * 0.06), F4::all(125.0), still);
                     code = F4::pick(under, (F4::all(255.0) - surf + sand).max(F4::all(128.0)).min(F4::all(255.0)), code);
                 }
                 let enc = |v: F4| (v.max(F4::all(0.0)).sqrt() * 255.0 + 0.5).min(F4::all(255.0)).ints();

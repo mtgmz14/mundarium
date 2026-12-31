@@ -143,3 +143,31 @@ Przy sprawdzaniu znalazłem jeszcze jeziora wysychające po zapadnięciu się br
 pola gnijące, zanim ktoś je zebrał (D139), obraz bez cieni po skoku kamery (D142) i niedźwiedzia, który umarł z głodu przed ścianą
 domu (D143). Na karcie graficznej w południe odblask słońca zasypywał morze i jeziora białymi plamami. Teraz to miękka poświata z
 drobnymi iskrami.
+
+## Runda 6 (27 grudnia 2026, wersja z `main` po becie 6)
+
+Nowy krytyk grał 2 godziny i 20 minut w pięciu światach od roku 70 do 443, obejrzał 289 zdjęć z dowodami i 41 ujęć z karty
+graficznej. **Znalazł trzy poważne problemy**, wszystkie w miejscach, w których nowe koleje, stare mosty i mury spotykają się ze
+sobą. Z 39 sprawdzonych starych uwag 20 uznał za naprawione, 10 za naprawione częściowo, a 9 widział nadal. Najbardziej podobał mu
+się nalot sterowca, moce ze skutkami, ludzie z życiorysami i start po 100 latach.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | Pociągi przejeżdżają przez mury | Mur trzyma się z dala od torów, a w miejscu przecięcia stoi brama z łukiem albo wiadukt (D151) |
+| 2 | poważny | Mosty, które nie łączą brzegów | Każdy most prowadzi od suchego brzegu do suchego, także na obrazie. W dziesięciu światach policzonych testem nie ma ani jednego błędnego (D150) |
+| 3 | poważny | Mury na stokach rozpadają się na płyty | Na zbyt stromym zboczu muru nie ma, a skalne garby znikają spod budowli (D151) |
+| 4 | średni | Wojsko, ludzie i bydło w wodzie | Walczą na suchym albo na moście, rozbitkowie płyną do brzegu, zwierzęta odpoczywają na suchym (D153) |
+| 5 | średni | Budowany sterowiec leży poszyciem na ziemi | Poszycie przybywa odcinek po odcinku, a miejsce musi być suche i wolne (D152) |
+| 6 | średni | Znaczniki bitew i uchodźców nic nie robią | Mówią, kto to jest, i prowadzą na miejsce (D155) |
+| 7 | średni | Piana na rzekach jak plama | Pasma i nitki płynące z prądem (D154) |
+| 8 | średni | 36–42 kl./s z daleka w świecie z 11,5 tys. mieszkańców, bez karty graficznej | Zostaje jako znane ograniczenie: cel dotyczył 5000 mieszkańców i jest spełniony |
+| 9 | średni | Powódź, czarna mgła i spadający sterowiec bez skutków | Powódź wzbiera i niszczy domy, mgła jest gęsta, sterowiec podpala sąsiednie budynki (D157) |
+| 10 | średni | Późny świat przestaje się rozwijać | Państwa z kilkoma osobami przyłączają się do sąsiadów, a wojny sojuszników kończą się razem z główną (D158). Wynalazki nadal kończą się około roku 400, a ludność się wyrównuje |
+
+Z drobiazgów: karta państwa opisuje wszystkie wynalazki i po przewinięciu zachowuje nazwę oraz przycisk zamykania, kliknięcie nazwy
+miasta z daleka prowadzi do niego, drzewa nie rosną na placach budowy, domy palą się dłużej, pierwsi osadnicy nie mają „narodzin w
+roku 1”, a obserwator zapowiada cel już w połowie lotu (D159). Zostają: podobne nazwy przy ponad stu osadach, powtórzone barwy, gdy
+państw jest więcej niż 24, i kilka prostych krawędzi bruku oraz zboża.
+
+Przy sprawdzaniu znalazłem jeszcze pamięć rosnącą bez karty graficznej o 12 MB na godzinę (D156) i to, że spóźniona klatka mieszała
+na nowo kolory postaci, zamiast oszczędzać czas.

@@ -1,6 +1,6 @@
 //! Buildings that are not whole: walls rising under their first rafters, and what is left of a house when it has come down
 //! or nobody mends it. Both follow the same plan: a floor, walls as thick as they really are, and whatever already or still
-//! stands on them. Nothing lies flat above anything else, so a building under construction can be cut off at any height.
+//! stands on them. A building under construction is cut off at the height it has reached, and what stands higher is not there yet.
 use super::mesh::*;
 use super::models::*;
 use glam::{Affine3A, Quat, Vec3, vec2, vec3};
@@ -444,6 +444,7 @@ pub fn shell(kind: Kind, c: Culture, e: u8, v: u32, way: Way) -> Mesh {
             Kind::Wonder => unreachable!("great works have a workshop of their own"),
         }
         root(b, kind, c, e);
+        if way == Up { b.rising(); }
     })
 }
 /// A ruin seen from afar, one unit from its middle to its side.

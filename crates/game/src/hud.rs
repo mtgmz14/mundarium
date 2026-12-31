@@ -40,6 +40,8 @@ pub struct Hud {
     pub focus: Focus,
     /// Cards opened before this one.
     past: Vec<Focus>,
+    /// Whether the card of a state describes everything that is known there.
+    all_lore: bool,
     pub ground: Option<Vec2>,
     pub shelves: [bool; 3],
     toasts: VecDeque<Toast>, news: usize,
@@ -102,7 +104,7 @@ impl Hud {
         let watching = n.watching;
         // The interface steps back while the observer leads and nobody touches the mouse.
         let awake = u.ease(id("awake", 0), if watching && n.quiet > 3.5 { 0.0 } else { 1.0 }, 6.0);
-        self.labels(u, s, n);
+        self.labels(u, s, n, &mut w);
         if let Some(m) = n.mark { point(u, s, m); }
         if !watching { self.cursor(u, s); }
         if let Some(c) = n.observer { caption(u, c, 1.0, n.left); }
@@ -118,14 +120,26 @@ impl Hud {
     }
 
     // Over the land
-    fn labels(&mut self, u: &mut Ui, s: &Stage, n: &Now) {
+    fn labels(&mut self, u: &mut Ui, s: &Stage, n: &Now, w: &mut Vec<Wish>) {
         let Some(f) = s.frame() else { return };
         let k = u.k;
         let d = s.cam.dist;
         // Armies, so that a war can be read from afar.
         let far = smooth(42.0, 70.0, d);
         if far > 0.0 {
-            for p in f.parties.iter().filter(|p| p.ready) { sign(u, s, p, p.pos, far); }
+            for p in f.parties.iter().filter(|p| p.ready) {
+                let Some(r) = sign(u, s, p, p.pos, far) else { continue };
+                // With a power in the hand they are only something to aim at.
+                if n.watching || self.power.is_some() || far < 0.5 { continue; }
+                let mark = id("sign", p.id.0 as u64);
+                let hit = u.touch(mark, r);
+                if hit.warm > 0.0 { u.p.outline(r, r.h * 0.5, 1.6 * k, alpha(IVORY, hit.warm)); }
+                if hit.hover {
+                    let who = f.states.iter().find(|x| x.id == p.state).map(|x| format!("{}, ", x.name)).unwrap_or_default();
+                    u.tip(mark, r, if p.fighting { t("Bitwa", "Battle") } else { story::errand(p.errand) }, &format!("{who}{}\n{}", story::folk(p.n as u64), t("Kliknij, żeby zobaczyć z bliska.", "Click to see it from close by.")), false);
+                }
+                if hit.click { u.ticks.push(Tick::Press); w.push(Wish::Go(p.heart, 26.0)); }
+            }
         }
         if !n.set.names { return; }
         let mut taken: Vec<Rect> = vec![];
@@ -196,7 +210,8 @@ impl Hud {
             let c = if t.famine || t.sick { rgb(0xf2b48a) } else { IVORY };
             u.write(rect(x + sh + gap, r.y, a, h), face, size, alpha(c, near), Align::Left, &t.name);
             u.write(rect(x + sh + gap * 2.0 + a, r.y, b, h), Face::Text, 11.0, alpha(rgb(0xd2c9b4), near), Align::Left, &people);
-            if hit.click { self.select(Focus::Town(t.id)); }
+            // From afar one wants to go there, from close by only to know more.
+            if hit.click { self.select(Focus::Town(t.id)); if d > 100.0 { w.push(Wish::Go(t.pos, 52.0)); } }
         }
     }
     /// Reach of the chosen power on the ground.
@@ -627,7 +642,7 @@ impl Hud {
         let fresh = match (&f.detail, self.focus) { (Detail::Person(d), Focus::Person(i)) => d.id == i, (Detail::Town(d), Focus::Town(i)) => d.id == i, (Detail::State(d), Focus::State(i)) => d.id == i, (Detail::Building(d), Focus::Building(i)) => d.id == i, (Detail::Beast(d), Focus::Beast(i)) => d.id == i, (Detail::Line(d), Focus::Line(i)) => d.id == i, (Detail::Airship(d), Focus::Airship(i)) => d.id == i, _ => false };
         if matches!(f.detail, Detail::Gone) && self.focus != Focus::None { self.past.retain(|p| *p != self.focus); self.focus = self.past.pop().unwrap_or_default(); w.push(Wish::Select(self.focus)); return; }
         if !fresh && self.ground.is_none() { return; }
-        let cw = u.u(330.0);
+        let (cw, k) = (u.u(330.0), u.k.round().max(1.0));
         let top = u.u(14.0 + 74.0 + 6.0 + 30.0 + 10.0);
         let most = self.floor(u, u.u(16.0), u.u(16.0) + cw) - top;
         let h = self.card_h.clamp(u.u(60.0), most);
@@ -637,13 +652,24 @@ impl Hud {
         let inner = r.grow(-pad);
         let scroll = id("card", 0);
         let y0 = u.begin_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)));
-        let mut c = Card { x: inner.x, w: inner.w, y: y0 + pad - u.u(4.0), jump: None };
+        let mut c = Card { x: inner.x, w: inner.w, y: y0 + pad - u.u(4.0), jump: None, name: String::new() };
         if let Some(p) = self.ground.filter(|_| self.focus == Focus::None) { ground_card(u, s, &mut c, p); }
-        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, &mut c, d), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), Detail::Line(d) => line_card(u, &mut c, d, n, w), Detail::Airship(d) => airship_card(u, &mut c, d, n, w), _ => {} } }
+        else { match &f.detail { Detail::Person(d) => person_card(u, s, &mut c, d, n, w), Detail::Town(d) => town_card(u, &mut c, d), Detail::State(d) => state_card(u, &mut c, d, &mut self.all_lore), Detail::Building(d) => building_card(u, &mut c, d), Detail::Beast(d) => beast_card(u, &mut c, d), Detail::Line(d) => line_card(u, &mut c, d, n, w), Detail::Airship(d) => airship_card(u, &mut c, d, n, w), _ => {} } }
         self.card_h = c.y - y0 + pad + u.u(4.0);
         u.end_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)), c.y + pad - u.u(4.0));
-        // Back and close
+        // Back and close. When the card has been moved up, its name stays with them.
         let b = u.u(26.0);
+        let up = smooth(u.u(14.0), u.u(34.0), r.y + u.u(4.0) - y0);
+        if up > 0.0 {
+            let (top, rad) = (rect(r.x + k, r.y + k, r.w - 2.0 * k, b + u.u(13.0)), u.u(6.0));
+            u.block(top);
+            let ground = alpha(rgb(0x20232b), up);
+            u.p.fill(rect(top.x, top.y, top.w, top.h - rad), rad, ground);
+            u.p.fill(rect(top.x, top.y + rad, top.w, top.h - rad), 0.0, ground);
+            u.p.fill(rect(top.x, top.bottom(), top.w, k), 0.0, alpha(BRASS, 0.42 * up));
+            let name = u.p.fit(Face::Bold, 15.0 * u.k, inner.w - 2.0 * b - u.u(8.0), &c.name);
+            u.write(rect(inner.x, r.y + u.u(8.0), inner.w, b), Face::Bold, 15.0, alpha(IVORY, up), Align::Left, &name);
+        }
         if u.icon_button(id("card close", 0), rect(r.right() - b - u.u(8.0), r.y + u.u(8.0), b, b), Icon::Close, false, t("Zamknij", "Close"), "") { self.select(Focus::None); w.push(Wish::Select(Focus::None)); }
         else if !self.past.is_empty() && u.icon_button(id("card back", 0), rect(r.right() - 2.0 * b - u.u(10.0), r.y + u.u(8.0), b, b), Icon::Back, false, t("Poprzednia karta", "Previous card"), "") { self.focus = self.past.pop().unwrap(); w.push(Wish::Select(self.focus)); }
         if let Some(j) = c.jump { u.ticks.push(Tick::Press); u.forget(scroll); self.select(j); w.push(Wish::Select(j)); if let Some(p) = s.place(j) { let d = match j { Focus::Person(_) | Focus::Beast(_) => 14.0, Focus::Building(_) => 20.0, Focus::State(_) => 90.0, Focus::Line(_) => 26.0, Focus::Airship(_) => 34.0, _ => 42.0 }; w.push(Wish::Go(p, d)); } }
@@ -739,22 +765,23 @@ impl Hud {
 }
 
 /// The observer's line at the bottom of the picture.
-/// Sign of a party over its people.
-fn sign(u: &mut Ui, s: &Stage, p: &PartyView, at: Vec2, show: f32) {
+/// Sign of a party over its people, and where it is.
+fn sign(u: &mut Ui, s: &Stage, p: &PartyView, at: Vec2, show: f32) -> Option<Rect> {
     let k = u.k;
-    let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => return };
-    let Some((q, _)) = s.view.project(vec3(at.x, s.ground.surface(at) + 1.3, at.y)) else { return };
+    let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => return None };
+    let (q, _) = s.view.project(vec3(at.x, s.ground.surface(at) + 1.3, at.y))?;
     let r = 10.5 * k;
     let c = if p.hue == 255 { [150, 140, 120] } else { hue(p.hue) };
     let beat = if p.fighting { 1.0 + 0.12 * (u.time * 7.0).sin() } else { 1.0 };
     u.p.disc(q + vec2(0.0, k), r * beat + 1.5 * k, [0, 0, 0, (110.0 * show) as u8]);
     u.p.disc(q, r * beat, alpha([c[0], c[1], c[2], 255], show));
     u.p.icon(icon, rect(q.x - r * 0.68, q.y - r * 0.68, r * 1.36, r * 1.36), alpha(rgb(0xfff8e8), show), alpha(rgb(0xfff8e8), show));
+    Some(rect(q.x, q.y, 0.0, 0.0).grow(r * beat + k))
 }
 /// Shows whom the observer speaks about: clearly at first, then only faintly.
 fn point(u: &mut Ui, s: &Stage, m: Mark) {
     let show = smooth(0.0, 0.7, m.age) * (0.35 + 0.65 * smooth(9.0, 5.0, m.age));
-    if let Some(p) = m.party.and_then(|i| s.frame()?.parties.iter().find(|p| p.id == i)) { return sign(u, s, p, m.at, show); }
+    if let Some(p) = m.party.and_then(|i| s.frame()?.parties.iter().find(|p| p.id == i)) { sign(u, s, p, m.at, show); return; }
     let Some((q, _)) = s.view.project(vec3(m.at.x, s.ground.surface(m.at) + 0.62, m.at.y)) else { return };
     let q = q - vec2(0.0, u.u(5.0) + u.u(1.5) * (u.time * 2.2).sin());
     let (a, b) = (vec2(q.x - u.u(7.0), q.y - u.u(6.5)), vec2(q.x + u.u(7.0), q.y - u.u(6.5)));
@@ -786,10 +813,11 @@ fn caption(u: &mut Ui, c: &Caption, show: f32, left: f32) {
 // ---- cards ---------------------------------------------------------------------------------------------------
 
 /// Column of rows; `jump` is another thing chosen inside the card.
-struct Card { x: f32, w: f32, y: f32, jump: Option<Focus> }
+struct Card { x: f32, w: f32, y: f32, jump: Option<Focus>, name: String }
 impl Card {
     fn row(&mut self, h: f32) -> Rect { let r = rect(self.x, self.y, self.w, h); self.y += h; r }
     fn title(&mut self, u: &mut Ui, s: &str, sub: &str, sign: Option<(u8, u16)>, icon: Icon) {
+        self.name = s.into();
         let a = u.u(40.0);
         let r = self.row(u.u(46.0));
         if let Some((h, e)) = sign { arms(u, rect(r.x - u.u(2.0), r.y + u.u(2.0), a, a), h, e); } else { u.p.icon(icon, rect(r.x, r.y + u.u(4.0), u.u(34.0), u.u(34.0)), IVORY, BRASS); }
@@ -822,6 +850,15 @@ impl Card {
         u.write(rect(r.x + u.u(24.0), r.y, r.w, r.h), Face::Bold, 13.5, blend(rgb(0xe6ddc9), GOLD, h.warm), Align::Left, &name);
         u.write(r, Face::Text, 12.5, MUTED, Align::Right, b);
         if h.click { self.jump = Some(to); }
+    }
+    /// Line that unfolds something or folds it up. Says whether it has been clicked.
+    fn fold(&mut self, u: &mut Ui, key: &str, text: &str) -> bool {
+        let r = self.row(u.u(24.0));
+        let h = u.touch(id(key, 0), r.inset(-u.u(6.0), 0.0));
+        if h.warm > 0.0 { u.p.fill(r.inset(-u.u(6.0), 0.0), u.u(4.0), alpha(BRASS, 0.14 * h.warm)); }
+        u.write(rect(r.x + u.u(24.0), r.y, r.w, r.h), Face::Bold, 12.5, blend(BRASS, GOLD, h.warm), Align::Left, text);
+        if h.click { u.ticks.push(Tick::Press); }
+        h.click
     }
     /// Share from 0 to 1 as a bar; green when high is good.
     fn bar(&mut self, u: &mut Ui, icon: Icon, name: &str, v: f32, good: bool, value: &str) {
@@ -891,7 +928,9 @@ fn person_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &PersonDetail, n: &Now, w
     }
     if !d.story.is_empty() {
         c.head(u, t("Życie", "Life"));
-        for (y, e) in d.story.iter().rev().take(7) {
+        // The first settlers came into this world grown up.
+        let grown = |e: &(u32, Life)| e.1 == Life::Born && d.age > 1.5 && e.0 == 0;
+        for (y, e) in d.story.iter().rev().filter(|e| !grown(e)).take(7) {
             let r = c.row(u.u(20.0));
             u.write(rect(r.x, r.y, u.u(64.0), r.h), Face::Text, 12.0, FAINT, Align::Left, &story::year(1 + *y));
             let l = u.p.fit(Face::Text, 13.0 * u.k, r.w - u.u(66.0), &story::life(*e, d.female));
@@ -966,7 +1005,7 @@ fn town_card(u: &mut Ui, c: &mut Card, d: &TownDetail) {
     rail_links(u, c, &d.lines);
     ship_links(u, c, &d.ships);
 }
-fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
+fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail, all_lore: &mut bool) {
     c.title(u, &realm(d.culture, &d.name), &format!("{} · {}", story::culture(d.culture), epoch(d.epoch)), Some((d.hue, d.emblem)), Icon::Banner);
     if let Some((i, name, age, _, female)) = &d.leader { let a = *age; c.link(u, Icon::Crown, name, &format!("{}, {}", story::ruler(d.culture, *female).to_lowercase(), years(a as u64)), Focus::Person(*i), None); }
     if d.leader.is_some() { c.line(u, Icon::Clock, t("Panuje od", "Has ruled for"), &if d.reign > 0 { years(d.reign as u64) } else { t("niedawna", "less than a year").to_string() }); }
@@ -976,7 +1015,7 @@ fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     c.y += u.u(4.0);
     c.bar(u, Icon::Wall, t("Stabilność", "Stability"), d.stability, true, "");
     if d.weariness > 0.05 { c.bar(u, Icon::Swords, t("Zmęczenie wojną", "War weariness"), d.weariness, false, ""); }
-    lore(u, c, d);
+    lore(u, c, d, all_lore);
     ship_links(u, c, &d.ships);
     if !d.ties.is_empty() {
         c.head(u, t("Sąsiedzi", "Neighbours"));
@@ -993,12 +1032,12 @@ fn state_card(u: &mut Ui, c: &mut Card, d: &StateDetail) {
     for x in l.into_iter().take(12) { c.link(u, if x.3 { Icon::Crown } else { Icon::Town }, &x.1, &number(x.2 as u64), Focus::Town(x.0), None); }
 }
 /// What a state knows, what it is about to learn and what that is good for.
-fn lore(u: &mut Ui, c: &mut Card, d: &StateDetail) {
+fn lore(u: &mut Ui, c: &mut Card, d: &StateDetail, all: &mut bool) {
     let (known, lacks): (Vec<Tech>, Vec<Tech>) = Tech::ALL.iter().partition(|k| d.known.has(**k));
     c.head(u, t("Wiedza", "Knowledge"));
-    let (n, all) = (known.len(), Tech::ALL.len());
+    let (n, sum) = (known.len(), Tech::ALL.len());
     let r = rect(c.x, c.y, c.w, u.u(22.0));
-    c.line(u, Icon::Skill, t("Poznane wynalazki", "Inventions known"), &say!("{n} z {all}", "{n} of {all}"));
+    c.line(u, Icon::Skill, t("Poznane wynalazki", "Inventions known"), &say!("{n} z {sum}", "{n} of {sum}"));
     if u.touch(id("lore", 0), r).hover {
         let list = |l: &[Tech]| story::upper(&l.iter().map(|&k| story::lower(story::tech(k))).collect::<Vec<_>>().join(", "));
         let mut s = format!("{}.", list(&known));
@@ -1011,8 +1050,10 @@ fn lore(u: &mut Ui, c: &mut Card, d: &StateDetail) {
         c.bar(u, Icon::Clock, story::tech(k), v, true, &format!("{}%", round(v * 100.0)));
         c.note(u, "", story::gives(k));
     }
-    // The newest ones; the rest is in the tooltip.
-    for &k in known.iter().rev().take(if d.learning.is_some() { 2 } else { 3 }) { c.note(u, story::tech(k), story::gives(k)); }
+    // The newest ones, and what all the others are good for if anybody asks.
+    let first = if d.learning.is_some() { 2 } else { 3 };
+    for &k in known.iter().rev().take(if *all { sum } else { first }) { c.note(u, story::tech(k), story::gives(k)); }
+    if n > first && c.fold(u, "all lore", if *all { t("Pokaż tylko najnowsze", "Show the newest only") } else { t("Pokaż wszystkie", "Show all") }) { *all = !*all; }
 }
 fn building_card(u: &mut Ui, c: &mut Card, d: &BuildingDetail) {
     let sub = if d.ruin > 0 {

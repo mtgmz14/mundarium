@@ -67,7 +67,7 @@ pub struct Soft {
     pace: f32,
 }
 /// Shape of a thing for its shadow.
-enum Cast { None, Solid(Vec<[Vec3; 3]>), Crown { r: f32, h: f32, sharp: f32, /** Branches of a tree that may stand without leaves. */ twigs: Vec<(Vec3, Vec3, f32)>, /** Never has any. */ dead: bool } }
+enum Cast { None, /** Triangles, and how far the building has to be until each is there. */ Solid(Vec<([Vec3; 3], f32)>), Crown { r: f32, h: f32, sharp: f32, /** Branches of a tree that may stand without leaves. */ twigs: Vec<(Vec3, Vec3, f32)>, /** Never has any. */ dead: bool } }
 /// Milliseconds spent in the last frame.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Times { /** Processor time of the last step: things, ground, late things, particles, finishing, work in the background. */ pub parts: [f32; 6], pub land: f32, pub trees: f32, pub things: f32, pub puffs: f32, pub raster: f32, pub all: f32, pub tris: usize, pub late: usize, /** Work in the background, counted since the start: pictures of the ground painted and lit anew, pictures of trees, changes of light. */ pub done: [usize; 4], /** Pictures shown with ground lit for another moment, with ground less sharp than it should be, with squares of another season, and with all of it behind the season. */ pub flaws: [usize; 4], /** Milliseconds spent between frames since the start. */ pub rest: f32 }
@@ -105,7 +105,7 @@ impl Soft {
             self.models[i].get_or_init(|| Model::new(m));
             self.casts[i].get_or_init(|| match self.sorts[i] {
                 _ if m.index.is_empty() => Cast::None,
-                Sort::House | Sort::HouseFar | Sort::Ship | Sort::Misc => { let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos); Cast::Solid(m.index.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-6).collect()) }
+                Sort::House | Sort::HouseFar | Sort::Ship | Sort::Misc => { let at = |i: u32| Vec3::from_array(m.verts[i as usize].pos); Cast::Solid(m.index.chunks_exact(3).map(|t| ([at(t[0]), at(t[1]), at(t[2])], m.verts[t[0] as usize].joint[3] as f32 / 16.0)).filter(|(t, _)| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-6).collect()) }
                 Sort::Tree(k, v) => {
                     let (kind, far) = (Tree::from_u8(k), v == 3);
                     // From afar a tree has no branches. They are those of the same tree seen from close by.
@@ -365,7 +365,7 @@ impl Crew<'_> {
         }
         let foggy = self.art.show(env.fog);
         let sun = Sun { env, art: self.art, view, fog: Vec3A::new(foggy[0] as f32, foggy[1] as f32, foggy[2] as f32), fogk: fog, autumn: leafy.autumn(), bare: leafy.bare(), clock: env.time };
-        self.tints.turn(limited);
+        if lively { self.tints.hold(limited); } else { self.tints.turn(limited); }
         let tints = &*self.tints;
         let sun_whole = whole.map(|v| Sun { view: v, ..sun });
         let clouds = &scene.cloud;
@@ -606,7 +606,7 @@ fn casters<'a>(casts: &'a [OnceLock<Cast>], sorts: &'a [Sort], scene: &'a Scene)
                             else if s.covers(vec2(at.x, at.z), r + 1.0) { s.crown(at, r, tall, *sharp, bare); }
                         }
                         Cast::Solid(_) if s.last() => {}
-                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let [cs, sn] = k.heading(); let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * sn, p.y.min(top) + p.x * k.lean(), p.x * k.rot[1] + p.z * cs) }; for t in t { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
+                        Cast::Solid(t) => { if !matches!(sorts[i], Sort::House | Sort::HouseFar) || !s.covers(vec2(at.x, at.z), 4.0) { continue; } let top = if k.cut < 1e5 { k.cut } else { f32::MAX }; let [cs, sn] = k.heading(); let q = |p: Vec3| { let p = p * k.scale; at + vec3(p.x * k.rot[0] - p.z * sn, p.y.min(top) + p.x * k.lean(), p.x * k.rot[1] + p.z * cs) }; for (t, _) in t.iter().filter(|t| t.1 * k.scale < top) { s.solid([q(t[0]), q(t[1]), q(t[2])]); } }
                         Cast::None => {}
                     }
                 }

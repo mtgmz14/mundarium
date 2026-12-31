@@ -110,3 +110,42 @@ fn old_age_comes_late() {
     for e in &w.chronicle.entries { if let Fact::LeaderDied { age, fate, .. } = &e.fact { n += 1; if *fate == Fate::Age { assert!(*age >= 42, "somebody died of old age at {age}"); } } }
     assert!(n > 5, "only {n} rulers died in 60 years");
 }
+/// Friends who were called to a war go home with its end, and the chronicle writes of one peace, not of many.
+#[test]
+fn a_war_ends_for_the_helpers_too() {
+    let mut w = world(302, 256);
+    run(&mut w, YEAR * 3);
+    let s: Vec<Id> = w.states.iter().map(|x| x.0).take(4).collect();
+    let [a, b, friend, other] = s[..] else { panic!("only {} states", s.len()) };
+    w.wars.clear();
+    let since = w.tick;
+    let war = |a: Id, b: Id, cause: Cause, since: u64| War { a, b, since, cause, over: Id::NONE, score: 0.0, dead: [0; 2], calm: since };
+    w.wars.push(war(friend, a, Cause::Alliance, since));
+    // This one has its own reasons.
+    w.wars.push(war(other, a, Cause::Border, since));
+    w.make_peace(&war(a, b, Cause::Border, since));
+    assert!(!w.at_war(friend, a), "the helper fights on alone");
+    assert!(w.at_war(other, a), "somebody else's war has ended as well");
+    let told = w.chronicle.entries.iter().filter(|e| e.tick == w.tick && matches!(e.fact, Fact::Peace { .. })).count();
+    assert_eq!(told, 1);
+}
+/// Two or three survivors are no state for long.
+#[test]
+fn a_handful_of_people_seeks_shelter() {
+    let (mut small, mut joined) = (0, 0);
+    for seed in [302, 5, 11] {
+        let mut w = world(seed, 256);
+        run(&mut w, YEAR * 40);
+        w.wars.clear();
+        let least = w.states.iter().filter(|(i, s)| s.people < 200 && w.states.iter().any(|(o, x)| o != *i && x.people > 60 && w.met(*i, o))).min_by_key(|x| x.1.people).map(|x| x.0);
+        let Some(id) = least else { continue };
+        for t in w.states[id].towns.clone() { for (k, who) in w.towns[t].people.clone().into_iter().enumerate() { if k >= 6 || t != w.states[id].capital { w.kill(who, Fate::Age); } } }
+        w.states[id].founded = 0;
+        small += 1;
+        let before = w.tally.unions;
+        for _ in 0..YEAR * 25 / 20 { if !w.states.has(id) { break; } run(&mut w, 20); }
+        joined += (w.tally.unions > before && !w.states.has(id)) as u32;
+        println!("seed {seed}: gone {} unions {} -> {}", !w.states.has(id), before, w.tally.unions);
+    }
+    assert!(small >= 2 && joined * 2 >= small, "{joined} of {small} found shelter");
+}
