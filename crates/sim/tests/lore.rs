@@ -73,22 +73,36 @@ fn fire_and_flood_leave_a_line_with_their_toll() {
 
 #[test]
 fn a_town_names_its_heaviest_grief_and_forgets_in_time() {
-    let mut w = world(7, 192);
-    run(&mut w, YEAR * 24);
-    let (id, p) = biggest(&w);
-    w.cast(Power::Quake, p + vec2(3.0, 0.0), p + vec2(9.0, 0.0), 1).unwrap();
-    run(&mut w, YEAR);
-    let first = (w.towns[id].scar, w.towns[id].dread);
-    assert_eq!(first.0, Some(Peril::Quake));
-    // Something worse takes its place in memory at once.
-    for d in [vec2(1.0, 1.0), vec2(-4.0, 3.0)] { w.cast(Power::Bomb, p + d, p, 1).unwrap(); run(&mut w, 60); }
-    run(&mut w, YEAR / 2);
-    if w.towns.has(id) {
-        assert_eq!(w.towns[id].scar, Some(Peril::Bomb), "after {first:?} came bombs, and dread is {}", w.towns[id].dread);
+    let (mut named, mut forgot) = (0, 0);
+    for seed in 7..=18 {
+        let mut w = world(seed, 192);
+        run(&mut w, YEAR * 24);
+        let (id, p) = biggest(&w);
+        w.cast(Power::Quake, p + vec2(3.0, 0.0), p + vec2(9.0, 0.0), 1).unwrap();
+        run(&mut w, YEAR);
+        if !w.towns.has(id) { continue; }
+        let first = (w.towns[id].scar, w.towns[id].dread);
+        assert_eq!(first.0, Some(Peril::Quake), "seed {seed}");
+        // Something worse takes its place in memory at once.
+        for d in [vec2(1.0, 1.0), vec2(-4.0, 3.0)] { w.cast(Power::Bomb, p + d, p, 1).unwrap(); run(&mut w, 60); }
+        run(&mut w, YEAR / 2);
+        if !w.towns.has(id) { continue; }
+        assert_eq!(w.towns[id].scar, Some(Peril::Bomb), "seed {seed}: after {first:?} came bombs, and dread is {}", w.towns[id].dread);
+        named += 1;
         let deep = w.towns[id].dread;
-        run(&mut w, YEAR * 25);
-        if w.towns.has(id) { let t = &w.towns[id]; assert!(t.dread < deep * 0.5 && t.scar != Some(Peril::Quake), "25 years later: {:?} {}", t.scar, t.dread); }
+        // A later war or famine is a grief of its own. Where none came, the bombs have to be half forgotten.
+        let (mut low, mut fresh) = (deep, false);
+        for _ in 0..25 * 10 {
+            run(&mut w, YEAR / 10);
+            let Some(t) = w.towns.get(id) else { fresh = true; break };
+            fresh |= t.dread > low + 0.02;
+            low = t.dread;
+        }
+        println!("seed {seed}: dread {deep:.2}, 25 years later {low:.2} {:?}, new grief {fresh}", w.towns.get(id).map(|t| t.scar));
+        if w.towns.has(id) { assert_ne!(w.towns[id].scar, Some(Peril::Quake), "seed {seed}"); }
+        if !fresh { assert!(low < deep * 0.5, "seed {seed}: 25 years later: {deep} {low}"); forgot += 1; }
     }
+    assert!(named >= 6 && forgot >= 2, "{named} towns named the bombs, {forgot} had time to forget");
 }
 
 /// Empties the barns of a town and lets no rain fall on it.

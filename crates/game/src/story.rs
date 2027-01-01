@@ -221,6 +221,7 @@ pub fn tell(e: &Entry) -> (Icon, String) {
     let toll = |d: u32| if d == 0 { t(" Bez ofiar.", " No one died.").to_string() } else { say!(" Ofiary: {d}.", " Dead: {d}.") };
     match &e.fact {
         Fact::Arrival { culture: c, town } => (culture_icon(*c), { let n = culture(*c); say!("{n} zakładają swoją pierwszą osadę: {town}.", "The {n} found their first settlement: {town}.") }),
+        Fact::Newcomers { culture: c, town } => (culture_icon(*c), { let n = culture(*c); say!("Nowi {n} zakładają osadę: {town}.", "More {n} arrive and found {town}.") }),
         Fact::TownFounded { town, state, colony, .. } => (Icon::Town, if *colony { say!("{state} zakłada nową osadę: {town}.", "{state} founds a new settlement: {town}.") } else { say!("Powstaje osada {town}.", "The settlement of {town} is founded.") }),
         Fact::TownMoved { town } => (Icon::Tazgar, say!("Obóz {town} rusza na nowe pastwiska.", "The camp of {town} leaves for new pastures.")),
         Fact::TownLost { town, peril: Some(p) } => (Icon::Ruin, { let p = peril(*p).0; say!("Osada {town} przestaje istnieć. Przyczyna: {p}.", "The settlement of {town} is no more. Cause: {p}.") }),
@@ -317,7 +318,7 @@ pub fn mood(f: &Fact) -> Col {
         Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Mauled { .. } | Fact::Eruption { .. } | Fact::Famine { .. } | Fact::PlagueBegan { .. } | Fact::Exodus { .. } | Fact::TownLost { .. } | Fact::StateFell { .. } | Fact::PeopleGone { .. } | Fact::Split { .. }
         | Fact::ClimeBegan { clime: Clime::Cold | Clime::Dry } | Fact::DroughtBegan { .. } | Fact::FamineEnded { .. } | Fact::Waned { .. } | Fact::WonderLost { .. } | Fact::TrainLost { .. } | Fact::AirshipLost { .. } => rgb(0xe08a4a),
         Fact::Peace { .. } | Fact::Alliance { .. } | Fact::United { .. } | Fact::PlagueEnded { .. } | Fact::TownFreed { .. } | Fact::Contact { .. } | Fact::RiverTurned { .. } | Fact::ClimeBegan { .. } | Fact::ClimeEnded { .. } | Fact::DroughtEnded { .. } => SEA,
-        Fact::Arrival { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } | Fact::FirstChild { .. } | Fact::FirstHarvest { .. } | Fact::Grown { .. } | Fact::Crowd { .. } => MOSS,
+        Fact::Arrival { .. } | Fact::Newcomers { .. } | Fact::TownFounded { .. } | Fact::TownMoved { .. } | Fact::FirstChild { .. } | Fact::FirstHarvest { .. } | Fact::Grown { .. } | Fact::Crowd { .. } => MOSS,
         Fact::Epoch { .. } | Fact::Genius { .. } | Fact::Idea { .. } | Fact::Crowned { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } | Fact::Miracle { .. } | Fact::First { .. } | Fact::WonderBegun { .. } | Fact::WonderDone { .. } | Fact::RailOpened { .. } | Fact::AirshipFlew { .. } => BRASS,
         Fact::DarkAge { .. } | Fact::LeaderDied { .. } | Fact::Memorial { .. } | Fact::AllianceBroken { .. } => VIOLET,
     }

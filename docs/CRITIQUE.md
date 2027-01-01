@@ -212,3 +212,25 @@ nadal stoją w wodzie. Dlatego po tej rundzie potrzebna jest następna.
 | 8 | średni | Rozmyte strome skały bez karty graficznej | Zostaje: lepszy rysunek kosztowałby płynność |
 | 9 | drobny | Tornado i dzienny grzyb atomowy małe z daleka | Zostaje |
 | 10 | drobny | Etykiety pod panelami, otwarty panel po wczytaniu świata, autozapisy o tej samej nazwie, kwiaty w śniegu, szpary w moście | Wszystkie pięć naprawione (autozapisy: D171). Interfejs w oknie 480×300 nadal zajmuje połowę obrazu, poza trybem obserwatora |
+
+## Runda 9 (1 stycznia 2027, wersja po poprawkach z rundy 8)
+
+Nowy krytyk grał około 100 minut: trzy światy powstałe w całości w tej wersji, pięć starszych, 20 minut obserwatora, 4K, małe okno i 27
+zdjęć z karty graficznej. **Nie znalazł poważnych problemów** i nie widział niczego, przez co wstrzymałby wydanie 1.0. Radził zacząć
+od ludzi w wodzie i bram na rzekę. Chwalił widok miast, katastrofy z bliska i to, że ich skutki zostają w historii.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | średni | Ludzie i zwierzęta w wodzie, mosty kończące się na środku rzeki | Winny był obraz: zalewał suche brzegi i wąskie pasy ziemi między potokami. Ludzi, których widać w wodzie, jest 3–6 razy mniej (D175) |
+| 2 | średni | Dwie bramy obok siebie, brama na rzekę, mur urwany bez wieży | Par bram jest 9 zamiast 26, luźnych końców 52 zamiast 117 (pięć światów, D175). Część bram nadal wychodzi na wodę, a część mostów na mur |
+| 3 | średni | Pierwsze kilkanaście lat w trybie obserwatora jest monotonne | Nowe ujęcia: budowy i praca w polu. Wieloryby i małe potyczki rzadziej |
+| 4 | średni | 10× nad całym starym kontynentem 17–41 kl./s bez karty | Zostaje, zapisane w znanych wadach |
+| 5 | średni | Stare światy stoją w miejscu od około roku 200 | Zostaje, zapisane w znanych wadach |
+| 6 | średni | Po „Obniż ląd” i trzęsieniu dom i kawałki muru stoją w rzece | Co stoi na stałe w wodzie, rozpada się. Mur pęka na łagodniejszym zboczu niż dotąd (D175) |
+| 7 | drobny | Strome skały jak rozciągnięta smuga | Zostaje |
+| 8 | drobny | Pomyłki obserwatora i kroniki | Wojsko we własnym mieście ma własny podpis, a kolejni przybysze nie są już „pierwszą osadą”. Delfiny bywają pod wodą, a śledzona osoba za domem |
+| 9 | drobny | Proste krawędzie na polach | Częściowo: sąsiednie pola zawsze się różnią. Krawędź między kawałkami ziemi malowanymi w różnym czasie zostaje |
+| 10 | drobny | Etykiety pod panelami, okno 480×300 | Etykiety znikają pod każdym panelem. Interfejs w małym oknie zostaje, poza trybem obserwatora |
+
+Poza dziesiątką zostają: tornado niewidoczne z daleka, kwadraty na morzu w błysku atomowym, ogień gasnący wiosną w mokrym lesie i
+niedźwiedzie między domami.

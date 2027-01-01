@@ -4,9 +4,15 @@
 
 - People and animals keep out of the water: they walk along the bank and take the bridge, and doors open onto dry land. / Ludzie i
   zwierzęta nie stoją już w wodzie. Chodzą brzegiem i mostem, a drzwi domów otwierają się na suchy ląd.
+- Banks are drawn where the water really ends, so a strip of land between two brooks no longer disappears under the people on it. /
+  Brzeg na obrazie kończy się tam, gdzie woda, więc wąski pas ziemi między potokami nie znika już pod stopami ludzi.
+- Houses and walls that end up in a new lake or river fall down. / Domy i mury, które znalazły się w nowym jeziorze albo rzece,
+  rozpadają się.
+- In a young world the observer also shows building sites and work in the fields. / W młodym świecie obserwator pokazuje też budowy
+  i pracę w polu.
 - Castaways on a shoal or an islet build a boat and come home. / Rozbitkowie na mieliźnie albo wysepce wracają do domu łodzią.
-- Town gates stand where the road from a bridge arrives, and far fewer of them open onto the river. Walls keep away from station
-  platforms and end in a tower. / Bramy stoją tam, gdzie dochodzi droga z mostu, i dużo rzadziej otwierają się na rzekę. Mury
+- Town gates stand where the road from a bridge arrives, far fewer of them open onto the river, and two side by side become one. Walls keep away from station
+  platforms and end in a tower. / Bramy stoją tam, gdzie dochodzi droga z mostu, dużo rzadziej otwierają się na rzekę, a dwie obok siebie łączą się w jedną. Mury
   omijają perony i kończą się wieżą.
 - Fields on ground that has become too steep are given up, and walls break there like houses. / Pola na zbyt stromym zboczu są
   porzucane, a mury pękają na nim tak jak domy.

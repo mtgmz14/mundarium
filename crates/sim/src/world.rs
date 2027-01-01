@@ -161,7 +161,9 @@ macro_rules! lap {
 }
 
 /// A house whose ground rises and falls by more than this cannot stand.
-pub(crate) const TORN: f32 = 1.9;
+pub(crate) const TORN: f32 = 1.45;
+/// Nor can anything but a landing stage and a mine stand in so much water that has come to stay.
+const DROWNED: f32 = 0.12;
 
 impl World {
     pub fn new(cfg: WorldCfg) -> World {
@@ -549,10 +551,13 @@ impl World {
         let cliff = self.map.disc(p, 1.3).iter().any(|&(c, _)| self.map.height[c] > h + 1.3);
         !cliff && self.map.disc(p, 2.4).iter().any(|&(c, _)| self.map.water[c] > NO_WATER && self.map.depth(c) > 0.25 && (-0.7..1.2).contains(&(h - self.map.water[c])))
     }
-    /// A house whose ground has slipped or been pushed up from below gives way, and so does a landing stage left high and dry.
+    /// A house whose ground has slipped or been pushed up from below gives way, and so does one that a new lake has closed over, or
+    /// a landing stage left high and dry.
     pub(crate) fn undermine(&mut self, id: Id, amount: f32, steep: f32) {
         let Some(b) = self.buildings.get(id) else { return };
-        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Mine => true, Kind::Wall | Kind::Tower | Kind::Gate => self.map.pitch(self.map.cell(b.pos)) < steep, k => self.relief(k, b.pos) < steep };
+        let c = self.map.cell(b.pos);
+        let drowned = !matches!(b.kind, Kind::Dock | Kind::Mine) && self.map.water[c] - self.map.height[c] > DROWNED;
+        let stands = !drowned && match b.kind { Kind::Dock => self.moors(b.pos), Kind::Mine => true, Kind::Wall | Kind::Tower | Kind::Gate => self.map.pitch(self.map.cell(b.pos)) < steep, k => self.relief(k, b.pos) < steep };
         if stands { return; }
         let (pos, razed) = (b.pos, self.razed);
         let was = self.peril.replace(Peril::Quake);

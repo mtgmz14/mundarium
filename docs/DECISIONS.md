@@ -1187,3 +1187,25 @@ trzech. Teraz wystarczą dwie. Test tornada liczył też domy, które miasto por
 liczy teraz zaraz po przejściu leja. Test pokoleń zbiera wyniki z trzech światów zamiast z jednego, z progami trzy razy wyższymi, a
 test kolei szuka pasujących miast w czternastu światach zamiast w siedmiu. Kolej da się dziś poprowadzić między 22 % par miast,
 przedtem między 19 %.
+
+## D175: Suchy brzeg także na obrazie, jedna brama zamiast dwóch i dom, który nie stoi w jeziorze
+Przez cztery rundy krytycy widzieli ludzi w wodzie, a mój pomiar mówił, że prawie nikogo tam nie ma. Obie strony miały rację:
+pytałem symulację, a nie obraz. Rysunek zaokrąglał brzegi i zalewał suche komórki obok wody, więc wąski pas ziemi między dwoma
+potokami znikał razem z ludźmi, którzy na nim stali. Nowy pomiar pyta o to, co widać: w wodzie stało na obrazie 0,45–0,80 % ludzi
+i do 3,4 % zwierząt. Brzeg kończy się teraz tam, gdzie mokre komórki, i zostaje 0,12–0,15 % ludzi oraz 0,3–0,55 % zwierząt. Test
+sprawdza pięć światów: żadna sucha komórka nie jest narysowana pod wodą, a każdy potok nadal widać.
+
+Mury: brama staje na wprost drogi, dwie bramy obok siebie łączą się w jedną, a koniec muru dostaje wieżę także wtedy, gdy blisko stoi inna. Po sześciu
+latach w pięciu światach par bram jest 9 zamiast 26, a luźnych końców 52 zamiast 117. Mostów, które trafiają w mur, nie ubyło: jest
+ich 19, a było 15. Zostaje to w znanych wadach.
+
+Poza kopalnią i przystanią nic nie stoi na stałe w wodzie, a budowle pękają na zboczu trochę wcześniej niż dotąd. Dwa pola obok
+siebie nigdy nie mają tego samego numeru, bo wyglądały wtedy jak jedno, dojrzałe tylko w połowie. To był rzadki przypadek, 10 na
+2254 pary w trzech światach. Częstsza przyczyna prostych krawędzi, czyli kawałki ziemi malowane w różnym czasie, zostaje.
+
+Nowe wieże odsłoniły błąd sterowców: gdy statek był w drodze, w jego miejscu cumowania mogła stanąć wieża, a on i tak nad nią
+zawisał. Szuka teraz innego miejsca. Test pamięci osady brał jedno miasto i przewracał się, gdy w ciągu 25 lat trafiła je jeszcze
+wojna. Bierze teraz dwanaście światów i sprawdza zapominanie tam, gdzie nie przyszło nowe nieszczęście.
+
+Kronika odróżnia pierwszą osadę ludu od następnych przybyszy. Obserwator pokazuje w młodym świecie budowy i pracę w polu, rzadziej
+wieloryby i małe potyczki, a wojsko we własnym mieście nie nazywa się już najeźdźcami.

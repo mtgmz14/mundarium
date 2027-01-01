@@ -156,11 +156,12 @@ impl Ui {
     pub fn text_width(&mut self, f: Face, size: f32, s: &str) -> f32 { let px = size * self.k; self.p.width(f, px, 0.0, s) }
 
     // Surfaces
-    pub fn panel(&mut self, r: Rect) { self.panels.push(r.cut(self.p.clip())); self.block(r); self.sheet(r, 0.94); }
+    pub fn panel(&mut self, r: Rect) { self.block(r); self.sheet(r, 0.94); }
     /// Whether a good part of this lies below a panel. What is written on the world would shine through it.
     pub fn covered(&self, r: Rect) -> bool { self.covers.iter().any(|c| { let o = c.cut(r); o.w * o.h > r.w * r.h * 0.25 }) }
-    /// Dark glass with a brass rim.
-    pub fn sheet(&mut self, r: Rect, a: f32) {
+    /// Dark glass with a brass rim. Nothing that is written on the world shines through it.
+    pub fn sheet(&mut self, r: Rect, a: f32) { self.panels.push(r.cut(self.p.clip())); self.glass(r, a); }
+    fn glass(&mut self, r: Rect, a: f32) {
         let rad = self.u(7.0);
         self.p.shadow(r.moved(0.0, self.u(3.0)), rad, self.u(14.0), [0, 0, 0, 120], r);
         self.p.grade(r, rad, alpha(rgb(0x20232b), a), alpha(rgb(0x15171c), a));
@@ -357,7 +358,7 @@ impl Ui {
         if r.bottom() > self.size.y - gap { r.y = t.by.y - gap - bh; }
         r.x = r.x.clamp(gap, (self.size.x - bw - gap).max(gap)).round(); r.y = r.y.round();
         self.p.fade = ((self.tip_age - 0.32) * 8.0).clamp(0.0, 1.0);
-        self.sheet(r, 0.97);
+        self.glass(r, 0.97);
         self.write(rect(r.x + pad, r.y + pad * 0.7, w, th), Face::Bold, 14.0, IVORY, Align::Left, &t.title);
         if !t.text.is_empty() { self.para(rect(r.x + pad, r.y + pad * 0.7 + th + self.u(3.0), w + 1.0, 0.0), Face::Text, 13.0, MUTED, &t.text); }
         self.p.fade = 1.0;

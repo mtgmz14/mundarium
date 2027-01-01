@@ -133,7 +133,7 @@ fn stored_names_keep_their_numbers() {
         (0..100).map_while(one).map(|v| { let s = format!("{v:?}"); s[..s.find([' ', '(']).unwrap_or(s.len())].to_string() }).collect::<Vec<_>>().join(" ")
     }
     let list = [
-        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned ClimeBegan ClimeEnded DroughtBegan DroughtEnded FamineEnded First FirstChild FirstHarvest Grown Crowd Waned WonderBegun WonderDone WonderLost SeatMoved Seceded RailOpened TrainLost AirshipFlew AirshipLost AirRaid"),
+        ("fact", names::<Fact>(), "Arrival TownFounded TownMoved TownLost TownTaken TownSacked TownFreed StateFell Epoch DarkAge Crowned LeaderDied Split United War Peace Alliance AllianceBroken Battle Raid Revolt Coup PlagueBegan PlagueEnded Famine Exodus Disaster Memorial Genius PeopleGone Eruption Miracle Contact Idea Mauled Havoc RiverTurned ClimeBegan ClimeEnded DroughtBegan DroughtEnded FamineEnded First FirstChild FirstHarvest Grown Crowd Waned WonderBegun WonderDone WonderLost SeatMoved Seceded RailOpened TrainLost AirshipFlew AirshipLost AirRaid Newcomers"),
         ("cause", names::<Cause>(), "Border Raid Forest Hunger Conquest Betrayal Liberation Revenge Ore Discord Slain Alliance"),
         ("peril", names::<Peril>(), "Fire Flood Tsunami Storm Tornado Quake Volcano Meteor Plague Famine Bomb Atom Beam Gas Radiation Frost War Drought"),
         ("clime", names::<Clime>(), "Cold Warm Dry Wet"),

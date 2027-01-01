@@ -132,6 +132,8 @@ impl Platform {
 }
 /// How far above the water something has to grow. Depths of dry land are negative.
 const BANK: f32 = -0.05;
+/// Less water than this over a cell wets nobody's feet.
+const SHOAL: f32 = 0.02;
 /// What is found at one point of the land.
 #[derive(Clone, Copy)]
 pub struct Here { land: f32, /** Water surface and depth. */ level: f32, deep: f32, /** Depth that the world itself knows of. */ ford: f32, /** How high the planks of a bridge are that leads over it. */ deck: Option<f32> }
@@ -378,8 +380,18 @@ impl Ground {
                 s += (lattice(x * 0.62, y * 0.62, 5) + lattice(x * 1.3, y * 1.3, 9) * 0.5 - 0.75) * r * 0.62;
                 s += (ridge(0.17, 21) * 2.1 + ridge(0.36, 22) * 1.0 - 1.15) * smooth(0.25, 0.95, r);
             }
-            // A stream one cell wide would drown in the smoothed land: it keeps a bed of its own.
-            if run > 0.22 { s = lerp(s, s.min(ls / ln - 0.20), smooth(0.22, 0.46, run)); }
+            // A stream one cell wide would drown in the smoothed land: it keeps a bed of its own. The land beside it keeps its
+            // ground, too: whoever stands on a dry cell must not seem to wade, be it on a strip between two brooks. So the bank
+            // runs where the cells under water end. Where two of them touch at a corner the water goes on.
+            let deep = |x: i32, y: i32| { let c = idx(x, y); self.map.water[c] - self.map.height[c] > SHOAL };
+            let (x0, x1, y0, y1) = ((i as i32 - 1).div_euclid(2), i as i32 / 2, (j as i32 - 1).div_euclid(2), j as i32 / 2);
+            let under = [deep(x0, y0), deep(x1, y0), deep(x0, y1), deep(x1, y1)];
+            let bed = smooth(0.22, 0.46, run);
+            if under[0] && under[3] || under[1] && under[2] { if bed > 0.0 { s = lerp(s, s.min(ls / ln - 0.20), bed); } }
+            else if ln > 0.02 {
+                let level = ls / ln;
+                if under.contains(&true) { s = lerp(s, s.min(level), bed).max(level - 0.04); } else { s = s.max(level + 0.06); }
+            }
             // Nor does a road drown that runs along the water.
             if road > 0.30 && ln > 0.02 { s = lerp(s, s.max(ls / ln + 0.07), smooth(0.30, 0.48, road)); }
             let o = j * self.fw + i;
@@ -673,6 +685,31 @@ mod tests {
         }
         println!("{edges} edges");
         assert!(edges > 5000, "only {edges} edges");
+    }
+    /// Whoever stands on a dry cell does not seem to wade, be it beside a stream or on a strip between two of them, and every
+    /// stream can still be seen.
+    #[test]
+    fn dry_ground_is_drawn_dry() {
+        use mundarium_sim::{map::{MapCfg, NO_WATER, Shape}, world::{World, WorldCfg}};
+        let (mut banks, mut strips, mut wet, mut streams) = (0, 0, 0, 0);
+        for seed in 1..=5u64 {
+            let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape: Shape::ALL[seed as usize % 5], ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+            // Two brooks that run side by side aslant, a cell apart.
+            let (x0, y0) = (100, 100);
+            for y in y0..y0 + 30 { for x in x0..x0 + 40 { let c = w.map.idx(x, y).unwrap(); let wet = matches!(x - x0 - (y - y0) / 2 * 2 / 2, 3 | 5); (w.map.height[c], w.map.water[c]) = if wet { (5.6, 6.0) } else { (6.2, NO_WATER) }; w.map.flow[c] = if wet { [20, 40] } else { [0, 0] }; } }
+            let mut g = Ground::new(w.map.w, w.map.h);
+            let mut out = mundarium_sim::view::Frame::default();
+            w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+            g.update(&out.chunks);
+            for c in 0..w.map.len() {
+                let (p, near) = (w.map.center(c), w.map.neighbors4(c).filter(|&n| w.map.depth(n) > SHOAL).count());
+                let deep = g.water(p).1;
+                if w.map.depth(c) <= 0.0 && near > 0 { banks += 1; strips += (near > 1) as u32; wet += (deep > 0.0) as u32; }
+                if w.map.flow[c] != [0, 0] && w.map.depth(c) > 0.15 { streams += 1; assert!(deep > 0.05, "seed {seed}: no water to be seen in the stream at {p}"); }
+            }
+        }
+        println!("{banks} cells of banks, {strips} of strips, {wet} of them drawn under water; {streams} of streams");
+        assert!(banks > 5000 && strips > 500 && streams > 1000 && wet == 0, "{wet} of {banks} dry cells are drawn under water");
     }
     /// Whoever crosses a brook that is a hand deep gets wet feet, and does not stand in it up to the belt.
     #[test]

@@ -228,6 +228,8 @@ impl Menu {
         let mut r = q.top(u.u(32.0)); q.top(u.u(8.0));
         let a = r.left(u.u(118.0));
         label(u, a, t("Początek", "Beginning"));
+        let whole = rect(a.x, a.y, a.w + r.w, a.h);
+        if u.touch(id("beginning", 0), whole).hover { u.tip(id("beginning", 0), whole, t("Początek", "Beginning"), t("Z pierwszymi osadnikami świat zaczyna się spokojnie, od kilku wiosek. Po 50 albo 100 latach od razu czekają miasta, państwa i wojny.", "With the first settlers the world begins quietly, with a few villages. After 50 or 100 years towns, states and wars are already there."), false); }
         let mut v = PASTS.iter().position(|y| *y == self.past).unwrap_or(0);
         if u.choice(id("past", 0), r, &[t("Pierwsi osadnicy", "First settlers"), t("50 lat później", "50 years later"), t("100 lat później", "100 years later")], &mut v) { self.past = PASTS[v]; }
         let r = q.top(u.u(26.0));

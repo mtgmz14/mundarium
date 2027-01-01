@@ -95,7 +95,11 @@ impl World {
         self.towns[town].stock = [n as f32 * RATION * 0.9, 26.0, 8.0, 0.0, 2.0, 0.0];
         if culture == Culture::Tazgar { self.spawn_herd(Beast::Sheep, pos + vec2(4.0, 3.0), 7, town); self.spawn_herd(Beast::Horse, pos + vec2(-4.0, 3.0), 5, town); self.towns[town].herd = 12; }
         if culture == Culture::Skarn { self.spawn_herd(Beast::Goat, pos + vec2(4.0, 2.0), 6, town); self.towns[town].herd = 6; }
-        if announce { let name = self.town_name(town); self.note(pos, 4, state, Fact::Arrival { culture, town: name }); }
+        if announce {
+            let name = self.town_name(town);
+            let first = !self.towns.iter().any(|(i, t)| i != town && t.culture == culture && !t.people.is_empty());
+            self.note(pos, if first { 4 } else { 3 }, state, if first { Fact::Arrival { culture, town: name } } else { Fact::Newcomers { culture, town: name } });
+        }
         town
     }
     pub fn new_town(&mut self, culture: Culture, state: Id, pos: Vec2, folk: Vec<Id>, colony: bool) -> Id {
@@ -471,7 +475,10 @@ impl World {
         }
         if cells.len() < 5 { return; }
         let mut mid = Vec2::ZERO;
-        let plot = self.rng.next() as u8;
+        // Two strips side by side with the same number would look like one that is ripe on one half only.
+        let around: Vec<u8> = cells.iter().flat_map(|&c| self.map.neighbors8(c as usize)).filter(|&n| self.map.crop[n] != 0).map(|n| self.map.plot[n]).collect();
+        let mut plot = self.rng.next() as u8;
+        while around.contains(&plot) { plot = plot.wrapping_add(37); }
         for &c in &cells {
             let c = c as usize;
             mid += self.map.center(c);

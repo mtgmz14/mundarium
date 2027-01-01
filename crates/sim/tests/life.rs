@@ -484,6 +484,20 @@ fn walls_stand_in_line() {
 }
 
 /// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
+/// Side by side they would look like one field that is ripe on one half only.
+#[test]
+fn neighbouring_fields_can_be_told_apart() {
+    let mut pairs = 0;
+    for seed in [5, 6, 7] {
+        let mut w = world(seed, 256, [2; 4]);
+        run(&mut w, 60);
+        let mut of = vec![0usize; w.map.len()];
+        for (k, (_, f)) in w.fields.iter().enumerate() { for &c in &f.cells { of[c as usize] = k + 1; } }
+        for c in (0..of.len()).filter(|&c| of[c] != 0) { for n in w.map.neighbors8(c).filter(|&n| of[n] > of[c]) { pairs += 1; assert_ne!(w.map.plot[c], w.map.plot[n], "seed {seed}: two fields at {:?} look like one", w.map.xy(c)); } }
+    }
+    assert!(pairs > 400, "only {pairs} cells side by side");
+}
+
 #[test]
 fn grain_is_sown_and_brought_in() {
     let mut w = world(16, 256, [6, 0, 0, 0]);

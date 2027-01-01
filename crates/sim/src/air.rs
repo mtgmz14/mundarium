@@ -258,6 +258,12 @@ impl World {
         }
         if !self.towns.has(a.to) { self.turn_back(id); if self.fleet.ships[id].to.none() { return; } }
         if self.fleet.ships[id].armed() { self.bomb_on(id); if self.fleet.ships[id].down.is_some() || self.fleet.ships[id].to.none() { return; } }
+        // While it was on its way, a wall may have been begun where it was to moor, or a river may have come there.
+        let (to, c) = { let a = &self.fleet.ships[id]; (a.to, self.map.cell(a.berth)) };
+        if !self.fleet.ships[id].armed() && (self.map.occ[c] != 0 || self.map.rail[c] != 0 || self.map.is_water(c)) && let Some(p) = self.mooring(to, false) {
+            self.clear_mooring(to, p);
+            self.fleet.ships[id].berth = p;
+        }
         let a = &self.fleet.ships[id];
         let raids = a.armed();
         let aim = a.berth - a.pos;

@@ -21,6 +21,38 @@ fn settled(seed: u64, years: u64) -> (World, Id, Vec2) {
     (w, id, p)
 }
 
+/// A lake that has come to stay takes the houses in it, and nothing but landing stages is left standing in the water.
+#[test]
+fn no_house_stands_in_a_new_lake() {
+    let (mut w, id, p) = settled(7, 40);
+    let cells: Vec<usize> = w.map.disc(p, 9.0).into_iter().map(|x| x.0).collect();
+    let level = cells.iter().map(|&c| w.map.height[c]).fold(f32::MIN, f32::max) + 0.5;
+    for &c in &cells { w.map.water[c] = level; }
+    let inside = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && !matches!(b.kind, Kind::Dock | Kind::Mine) && cells.contains(&w.map.cell(b.pos)) && w.map.water[w.map.cell(b.pos)] - w.map.height[w.map.cell(b.pos)] > 0.2).count();
+    let before = inside(&w);
+    // Water runs off where it can; what stays is what counts.
+    run(&mut w, YEAR * 12);
+    let left = inside(&w);
+    println!("{before} houses in the lake at first, {left} after twelve years; the town still stands: {}", w.towns.has(id));
+    assert!(before >= 8 && left == 0, "{left} of {before} houses stand in the water");
+}
+
+/// Whoever joins their own kind is not the first of it.
+#[test]
+fn only_the_first_of_a_people_are_told_as_the_first() {
+    let mut w = empty(5, 192);
+    let land = |w: &World, c: usize| w.map.depth(c) <= 0.0 && w.map.slope(c) < 0.5 && w.map.occ[c] == 0;
+    let told = |w: &World| (w.chronicle.entries.iter().filter(|e| matches!(e.fact, Fact::Arrival { .. })).count(), w.chronicle.entries.iter().filter(|e| matches!(e.fact, Fact::Newcomers { .. })).count());
+    let p = place(&w, 6.0, land);
+    w.cast(Power::Halmar, p, p, 1).unwrap();
+    run(&mut w, 5);
+    assert_eq!(told(&w), (1, 0));
+    let q = (0..w.map.len()).map(|c| w.map.center(c)).filter(|q| q.distance(p) > 30.0 && q.min_element() > 20.0 && q.max_element() < 170.0).find(|&q| w.map.disc(q, 5.0).iter().all(|x| land(&w, x.0))).expect("room for a second town");
+    w.cast(Power::Halmar, q, q, 1).unwrap();
+    run(&mut w, 5);
+    assert_eq!(told(&w), (1, 1));
+}
+
 #[test]
 fn a_volcano_rises_from_the_sea_and_its_lava_becomes_rock() {
     let mut w = empty(3, 192);

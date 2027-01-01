@@ -61,7 +61,7 @@ fn an_airship_is_built_and_flies_from_town_to_town() {
                 if to.some() && a.to.none() {
                     // It has arrived. Nothing stands below its hull, and it hangs over dry land.
                     let lies = w.map.cell(a.pos);
-                    assert!(!w.map.is_water(lies) && w.map.occ[lies] == 0, "it is moored over a house or over water");
+                    assert!(!w.map.is_water(lies) && w.map.occ[lies] == 0, "seed {seed} tick {t}: it is moored over a house or over water: depth {} occ {:?} at {:?}", w.map.depth(lies), w.buildings.at(w.map.occ[lies] as usize).map(|b| (b.kind, b.done, b.ruin, b.pos)), a.pos);
                     assert!(w.towns[a.from].pos.distance(a.pos) < w.towns[a.from].radius.max(4.0) * 1.7 + 1.0, "it is moored outside the town");
                 }
             }
@@ -87,7 +87,20 @@ fn an_airship_is_built_and_flies_from_town_to_town() {
     assert!(trips >= 8 && settled > 0 && traded > 0, "{trips} journeys, {settled} settlers, {traded} loads");
     assert!(over > 50 && brushed == 0, "it brushed {brushed} of {over} roofs on its way");
 }
-/// Lightning sets it on fire. It sinks and is lost, and those who were aboard are either dead or stand on the ground.
+/// Something is built where a ship was to moor while it is on its way. It looks for another place.
+#[test]
+fn it_does_not_moor_on_a_new_wall() {
+    let mut w = grown(3);
+    let id = built(&mut w);
+    aloft(&mut w, id);
+    let (to, p) = (w.fleet.ships[id].to, w.fleet.ships[id].berth);
+    let (state, culture) = (w.towns[to].state, w.states[w.towns[to].state].culture);
+    w.add_building(Kind::Tower, to, p, 0.0, culture, 2, 1.0);
+    for _ in 0..YEAR * 3 { run(&mut w, 1); let a = &w.fleet.ships[id]; if a.to.none() || a.to != to { break; } }
+    let a = &w.fleet.ships[id];
+    assert!(w.states.has(state) && a.to.none() && a.from == to, "it never arrived");
+    assert!(a.pos.distance(p) > 1.0 && w.map.occ[w.map.cell(a.pos)] == 0, "it hangs over the new tower");
+}
 /// Trestles stand on firm ground. Where a town has none, no ship is begun, however much people would like one.
 #[test]
 fn it_is_built_on_dry_and_open_ground() {
@@ -108,6 +121,7 @@ fn it_is_built_on_dry_and_open_ground() {
     println!("{begun} ships in {towns} towns");
     assert!(begun * 3 > towns, "only {begun} of {towns} towns have room for one");
 }
+/// Lightning sets it on fire. It sinks and is lost, and those who were aboard are either dead or stand on the ground.
 #[test]
 fn lightning_brings_it_down() {
     let mut w = grown(3);

@@ -280,7 +280,7 @@ impl Director {
                 Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. } => (46.0, 16.0, true),
                 Fact::War { .. } | Fact::Peace { .. } | Fact::Alliance { .. } | Fact::AllianceBroken { .. } | Fact::United { .. } | Fact::Split { .. } => (120.0, 2.0, false),
                 Fact::Epoch { .. } | Fact::DarkAge { .. } | Fact::StateFell { .. } => (62.0, 4.0, false),
-                Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::TownMoved { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } => (24.0, 6.0, false),
+                Fact::TownFounded { .. } | Fact::Arrival { .. } | Fact::Newcomers { .. } | Fact::TownMoved { .. } | Fact::SeatMoved { .. } | Fact::Seceded { .. } => (24.0, 6.0, false),
                 Fact::Contact { .. } | Fact::Idea { .. } => (24.0, 2.0, false),
                 // People gather in the square.
                 Fact::Revolt { .. } | Fact::TownFreed { .. } | Fact::Coup { .. } => (21.0, 8.0, true),
@@ -334,15 +334,20 @@ impl Director {
             let n = folk(p.n as u64);
             // They have arrived once they stand between the houses of somebody else.
             let inside = f.towns.iter().any(|t| t.state != p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 0.9);
+            // Those who are still at home have only just taken up their arms.
+            let home = f.towns.iter().any(|t| t.state == p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 1.1);
             let (icon, title, w) = match p.errand {
-                _ if p.fighting => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 58.0 + p.n as f32 * 0.5),
+                // A handful of people with sticks is worth a look, but not every time.
+                _ if p.fighting => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 32.0 + 26.0 * smooth(6.0, 24.0, p.n as f32) + p.n as f32 * 0.5),
+                Errand::Conquer if p.ready && home => (Icon::Swords, t("Armia wyrusza w pole", "An army sets out"), 32.0 + p.n as f32 * 0.4),
                 Errand::Conquer if p.ready && inside => (Icon::Swords, t("Armia wkracza do osady", "An army enters the town"), 40.0 + p.n as f32 * 0.4),
                 Errand::Conquer if p.ready => (Icon::Swords, t("Armia w marszu", "An army on the march"), 34.0 + p.n as f32 * 0.4),
                 Errand::Raid if p.ready && inside => (Icon::Beast, t("Najeźdźcy plądrują osadę", "Raiders plunder the town"), 38.0),
+                Errand::Raid if p.ready && home => (Icon::Beast, t("Wojownicy ruszają po łupy", "Warriors set out for plunder"), 27.0),
                 Errand::Raid if p.ready => (Icon::Beast, t("Najeźdźcy w drodze", "Raiders on their way"), 30.0),
                 Errand::Settle if p.ready => (Icon::Town, t("Osadnicy szukają nowego domu", "Settlers look for a new home"), 32.0),
                 Errand::Refuge => (Icon::People, t("Uchodźcy szukają schronienia", "Refugees seek shelter"), 34.0),
-                Errand::Scout if p.ready => (Icon::Person, t("Zwiadowcy szukają obcych ludów", "Scouts look for other peoples"), 27.0),
+                Errand::Scout if p.ready => (Icon::Person, t("Zwiadowcy szukają obcych ludów", "Scouts look for other peoples"), 20.0),
                 Errand::Move if p.ready => (Icon::Tazgar, t("Obóz wędruje na nowe pastwiska", "The camp moves to new pastures"), 30.0),
                 _ => continue,
             };
@@ -364,7 +369,7 @@ impl Director {
             let state = f.states.iter().find(|x| x.id == tw.state);
             let mut line = vec![folk(tw.people as u64)];
             if tw.capital { line.push(state.map(|x| { let n = realm(x.culture, &x.name); say!("stolica: {n}", "capital of {n}") }).unwrap_or_default()); } else if let Some(x) = state { line.push(realm(x.culture, &x.name)); }
-            if tw.people == biggest && f.towns.len() > 3 { line.push(t("największe miasto świata", "the largest town in the world").into()); }
+            if tw.people == biggest && biggest >= 80 && f.towns.len() > 3 { line.push(t("największe miasto świata", "the largest town in the world").into()); }
             if tw.famine { line.push(t("głoduje", "starving").into()); } else if tw.sick { line.push(t("trwa zaraza", "struck by plague").into()); } else if tw.held { line.push(t("pod obcą władzą", "under foreign rule").into()); }
             let caption = Caption { icon: Icon::Town, title: tw.name.clone(), text: line.join(" · "), arms: arms(tw.state), place: tw.pos };
             let size = (tw.people as f32).max(1.0).ln() * 2.2;
@@ -373,6 +378,26 @@ impl Director {
             // From above the roofs, or down in the street.
             all.push(Shot { subject: Subject::Town(tw.id), key: key(5, tw.id.0 as u64), at: tw.pos, dist: (tw.radius * 3.6 + 16.0).clamp(24.0, 72.0), turn: swing(r, 0.020), grow: swing(r, 0.006), time: 15.0, weight: 9.0 + size + glow + trouble + if tw.capital { 3.0 } else { 0.0 } + r.f() * 9.0, caption: caption.clone(), wide: 1, ..still.clone() });
             if tw.people > 14 { let a = r.f() * std::f32::consts::TAU; let at = tw.pos + vec2(a.cos(), a.sin()) * tw.radius * 0.35 * r.f(); all.push(Shot { subject: Subject::Spot(at), key: key(6, tw.id.0 as u64), at, dist: 13.0 + r.f() * 5.0, turn: swing(r, 0.028), grow: 0.01, time: 14.0, weight: 8.0 + size + trouble + r.f() * 9.0 - f.night * 3.0, caption, wide: 0, ..still.clone() }); }
+        }
+        // Houses going up and people in the fields: what there is most to see of while a world is young.
+        let fresh = 7.0 * smooth(45.0, 12.0, f.tick as f32 / YEAR as f32) - f.night * 10.0;
+        let crew = |p: Vec2, far: f32, act: Act| f.people.iter().filter(|x| x.act == act && x.flags & pf::INSIDE == 0 && x.pos.distance_squared(p) < far * far).count();
+        let sites: Vec<&BuildingView> = f.buildings.iter().filter(|b| b.ruin == 0 && (0.08..0.9).contains(&b.done) && !b.kind.barrier() && b.kind != Kind::Wonder).collect();
+        for _ in 0..sites.len().min(4) {
+            let b = sites[r.below(sites.len())];
+            let n = crew(b.pos, b.kind.half() + 1.6, Act::Hammer);
+            let Some(town) = s.town_at(b.pos, 30.0) else { continue };
+            if n == 0 { continue; }
+            let (name, p) = (&town.name, (b.done * 100.0).round());
+            all.push(Shot { subject: Subject::Spot(b.pos), key: key(15, b.id.0 as u64), at: b.pos, dist: 11.0 + b.kind.half() * 2.5 + 2.0 * r.f(), turn: swing(r, 0.030), time: 14.0, weight: 11.0 + fresh + (n as f32).min(4.0) + if b.kind == Kind::House { 0.0 } else { 3.0 } + r.f() * 9.0, caption: Caption { icon: Icon::Tools, title: story::building(b.kind, b.culture, b.epoch).into(), text: say!("{name} · w budowie, {p}%", "{name} · under construction, {p}%"), arms: arms(town.state), place: b.pos }, slow: true, wide: 0, ..still.clone() });
+        }
+        for _ in 0..f.people.len().min(40) {
+            let x = &f.people[r.below(f.people.len())];
+            if x.act != Act::Hoe || x.flags & pf::INSIDE != 0 { continue; }
+            let n = crew(x.pos, 6.0, Act::Hoe);
+            let Some(town) = s.town_at(x.pos, 40.0).filter(|_| n >= 3) else { continue };
+            let (name, who) = (&town.name, count(n as u64, ["osoba", "osoby", "osób"], ["person", "people"]));
+            all.push(Shot { subject: Subject::Spot(x.pos), key: key(16, town.id.0 as u64), at: x.pos, dist: 14.0 + 4.0 * r.f(), turn: swing(r, 0.026), time: 14.0, weight: 10.0 + fresh + (n as f32).min(8.0) * 0.5 + r.f() * 9.0, caption: Caption { icon: Icon::Harvest, title: t("Praca w polu", "Work in the fields").into(), text: format!("{name} · {who}"), arms: arms(town.state), place: x.pos }, slow: true, wide: 0, ..still.clone() });
         }
         // Great works, standing or growing.
         for b in f.buildings.iter().filter(|b| b.kind == Kind::Wonder && b.ruin == 0) {
@@ -442,6 +467,8 @@ impl Director {
                 let ago = self.clock - x.when;
                 if x.key == k.key { k.weight -= 46.0 * (-ago / 150.0).exp(); }
                 if x.sign == k.caption.icon { k.weight -= 22.0 * (-ago / 110.0).exp(); }
+                // The sea looks the same everywhere, and whales are best seen seldom.
+                if matches!(k.subject, Subject::School(_)) && matches!(x.sign, Icon::Whale) { k.weight -= 14.0 * (-ago / 400.0).exp(); }
                 if k.subject != Subject::World && x.at.distance(k.at) < 24.0 { k.weight -= 7.0 * (-ago / 90.0).exp(); }
             }
             // Near and far pictures should take turns.

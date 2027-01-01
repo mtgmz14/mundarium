@@ -98,6 +98,8 @@ pub enum Fact {
     AirshipLost { state: String, name: String, near: String, dead: u32, peril: Peril },
     /// A town is bombed from the air.
     AirRaid { by: String, name: String, town: String, dead: u32, ruins: u32 },
+    /// More people of a kind that lives here already.
+    Newcomers { culture: Culture, town: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

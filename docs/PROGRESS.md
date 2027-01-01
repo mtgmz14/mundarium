@@ -1,15 +1,13 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 8 znalazła jeden poważny problem: ludzi i zwierzęta w
-wodzie. Jest naprawiony razem z większością drobniejszych uwag (`CRITIQUE.md`, D168–D174), ale potwierdzić musi to runda 9.
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 9 nie znalazła poważnych problemów, a jej uwagi o
+brzegach, bramach i obserwatorze są poprawione (`CRITIQUE.md`, D175).
 
-Poprawki zmieniły zasady symulacji (mury, stoki, wojny), więc obie serie światów trzeba policzyć od nowa (workflow `balance` na
-`main`) i dopiero te wpisać do `BALANCE.md`.
+Poprawki znów zmieniły symulację (mury, domy w wodzie), więc obie serie światów trzeba policzyć jeszcze raz i wpisać do `BALANCE.md`.
 
-Zostało: runda 9 na poprawionej wersji, końcowe pomiary programu
-zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z
-czystego klona i 1.0.0.
+Zostało: krótka runda 10 na wersji końcowej, końcowe pomiary programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z
+pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i 1.0.0.
 
 Ostatnie wyniki: seria 400 lat z nowymi wynalazkami i nowymi cenami
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51990348029)): udziały ludów 28/19/29/24 %, żaden nie spada poniżej 5 %, najdłuższa cisza 4
@@ -32,7 +30,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Runda krytyki 9 na wersji po poprawkach z rundy 8. Musi się skończyć bez poważnych problemów.
+- Runda 9 skończyła się bez poważnych problemów. Po jej poprawkach (D175) krótka runda 10 na wersji końcowej.
 - Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.
