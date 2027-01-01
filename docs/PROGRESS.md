@@ -5,9 +5,12 @@ Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.6. Runda krytyki 6
 mosty bez brzegów i mury na stokach. Są naprawione razem z resztą uwag (`CRITIQUE.md`, D150–D159) i czekają na ocenę nowego
 krytyka w rundzie 7.
 
-Zostało: runda 7 i poprawki po niej, obie serie światów z ostatecznej wersji (`BALANCE.md`), końcowe pomiary programu zbudowanego
-jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego
-klona i 1.0.0.
+Runda 7 jest przygotowana (światy, gra, opis zadania), ale przerwana zaraz po starcie: trzeba ją zacząć od nowa. Obie serie światów
+z obecnej wersji liczą się w chmurze (workflow `balance` na `main`) i czekają na wpisanie do `BALANCE.md`.
+
+Zostało: runda 7 i poprawki po niej, wydanie 0.9.0-beta.7 z długim testem na Windows, końcowe pomiary programu zbudowanego jak do
+wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i
+1.0.0.
 
 Ostatnie wyniki: seria 400 lat z nowymi wynalazkami i nowymi cenami
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51990348029)): udziały ludów 28/19/29/24 %, żaden nie spada poniżej 5 %, najdłuższa cisza 4
