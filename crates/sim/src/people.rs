@@ -225,6 +225,9 @@ impl World {
     /// Sets off towards a cell; gives up for a moment when there is no way.
     pub fn go(&mut self, id: Id, cell: usize, plan: Plan, stage: u8) -> bool {
         let pos = self.people[id].pos;
+        // Whoever has no business in the water stops on the bank. Trees and rocks are worked where they stand.
+        let wades = matches!(plan, Plan::Net | Plan::Swim | Plan::Trade | Plan::Ride | Plan::Douse) || plan == Plan::Work && matches!(stage & 0x3f, 5 | 6);
+        let cell = if wades || self.map.depth(cell) <= DAMP || self.map.road[cell] != 0 { cell } else { let at = self.map.center(cell); self.dry(at, at) };
         let near = self.map.cell(pos) == cell;
         let path = if near { Some(vec![]) } else { self.route(pos, cell, false, false) };
         let ok = path.is_some();
@@ -334,7 +337,8 @@ impl World {
                 let store = self.store(town, pos, true).and_then(|b| self.door(b)).unwrap_or(self.towns[town].pos);
                 let c = self.map.cell(store);
                 let now = self.tick;
-                let path = self.route(pos, c, true, false);
+                // Round a headland it can be far, and nobody leaves the boat out there.
+                let path = self.route(pos, c, true, false).or_else(|| self.route(pos, c, true, true));
                 let p = &mut self.people[id];
                 match path {
                     Some(path) => { p.path = path; p.stage = 2; p.cell = c as u32; p.until = now + 1; }
@@ -510,9 +514,11 @@ impl World {
         for id in folk { let to = at + self.in_disc(3.2); let c = self.dry(to, at); self.people[id].goal = Id::NONE; self.go(id, c, Plan::Meet, 2); }
         self.fx.push(Fx::Cheer(at));
     }
-    /// The closest place to `p` where one can stand without wet feet or falling ill. Far out in the water there is none: then `or`.
+    /// The closest place to `p` where one can stand without wet feet or falling ill, on the same side of a river as `or`. Far out
+    /// in the water there is none: then `or`.
     pub fn dry(&self, p: Vec2, or: Vec2) -> usize {
-        let good = |c: usize| self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < DAMP || self.map.road[c] != 0);
+        let side = self.land.get(self.map.cell(or)).copied().unwrap_or(0);
+        let good = |c: usize| self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < DAMP || self.map.road[c] != 0) && (side == 0 || self.land[c] == side);
         if !self.map.inside(p) { return self.map.cell(or); }
         let c = self.map.cell(p);
         if good(c) { return c; }
@@ -700,6 +706,11 @@ impl World {
             self.wait(id, n, act);
             let q = &mut self.people[id];
             q.stage = kind | 0x40;
+            // Who fishes looks at the water.
+            if kind == 3 && let Some((c, _)) = self.map.disc(pos, 3.6).into_iter().filter(|x| self.map.depth(x.0) > SHALLOW).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) {
+                self.people[id].dir = (self.map.center(c) - pos).normalize_or(Vec2::X);
+            }
+            let q = &mut self.people[id];
             // Indoor crafts disappear through the door; smiths work in the yard.
             if kind == 8 && q.job != Job::Smith && self.buildings.get(goal).is_some_and(|b| b.ready()) { q.inside = true; }
             return;
@@ -748,8 +759,9 @@ impl World {
                         load = Some((Good::Food, meat));
                         let _ = hide;
                     } else {
+                        let to = self.flight(q, q + (q - pos).normalize_or(Vec2::X) * 9.0);
                         let a = &mut self.beasts[goal];
-                        a.goal = q + (q - pos).normalize_or(Vec2::X) * 9.0; a.run = true; a.until = self.tick + 30;
+                        a.goal = to; a.run = true; a.until = self.tick + 30;
                         if a.kind.hunter() && self.rng.chance(0.25) { self.hurt(id, 22.0, Fate::Beast); if !self.people.has(id) { return; } }
                     }
                 }
@@ -900,7 +912,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let turn = l <= 0.55 && !last && {
         let (from, to) = (p.pos, off(p.path[p.path.len() - 2] as usize));
         let n = (from.distance(to) / 0.35) as usize;
-        (1..=n).all(|k| { let q = from + (to - from) * (k as f32 / (n + 1) as f32); map.depth(map.cell(q)) <= SHALLOW || map.on_road(q) })
+        (1..=n).all(|k| { let q = from + (to - from) * (k as f32 / (n + 1) as f32); map.depth(map.cell(q)) <= DAMP || map.on_road(q) })
     };
     if l <= v.max(if last { 0.05 } else if turn { 0.55 } else { 0.12 }) {
         p.path.pop();
@@ -910,6 +922,8 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     p.dir = d / l;
     p.pos += p.dir * v;
     p.act = if sails { Act::Sail } else if matches!(p.plan, Plan::Flee | Plan::Douse) { Act::Run } else if p.load.is_some() || p.plan == Plan::Trade { Act::Carry } else { Act::Walk };
+    // Whoever fishes gets into the boat where it floats, and does not wade beside it.
+    if p.plan == Plan::Net && { let c = map.cell(p.pos); map.depth(c) > SHALLOW && map.road[c] == 0 && map.flow[c] == [0, 0] } { p.act = Act::Sail; }
     if map.train_comes(p.prev, p.pos) { (p.pos, p.act) = (p.prev, Act::Stand); return false; }
     let c = map.cell(p.pos);
     if c != here {

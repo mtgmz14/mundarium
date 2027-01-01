@@ -87,7 +87,7 @@ fn round(v: f32) -> u32 { v.round().max(0.0) as u32 }
 impl Hud {
     pub fn new() -> Hud { Hud { size: 1, shelves: [true; 3], group: Some(0), ..Default::default() } }
     /// A new world: nothing chosen, nothing to tell.
-    pub fn reset(&mut self, s: &Stage) { let (size, page) = (self.size, self.page); *self = Hud { size, page, news: s.news.len(), ..Hud::new() }; }
+    pub fn reset(&mut self, s: &Stage) { let size = self.size; *self = Hud { size, news: s.news.len(), ..Hud::new() }; }
     pub fn say(&mut self, text: String, icon: Icon) { self.message = Some((text, icon, 0.0)); }
     pub fn select(&mut self, f: Focus) { if f != self.focus { if self.focus != Focus::None && f != Focus::None { self.past.push(self.focus); if self.past.len() > 30 { self.past.remove(0); } } if f == Focus::None { self.past.clear(); } self.focus = f; } self.ground = None; }
     /// The new entries of the chronicle, shown for a moment at the edge.
@@ -177,7 +177,7 @@ impl Hud {
                     let name = x.name.to_uppercase();
                     let w = u.p.width(Face::Bold, size * k, 0.22, &name);
                     let r = rect(q.x - w * 0.5, q.y - size * k, w, size * k * 1.6);
-                    if taken.iter().any(|o| o.cut(r).w > 0.0 && o.cut(r).h > 0.0) { continue; }
+                    if u.covered(r) || taken.iter().any(|o| o.cut(r).w > 0.0 && o.cut(r).h > 0.0) { continue; }
                     taken.push(r);
                     u.write_tracked(r.moved(0.0, k), Face::Bold, size, 0.22, [0, 0, 0, 190], Align::Left, &name);
                     u.write_tracked(r, Face::Bold, size, 0.22, rgb(0xfff6e2), Align::Left, &name);
@@ -201,7 +201,7 @@ impl Hud {
             let (h, sh, gap) = (u.u(22.0), u.u(16.0), u.u(6.0));
             let tw = sh + gap + a + gap + b + u.u(14.0);
             let r = rect((q.x - tw * 0.5).round(), (q.y - h - u.u(6.0)).round(), tw, h);
-            if taken.iter().any(|o| { let c = o.cut(r.grow(u.u(2.0))); c.w > 0.0 && c.h > 0.0 }) { continue; }
+            if u.covered(r) || taken.iter().any(|o| { let c = o.cut(r.grow(u.u(2.0))); c.w > 0.0 && c.h > 0.0 }) { continue; }
             taken.push(r);
             let hit = u.touch(id("town", t.id.0 as u64), r);
             u.p.fill(r, h * 0.5, alpha(INK, (0.58 + 0.3 * hit.warm) * near));
@@ -775,6 +775,7 @@ fn sign(u: &mut Ui, s: &Stage, p: &PartyView, at: Vec2, show: f32) -> Option<Rec
     let icon = match p.errand { Errand::Conquer | Errand::Defend => Icon::Swords, Errand::Raid => Icon::Beast, Errand::Settle => Icon::Town, Errand::Refuge => Icon::People, Errand::Move => Icon::Tazgar, Errand::Scout => Icon::Person, Errand::Home => return None };
     let (q, _) = s.view.project(vec3(at.x, s.ground.surface(at) + 1.3, at.y))?;
     let r = 10.5 * k;
+    if u.covered(rect(q.x, q.y, 0.0, 0.0).grow(r)) { return None; }
     let c = if p.hue == 255 { [150, 140, 120] } else { hue(p.hue) };
     let beat = if p.fighting { 1.0 + 0.12 * (u.time * 7.0).sin() } else { 1.0 };
     u.p.disc(q + vec2(0.0, k), r * beat + 1.5 * k, [0, 0, 0, (110.0 * show) as u8]);

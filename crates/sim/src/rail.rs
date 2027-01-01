@@ -18,6 +18,8 @@ pub const GRADE: f32 = 0.17;
 fn gentle(rise: f32) -> bool { rise.abs() < GRADE + 0.015 }
 /// Most that the ground is dug away or heaped up. Where more is missing, the rails run on piers.
 const DIG: f32 = 0.85;
+/// The same for the yard of a station.
+const COURT: f32 = 1.7;
 /// Piers are at most this high, hold in water of this depth, and so many cells of water may follow each other.
 const HIGH: f32 = 4.2;
 const DEEP: f32 = 3.2;
@@ -288,7 +290,7 @@ impl World {
             let Some((way, halt)) = self.way_to(from, h.on, b) else { continue };
             let course: Vec<Vec2> = (0..=YARD * 2).map(|k| h.at + h.on * (k as f32 - YARD as f32)).collect();
             let culture = self.towns[a].culture;
-            let bed = self.grade(&course, &[], 0)?;
+            let bed = self.grade(&course, &[], 0, self.lowest(&h))?;
             let laid = vec![track::NONE; course.len() - 1];
             let stops = vec![Stop { town: a, at: YARD as u32, house: Id::NONE, side: h.side, reached: false }];
             let id = self.rails.lines.add(Line { state, culture, stops, course, bed, laid, train: None, since: self.tick, rest: self.tick, shown: None });
@@ -304,7 +306,7 @@ impl World {
         course.extend(way.into_iter().skip(1));
         let yard = course.len() - 1;
         course.extend((1..=YARD * 2).map(|k| h.at + h.on * (k as f32 - YARD as f32)));
-        let Some(bed) = self.grade(&course, &l.bed, yard) else { return false };
+        let Some(bed) = self.grade(&course, &l.bed, yard, self.lowest(&h)) else { return false };
         let l = &mut self.rails.lines[id];
         l.laid.resize(course.len() - 1, track::NONE);
         (l.course, l.bed, l.shown) = (course, bed, None);
@@ -376,7 +378,7 @@ impl World {
             let n = way.len();
             let mut all = way.clone();
             all.extend((1..=YARD * 2).map(|k| h.at + h.on * (k as f32 - YARD as f32)));
-            if self.grade(&all, &[], n - 1).is_some() { return Some((way, h)); }
+            if self.grade(&all, &[], n - 1, self.lowest(&h)).is_some() { return Some((way, h)); }
         }
         None
     }
@@ -426,15 +428,15 @@ impl World {
         }
     }
     /// Heights of the rails along a course: as near to the ground as a gentle slope allows. The first points may lie already,
-    /// and from the point `yard` on, where trains will stand, the bed is level. Nothing if a hill or a gorge is too much.
-    fn grade(&self, course: &[Vec2], old: &[f32], yard: usize) -> Option<Vec<f32>> {
+    /// and from the point `yard` on, where trains will stand, the bed is level and not below `lowest`. Nothing if a hill or a gorge is too much.
+    fn grade(&self, course: &[Vec2], old: &[f32], yard: usize, lowest: f32) -> Option<Vec<f32>> {
         let n = course.len();
         // The height of the ground, or of what a bridge has to clear, and how far below that the bed may lie.
         let mut ground: Vec<(f32, f32)> = course.iter().map(|&p| {
             let c = self.map.cell(p);
             if self.map.is_water(c) { (self.map.water[c] + OVER, 0.0) } else { let g = self.map.ground(p); (g, (g - self.shore(c)).clamp(0.15, DIG)) }
         }).collect();
-        if yard < n { let mean = ground[yard..].iter().map(|g| g.0).sum::<f32>() / (n - yard) as f32; for g in &mut ground[yard..] { g.0 = mean; } }
+        if yard < n { let mean = ground[yard..].iter().map(|g| g.0).sum::<f32>() / (n - yard) as f32; let mean = mean.max(lowest); for g in &mut ground[yard..] { *g = (mean, g.1.min(mean - lowest)); } }
         let mut bed: Vec<f32> = ground.iter().map(|g| g.0).collect();
         bed[..old.len()].copy_from_slice(old);
         for _ in 0..30 { for i in old.len().max(1)..n - 1 {
@@ -462,12 +464,19 @@ impl World {
     }
     /// How deep one may dig here before the water that is near runs in.
     fn shore(&self, c: usize) -> f32 { self.map.disc(self.map.center(c), 2.4).iter().filter(|x| self.map.is_water(x.0)).map(|x| self.map.water[x.0] + 0.30).fold(f32::MIN, f32::max) }
-    /// Digs a cell away or heaps it up towards a height, all the way if `k` is 1.
-    fn even_out(&mut self, c: usize, want: f32, k: f32) {
+    /// How low the rails of a yard may lie: where water is near, its platform cannot be dug away to any depth.
+    fn lowest(&self, h: &Halt) -> f32 {
+        (-(YARD as i32) * 2..=YARD as i32 * 2).flat_map(|k| [0.7, 1.2].map(|q| {
+            let c = self.map.cell(h.at + h.on * (k as f32 * 0.5) + h.on.perp() * h.side * q);
+            self.shore(c).min(self.map.height[c])
+        })).fold(f32::MIN, f32::max) - 0.15
+    }
+    /// Digs a cell away or heaps it up towards a height, all the way if `k` is 1, but no further than `most`.
+    fn even_out(&mut self, c: usize, want: f32, k: f32, most: f32) {
         if k <= 0.0 || self.map.occ[c] != 0 || self.map.is_water(c) { return; }
         let h = self.map.height[c];
         let want = if want < h { want.max(self.shore(c)).min(h) } else { want };
-        let new = lerp(h, want.clamp(h - DIG, h + DIG), k);
+        let new = lerp(h, want.clamp(h - most, h + most), k);
         if (new - h).abs() > 0.015 { self.map.height[c] = new; self.map.mark_wide(c, DIRTY_SHAPE | DIRTY_GROUND); }
     }
     /// Marks the ground that belongs to the lines, so that nobody builds, ploughs or plants there. Always done for all of them
@@ -511,7 +520,8 @@ impl World {
                 if self.map.crop[c] != 0 { self.unplough(c); }
                 if self.map.tree[c] != 0 { (self.map.tree[c], self.map.tree_size[c]) = (0, 0); self.map.mark(c, DIRTY_TREES); }
             }
-            self.even_out(c, want, smooth(0.95, 0.15, off));
+            // A yard is worth more work than a length of track: nobody gets off a train onto a mound.
+            self.even_out(c, want, smooth(0.95, 0.15, off), COURT);
         }
     }
     /// A house beside the platform, if there is none.
@@ -641,7 +651,7 @@ impl World {
         for (c, _) in self.map.disc((a + b) * 0.5, 1.6) {
             let t = sat((self.map.center(c) - a).dot(d) / d.length_squared().max(1e-4));
             let off = self.map.center(c).distance(a + d * t);
-            self.even_out(c, lerp(ha, hb, t), smooth(1.10, 0.60, off));
+            self.even_out(c, lerp(ha, hb, t), smooth(1.10, 0.60, off), DIG);
         }
     }
     /// The first train comes to a town.
@@ -833,7 +843,7 @@ impl World {
             let mut course = l.course[..=a].to_vec();
             course.extend(&way[1..]);
             // The bed of the yard beyond must not move.
-            let mut bed = self.grade(&course, &l.bed[..=a], course.len())?;
+            let mut bed = self.grade(&course, &l.bed[..=a], course.len(), f32::MIN)?;
             let (last, off) = (bed.len() - 1, l.bed[b] - bed[bed.len() - 1]);
             if off.abs() > GRADE * 6.0 { return None; }
             let long = (last - a).min(36);

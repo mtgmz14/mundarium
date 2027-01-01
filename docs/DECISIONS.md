@@ -1135,3 +1135,37 @@ przy podobnej liczbie podbojów (172 i 183). Państwo poniżej dwunastu osób sz
 ## D167: Ciemniejsza noc, mocniejsze lampy
 Księżyc oświetlał miasto prawie tak samo jak lampy. Światło nocy jest słabsze o około jedną czwartą, okna świecą o połowę, a
 latarnie o trzy czwarte mocniej, a ich kręgi są mniejsze, więc widać, gdzie ktoś mieszka.
+
+## D168: Suche stopy, tym razem od przyczyny
+Runda 8 znalazła ludzi i zwierzęta w wodzie mimo D160 i D162. Podniesienie kosztu brodzenia nie mogło pomóc, bo ludzie nie szli na
+skróty, tylko do celu, który sam był mokry: drzwi domów otwierały się na staw, cele pracy i spacerów wypadały w wodzie, a ścieżka
+ścinała róg obok mostu. Teraz drzwi wybierają suchą stronę, cel w wodzie przesuwa się na najbliższy suchy brzeg po tej samej
+stronie rzeki, a róg wolno ściąć tylko po suchym. Do wody wchodzi, kto ma tam coś do zrobienia: rybak (w łodzi, gdy jest głęboko),
+pływak, gaszący pożar. Zwierzęta pasą się do brzegu, pić podchodzą na skraj, a w głębszą wodę uciekają tylko przed śmiercią.
+W pięciu światach w widocznej wodzie jest 0,04–0,09 % ludzi zamiast 0,34–0,55 %, a zwierząt 0,01–0,31 % zamiast 0,76–1,67 %. Pilnuje
+tego test, który na poprzedniej wersji nie przechodzi.
+
+## D169: Brama tam, gdzie kończy się droga z mostu
+Miarka z D163 pytała, czy most dotyka muru, a nie widziała mostów, od których droga szła jeszcze krok lub dwa i dopiero wtedy
+kończyła się na murze. Przyczółek liczy się teraz razem z tym kawałkiem drogi. Wolny koniec muru dostaje wieżę, więc nic nie urywa
+się w pół cegły. Według ostrzejszej miarki mostów w mur jest po czterech latach 10 zamiast 26 w czterech światach.
+Cztery z tych dziesięciu obejrzałem na zdjęciach: jeden ma bramę tuż obok, a trzy kończą się na brzegu pod murem, bez bramy w
+pobliżu. Miarka pokazuje też cztery bramy nad wodą. Obejrzałem trzy i każda stoi przy moście. Resztę zostawiam: to stare mury, a
+dalsze przesuwanie bram groziłoby tym, że popsują się dobre.
+
+## D170: Strome zbocze nie jest polem ani fundamentem
+Pole, którego ponad jedna trzecia leży na zboczu stromszym niż najbardziej stromy taras Skarnów, zostaje porzucone. Mur, wieża i brama
+na ziemi, która rusza się pod mocą, pękają tak samo jak domy; dotąd były z tego wyłączone. Państwo poniżej dwudziestu osób (wcześniej
+dwunastu) szuka opieki u sąsiada.
+
+## D171: Każdy świat ma własne miejsca na autozapis
+Autozapisy rozróżniała tylko nazwa świata, więc dwa światy o tej samej nazwie wymieniały się tymi samymi trzema plikami i jeden mógł
+skasować drugi. Nazwa pliku zawiera teraz także ziarno świata. Starsze autozapisy zostają na liście i nic ich nie nadpisze.
+
+## D172: Peron nad wodą, straty po wstrząsie, większa próba
+Pełne testy po rundzie 8 pokazały dwa prawdziwe błędy. Dworzec koło wody miał tor niżej niż ziemia, której nie wolno tam wykopać, bo
+woda wlałaby się do środka, więc na końcu peronu zostawał pagórek. Teraz tor na takiej stacji leży wyżej. Drugi: dom, który osunął się
+chwilę po trzęsieniu albo przez moc „Podnieś ląd”, nie trafiał do żadnego rachunku strat; teraz kronika go liczy.
+Test trzęsienia ziemi sprawdzał dwanaście miast i uznał, że za dużo z nich wymiera. Na 96 miastach wymarły 4 w nowej i 2 w starej
+wersji, a trzy z tych czterech były akurat na jego liście. Zgodnie z D161 test sprawdza teraz 24 miasta lub więcej, z tą samą granicą
+(najwyżej co szóste).

@@ -160,8 +160,10 @@ impl World {
     fn bridgehead(&self, p: Vec2) -> Option<f32> {
         let c = self.map.cell(p);
         if over_water(&self.map, c) { return None; }
-        // Or a few steps further on, if the road from there runs through this place.
-        self.map.disc(p, if self.map.road[c] != 0 { 2.6 } else { 1.3 }).iter().filter(|x| planked(&self.map, x.0)).map(|x| x.1).min_by(f32::total_cmp)
+        // Or a few steps further on, if the road from there runs through this place or ends right before it.
+        let road = self.map.road[c] != 0;
+        let lands = |c: usize| self.map.neighbors8(c).any(|n| self.map.road[n] != 0 && !over_water(&self.map, n) && self.map.center(n).distance(p) < 1.6);
+        self.map.disc(p, 2.8).iter().filter(|x| planked(&self.map, x.0)).filter_map(|&(c, d)| if d < 1.3 || d < 2.6 && road { Some(d) } else { lands(c).then_some(d + 1.0) }).min_by(f32::total_cmp)
     }
     /// Where on the line of a wall a gate is wanted: where a street leads out, the busiest first. For the rest of it everybody
     /// goes round, so no two stand close together.
@@ -173,7 +175,7 @@ impl World {
             let (a, b) = (way[(i + n - 1) % n], way[(i + 1) % n]);
             if !self.leads_out(middle, p, b.unwrap_or(p) - a.unwrap_or(p)) { return None; }
             // Whoever comes over a bridge wants to get in just there.
-            if let Some(d) = self.bridgehead(p) { return Some((BRIDGE + ((2.8 - d) * 100.0) as u32, i)); }
+            if let Some(d) = self.bridgehead(p) { return Some((BRIDGE + ((4.0 - d) * 100.0) as u32, i)); }
             // Not at the end of a stretch.
             if a.is_none() || b.is_none() { return None; }
             let c = self.map.cell(p);
@@ -446,6 +448,33 @@ impl World {
             if between(a, b.angle).abs() > 0.05 { b.angle = a; }
         }
         self.mind_gates(id, &parts);
+        self.end_walls(id);
+    }
+    /// A wall that goes no further, at a rock face or a river, ends in a tower and not in the open.
+    fn end_walls(&mut self, id: Id) {
+        let parts = self.parts(id);
+        let size = Kind::Tower.half();
+        let free = |p: &&Part| {
+            let near: Vec<Vec2> = parts.iter().filter(|q| q.id != p.id && p.gap(q) < 1.0).map(|q| q.at - p.at).collect();
+            let passes = near.iter().enumerate().any(|(i, a)| near[i + 1..].iter().any(|b| a.dot(*b) < 0.0));
+            let b = &self.buildings[p.id];
+            p.kind == Kind::Wall && !near.is_empty() && !passes && b.ready() && b.fire <= 0.0
+                // Nor while there are pieces to come, nor right beside another tower.
+                && !self.towns[id].ring.iter().any(|r| r.0.distance_squared(p.at) < 16.0)
+                && !parts.iter().any(|q| q.id != p.id && q.kind != Kind::Wall && q.at.distance(p.at) < 3.4)
+                && !over_water(&self.map, self.map.cell(p.at)) && self.off_rails(p.at, SIDING).is_none()
+                && !self.buildings.iter().any(|(_, o)| !is_wall(o.kind) && o.ruin == 0 && o.pos.distance(p.at) < o.kind.half() + size)
+        };
+        let ends: Vec<Id> = parts.iter().filter(free).map(|p| p.id).collect();
+        let mut built: Vec<Vec2> = vec![];
+        for old in ends {
+            let Some(b) = self.buildings.get(old) else { continue };
+            let (pos, angle, culture, epoch) = (b.pos, b.angle, b.culture, b.epoch);
+            if built.iter().any(|q| q.distance(pos) < 3.4) { continue; }
+            built.push(pos);
+            self.remove_building(old);
+            self.add_building(Kind::Tower, id, pos, angle, culture, epoch, 1.0);
+        }
     }
     /// Where a bridge has come to a wall a gate is broken into it, and one that opens onto the water is walled up.
     fn mind_gates(&mut self, id: Id, parts: &[Part]) {
@@ -518,6 +547,31 @@ mod tests {
         for x in 60..63 { let c = w.map.idx(x, 52).unwrap(); w.map.road[c] = 0; }
         w.tidy_walls(town);
         assert!(gates(&w).is_empty());
+    }
+    /// The bridge ends at a path along the bank, one step before the wall.
+    #[test]
+    fn a_gate_is_broken_where_the_road_from_the_bridge_ends() {
+        let (mut w, town) = land();
+        raise(&mut w, town);
+        for x in 59..70 { let c = w.map.idx(x, 50).unwrap(); w.map.road[c] = 2; }
+        w.tidy_walls(town);
+        assert!(matches!(gates(&w)[..], [y] if (49.5..51.6).contains(&y)), "{:?}", gates(&w));
+    }
+    #[test]
+    fn a_wall_ends_in_a_tower() {
+        let (mut w, town) = land();
+        raise(&mut w, town);
+        // A breach in the west, as at a rock face.
+        let gone: Vec<Id> = w.buildings.iter().filter(|(_, b)| b.pos.x < 42.0).map(|x| x.0).collect();
+        for b in gone { w.remove_building(b); }
+        let n = w.buildings.iter().filter(|(_, b)| is_wall(b.kind)).count();
+        w.tidy_walls(town);
+        let towers = |w: &World| w.buildings.iter().filter(|(_, b)| b.kind == Kind::Tower).map(|(i, b)| (i, b.pos.x)).collect::<Vec<_>>();
+        let first = towers(&w);
+        assert!(first.len() == 2 && first.iter().all(|t| t.1 < 43.2), "{first:?}");
+        assert_eq!(w.buildings.iter().filter(|(_, b)| is_wall(b.kind)).count(), n);
+        w.tidy_walls(town);
+        assert_eq!(first, towers(&w));
     }
     #[test]
     fn a_new_wall_has_its_gate_at_the_bridge() {

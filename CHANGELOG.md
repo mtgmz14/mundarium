@@ -2,11 +2,17 @@
 
 ## W przygotowaniu / In preparation
 
-- People no longer stand waist-deep in brooks: they take the bridge, or get wet feet at most. / Ludzie nie stoją już po pas w
-  potokach. Idą mostem, a jeśli brodzą, moczą najwyżej kostki.
-- Town gates lead onto land or onto a bridge, never into the river. Walls keep away from station platforms, and no lonely pieces
-  stand on hillsides. / Bramy prowadzą na ląd albo na most, nigdy do rzeki. Mury omijają perony, a na zboczach nie stoją samotne
-  kawałki.
+- People and animals keep out of the water: they walk along the bank and take the bridge, and doors open onto dry land. / Ludzie i
+  zwierzęta nie stoją już w wodzie. Chodzą brzegiem i mostem, a drzwi domów otwierają się na suchy ląd.
+- Town gates stand where the road from a bridge arrives, and far fewer of them open onto the river. Walls keep away from station
+  platforms and end in a tower. / Bramy stoją tam, gdzie dochodzi droga z mostu, i dużo rzadziej otwierają się na rzekę. Mury
+  omijają perony i kończą się wieżą.
+- Fields on ground that has become too steep are given up, and walls break there like houses. / Pola na zbyt stromym zboczu są
+  porzucane, a mury pękają na nim tak jak domy.
+- Repaired: two worlds of the same name overwrote each other's automatic saves. / Naprawione: dwa światy o tej samej nazwie
+  nadpisywały sobie automatyczne zapisy.
+- The observer says when raiders or an army are already inside a town. Names of towns no longer shine through panels. / Obserwator
+  mówi, kiedy najeźdźcy albo armia są już w osadzie. Nazwy osad nie prześwitują przez panele.
 - Raised land slides into slopes instead of growing into needles, and no forest hangs on a cliff. / Podniesiony ląd układa się w
   stoki zamiast iglic, a las nie wisi na urwisku.
 - Nights are darker, windows and street lamps are brighter. / Noce są ciemniejsze, a okna i latarnie jaśniejsze.

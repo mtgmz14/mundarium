@@ -138,7 +138,7 @@ impl World {
     /// A handful of people is no state. After a while they ask the neighbour whom they trust most to take them in.
     fn take_shelter(&mut self, id: Id) -> bool {
         let s = &self.states[id];
-        if s.people >= 12 || self.tick - s.founded < YEAR * 10 || !self.rng.chance(0.03) { return false; }
+        if s.people >= 20 || self.tick - s.founded < YEAR * 10 || !self.rng.chance(0.03) { return false; }
         let s = &self.states[id];
         let Some(home) = self.towns.get(s.capital).map(|t| t.pos) else { return false };
         let trust = |r: &Relation| -> Option<(Id, f32)> {

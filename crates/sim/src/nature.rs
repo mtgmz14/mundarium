@@ -12,7 +12,7 @@ use glam::{Vec2, vec2};
 /// Animals drink and wade no deeper than this.
 const KNEE: f32 = 0.22;
 /// Nor do they rest where the ground is wetter than this.
-const SOLE: f32 = 0.04;
+const SOLE: f32 = crate::path::DAMP;
 /// No tree takes root where the ground rises more than this from one cell to the next.
 pub(crate) const CRAG: f32 = 1.2;
 
@@ -585,16 +585,19 @@ impl World {
             if l > if self.map.rail[self.map.cell(a.pos)] != 0 { 0.04 } else { 0.25 } {
                 let v = a.kind.speed() * if a.run { 1.0 } else { 0.34 };
                 let dir = d / l;
-                // Up to the knees, and deeper when they flee. Whatever is in the deep already swims.
-                let here = self.map.depth(self.map.cell(a.pos));
-                let most = if here > if a.run { 0.55 } else { KNEE } { f32::INFINITY } else if a.run { 0.55 } else { KNEE };
+                // Dry-shod or over a bridge, and deeper only when they flee. What stands in the water wades out, and whatever is in
+                // the deep already swims.
+                let wet = |c: usize| if self.map.road[c] != 0 { 0.0 } else { self.map.depth(c) };
+                let here = wet(self.map.cell(a.pos));
+                let wade = if a.run { 0.55 } else if here > SOLE { KNEE } else { SOLE };
+                let most = if here > wade { f32::INFINITY } else { wade };
                 let mut way = None;
                 // Along the wall of a house, if one stands in the way.
                 for turn in [0.0f32, 0.8, -0.8, 1.6, -1.6] {
                     let k = if turn == 0.0 { dir } else { let (s, c) = (m::sin(turn), m::cos(turn)); vec2(dir.x * c - dir.y * s, dir.x * s + dir.y * c) };
                     let p = a.pos + k * v.min(l);
                     let c = self.map.cell(p);
-                    if !self.map.inside(p) || self.map.depth(c) > most { break; }
+                    if !self.map.inside(p) || wet(c) > most { break; }
                     if self.map.occ[c] == 0 { way = Some((p, k)); break; }
                 }
                 match way {
@@ -650,9 +653,10 @@ impl World {
             let away = (pos - self.beasts.at(w as usize).unwrap().pos).normalize_or(Vec2::X);
             let away = away + vec2(-away.y, away.x) * self.rng.range(-0.6, 0.6);
             // Along the bank rather than into the river, as long as there is a choice.
-            let run = [0.0f32, 0.8, -0.8, 1.5, -1.5].into_iter().map(|t| { let (s, c) = (m::sin(t), m::cos(t)); vec2(away.x * c - away.y * s, away.x * s + away.y * c) }).find(|&k| self.open_way(pos, pos + k * 4.0)).unwrap_or(away);
+            let run = [0.0f32, 0.8, -0.8, 1.5, -1.5, 2.1, -2.1].into_iter().map(|t| { let (s, c) = (m::sin(t), m::cos(t)); vec2(away.x * c - away.y * s, away.x * s + away.y * c) }).find(|&k| self.open_way(pos, pos + k * 4.0)).unwrap_or(away);
+            let to = self.flight(pos, pos + run * 11.0);
             let a = &mut self.beasts[id];
-            a.goal = pos + run * 11.0; a.run = true; a.until = self.tick + 28;
+            a.goal = to; a.run = true; a.until = self.tick + 28;
             return;
         }
         let g = self.map.grass[c];
@@ -698,7 +702,7 @@ impl World {
     /// that does looks for a way out that is not barred by a house. In front of water too deep for them they stop, and whatever
     /// has got into it swims to the nearest shore.
     fn pasture(&self, from: Vec2, p: Vec2) -> Vec2 {
-        let on = |p: Vec2| self.map.inside(p) && { let c = self.map.cell(p); self.map.rail[c] != 0 || self.map.depth(c) > SOLE };
+        let on = |p: Vec2| self.map.inside(p) && { let c = self.map.cell(p); self.map.rail[c] != 0 || self.map.road[c] == 0 && self.map.depth(c) > SOLE };
         let near = |at: Vec2, r: f32, swims: bool| {
             let free = |c: usize| self.map.rail[c] == 0 && self.map.occ[c] == 0 && self.map.depth(c) <= SOLE;
             self.map.disc(at, r).into_iter().filter(|x| free(x.0) && (swims || self.open_way(from, self.map.center(x.0)))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|x| self.map.center(x.0))
@@ -710,15 +714,23 @@ impl World {
         let mut bank = from;
         for i in 1..=n {
             let q = from.lerp(p, i as f32 / n as f32);
-            if !self.map.inside(q) || self.map.depth(self.map.cell(q)) > KNEE { return bank; }
+            if !self.map.inside(q) || { let c = self.map.cell(q); self.map.road[c] == 0 && self.map.depth(c) > SOLE } { return bank; }
             if !on(q) { bank = q; }
         }
         p
     }
+    /// Where a frightened animal ends up that runs there: at the bank, if it gets any distance before it, and otherwise it
+    /// splashes through.
+    pub(crate) fn flight(&self, from: Vec2, to: Vec2) -> Vec2 {
+        let bank = self.pasture(from, to);
+        if bank.distance(from) > 2.5 { bank } else { to }
+    }
     /// Whether an animal can walk there in a straight line.
     fn open_way(&self, a: Vec2, b: Vec2) -> bool {
-        let n = (a.distance(b) / 0.8).ceil().max(1.0) as i32;
-        (1..=n).all(|i| { let p = a.lerp(b, i as f32 / n as f32); self.map.inside(p) && { let c = self.map.cell(p); self.map.depth(c) <= KNEE && self.map.occ[c] == 0 } })
+        let n = (a.distance(b) / 0.5).ceil().max(1.0) as i32;
+        let wet = |c: usize| if self.map.road[c] != 0 { 0.0 } else { self.map.depth(c) };
+        let most = if wet(self.map.cell(a)) > SOLE { KNEE } else { SOLE };
+        (1..=n).all(|i| { let p = a.lerp(b, i as f32 / n as f32); self.map.inside(p) && { let c = self.map.cell(p); wet(c) <= most && self.map.occ[c] == 0 } })
     }
     fn part_herd(&mut self, pos: Vec2, herd: u32) -> bool {
         let mut best = (90.0, Vec2::ZERO);

@@ -75,6 +75,8 @@ pub struct Ui {
     grab: f32,
     tip: Option<Tip>, tip_for: u64, tip_age: f32,
     pub ticks: Vec<Tick>,
+    /// Where panels lie now, and where they lay in the last picture.
+    panels: Vec<Rect>, covers: Vec<Rect>,
 }
 impl Default for Ui { fn default() -> Self { Self::new() } }
 
@@ -85,7 +87,7 @@ pub const fn id(s: &str, n: u64) -> u64 {
 }
 
 impl Ui {
-    pub fn new() -> Ui { Ui { p: Paint::new(), size: vec2(1280.0, 720.0), k: 1.0, input: Input::default(), dt: 0.016, time: 0.0, hot: 0, next_hot: 0, active: 0, focus: 0, caret: 0, anim: HashMap::new(), scrolls: HashMap::new(), grab: 0.0, tip: None, tip_for: 0, tip_age: 0.0, ticks: vec![] } }
+    pub fn new() -> Ui { Ui { p: Paint::new(), size: vec2(1280.0, 720.0), k: 1.0, input: Input::default(), dt: 0.016, time: 0.0, hot: 0, next_hot: 0, active: 0, focus: 0, caret: 0, anim: HashMap::new(), scrolls: HashMap::new(), grab: 0.0, tip: None, tip_for: 0, tip_age: 0.0, ticks: vec![], panels: vec![], covers: vec![] } }
     #[inline] pub fn u(&self, v: f32) -> f32 { v * self.k }
     pub fn start(&mut self, size: Vec2, k: f32, dt: f32) {
         self.size = size; self.k = k; self.dt = dt; self.time += dt;
@@ -93,6 +95,7 @@ impl Ui {
         self.next_hot = 0;
         self.tip = None;
         self.p.start(size.x, size.y);
+        self.covers = std::mem::take(&mut self.panels);
         if self.input.pressed[0] && self.focus != 0 && self.hot != self.focus { self.focus = 0; }
     }
     pub fn finish(&mut self) {
@@ -153,7 +156,9 @@ impl Ui {
     pub fn text_width(&mut self, f: Face, size: f32, s: &str) -> f32 { let px = size * self.k; self.p.width(f, px, 0.0, s) }
 
     // Surfaces
-    pub fn panel(&mut self, r: Rect) { self.block(r); self.sheet(r, 0.94); }
+    pub fn panel(&mut self, r: Rect) { self.panels.push(r.cut(self.p.clip())); self.block(r); self.sheet(r, 0.94); }
+    /// Whether a good part of this lies below a panel. What is written on the world would shine through it.
+    pub fn covered(&self, r: Rect) -> bool { self.covers.iter().any(|c| { let o = c.cut(r); o.w * o.h > r.w * r.h * 0.25 }) }
     /// Dark glass with a brass rim.
     pub fn sheet(&mut self, r: Rect, a: f32) {
         let rad = self.u(7.0);

@@ -193,3 +193,22 @@ większości (mury na stokach). Chwalił cztery rozpoznawalne kultury, katastrof
 
 Poza dziesiątką: kalendarz cofał się po zmianie prędkości z 10× na 1× (D165). Zostają: mały z daleka grzyb atomowy i lej tornada,
 biała piana ze średniej odległości i susza, po której przez kilkanaście sekund nic nie widać.
+
+## Runda 8 (1 stycznia 2027, wersja po poprawkach z rundy 7)
+
+Nowy krytyk grał około 87 minut: trzy nowe światy, pięć gotowych, 12 minut obserwatora, 4K i małe okno. Potwierdził naprawę 11 z
+wcześniejszych uwag, między innymi iglic, peronów w wieżach, nocy i kalendarza. **Znalazł jeden poważny problem**: ludzie i zwierzęta
+nadal stoją w wodzie. Dlatego po tej rundzie potrzebna jest następna.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | Ludzie i zwierzęta w wodzie, także obok mostu i w nowym świecie | Naprawione od przyczyny: drzwi, cele, rogi ścieżek, wypas. Ludzi w wodzie jest 5–9 razy mniej, pilnuje tego nowy test (D168) |
+| 2 | średni | Mosty prowadzą w pełny mur, mury urywają się bez wieży | Brama staje tam, gdzie kończy się droga z mostu, a wolny koniec muru dostaje wieżę (D169). W starych światach część zostaje |
+| 3 | średni | Późny świat przestaje się rozwijać | Zostaje, zapisane w znanych wadach |
+| 4 | średni | Państwa po 13–18 osób | Szukają opieki poniżej dwudziestu osób (D170) |
+| 5 | średni | Pola i mury na stromym zboczu po „Podnieś ląd” | Pola są porzucane, mury pękają jak domy (D170) |
+| 6 | średni | Wojny źle się ogląda, podpis „Najeźdźcy w drodze” w środku osady | Podpis mówi teraz o plądrowaniu albo wkraczaniu do osady. Bitwy z góry nadal są małe |
+| 7 | średni | 10× nad całym kontynentem 30–57 kl./s, 4K bez karty 15–21 | Zostaje, zapisane w znanych wadach |
+| 8 | średni | Rozmyte strome skały bez karty graficznej | Zostaje: lepszy rysunek kosztowałby płynność |
+| 9 | drobny | Tornado i dzienny grzyb atomowy małe z daleka | Zostaje |
+| 10 | drobny | Etykiety pod panelami, otwarty panel po wczytaniu świata, autozapisy o tej samej nazwie, kwiaty w śniegu, szpary w moście | Wszystkie pięć naprawione (autozapisy: D171). Interfejs w oknie 480×300 nadal zajmuje połowę obrazu, poza trybem obserwatora |

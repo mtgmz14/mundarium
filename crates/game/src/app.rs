@@ -83,7 +83,7 @@ impl Drop for App {
     /// When the game breaks down, the world lives on in a thread of its own. It is saved before it goes.
     fn drop(&mut self) {
         if !std::thread::panicking() || !self.playing || self.waiting || !self.link.alive() { return; }
-        let job = SaveJob { path: self.store.auto_path(&self.name), name: self.name.clone(), auto: true, stamp: now(), thumb: (0, 0, vec![]) };
+        let job = SaveJob { path: self.store.auto_path(&self.name, self.stage.cfg.map.seed), name: self.name.clone(), auto: true, stamp: now(), thumb: (0, 0, vec![]) };
         while self.link.notes.try_recv().is_ok() {}
         self.link.send(Cmd::Save(Box::new(job)));
         let end = Instant::now() + std::time::Duration::from_secs(15);
@@ -630,7 +630,7 @@ impl App {
         }
         let Some(k) = self.keep.take() else { return };
         let stamp = now();
-        let path = match k { Keep::Manual => self.file.clone().unwrap_or_else(|| self.store.save_path(&self.name, stamp)), _ => self.store.auto_path(&self.name) };
+        let path = match k { Keep::Manual => self.file.clone().unwrap_or_else(|| self.store.save_path(&self.name, stamp)), _ => self.store.auto_path(&self.name, self.stage.cfg.map.seed) };
         self.link.send(Cmd::Save(Box::new(SaveJob { path, name: self.name.clone(), auto: k != Keep::Manual, stamp, thumb: thumbnail(&shot, 270, 152) })));
     }
     /// Tells what became of the last screenshot, once it is known.

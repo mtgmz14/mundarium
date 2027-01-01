@@ -474,6 +474,8 @@ impl Part {
                 let r = |j: u32| hash01(x as i32 * 7 + k, y as i32 * 5 - k, 40 + j);
                 let kind = if r(1) < 0.06 { 2 } else if r(1) < 0.13 && lush > 0.45 { 3 } else if r(1) < 0.17 && lush > 0.5 { 4 } else { (r(2) * 2.0) as usize };
                 if kind != 2 && lush < 0.12 { continue; }
+                // Nothing blooms in the snow, nor while the trees are bare.
+                if kind == 3 && (snow.bare() > 0.4 || snow.snow(g.map.celsius(c)) > 0.05) { continue; }
                 let p = vec2(x as f32 + r(3), y as f32 + r(4));
                 if g.water(p).1 > -0.02 || g.bare(p) { continue; }
                 let a = r(5) * std::f32::consts::TAU;

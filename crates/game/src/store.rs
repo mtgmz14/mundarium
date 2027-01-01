@@ -127,9 +127,10 @@ impl Store {
         let inside = path.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| self.root.join("saves").canonicalize().is_ok_and(|s| s == d));
         (inside && !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("auto-"))).then(|| path.to_path_buf())
     }
-    /// Automatic saves take turns in three places, so that the last one is never the only one.
-    pub fn auto_path(&self, name: &str) -> PathBuf {
-        let at = |i: usize| self.root.join("saves").join(format!("auto-{}-{i}.mun", slug(name)));
+    /// Automatic saves take turns in three places, so that the last one is never the only one. Two worlds may bear the same name,
+    /// and neither must take the places of the other.
+    pub fn auto_path(&self, name: &str, seed: u64) -> PathBuf {
+        let at = |i: usize| self.root.join("saves").join(format!("auto-{}-{seed:x}-{i}.mun", slug(name)));
         let age = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         (1..=3).map(at).min_by_key(age).unwrap()
     }
@@ -185,7 +186,7 @@ mod tests {
     #[test]
     fn worlds_from_elsewhere_get_a_place_of_their_own() {
         let s = temp("c");
-        let (mine, auto, other) = (s.save_path("Świat", 5), s.auto_path("Świat"), s.root.join("other.mun"));
+        let (mine, auto, other) = (s.save_path("Świat", 5), s.auto_path("Świat", 9), s.root.join("other.mun"));
         for p in [&mine, &auto, &other] { std::fs::write(p, "x").unwrap(); }
         assert_eq!(s.own(&mine), Some(mine.clone()));
         assert_eq!((s.own(&auto), s.own(&other), s.own(std::path::Path::new("nowhere/x.mun"))), (None, None, None));
@@ -195,9 +196,10 @@ mod tests {
     fn automatic_saves_rotate() {
         let s = temp("b");
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..7 { let p = s.auto_path("Żółty Świat!"); std::fs::write(&p, "x").unwrap(); seen.insert(p); std::thread::sleep(std::time::Duration::from_millis(15)); }
+        for _ in 0..7 { let p = s.auto_path("Żółty Świat!", 26); std::fs::write(&p, "x").unwrap(); seen.insert(p); std::thread::sleep(std::time::Duration::from_millis(15)); }
         assert_eq!(seen.len(), 3);
-        assert!(seen.iter().next().unwrap().ends_with("auto-zolty-swiat-1.mun"));
+        assert!(seen.iter().next().unwrap().ends_with("auto-zolty-swiat-1a-1.mun"));
+        assert!(!seen.contains(&s.auto_path("Żółty Świat!", 27)), "another world of this name");
         assert_eq!(s.saves().len(), 3, "broken files are listed, so that they can be removed");
         assert!(s.newest().is_none());
         std::fs::remove_dir_all(&s.root).unwrap();

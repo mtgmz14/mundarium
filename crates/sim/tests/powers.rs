@@ -124,10 +124,15 @@ fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_to
 }
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
-    // How many houses give way depends on where they happen to stand and what they are made of, so twelve towns are shaken.
-    let (mut all, mut gone, mut fresh, mut later, mut empty) = (0, 0, 0, 0, 0);
-    for seed in [5, 7, 9, 11, 13, 15, 16, 17, 19, 21, 23, 25] {
-        let (mut w, id, p) = settled(seed, 14);
+    // How many houses give way depends on where they happen to stand and what they are made of, so many towns are shaken.
+    let (mut all, mut gone, mut fresh, mut later, mut empty, mut towns) = (0, 0, 0, 0, 0, 0);
+    for seed in 5..33 {
+        let mut w = World::new(cfg(seed, 192));
+        run(&mut w, YEAR * 14);
+        let (id, p) = w.towns.iter().max_by_key(|(_, t)| t.buildings.len()).map(|(i, t)| (i, t.pos)).unwrap();
+        // Too small to say anything.
+        if w.towns[id].buildings.len() < 5 { continue; }
+        towns += 1;
         // Four pegs in the ground are no house yet.
         let houses: Vec<Id> = w.towns[id].buildings.iter().copied().filter(|&b| w.buildings[b].done > 0.3).collect();
         let n = houses.len();
@@ -153,7 +158,8 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
         // Where nobody is left nobody clears it away.
         if people == 0 { empty += 1; } else { later += still; }
     }
-    assert!(empty <= 2, "{empty} of twelve towns died out within eight years");
+    assert!(towns >= 24, "only {towns} towns are large enough");
+    assert!(empty * 6 <= towns, "{empty} of {towns} towns died out within eight years");
     assert!(gone * 5 >= all, "only {gone} of {all} buildings gave way");
     assert!(fresh * 4 >= gone && fresh >= 12 && later * 4 <= fresh, "{fresh} ruins of {gone} buildings, {later} eight years later");
 }
@@ -398,6 +404,28 @@ fn summers_are_warm_winters_are_cold_and_ash_chills_the_world() {
     assert!(w.season_heat() < heat - 5.0);
     run(&mut w, YEAR * 10);
     assert!(w.gloom < 0.55, "the sky clears slowly, for a whole generation: {}", w.gloom);
+}
+/// Whoever lets a mountain grow under a town finds no fields on its flanks a year later, and no wall that climbs them unharmed.
+#[test]
+fn nobody_ploughs_the_flank_of_a_new_mountain() {
+    let (mut before, mut lost) = (0, 0);
+    for seed in [3, 5, 8] {
+        let (mut w, _, _) = settled(seed, 90);
+        // Where most fields lie close together.
+        let p = w.fields.iter().map(|(_, f)| f.pos).max_by_key(|p| w.fields.iter().filter(|(_, f)| f.pos.distance(*p) < 9.0).count()).expect("no fields");
+        let steep = |w: &World, c: usize| w.map.slope(c) > 1.0;
+        let old: Vec<Id> = w.fields.iter().filter(|(_, f)| f.pos.distance(p) < 9.0).map(|x| x.0).collect();
+        before += old.len();
+        for _ in 0..110 { w.cast(Power::Raise, p, p, 2).unwrap(); run(&mut w, 1); }
+        run(&mut w, YEAR);
+        for (_, f) in w.fields.iter() {
+            let n = f.cells.iter().filter(|&&c| steep(&w, c as usize)).count();
+            assert!(n * 3 <= f.cells.len(), "world {seed}: {n} of {} cells of a field hang on a slope", f.cells.len());
+        }
+        lost += old.iter().filter(|&&f| !w.fields.has(f)).count();
+    }
+    println!("{lost} of {before} fields were given up");
+    assert!(before >= 6 && lost * 3 > before, "{lost} of {before} fields were given up");
 }
 #[test]
 fn radiation_can_be_cleansed() {

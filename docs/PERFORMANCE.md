@@ -320,7 +320,18 @@ Beta 6, lata 126–882 ([zadanie](https://github.com/mtgmz14/mundarium/actions/r
 | najdłuższe klatki | 426–470 ms |
 
 Większość przyrostu to zapamiętane kolory rzeczy, które dawno zniknęły z kadru (+12 MB na godzinę, chwilami 201 MB). Poprawka
-jest opisana w D156. Resztę sprawdza długi test następnej wersji.
+jest opisana w D156.
+
+Beta 7, lata 125–889 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/53078601316)), już bez wycieku:
+
+| | |
+|---|---|
+| czas pomiaru | 296,6 minuty, wyjście bez błędu |
+| mieszkańcy | od 6822 do 10 939 |
+| klatki na sekundę | średnio 59,9; najgorsza dwudziesta część 59,6, najgorsze 10 s 55,8 |
+| 99 % klatek | do 18,4 ms |
+| pamięć, godzina po godzinie | 448, 463, 464, 465, 463 MB, najwyżej 518 MB; trend +2,6 MB na godzinę, prawie cały z pierwszej godziny |
+| najdłuższe klatki | 579–603 ms |
 
 ## Symulacja: szukanie drogi
 Seed 21, mapa 384, profil `release`, obok działała seria innych światów. Podział czasu mierzy cecha `laps` (wynik symulacji jest z nią identyczny: ten sam skrót `54e33107c82a7d50`).

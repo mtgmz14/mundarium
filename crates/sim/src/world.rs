@@ -3,7 +3,7 @@ use crate::chronicle::*;
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{FORD, Pather, SWUM, Way, label_land};
+use crate::path::{DAMP, FORD, Pather, SWUM, Way, label_land};
 use crate::util::*;
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -387,7 +387,9 @@ impl World {
             self.flee(id, from, ticks);
         }
         for (s, _) in self.herd.near(from, r) {
-            if let Some(a) = self.beasts.at_mut(s as usize) { let d = (a.pos - from).normalize_or(Vec2::X); a.goal = a.pos + d * 12.0; a.run = true; a.until = self.tick + ticks; }
+            let Some(at) = self.beasts.at(s as usize).map(|a| a.pos) else { continue };
+            let to = self.flight(at, at + (at - from).normalize_or(Vec2::X) * 12.0);
+            if let Some(a) = self.beasts.at_mut(s as usize) { a.goal = to; a.run = true; a.until = self.tick + ticks; }
         }
     }
     pub fn flee(&mut self, id: Id, from: Vec2, ticks: u64) {
@@ -550,11 +552,14 @@ impl World {
     /// A house whose ground has slipped or been pushed up from below gives way, and so does a landing stage left high and dry.
     pub(crate) fn undermine(&mut self, id: Id, amount: f32, steep: f32) {
         let Some(b) = self.buildings.get(id) else { return };
-        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Wall | Kind::Tower | Kind::Gate | Kind::Mine => true, k => self.relief(k, b.pos) < steep };
+        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Mine => true, Kind::Wall | Kind::Tower | Kind::Gate => self.map.pitch(self.map.cell(b.pos)) < steep, k => self.relief(k, b.pos) < steep };
         if stands { return; }
+        let (pos, razed) = (b.pos, self.razed);
         let was = self.peril.replace(Peril::Quake);
         self.damage(id, amount);
         self.peril = was;
+        // No earthquake counts what comes down when it is over, or when a god moves the land.
+        if was.is_none() && self.razed > razed { self.lose(Peril::Quake, pos, 0, 1); }
     }
     /// Damages a building; at zero it collapses with dust and debris. Its ruins lie there until somebody needs the ground or
     /// clears it, but what was hit far harder than it could bear is gone without a trace.
@@ -605,12 +610,15 @@ impl World {
     }
     /// Spot in front of the entrance. Where a neighbour or the water has come too close, people go in at the side.
     pub fn door(&self, id: Id) -> Option<Vec2> {
-        use std::f32::consts::{FRAC_PI_2, PI};
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
         let b = self.buildings.get(id)?;
         // A landing stage faces the water and a station the rails; builders and porters come from behind.
         let (far, front) = (b.kind.half() + 0.75, if matches!(b.kind, Kind::Dock | Kind::Station) { b.angle + PI } else { b.angle });
-        let free = |p: &Vec2| self.map.inside(*p) && { let c = self.map.cell(*p); (self.map.occ[c] == 0 || self.map.occ[c] == id.slot() as u32) && self.map.rail[c] == 0 && self.map.depth(c) < 0.3 };
-        Some([0.0, FRAC_PI_2, -FRAC_PI_2, PI].into_iter().map(|a| b.pos + vec2(m::cos(front + a), m::sin(front + a)) * far).find(free).unwrap_or(b.pos))
+        let free = |p: &Vec2, most: f32| self.map.inside(*p) && { let c = self.map.cell(*p); (self.map.occ[c] == 0 || self.map.occ[c] == id.slot() as u32) && self.map.rail[c] == 0 && (self.map.depth(c) <= most || self.map.road[c] != 0) };
+        let at = |a: f32| b.pos + vec2(m::cos(front + a), m::sin(front + a)) * far;
+        const SIDES: [f32; 8] = [0.0, FRAC_PI_2, -FRAC_PI_2, PI, FRAC_PI_4, -FRAC_PI_4, 3.0 * FRAC_PI_4, -3.0 * FRAC_PI_4];
+        // A house by a brook is entered from the dry side, even if that is not its front.
+        Some(SIDES.into_iter().map(at).find(|p| free(p, DAMP)).or_else(|| SIDES.into_iter().take(4).map(at).find(|p| free(p, 0.3))).unwrap_or(b.pos))
     }
 
     /// Fingerprint of everything that matters for the future.

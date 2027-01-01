@@ -332,9 +332,13 @@ impl Director {
         for p in f.parties.iter().filter(|p| gathered(p)) {
             let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();
             let n = folk(p.n as u64);
+            // They have arrived once they stand between the houses of somebody else.
+            let inside = f.towns.iter().any(|t| t.state != p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 0.9);
             let (icon, title, w) = match p.errand {
                 _ if p.fighting => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 58.0 + p.n as f32 * 0.5),
+                Errand::Conquer if p.ready && inside => (Icon::Swords, t("Armia wkracza do osady", "An army enters the town"), 40.0 + p.n as f32 * 0.4),
                 Errand::Conquer if p.ready => (Icon::Swords, t("Armia w marszu", "An army on the march"), 34.0 + p.n as f32 * 0.4),
+                Errand::Raid if p.ready && inside => (Icon::Beast, t("Najeźdźcy plądrują osadę", "Raiders plunder the town"), 38.0),
                 Errand::Raid if p.ready => (Icon::Beast, t("Najeźdźcy w drodze", "Raiders on their way"), 30.0),
                 Errand::Settle if p.ready => (Icon::Town, t("Osadnicy szukają nowego domu", "Settlers look for a new home"), 32.0),
                 Errand::Refuge => (Icon::People, t("Uchodźcy szukają schronienia", "Refugees seek shelter"), 34.0),

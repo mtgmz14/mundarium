@@ -17,6 +17,9 @@ const PLAN: u64 = 40;
 pub(crate) const KEEP: [f32; GOODS] = [9.0, 0.9, 0.6, 0.35, 0.40, 0.45];
 const VALUE: [f32; GOODS] = [1.0, 1.4, 1.6, 2.4, 5.0, 5.5];
 
+/// The steepest ground that anybody has ever made a field of.
+const TERRACE: f32 = 0.95;
+
 impl World {
     pub(crate) fn town_step(&mut self) {
         for s in 1..self.fields.slots() { if (self.tick + s as u64) % 20 == 0 && let Some(id) = self.fields.id_at(s) { self.grow_field(id); } }
@@ -374,7 +377,9 @@ impl World {
 
     fn grow_field(&mut self, id: Id) {
         let f = &self.fields[id];
-        if f.cells.is_empty() || !self.towns.has(f.town) { self.leave_field(id); return; }
+        // Nobody ploughs a slope from which the soil would slide, if the land has risen or sunk since.
+        let steep = f.cells.iter().filter(|&&c| self.map.slope(c as usize) > TERRACE + 0.04).count();
+        if f.cells.is_empty() || steep * 3 > f.cells.len() || !self.towns.has(f.town) { self.leave_field(id); return; }
         if !f.sown { return; }
         let c = f.cells[0] as usize;
         let t = self.celsius_now(c);
@@ -440,7 +445,7 @@ impl World {
         let t = &self.towns[id];
         let (pos, r, slot, yrven, epoch) = (t.pos, t.radius, id.slot() as u16, t.culture == Culture::Yrven, t.epoch);
         // Mountain folk lay their fields in terraces. Others learn it when the good land runs out.
-        let steep = if t.culture == Culture::Skarn { 0.95 } else { 0.62 + 0.06 * epoch as f32 };
+        let steep = if t.culture == Culture::Skarn { TERRACE } else { 0.62 + 0.06 * epoch as f32 };
         let mut best = (0.10, 0usize);
         for _ in 0..26 {
             let a = self.rng.f() * std::f32::consts::TAU;

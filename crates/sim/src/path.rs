@@ -50,7 +50,7 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.
-        if deep > DAMP { k += if way == Way::Build { 2.2 } else { 8.0 + deep * 14.0 }; }
+        if deep > DAMP { k += if way == Way::Build { 2.2 } else { 14.0 + deep * 24.0 }; }
         k += match map.biome(c) { Biome::Swamp => 0.9, Biome::Snow => 0.7, Biome::Rock => 0.6, Biome::Desert | Biome::Beach => 0.2, _ => 0.0 };
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;
@@ -117,7 +117,7 @@ impl Pather {
             if seen > limit || f > most { return None; }
             let (x, y) = map.xy(c);
             if x == 0 || y == 0 || x as usize == map.w - 1 || y as usize == map.h - 1 { continue; }
-            let (mut open, mut slow) = (0, 0);
+            let (mut open, mut slow, mut soaked) = (0, 0, 0);
             for (k, &o) in off.iter().enumerate() {
                 let i = (c as isize + o) as usize;
                 // Nobody squeezes through between two cells of deep water, but a bridge leads across the corner.
@@ -130,7 +130,7 @@ impl Pather {
                     self.node[i] = to;
                 }
                 if to.cost == BLOCKED { continue; }
-                if k < 4 { open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; }
+                if k < 4 { open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; soaked |= ((to.cost > 8.0 && map.road[i] == 0 && map.depth(i) > DAMP) as u32) << k; }
                 let rise = to.level - here.level;
                 let steep = rise.abs();
                 if way == Way::Rail {
@@ -153,6 +153,8 @@ impl Pather {
                 let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 10.0) * long;
                 // Between two houses, or across a brook that runs aslant, a step over the corner is no better than one through them.
                 if k >= 4 && slow & SIDES[k] == SIDES[k] && way != Way::Build && !planks_join(map, c, i) { g += 9.0; }
+                // Nobody cuts a corner that lies under water, unless planks lead over it.
+                else if k >= 4 && soaked & SIDES[k] != 0 && matches!(way, Way::Foot | Way::Swim) && !(planks_join(map, c, i) && (over_water(map, c) || over_water(map, i))) { g += 5.0; }
                 // Nobody loads a boat to get over a river beside a bridge.
                 if way == Way::Sail && map.road[i] == 0 && map.depth(i) > FORD && (map.road[c] != 0 || map.depth(c) <= FORD) { g += 10.0; }
                 // A bridge is worth a long way round, and it runs straight from one bank to the other.
@@ -208,6 +210,19 @@ mod tests {
         assert!(p.find(&m, 24 * 4 + 2, 24 * 4 + 20, Way::Sail, 10_000).is_some());
         let l = label_land(&m);
         assert_ne!(l[24 * 4 + 2], l[24 * 4 + 20]);
+    }
+    /// Two dry cells that touch at a corner, with a pond in the third: the way leads round by the fourth, whether there is a road
+    /// or not.
+    #[test]
+    fn nobody_cuts_a_wet_corner() {
+        for road in [0, 3] {
+            let mut m = flat(16);
+            let (a, b, pond, dry) = (5 * 16 + 5, 6 * 16 + 6, 5 * 16 + 6, 6 * 16 + 5);
+            (m.height[pond], m.water[pond]) = (0.7, 1.0);
+            (m.road[a], m.road[b]) = (road, road);
+            let p = Pather::default().find(&m, a, b, Way::Foot, 1000).expect("path");
+            assert!(p.iter().any(|&c| c as usize == dry) && !p.iter().any(|&c| c as usize == pond), "road {road}: {p:?}");
+        }
     }
     /// A bridge that runs aslant over a deep river touches itself only at the corners. It bears people all the same, and joins
     /// what lies on both sides.

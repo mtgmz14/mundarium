@@ -327,6 +327,7 @@ pub fn lay(s: &Span, lib: &Library, list: &mut Vec<(usize, Inst)>) {
 /// Lengths of deck that there are, and of how many boards each is made. In between they are stretched a little.
 pub const LENGTHS: [(f32, usize); 4] = [(0.2, 1), (0.6, 3), (1.0, 5), (std::f32::consts::SQRT_2, 7)];
 const RAIL: f32 = 0.32;
+const MORTAR: (u32, u8) = (0x625d54, mat::STONE);
 /// Ramps are one unit long, whatever they are stretched to. So many rows of slabs lie on one that is meant to be so long.
 pub const RAMPS: [(f32, usize); 4] = [(0.32, 1), (0.64, 2), (1.2, 4), (2.2, 7)];
 
@@ -341,6 +342,8 @@ pub fn deck(k: usize, iron: bool) -> Mesh {
     let (l, n) = LENGTHS[k];
     let (w, s) = (l / n as f32, stuff(iron));
     mesh(|b| {
+        // Slabs lie in mortar; only between boards one sees the water.
+        if iron { b.col(MORTAR).boxy(vec3(0.0, 0.055, 0.0), vec3(l, TOP - 0.055 - 0.008, HALF * 2.0 - 0.02)); }
         for i in 0..n { b.col(s.boards[i % 2]).boxy(vec3((i as f32 + 0.5) * w - l * 0.5, 0.07, 0.0), vec3(w * if iron { 0.97 } else { 0.9 }, TOP - 0.07, HALF * 2.0)); }
         for z in [1.0f32, -1.0] {
             b.col(s.beam).boxy(vec3(0.0, 0.0, z * 0.32), vec3(l, 0.07, 0.08));
@@ -401,6 +404,7 @@ pub fn pile(what: Joint, iron: bool) -> Mesh {
                 // Boards that spread from the inner corner.
                 let rim: Vec<Vec2> = vec![edge[0], edge[0].lerp(edge[1], 0.5), edge[1], edge[1].lerp(edge[2], 0.5), edge[2]];
                 let up = |p: Vec2, y: f32| vec3(p.x, y, p.y);
+                if iron { for r in rim.windows(2) { b.col(MORTAR).tri(up(inner, TOP - 0.008), up(r[1] * 0.985, TOP - 0.008), up(r[0] * 0.985, TOP - 0.008)); } }
                 for (i, r) in rim.windows(2).enumerate() {
                     let gap = (r[0] - r[1]).normalize_or(Vec2::X) * 0.012;
                     let (p, q) = (r[0] - gap, r[1] + gap);

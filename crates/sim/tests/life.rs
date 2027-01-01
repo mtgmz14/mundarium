@@ -228,6 +228,36 @@ fn nobody_stands_on_a_shoal_for_years() {
     println!("{stood} people swam ashore");
     assert!(stood >= 6, "only {stood} people to look at");
 }
+/// Towns lie by rivers, and yet hardly anybody is ever seen in the water: they live, work and meet on dry ground and cross by the
+/// bridge. Neither do cattle and game stand in it. Boats and planks do not count, nor does whoever steps over a brook now and
+/// then.
+#[test]
+fn people_and_animals_keep_their_feet_dry() {
+    let (mut all, mut wet, mut beasts, mut soaked) = (0u64, 0u64, 0u64, 0u64);
+    for (seed, shape) in [(16, Shape::Continent), (33, Shape::Archipelago), (21, Shape::Highlands)] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, tribes: [2; 4], disasters: 0, ..Default::default() });
+        run(&mut w, 70);
+        for t in 0..3 * YEAR {
+            w.tick();
+            w.fx.clear();
+            if t % 10 != 0 { continue; }
+            let m = &w.map;
+            let planks = |p: Vec2| { let c = m.cell(p); m.road[c] != 0 || m.neighbors8(c).any(|n| m.road[n] != 0 && m.depth(n) > 0.0 && m.center(n).distance(p) < 0.95) };
+            let in_water = |p: Vec2| m.depth(m.cell(p)) > 0.02 && !planks(p);
+            for (_, p) in w.people.iter().filter(|(_, p)| !p.inside) {
+                all += 1;
+                let boat = p.act == Act::Sail || p.act == Act::Fish && m.depth(m.cell(p.pos)) > 0.6;
+                wet += (!boat && in_water(p.pos)) as u64;
+            }
+            for (_, b) in w.beasts.iter() { beasts += 1; soaked += in_water(b.pos) as u64; }
+        }
+    }
+    let (people, animals) = (wet as f64 * 100.0 / all as f64, soaked as f64 * 100.0 / beasts as f64);
+    println!("{wet} of {all} people ({people:.3} %) and {soaked} of {beasts} animals ({animals:.3} %) in the water");
+    assert!(all > 100_000 && beasts > 20_000, "too few to judge: {all} and {beasts}");
+    assert!(people < 0.15, "{people:.3} % of the people are in the water");
+    assert!(animals < 0.15, "{animals:.3} % of the animals are in the water");
+}
 /// Those who sail put to sea together and land together. Nobody swims after the ships, and nobody turns back into the sea
 /// for a path begun on the other shore.
 #[test]
