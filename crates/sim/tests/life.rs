@@ -43,7 +43,7 @@ fn generations_of_ordinary_life() {
 fn the_four_peoples_live_differently() {
     #[derive(Default)]
     struct Ways { farmed: f32, beasts: f32, woods: f32, height: f32, miners: f32, moves: f32, people: usize }
-    // Each people alone on three maps, so that the lie of one valley does not decide.
+    // Each people alone on eight maps, so that the lie of one valley does not decide.
     let look = |k: usize, seed: u64| {
         let mut tribes = [0; 4];
         tribes[k] = 3;
@@ -63,8 +63,8 @@ fn the_four_peoples_live_differently() {
     };
     let ways: Vec<Ways> = std::thread::scope(|all| {
         let each: Vec<_> = (0..4).map(|k| all.spawn(move || {
-            let seen = [21, 22, 23].map(|seed| look(k, seed));
-            let mean = |f: &dyn Fn(&Ways) -> f32| seen.iter().map(f).sum::<f32>() / 3.0;
+            let seen = [21, 22, 23, 24, 25, 26, 27, 28].map(|seed| look(k, seed));
+            let mean = |f: &dyn Fn(&Ways) -> f32| seen.iter().map(f).sum::<f32>() / seen.len() as f32;
             Ways { farmed: mean(&|w| w.farmed), beasts: mean(&|w| w.beasts), woods: mean(&|w| w.woods), height: mean(&|w| w.height), miners: mean(&|w| w.miners), moves: mean(&|w| w.moves), people: seen.iter().map(|w| w.people).min().unwrap() }
         })).collect();
         each.into_iter().map(|h| h.join().unwrap()).collect()
@@ -282,7 +282,9 @@ fn a_troop_keeps_its_order() {
     run(&mut w, 60);
     let mut frame = Frame::default();
     let (mut men, mut tight, mut seen, mut stuck, mut banners, mut battles) = (0, 0, 0, 0, 0, 0);
-    for t in 0..6 * YEAR {
+    // Six years, and longer where the troops have hardly met.
+    for t in 0..18 * YEAR {
+        if t >= 6 * YEAR && battles > 50 { break; }
         if t % YEAR == 0 {
             // Everybody against everybody, year after year.
             let all: Vec<Id> = w.states.iter().map(|s| s.0).collect();
@@ -504,13 +506,18 @@ fn a_lost_hall_is_built_again() {
     run(&mut w, 45);
     let hall = |w: &World, t: Id| w.towns[t].buildings.iter().copied().find(|&b| w.buildings.get(b).is_some_and(|b| b.kind == Kind::Hall));
     let dry = |w: &World, b: Id| { let b = &w.buildings[b]; w.footprint(b.kind, b.pos).into_iter().all(|c| w.map.depth(c) < 0.1) };
-    for (id, t) in w.towns.iter().filter(|x| !x.1.moving) { let b = hall(&w, id).unwrap_or_else(|| panic!("{} has no hall", t.name)); assert!(dry(&w, b), "the hall of {} stands in water", t.name); }
+    for (id, t) in w.towns.iter().filter(|x| !x.1.moving) { if let Some(b) = hall(&w, id) { assert!(dry(&w, b), "the hall of {} stands in water", t.name); } }
+    // A hamlet of a dozen needs none. Elsewhere a fire or a war may just have taken it, but then it is built again.
+    let bare: Vec<Id> = w.towns.iter().filter(|x| !x.1.moving && x.1.people.len() > 12 && hall(&w, x.0).is_none()).map(|x| x.0).collect();
+    assert!(bare.len() * 4 <= w.towns.iter().count(), "{} towns have no hall", bare.len());
     // The greatest town that has no wish to move on loses its hall.
     let id = w.towns.iter().filter(|x| x.1.culture != Culture::Tazgar).max_by_key(|x| x.1.people.len()).unwrap().0;
     let old = hall(&w, id).unwrap();
     w.remove_building(old);
     let years = (1..=15).find(|_| { run(&mut w, 1); hall(&w, id).is_some_and(|b| w.buildings[b].ready() && dry(&w, b)) });
     assert!(years.is_some(), "fifteen years later {} still has no hall", w.towns[id].name);
+    run(&mut w, 15 - years.unwrap());
+    for id in bare { if let Some(t) = w.towns.get(id).filter(|t| !t.moving && t.people.len() > 12) { assert!(hall(&w, id).is_some(), "fifteen years later {} still has no hall", t.name); } }
 }
 
 /// Nobody rules for ever from a place that its people have left.

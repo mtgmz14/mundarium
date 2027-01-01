@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 /// Most that a bed rises from one point to the next.
 pub const GRADE: f32 = 0.17;
+/// The same with the little that is left over when a bed is smoothed.
+fn gentle(rise: f32) -> bool { rise.abs() < GRADE + 0.015 }
 /// Most that the ground is dug away or heaped up. Where more is missing, the rails run on piers.
 const DIG: f32 = 0.85;
 /// Piers are at most this high, hold in water of this depth, and so many cells of water may follow each other.
@@ -452,7 +454,7 @@ impl World {
             }
             if !steep { break; }
         }
-        let fine = (old.len()..n).all(|i| (-DIG - 0.01..HIGH).contains(&(bed[i] - ground[i].0)) && (i == 0 || (bed[i] - bed[i - 1]).abs() < GRADE * 1.3));
+        let fine = (old.len()..n).all(|i| (-DIG - 0.01..HIGH).contains(&(bed[i] - ground[i].0)) && (i == 0 || gentle(bed[i] - bed[i - 1])));
         fine.then_some(bed)
     }
     /// How deep one may dig here before the water that is near runs in.
@@ -828,7 +830,9 @@ impl World {
             let mut bed = self.grade(&course, &l.bed[..=a], course.len())?;
             let (last, off) = (bed.len() - 1, l.bed[b] - bed[bed.len() - 1]);
             if off.abs() > GRADE * 6.0 { return None; }
-            for j in 0..12.min(last - a) { bed[last - j] += off * (1.0 - j as f32 / 12.0); }
+            let long = (last - a).min(36);
+            for j in 0..long { bed[last - j] += off * (1.0 - j as f32 / long as f32); }
+            if !bed[a..].windows(2).all(|b| gentle(b[1] - b[0])) { return None; }
             Some((way, bed))
         });
         let Some((way, bed)) = found else {

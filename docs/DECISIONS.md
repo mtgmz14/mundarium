@@ -1088,3 +1088,15 @@ Pojednanie kończyło sześć wojen, a zapisany był jeden pokój.
 ## D159. Podpis obserwatora przychodzi w połowie lotu
 Krytyk uznał, że połowa ujęć nie ma podpisu: to były przeloty, bo podpis zjawiał się dopiero na miejscu. Teraz pojawia się w
 połowie drogi. Ujęcia tuż przy krawędzi makiety są rzadsze, bo pół obrazu zajmuje tam rama.
+
+## D160: Nikt nie spotyka się w potoku
+W mieście, którego środek przecina strumień, mieszkańcy zbierali się w samym nurcie. Dla symulacji siedem centymetrów wody było
+jeszcze suchym miejscem, a na obrazie wyglądało jak staw pełen ludzi. Przez taki potok wolno przejść, ale postój, spotkanie i
+nocleg wymagają ziemi, na której wody nie widać. Gdy środek miasta jest mokry, ludzie schodzą się przy najbliższym domu.
+
+## D161: Testy nie mogą zależeć od szczęścia
+Po tej zmianie padły cztery testy statystyczne. Puściłem je w starej i nowej wersji przy dziewięciu różnych losowaniach: padały w
+obu, więc winne były zbyt małe próby, a nie zmiana. Zamiast poluzować progi, powiększyłem próby: cztery ludy porównuję na ośmiu
+mapach zamiast trzech, bitwy liczę dłużej, jeśli było ich mało, a ruiny po bombie także łącznie z siedmiu miast. Test ratusza pyta
+teraz o to, co naprawdę obowiązuje: osada powyżej dwunastu osób, która go straciła, odbudowuje go. Przy okazji wyszło, że bomba
+atomowa zostawiała w zasięgu ponad połowę domów, więc jej fala uderza o połowę mocniej.

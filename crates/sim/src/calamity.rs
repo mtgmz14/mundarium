@@ -464,7 +464,7 @@ impl World {
             for (b, d, e) in hit {
                 let k = self.rng.range(0.7, 1.3);
                 let c = self.map.cell(self.buildings[b].pos);
-                self.damage(b, if atom { 2.9 } else { 1.75 } * r2(d) * SHAKY[e as usize & 7] * k);
+                self.damage(b, if atom { 4.4 } else { 1.75 } * r2(d) * SHAKY[e as usize & 7] * k);
                 if self.rng.chance(r2(d) * 0.6) { self.ignite(c, 1.2); }
             }
             for (s, d) in self.crowd.near(pos, f) {

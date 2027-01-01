@@ -3,7 +3,7 @@ use crate::chronicle::{Fact, Fate, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
-use crate::path::{FORD, SHALLOW};
+use crate::path::{DAMP, FORD, SHALLOW};
 use crate::util::*;
 use crate::world::{Plague, World};
 use glam::{Vec2, vec2};
@@ -491,7 +491,8 @@ impl World {
     /// where one can stand in safety, or, if there is no such house left, on the nearest good ground outside.
     pub fn square(&self, town: Id) -> Vec2 {
         let t = &self.towns[town];
-        let safe = |p: Vec2| self.bearable(p);
+        // A brook over the ankles can be crossed, but nobody holds a market in it.
+        let safe = |p: Vec2| self.bearable(p) && self.map.depth(self.map.cell(p)) < DAMP;
         if safe(t.pos) { return t.pos; }
         let homely = |b: &&Building| b.ready() && !matches!(b.kind, Kind::Wall | Kind::Tower | Kind::Gate | Kind::Dock | Kind::Mine) && safe(b.pos);
         let house = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(homely).map(|b| b.pos).min_by(|a, b| a.distance_squared(t.pos).total_cmp(&b.distance_squared(t.pos)));
@@ -511,7 +512,7 @@ impl World {
     }
     /// The closest place to `p` where one can stand without wet feet or falling ill. Far out in the water there is none: then `or`.
     pub fn dry(&self, p: Vec2, or: Vec2) -> usize {
-        let good = |c: usize| self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < 0.08 || self.map.road[c] != 0);
+        let good = |c: usize| self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.map.rad[c] < POISONED && (self.map.depth(c) < DAMP || self.map.road[c] != 0);
         if !self.map.inside(p) { return self.map.cell(or); }
         let c = self.map.cell(p);
         if good(c) { return c; }

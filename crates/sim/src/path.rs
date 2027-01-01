@@ -11,6 +11,8 @@ const BLOCKED: f32 = f32::INFINITY;
 pub const FORD: f32 = 0.6;
 /// A road through deeper water than this needs a bridge: further up than the knee nobody wades every day.
 pub const SHALLOW: f32 = 0.15;
+/// Where the ground lies under more water than this nobody stands about, meets others or lies down.
+pub const DAMP: f32 = 0.02;
 /// Cells of deep water that somebody swims through who has no other way home.
 pub const SWUM: usize = 14;
 /// Nobody lays a road up anything steeper, in height per cell.

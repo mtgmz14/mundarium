@@ -177,7 +177,7 @@ fn a_fire_that_goes_out_has_a_reason() {
 #[test]
 fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     let (mut idle, mut all) = (0, 0);
-    let (mut stood, mut left, mut towns) = (0, 0, 0);
+    let (mut stood, mut left, mut whole, mut towns) = (0, 0, 0, 0);
     for seed in [16, 21, 9, 11, 13, 15, 17] {
         let (mut w, id, p) = settled(seed, 70);
         // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
@@ -191,12 +191,12 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         w.cast(Power::Atom, p, p, 0).unwrap();
         run(&mut w, 200);
         let ruins = near(&w, 15.0) - before;
-        println!("{houses} buildings, {ruins} ruins, {} people left", w.towns.get(id).map_or(0, |t| t.people.len()));
+        println!("{houses} buildings, {ruins} ruins, {} whole, {} people left", stand(&w), w.towns.get(id).map_or(0, |t| t.people.len()));
         assert!(stand(&w) * 3 <= houses * 2, "{} of {houses} buildings still stand", stand(&w));
         // How many it is in one town is a matter of luck: of twenty-four towns every second house lay in ruins, but in one
         // of them only every seventh. So there must be some everywhere, and many in all of them together.
         assert!(ruins * 8 >= houses && ruins >= 5, "{ruins} ruins of {houses} buildings");
-        (stood, left) = (stood + houses, left + ruins);
+        (stood, left, whole) = (stood + houses, left + ruins, whole + stand(&w));
         assert!(w.buildings.iter().any(|(_, b)| b.ruin > 0 && b.hp < 0.2), "and some are burnt");
         // A ruin belongs to nobody and leaves its ground free, and nothing stands where the ground itself has gone.
         for (i, b) in w.buildings.iter().filter(|(_, b)| b.ruin > 0 && b.pos.distance(p) < 15.0) {
@@ -211,6 +211,8 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
         }
         println!("{idle} of {all} idle in the crater so far");
     }
+    println!("TOTAL {whole} whole and {left} ruins of {stood} in {towns} towns");
+    assert!(whole * 5 <= stood * 3, "{whole} of {stood} buildings still stand");
     assert!(towns >= 5 && left * 3 >= stood, "{left} ruins of {stood} buildings in {towns} towns");
     assert!(all > 500 && idle * 200 < all, "{idle} of {all}");
 }

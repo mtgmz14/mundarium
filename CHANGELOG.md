@@ -32,6 +32,8 @@
   gęsta i groźna, a sterowiec, który spadnie między domy, podpala je.
 - A state of a handful of people asks a neighbour to take it in, and allies go home when the war they joined is over. / Państwo, w
   którym zostało kilka osób, przyłącza się do sąsiada, a sojusznicy wracają do domu razem z końcem wojny.
+- Nobody gathers in the brook that runs through a town any more, and the atomic bomb flattens what it should. / Nikt nie zbiera się
+  już w potoku płynącym przez miasto, a bomba atomowa burzy tyle, ile powinna.
 - The observer says where it is going while it is still on the way. / Obserwator mówi, dokąd leci, zanim tam dotrze.
 
 ## 0.9.0-beta.6
