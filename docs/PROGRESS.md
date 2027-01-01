@@ -1,14 +1,14 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.6. Runda krytyki 6 znalazła trzy poważne problemy: pociągi w murach,
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 6 znalazła trzy poważne problemy: pociągi w murach,
 mosty bez brzegów i mury na stokach. Są naprawione razem z resztą uwag (`CRITIQUE.md`, D150–D159) i czekają na ocenę nowego
 krytyka w rundzie 7.
 
-Runda 7 jest przygotowana (światy, gra, opis zadania), ale przerwana zaraz po starcie: trzeba ją zacząć od nowa. Obie serie światów
+Runda 7 trwa. Obie serie światów
 z obecnej wersji liczą się w chmurze (workflow `balance` na `main`) i czekają na wpisanie do `BALANCE.md`.
 
-Zostało: runda 7 i poprawki po niej, wydanie 0.9.0-beta.7 z długim testem na Windows, końcowe pomiary programu zbudowanego jak do
+Zostało: runda 7 i poprawki po niej, długi test bety 7 na Windows, końcowe pomiary programu zbudowanego jak do
 wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i
 1.0.0.
 

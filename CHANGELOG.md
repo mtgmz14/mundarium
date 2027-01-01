@@ -1,6 +1,6 @@
 # Changelog / Historia zmian
 
-## W przygotowaniu / In preparation
+## 0.9.0-beta.7
 
 - Without a graphics card, a picture that would come too late is the last one moved along with the camera, with people, animals and
   vehicles drawn anew. Flights over a large world run at 59 pictures a second instead of 56. / Bez karty graficznej klatka, która
