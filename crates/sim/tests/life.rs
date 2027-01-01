@@ -213,7 +213,8 @@ fn nobody_stands_on_a_shoal_for_years() {
     run(&mut w, 10);
     let mut stood = 0;
     for town in w.towns.iter().map(|x| x.0).collect::<Vec<Id>>() {
-        let pos = w.towns[town].pos;
+        // Some hamlets are given up in the meantime.
+        let Some(pos) = w.towns.get(town).map(|t| t.pos) else { continue };
         // Out in the water, some way from the land.
         let Some((c, _)) = w.map.disc(pos, 45.0).into_iter().filter(|&(c, _)| w.map.depth(c) > 1.2 && w.map.water[c] == 0.0 && { let near = w.map.disc(w.map.center(c), 9.0); near.iter().any(|n| w.map.depth(n.0) < 0.02) && near.iter().all(|n| n.1 > 5.5 || w.map.depth(n.0) > 0.7) }).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
         let at = w.map.center(c);
@@ -222,7 +223,7 @@ fn nobody_stands_on_a_shoal_for_years() {
         for &p in &lost { let q = &mut w.people[p]; (q.pos, q.prev, q.plan, q.stage) = (at, at, Plan::None, 0); q.path.clear(); }
         w.land = mundarium_sim::path::label_land(&w.map);
         run(&mut w, 2);
-        for p in lost { let Some(q) = w.people.get(p) else { continue }; stood += 1; assert!(q.pos.distance(at) > 3.0, "{} still stands in the water off {}: {:?}, {:?}", q.name(), w.town_name(town), q.plan, q.act); }
+        for p in lost { let Some(q) = w.people.get(p) else { continue }; stood += 1; assert!(q.pos.distance(at) > 3.0, "{} still stands in the water off the town at {pos}: {:?}, {:?}", q.name(), q.plan, q.act); }
     }
     println!("{stood} people swam ashore");
     assert!(stood >= 6, "only {stood} people to look at");

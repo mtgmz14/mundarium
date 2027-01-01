@@ -50,7 +50,7 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
     let mut k = match road { 0 => 1.0, 1 => 0.70, 2 => 0.55, _ => 0.42 };
     if road == 0 {
         // Wading is slow and cold: worth it to cross a stream, not to walk along its bed.
-        if deep > 0.05 { k += if way == Way::Build { 2.2 } else { 8.0 + deep * 14.0 }; }
+        if deep > DAMP { k += if way == Way::Build { 2.2 } else { 8.0 + deep * 14.0 }; }
         k += match map.biome(c) { Biome::Swamp => 0.9, Biome::Snow => 0.7, Biome::Rock => 0.6, Biome::Desert | Biome::Beach => 0.2, _ => 0.0 };
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;
@@ -150,7 +150,7 @@ impl Pather {
                 if steep > if way == Way::Build { PITCH } else { 2.3 } && map.road[i] == 0 { continue; }
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
-                let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 6.0) * long;
+                let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 10.0) * long;
                 // Between two houses, or across a brook that runs aslant, a step over the corner is no better than one through them.
                 if k >= 4 && slow & SIDES[k] == SIDES[k] && way != Way::Build && !planks_join(map, c, i) { g += 9.0; }
                 // Nobody loads a boat to get over a river beside a bridge.

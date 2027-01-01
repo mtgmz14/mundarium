@@ -404,7 +404,7 @@ impl World {
     fn choose(&mut self, id: Id) {
         // Whoever stands in the water and has found no way wades ashore first, and from a shoal in deep water they swim.
         let (pos, lost) = { let p = &self.people[id]; (p.pos, p.plan == Plan::None && p.stage > 0) };
-        if lost && self.wet(pos) && let Some((c, d)) = self.map.disc(pos, 14.0).into_iter().filter(|&(c, _)| self.map.depth(c) < 0.05 && self.map.occ[c] == 0).min_by(|a, b| a.1.total_cmp(&b.1)) {
+        if lost && self.map.depth(self.map.cell(pos)) > DAMP && !self.map.on_road(pos) && let Some((c, d)) = self.map.disc(pos, 14.0).into_iter().filter(|&(c, _)| self.map.depth(c) < DAMP && self.map.occ[c] == 0).min_by(|a, b| a.1.total_cmp(&b.1)) {
             let (now, shore) = (self.tick, self.map.center(c));
             let deep = (0..=(d * 2.0) as usize).any(|k| self.map.depth(self.map.cell(pos + (shore - pos) * (k as f32 * 0.5 / d.max(0.5)).min(1.0))) > FORD);
             let p = &mut self.people[id];

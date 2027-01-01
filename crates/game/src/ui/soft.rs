@@ -15,7 +15,7 @@ impl Layer {
     fn check(&mut self, b: usize, now: &[Quad]) -> (bool, bool) {
         let n = now.len();
         let top = now.iter().rev().zip(self.last.iter().rev()).take_while(|(a, b)| a == b).count();
-        let low = if top == n { n } else { now.iter().zip(&self.last).take_while(|(a, b)| a == b).count() };
+        let low = if top == n && self.last.len() == n { n } else { now.iter().zip(&self.last).take_while(|(a, b)| a == b).count() };
         if top < n || self.last.len() != n { self.last.clear(); self.last.extend_from_slice(now); }
         // Not all bands at once.
         let calm = 8 + b % 8;
@@ -372,6 +372,29 @@ mod tests {
             kept += layers.bands.iter().map(|l| l.low.have + l.top.have).sum::<usize>();
         }
         assert!(kept > 600, "{kept}");
+    }
+    /// A name plate that leaves a part of the screen is gone from there, even if everything that lay above it stays the same.
+    #[test]
+    fn nothing_stays_behind() {
+        let quad = |x: f32, y: f32, col: [u8; 4]| Quad { rect: [x, y, x + 30.0, y + 20.0], uv: [0.0; 4], col, col2: col, par: [3.0, 0.0], kind: kind::FILL, pad: 0.0, clip: [0.0, 0.0, 200.0, 130.0] };
+        let atlas = Atlas::new(16, 1);
+        let all = [quad(10.0, 8.0, [200, 40, 40, 255]), quad(60.0, 10.0, [40, 200, 40, 200]), quad(100.0, 12.0, [40, 40, 200, 255]), quad(140.0, 6.0, [200, 200, 40, 180]), quad(30.0, 14.0, [90, 200, 200, 160])];
+        let pool = Pool::new(1);
+        // Every choice of them for a while, then another one: some go, some come, some stay. Until then the topmost one moves, so
+        // that only what lies below it is kept.
+        for (a, b) in (0..32u32).flat_map(|a| (0..32u32).map(move |b| (a, b))) {
+            let mut layers = Layers::default();
+            for turn in 0..44 {
+                let which = if turn < 21 { a } else { b };
+                let list: Vec<Quad> = (0..5).filter(|i| which >> i & 1 != 0).map(|i| all[i]).collect();
+                let list: Vec<Quad> = list.into_iter().map(|mut q| { if q.rect[1] == 14.0 { let d = (turn.min(20) % 3) as f32; q.rect[0] += d; q.rect[2] += d; } q }).collect();
+                let (mut plain, mut kept) = (vec![0x506070u32; 200 * 130], vec![0x506070u32; 200 * 130]);
+                paint(&list, &atlas, &atlas, &mut plain, 200, 130, &pool);
+                Bands::new(&list, &atlas, &atlas, 200, 130, Some(&mut layers)).all(&mut kept, &pool);
+                let off = plain.iter().zip(&kept).position(|(a, b)| [0, 8, 16].iter().any(|s| ((a >> s & 255) as i32 - (b >> s & 255) as i32).abs() > 5));
+                assert!(off.is_none(), "{a:05b} then {b:05b}, picture {turn}: wrong at {}, {}", off.unwrap() % 200, off.unwrap() / 200);
+            }
+        }
     }
     /// Shadows leave out what the box above them hides, and rims are drawn on all four sides.
     #[test]

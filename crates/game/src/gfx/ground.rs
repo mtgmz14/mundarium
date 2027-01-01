@@ -134,9 +134,11 @@ impl Platform {
 const BANK: f32 = -0.05;
 /// What is found at one point of the land.
 #[derive(Clone, Copy)]
-pub struct Here { land: f32, /** Water surface and depth. */ level: f32, deep: f32, /** How high the planks of a bridge are that leads over it. */ deck: Option<f32> }
+pub struct Here { land: f32, /** Water surface and depth. */ level: f32, deep: f32, /** Depth that the world itself knows of. */ ford: f32, /** How high the planks of a bridge are that leads over it. */ deck: Option<f32> }
 /// Feet sink into the planks by this much, or a gap would be seen under them.
 const TREAD: f32 = 0.015;
+/// So deep feet sink into water that is only to be walked through.
+const ANKLE: f32 = 0.07;
 impl Here {
     /// Where feet or keels rest: ground, water or the deck of a bridge.
     pub fn surface(self) -> f32 { if let Some(y) = self.deck { self.land.max(y - TREAD) } else if self.deep < 0.35 { self.land } else { self.level } }
@@ -148,7 +150,9 @@ impl Here {
     pub fn footing(self, draught: f32) -> (f32, bool) {
         if let Some(y) = self.deck { return (self.land.max(y - TREAD), false); }
         if self.deep <= 0.0 { return (self.land, false); }
-        (self.land.max(self.level - draught), self.deep > draught)
+        // The picture digs a bed for every brook, or nobody would see it. Who crosses one steps from stone to stone all the same.
+        let deep = self.deep.min(self.ford.max(ANKLE));
+        (self.land.max(self.level - deep.min(draught)), deep > draught)
     }
 }
 impl Ground {
@@ -582,13 +586,19 @@ impl Ground {
         if !self.planks[c] { return None; }
         self.boards.get(&(c as u32))?.iter().filter_map(|d| d.under(p)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
     }
+    /// How deep the water is in the world, between the middles of its cells.
+    fn ford(&self, p: Vec2) -> f32 {
+        let (x, y) = ((p.x - 0.5).clamp(0.0, self.map.w as f32 - 1.001), (p.y - 0.5).clamp(0.0, self.map.h as f32 - 1.001));
+        let (c, w) = (y as usize * self.map.w + x as usize, self.map.w);
+        lerp(lerp(self.map.depth(c), self.map.depth(c + 1), x.fract()), lerp(self.map.depth(c + w), self.map.depth(c + w + 1), x.fract()), y.fract())
+    }
     /// Ground and water at one point, for several questions about it.
     #[inline]
     pub fn here(&self, p: Vec2) -> Here {
         let (land, (level, deep)) = (self.height(p), self.water(p));
         // Whoever waits for a train stands on the platform.
-        if let k @ 1.. = self.map.rail[self.map.cell(p)] && let Some(y) = self.platforms.get(k as usize - 1).and_then(|d| d.at(p)) { return Here { land: y, level, deep: DRY, deck: None }; }
-        Here { land, level, deep, deck: self.deck(p) }
+        if let k @ 1.. = self.map.rail[self.map.cell(p)] && let Some(y) = self.platforms.get(k as usize - 1).and_then(|d| d.at(p)) { return Here { land: y, level, deep: DRY, ford: 0.0, deck: None }; }
+        Here { land, level, deep, ford: if deep > 0.0 { self.ford(p) } else { 0.0 }, deck: self.deck(p) }
     }
     /// Where feet or keels rest: ground, water or the deck of a bridge.
     pub fn surface(&self, p: Vec2) -> f32 { self.here(p).surface() }
@@ -663,6 +673,27 @@ mod tests {
         }
         println!("{edges} edges");
         assert!(edges > 5000, "only {edges} edges");
+    }
+    /// Whoever crosses a brook that is a hand deep gets wet feet, and does not stand in it up to the belt.
+    #[test]
+    fn a_brook_wets_only_the_feet() {
+        use mundarium_sim::{map::MapCfg, world::{World, WorldCfg}};
+        let mut w = World::new(WorldCfg { map: MapCfg { seed: 4, size: 256, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+        let mut g = Ground::new(w.map.w, w.map.h);
+        let mut out = mundarium_sim::view::Frame::default();
+        w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+        g.update(&out.chunks);
+        let (mut brooks, mut lakes, mut swum) = (0, 0, 0);
+        for c in 0..w.map.len() {
+            let (p, d) = (w.map.center(c), w.map.depth(c));
+            let here = g.here(p);
+            let (y, swims) = here.footing(0.27);
+            if d > 0.0 && d < 0.10 && w.map.flow[c] != [0, 0] { brooks += 1; assert!(!swims && here.level - y < 0.14, "{} deep in a brook of {d} at {p}", here.level - y); }
+            // Here and there a crag of the picture rises from the bottom.
+            if d > 1.5 { lakes += 1; swum += swims as u32; }
+        }
+        println!("{brooks} cells of brooks, {lakes} of deep water, {swum} of them to be swum through");
+        assert!(brooks > 60 && lakes > 1000 && swum * 100 > lakes * 98);
     }
     /// How long changes of a grown world take. `MUN=file cargo test --profile fast -p mundarium ground_speed -- --ignored --nocapture`
     #[test]

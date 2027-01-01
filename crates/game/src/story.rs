@@ -368,13 +368,13 @@ pub fn power(p: Power) -> (&'static str, &'static str) {
         Power::Lightning => (t("Piorun", "Lightning"), t("Jedno uderzenie dokładnie we wskazane miejsce.", "One strike, exactly where you point.")),
         Power::Fire => (t("Ogień", "Fire"), t("Rozprzestrzenia się z wiatrem po trawie, lesie i dachach.", "Spreads with the wind over grass, woods and roofs.")),
         Power::Flood => (t("Powódź", "Flood"), t("Woda spływa w dół, zalewa domy i niszczy plony.", "Water runs downhill, drowns houses and ruins the crops.")),
-        Power::Tornado => (t("Tornado", "Tornado"), t("Zrywa dachy i porywa ludzi. Przeciągnij, żeby wskazać kierunek.", "Tears off roofs and carries people away. Drag to set its course.")),
-        Power::Quake => (t("Trzęsienie ziemi", "Earthquake"), t("Pęka ziemia, walą się domy. Pod wodą budzi falę. Przeciągnij, żeby wskazać uskok.", "The ground splits and houses fall. Under the sea it wakes a wave. Drag to set the fault.")),
+        Power::Tornado => (t("Tornado", "Tornado"), t("Zrywa dachy i porywa ludzi.", "Tears off roofs and carries people away.")),
+        Power::Quake => (t("Trzęsienie ziemi", "Earthquake"), t("Pęka ziemia, walą się domy. Pod wodą budzi falę.", "The ground splits and houses fall. Under the sea it wakes a wave.")),
         Power::Volcano => (t("Wulkan", "Volcano"), t("Wyrasta góra, płynie lawa, popiół przesłania niebo. Po latach zostaje żyzna ziemia.", "A mountain grows, lava flows, ash darkens the sky. Years later the soil is rich.")),
         Power::Meteor => (t("Meteoryt", "Meteorite"), t("Krater, pożary i gwiezdny metal. W morzu wywoła falę.", "A crater, fires and star metal. In the sea it raises a wave.")),
         Power::Bomb => (t("Bomba", "Bomb"), t("Fala uderzeniowa burzy domy i zostawia krater.", "The shock wave levels houses and leaves a crater.")),
         Power::Atom => (t("Bomba atomowa", "Atomic bomb"), t("Błysk, fala, pożary, opad. Skażenie na dziesiątki lat, ucieczka ocalałych, trwoga na całym świecie.", "Flash, shock wave, fires, fallout. Radiation for decades, survivors in flight, dread across the world.")),
-        Power::Lance => (t("Słoneczna lanca", "Sun lance"), t("Promień topi ziemię na szkło. Przeciągnij, żeby wskazać linię.", "A beam that melts the ground to glass. Drag to draw the line.")),
+        Power::Lance => (t("Słoneczna lanca", "Sun lance"), t("Promień topi ziemię na szkło.", "A beam that melts the ground to glass.")),
         Power::Mist => (t("Czarna mgła", "Black mist"), t("Ciężki gaz spływa w doliny i płynie z wiatrem.", "Heavy gas sinks into valleys and drifts with the wind.")),
     }
 }

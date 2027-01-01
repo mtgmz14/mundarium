@@ -741,11 +741,12 @@ impl Land {
         if self.asked || (l.over - over).abs() > 0.01 { return true; }
         if self.shifted && since > if self.hurries() { 3.0 } else { 0.25 } { return true; }
         let e = &l.env;
+        let env = &env.not_before(e);
         let pale = ((e.sun_col - env.sun_col).length() + (e.sky - env.sky).length()) / (e.sun_col.length() + e.sky.length() + 0.1);
         // Shadows may stay a few degrees behind, and leaves a few days, while everything moves anyway.
         let [turned, paled, degrees, days] = if self.hurries() { [0.9903, 0.20, 6.0, 0.10] } else { [0.99994, 0.02, 0.4, 0.02] };
         if e.sun.dot(env.sun) < turned || pale > paled { return since > 0.35; }
-        // Time has stopped, or gone on more slowly, and the season is not the one that was expected.
+        // Time has leapt, or the weather has changed.
         if (e.heat - env.heat).abs() > degrees || ((e.season - env.season + 0.5).rem_euclid(1.0) - 0.5).abs() > days { return since > 0.35; }
         // New houses and trees, lamps that are lit or put out.
         e.time != env.time && since > 3.0
@@ -813,6 +814,7 @@ impl Land {
             let old = self.past.take();
             // It will be shown when it is ready, and until the next one is: that is the hour and the season it is made for.
             let then = env.later(self.stay * 1.5);
+            let then = self.now.as_ref().map_or(then, |n| then.not_before(&n.light.env));
             let m = self.moment(old, g, scene, &then, stead.as_ref(), over);
             self.next = Some(m);
         }

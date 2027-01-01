@@ -103,20 +103,24 @@ fn a_tornado_tears_down_what_stands_in_its_way() {
 #[test]
 fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_town() {
     let (mut down, mut named, mut tried) = ([0u32; 2], 0, 0);
-    for seed in [7, 9, 11, 12] {
+    for seed in [7, 9, 11, 12, 15, 16] {
         for (k, size) in [0u8, 2].into_iter().enumerate() {
             let (mut w, id, p) = settled(seed, 40);
             let (name, r, start) = (w.town_name(id), w.towns[id].radius, w.tick);
+            let houses: Vec<Id> = w.towns[id].buildings.iter().copied().filter(|&b| w.buildings[b].ready()).collect();
             // Through the middle of the town, from one edge to the other.
             w.cast(Power::Tornado, p - vec2(r * 0.7, 0.0), p, size).unwrap();
             run(&mut w, 1500);
             let told: Vec<(&String, u32)> = w.chronicle.entries.iter().filter(|e| e.tick >= start).filter_map(|e| match &e.fact { Fact::Havoc { peril: Peril::Tornado, near, ruins, .. } => Some((near, *ruins)), _ => None }).collect();
+            let lost = houses.iter().filter(|&&b| w.buildings.get(b).is_none_or(|b| b.ruin > 0)).count();
+            println!("seed {seed} size {size}: {name} lost {lost} of {} buildings, told {told:?}", houses.len());
             down[k] += told.iter().map(|t| t.1).sum::<u32>();
-            if size == 2 { tried += 1; if told.iter().any(|t| *t.0 == name) { named += 1; } }
+            // A hamlet with a few huts may come off lightly, and then the houses next door are the news.
+            if size == 2 && lost > 1 { tried += 1; if told.iter().any(|t| *t.0 == name) { named += 1; } }
         }
     }
     assert!(down[1] >= 12 && down[1] > down[0] * 2, "ruins: small {}, great {}", down[0], down[1]);
-    assert!(named == tried, "only {named} of {tried} towns found in the chronicle");
+    assert!(tried >= 4 && named == tried, "only {named} of {tried} towns found in the chronicle");
 }
 #[test]
 fn an_earthquake_brings_houses_down_and_moves_the_land() {
@@ -181,7 +185,8 @@ fn a_bombed_town_lies_in_ruins_and_nobody_gathers_in_the_crater() {
     for seed in [16, 21, 9, 11, 13, 15, 17] {
         let (mut w, id, p) = settled(seed, 70);
         // Large towns reach further than the smallest bomb, so only what stands within its reach counts.
-        let stand = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && b.pos.distance(p) < 15.0).count();
+        // Nor do the first stones of a wall, or whatever is begun anew afterwards.
+        let stand = |w: &World| w.buildings.iter().filter(|(_, b)| b.ready() && b.pos.distance(p) < 15.0).count();
         let houses = stand(&w);
         // Of ten houses three ruins tell nothing. All proper towns of these seven count.
         if houses < 20 { continue; }

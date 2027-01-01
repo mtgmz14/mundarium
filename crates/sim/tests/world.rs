@@ -233,15 +233,16 @@ fn raising_the_sea_floor_makes_land_and_lowering_lets_the_sea_in() {
     let sea = (0..w.map.len()).map(|c| w.map.center(c)).find(|&p| p.x > 20.0 && p.y > 20.0 && p.x < 140.0 && p.y < 140.0 && w.map.disc(p, 6.0).iter().all(|x| w.map.water[x.0] == 0.0 && w.map.height[x.0] > -7.0)).expect("shallow sea");
     for _ in 0..70 { w.cast(Power::Raise, sea, sea, 1).unwrap(); }
     assert!(!w.map.is_water(w.map.cell(sea)));
-    for _ in 0..90 { w.cast(Power::Lower, sea, sea, 1).unwrap(); }
+    // The mountain has a foot of its own now, and the water has to find a way through that.
+    for k in 0..360 { let q = sea + Vec2::new((k % 4) as f32 * 4.0, 0.0); w.cast(Power::Lower, q, q, 1).unwrap(); }
     assert!(w.map.is_water(w.map.cell(sea)), "a hole next to the sea fills with water");
 }
 #[test]
 fn blessings_help_and_curses_harm() {
     let mut w = World::new(cfg(6, 160));
     run(&mut w, 600 * 8);
-    let p = land(&w);
-    let id = w.nearest_town(p, 5.0).unwrap();
+    // The largest town: a plague may well pass by somebody who lives alone.
+    let (id, p) = w.towns.iter().max_by_key(|(_, t)| t.people.len()).map(|(i, t)| (i, t.pos)).unwrap();
     let folk = w.towns[id].people.clone();
     for &f in &folk { w.people[f].hp = 40.0; }
     w.cast(Power::Heal, p, p, 1).unwrap();

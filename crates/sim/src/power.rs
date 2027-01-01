@@ -3,10 +3,16 @@ use crate::chronicle::{Fact, Peril};
 use crate::culture::Culture;
 use crate::map::*;
 use crate::model::*;
+use crate::nature::CRAG;
 use crate::util::*;
-use crate::world::World;
+use crate::world::{TORN, World};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
+
+/// Land that is raised lies no steeper than this, in height per cell.
+const SCREE: f32 = 1.05;
+/// While the ground is moving a house comes apart sooner than on a slope that has come to rest.
+const SPLIT: f32 = 1.3;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -265,6 +271,10 @@ impl World {
         let disc = self.map.disc(pos, r);
         let mean = disc.iter().map(|&(c, _)| self.map.height[c]).sum::<f32>() / disc.len().max(1) as f32;
         let mut moved = Vec::with_capacity(disc.len());
+        // As high as a mountain can be whose foot is so broad. Whoever wants a higher one begins with a greater one, or moves on.
+        let broad = r * 2.0 + 6.0;
+        let cone = { let rim: Vec<f32> = self.map.disc(pos, broad + 1.5).iter().filter(|x| x.1 > broad).map(|x| self.map.height[x.0]).collect(); let foot = (rim.iter().sum::<f32>() / rim.len().max(1) as f32).max(-1.5); move |p: Vec2| foot + SCREE * (broad - p.distance(pos)) };
+        let mut lift: std::collections::BTreeMap<usize, f32> = Default::default();
         for (c, d) in disc {
             let f = smooth(r, r * 0.15, d);
             let h = self.map.height[c];
@@ -272,20 +282,42 @@ impl World {
             // A little roughness, so that new land looks grown rather than poured.
             let rough = 1.0 + 0.45 * gnoise(p.x * 0.42, p.y * 0.42, 31);
             let to = match power {
-                Power::Raise => h + 0.34 * f * rough,
+                Power::Raise => (h + 0.34 * f * rough).min(cone(p)).max(h),
                 Power::Lower => h - 0.34 * f * rough,
                 _ => { let near = self.map.neighbors8(c).map(|n| self.map.height[n]).sum::<f32>() / self.map.neighbors8(c).count().max(1) as f32; h + ((near * 0.6 + mean * 0.4) - h) * 0.22 * f }
             };
             if (to - h).abs() < 0.0005 { continue; }
             self.set_height(c, to);
+            lift.insert(c, to - h);
             moved.push(c);
         }
+        if power == Power::Raise { self.settle_slopes(&mut lift, cone); moved = lift.into_keys().collect(); }
         self.resettle_water(&moved);
         let mut built: Vec<u32> = moved.iter().map(|&c| self.map.occ[c]).filter(|&o| o != 0).collect();
         built.sort_unstable(); built.dedup();
-        for b in built { if let Some(b) = self.buildings.id_at(b as usize) { self.undermine(b, 0.10); } }
+        for b in built { if let Some(b) = self.buildings.id_at(b as usize) { self.undermine(b, 0.10, if power == Power::Smooth { TORN } else { SPLIT }); } }
         for &c in &moved {
             if !self.map.is_water(c) && self.map.biome[c] != Biome::Ash as u8 { let old = self.map.biome[c]; self.map.classify(c); if old != self.map.biome[c] { self.map.soil[c] = self.map.soil[c].max(70); self.map.fert[c] = self.map.fert[c].max(60); } }
+        }
+    }
+    /// New land slides down where it has become too steep, so that a mountain grows at its foot as well and not into a needle.
+    /// What lies below hardly rises by more than what lies above it, so a cliff that was there before gives way only little by
+    /// little. `lift` tells how much every cell has been raised, and `most_at` how
+    /// high the mountain may be there.
+    fn settle_slopes(&mut self, lift: &mut std::collections::BTreeMap<usize, f32>, most_at: impl Fn(Vec2) -> f32) {
+        let top = lift.values().copied().fold(0.0, f32::max) * 1.25;
+        let mut open: std::collections::VecDeque<usize> = lift.keys().copied().collect();
+        while let Some(c) = open.pop_front() {
+            let (h, most) = (self.map.height[c], (lift[&c] * 1.5).min(top));
+            let near: Vec<usize> = self.map.neighbors8(c).collect();
+            for n in near {
+                let far = self.map.center(n).distance(self.map.center(c));
+                let more = (h - self.map.height[n] - SCREE * far).min(most - lift.get(&n).copied().unwrap_or(0.0)).min(most_at(self.map.center(n)) - self.map.height[n]);
+                if more < 0.01 { continue; }
+                self.set_height(n, self.map.height[n] + more);
+                *lift.entry(n).or_insert(0.0) += more;
+                open.push_back(n);
+            }
         }
     }
     fn plant(&mut self, pos: Vec2, r: f32) {
@@ -294,7 +326,7 @@ impl World {
             if self.rng.chance(0.25) { self.map.moist[c] = self.map.moist[c].saturating_add(2).min(190); self.map.grass[c] = self.map.grass[c].saturating_add(12).min(230); self.map.scorch[c] = self.map.scorch[c].saturating_sub(12); self.map.mark(c, DIRTY_GROUND); }
             if self.rng.chance(0.09 * smooth(r, r * 0.4, d)) {
                 self.map.classify(c);
-                if !self.sprout(c, 3.0) && self.map.tree[c] == 0 && self.map.occ[c] == 0 && self.map.road[c] < 2 && self.map.crop[c] == 0 && self.map.wear[c] < 90 && self.map.scorch[c] < 150 && self.map.depth(c) <= 0.0 {
+                if !self.sprout(c, 3.0) && self.map.tree[c] == 0 && self.map.occ[c] == 0 && self.map.road[c] < 2 && self.map.crop[c] == 0 && self.map.wear[c] < 90 && self.map.scorch[c] < 150 && self.map.depth(c) <= 0.0 && self.map.slope(c) < CRAG {
                     // Where no forest would come by itself, the hardiest local kind takes root.
                     let t = self.map.celsius(c);
                     let k = if t > 24.0 { if self.map.moist[c] > 90 { Tree::Palm } else { Tree::Acacia } } else if t > 7.0 { Tree::Oak } else if t > -7.0 { Tree::Pine } else { continue };
@@ -322,5 +354,45 @@ impl World {
         for id in self.folk(pos, r) { self.people[id].dose *= 0.7; }
         for t in self.towns_in(pos, r * 0.6) { let t = &mut self.towns[t]; if t.scar == Some(Peril::Radiation) || t.scar == Some(Peril::Atom) { t.dread *= 0.9; } }
         self.sign(Fx::Bless(pos, r, 7));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::MapCfg;
+    use crate::world::WorldCfg;
+    fn bare(seed: u64) -> World { World::new(WorldCfg { map: MapCfg { seed, size: 192, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() }) }
+    /// However long somebody holds on, a mountain out of the sea has a foot as well as a summit, and a wood can stand on it.
+    #[test]
+    fn a_new_mountain_is_no_needle() {
+        let mut w = bare(3);
+        let deep = (0..w.map.len()).filter(|&c| { let p = w.map.center(c); p.x > 40.0 && p.y > 40.0 && p.x < 152.0 && p.y < 152.0 }).max_by(|&a, &b| w.map.depth(a).total_cmp(&w.map.depth(b))).unwrap();
+        let p = w.map.center(deep);
+        let before = w.map.height.clone();
+        for _ in 0..90 { w.cast(Power::Raise, p, p, 1).unwrap(); w.tick(); w.fx.clear(); }
+        let made: Vec<usize> = (0..w.map.len()).filter(|&c| w.map.height[c] > before[c] + 1.0).collect();
+        let top = made.iter().map(|&c| w.map.surface(c)).fold(f32::MIN, f32::max);
+        let steep = made.iter().filter(|&&c| !w.map.is_water(c)).map(|&c| w.map.slope(c)).fold(0.0, f32::max);
+        let land = made.iter().filter(|&&c| !w.map.is_water(c)).count();
+        println!("{} cells raised, {land} of them land, {top:.1} high, {steep:.2} steep", made.len());
+        assert!(top > 6.0 && land > 150, "{top} high, {land} cells of land");
+        assert!(steep < 1.25, "{steep} per cell");
+        for _ in 0..60 { w.cast(Power::Forest, p, p, 2).unwrap(); w.tick(); w.fx.clear(); }
+        let trees = made.iter().filter(|&&c| w.map.tree[c] != 0).count();
+        let hanging = made.iter().filter(|&&c| w.map.tree[c] != 0 && w.map.slope(c) > CRAG).count();
+        println!("{trees} trees, {hanging} of them on a cliff");
+        assert!(trees > 40 && hanging == 0);
+    }
+    /// A cliff that has always been there does not slide down because somebody raises the land above it.
+    #[test]
+    fn old_cliffs_stay() {
+        let mut w = bare(5);
+        for y in 60..130 { for x in 60..130 { let c = w.map.idx(x, y).unwrap(); w.map.height[c] = if x < 95 { 9.0 } else { 3.0 }; w.map.water[c] = NO_WATER; } }
+        let p = Vec2::new(91.0, 95.0);
+        w.cast(Power::Raise, p, p, 1).unwrap();
+        let (up, down) = (w.map.idx(94, 95).unwrap(), w.map.idx(95, 95).unwrap());
+        let (a, b) = (w.map.height[up] - 9.0, w.map.height[down] - 3.0);
+        assert!(a > 0.02 && b < 0.10 && w.map.height[up] - w.map.height[down] > 5.9, "{a} above, {b} below");
     }
 }

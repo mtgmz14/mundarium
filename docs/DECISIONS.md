@@ -1100,3 +1100,38 @@ obu, więc winne były zbyt małe próby, a nie zmiana. Zamiast poluzować progi
 mapach zamiast trzech, bitwy liczę dłużej, jeśli było ich mało, a ruiny po bombie także łącznie z siedmiu miast. Test ratusza pyta
 teraz o to, co naprawdę obowiązuje: osada powyżej dwunastu osób, która go straciła, odbudowuje go. Przy okazji wyszło, że bomba
 atomowa zostawiała w zasięgu ponad połowę domów, więc jej fala uderza o połowę mocniej.
+
+## D162: W potoku moczy się najwyżej kostki
+Strumień głęboki na cztery setne komórki kosztował tyle co suchy grunt, więc ludzie chodzili jego dnem, a obraz kopie każdemu
+potokowi koryto na dwadzieścia setnych, bo inaczej nikt by go nie zauważył. Razem wyglądało to jak tłum stojący po pas w wodzie.
+Brodzenie kosztuje teraz od pierwszej widocznej wody, kto nie ma nic do roboty, wychodzi na brzeg, a stopy zanurzają się tak, jak
+głęboka jest woda w świecie, nie na obrazie. Chodzących po wodzie jest o 30 % mniej (0,31 → 0,22 % wszystkich chwil).
+
+## D163: Brama prowadzi dokądś
+Bramy stawały tam, gdzie mur przecina drogę, a co 34 kawałki także bez drogi, czasem prosto nad rzeką. Teraz przed bramą musi być
+kilka kroków suchej ziemi albo most, a przy przyczółku mostu brama ma pierwszeństwo przed wieżą. Stare mury poprawiają się same:
+bramę nad wodą się zamurowuje, a tam, gdzie mur stanął na końcu mostu, wybija się nową. Kawałek muru krótszy niż pięć części staje
+tylko wtedy, gdy łączy się z tym, co już stoi. Mur i peron trzymają się od siebie z daleka, a gruzy znikają z torów. W czterech
+światach z murami po trzech latach: bramy nad wodą 9 → 0, mosty kończące się w murze 19 → 7. Trzy z tych
+siedmiu obejrzałem na planie: przylegają do końca muru i da się z nich zejść.
+
+## D164: Podniesiony ląd ma stok
+Moc „Podnieś ląd” robiła z morza iglice, bo każde przytrzymanie dodawało wysokość tylko pod kursorem. Teraz nowy ląd osuwa się, gdy
+robi się stromszy niż 1,05 na komórkę, a jego wysokość ogranicza szerokość podstawy: większy pędzel daje większą górę. Stare klify
+ustępują powoli. Drzewa nie zapuszczają korzeni w pionowej ścianie, kamień łamie się u stóp urwiska, a nie w jego ścianie, a droga
+po stromiźnie kosztuje więcej. Dom pęka wcześniej, kiedy ziemia pod nim właśnie się rusza, bo łagodniejszy stok nie rozrywałby go
+już wcale.
+
+## D165: Kalendarz się nie cofa
+Ziemia maluje się z wyprzedzeniem, na porę, która będzie, gdy obraz się skończy. Po przejściu z 10× na 1× świat nie dobiegał do tej
+pory i data wraz ze śniegiem wracała o kwartał. Teraz pokazana pora roku czeka, aż świat ją dogoni, a wyprzedzenie nie przekracza
+jednej ósmej roku.
+
+## D166: Miasto nie przechodzi z rąk do rąk
+Armie wybierały najbliższe miasto wroga, czyli zwykle to, które właśnie straciły. Po zdobyciu miasto ma trzy lata spokoju, a przez
+dwanaście jest gorszym celem niż inne. W trzech późnych światach przez 60 lat miasta wracały w ciągu ośmiu lat 12 razy zamiast 34,
+przy podobnej liczbie podbojów (172 i 183). Państwo poniżej dwunastu osób szuka opieki już po dziesięciu latach.
+
+## D167: Ciemniejsza noc, mocniejsze lampy
+Księżyc oświetlał miasto prawie tak samo jak lampy. Światło nocy jest słabsze o około jedną czwartą, okna świecą o połowę, a
+latarnie o trzy czwarte mocniej, a ich kręgi są mniejsze, więc widać, gdzie ktoś mieszka.

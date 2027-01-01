@@ -13,6 +13,8 @@ use glam::{Vec2, vec2};
 const KNEE: f32 = 0.22;
 /// Nor do they rest where the ground is wetter than this.
 const SOLE: f32 = 0.04;
+/// No tree takes root where the ground rises more than this from one cell to the next.
+pub(crate) const CRAG: f32 = 1.2;
 
 impl World {
     // ---- weather -----------------------------------------------------------------------------------------
@@ -481,6 +483,8 @@ impl World {
             if self.map.rad[c] > 90 && self.rng.chance(0.16) || self.rng.chance(0.0011) { self.map.tree[c] = Tree::Dead as u8; *dirty |= DIRTY_TREES; return; }
             // Whoever lives there does not wait until its branches come through the wall.
             if self.map.by_house(c) && self.rng.chance(0.10) { (self.map.tree[c], self.map.tree_size[c]) = (0, 0); *dirty |= DIRTY_TREES; return; }
+            // And where the ground has risen into a cliff the roots find no hold.
+            if self.map.slope(c) > CRAG + 0.25 && self.rng.chance(0.06) { (self.map.tree[c], self.map.tree_size[c]) = (0, 0); *dirty |= DIRTY_TREES; return; }
             if t < 2.0 { return; }
             let s = self.map.tree_size[c];
             let v = s.saturating_add(self.rng.int(2, 6) as u8);
@@ -495,7 +499,7 @@ impl World {
     }
     /// Whether a sapling can take root there.
     fn soil(&self, c: usize) -> bool {
-        self.map.tree[c] == 0 && self.map.occ[c] == 0 && !self.map.by_house(c) && self.map.road[c] == 0 && self.map.rail[c] == 0 && self.map.crop[c] == 0 && self.map.wear[c] <= 60 && !self.map.is_water(c) && self.map.scorch[c] <= 150 && self.map.flood[c] <= 0.1
+        self.map.tree[c] == 0 && self.map.occ[c] == 0 && !self.map.by_house(c) && self.map.road[c] == 0 && self.map.rail[c] == 0 && self.map.crop[c] == 0 && self.map.wear[c] <= 60 && !self.map.is_water(c) && self.map.scorch[c] <= 150 && self.map.flood[c] <= 0.1 && self.map.slope(c) < CRAG
     }
     /// Plants a sapling if the place suits it. `luck` above 1 overrides the natural density.
     pub fn sprout(&mut self, c: usize, luck: f32) -> bool {

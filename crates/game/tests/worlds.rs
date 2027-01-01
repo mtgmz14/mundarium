@@ -271,12 +271,13 @@ fn no_mountain_hides_the_place_looked_at() {
     t.begin(4, 128);
     let (p, dist) = (vec2(76.0, 60.0), 40.0);
     let plain = |t: &Table| { let c = t.stage.cam; mundarium::gfx::cam::Camera { over: 0.0, rise: 0.0, ..c }.pitch() };
-    // How far from the place the line of sight ends.
+    // How far before the place the line of sight ends. Where the land falls away behind it the line goes on for a little.
     let miss = |t: &Table| {
         let c = t.stage.cam;
         let v = c.view(vec2(480.0, 270.0));
         let to = vec3(p.x, t.stage.ground.surface(p) + 0.35, p.y);
-        t.stage.ground.hit(v.eye, (to - v.eye).normalize()).map_or(99.0, |h| vec2(h.x, h.z).distance(p))
+        let back = (vec2(v.eye.x, v.eye.z) - p).normalize();
+        t.stage.ground.hit(v.eye, (to - v.eye).normalize()).map_or(99.0, |h| { let d = (vec2(h.x, h.z) - p).dot(back); if d < 0.0 { -d * 0.25 } else { d } })
     };
     while !t.turn(p, dist, 16.0) {}
     for _ in 0..200 { t.stage.move_camera(0.016); }

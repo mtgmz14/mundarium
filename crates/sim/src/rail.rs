@@ -30,7 +30,7 @@ const STRIP: f32 = 0.80;
 pub const YARD: usize = 5;
 /// From the middle of the track to the middle of the house of a station, and to the far edge of the platform between them.
 const BESIDE: f32 = 1.72;
-const PLATFORM: f32 = 1.47;
+pub(crate) const PLATFORM: f32 = 1.47;
 /// Straight points between a yard and the first bend.
 const LEAD: usize = 3;
 /// Sharpest bend, in radians from one length of track to the next.
@@ -347,12 +347,15 @@ impl World {
     /// What it costs to make a yard here. Nothing if anything stands or flows in the way.
     fn level_yard(&self, town: Id, h: &Halt) -> Option<f32> {
         let (mut lo, mut hi, mut price) = (f32::MAX, f32::MIN, 0.0);
+        let t = &self.towns[town];
+        // A tower is broader than the ground it takes.
+        let wall: Vec<Vec2> = t.buildings.iter().filter_map(|&b| self.buildings.get(b)).filter(|b| b.kind.barrier()).map(|b| b.pos).chain(t.ring.iter().map(|r| r.0)).filter(|p| p.distance(h.at) < 12.0).collect();
         for k in -16i32..=16 { for q in [-0.8, 0.0, 0.8, 1.4] {
             if q > 1.0 && k.abs() > 11 { continue; }
             let p = h.at + h.on * (k as f32 * 0.5) + h.on.perp() * h.side * q;
             if p.x < 4.0 || p.y < 4.0 || p.x > self.map.w as f32 - 4.0 || p.y > self.map.h as f32 - 4.0 { return None; }
             let c = self.map.cell(p);
-            if toll(&self.map, c).is_infinite() || self.map.depth(c) > 0.0 || self.towns[town].ring.iter().any(|r| r.0.distance_squared(p) < 1.7) { return None; }
+            if toll(&self.map, c).is_infinite() || self.map.depth(c) > 0.0 || wall.iter().any(|q| q.distance_squared(p) < 1.7) { return None; }
             if k.abs() <= 11 { lo = lo.min(self.map.height[c]); hi = hi.max(self.map.height[c]); }
             if self.map.crop[c] != 0 { price += 0.12; }
         } }
@@ -669,6 +672,9 @@ impl World {
             let l = &mut self.rails.lines[id];
             (l.state, l.shown) = (owner, None);
         }
+        // Nobody leaves the rubble of a house lying on the rails.
+        let rubble: Vec<Id> = self.buildings.iter().filter(|(_, b)| b.ruin > 0).filter(|(_, b)| self.off_rails(b.pos, b.kind.half() + 0.45).is_some()).map(|x| x.0).collect();
+        for b in rubble { self.remove_building(b); }
         let l = &self.rails.lines[id];
         let mut bad = vec![];
         for i in 0..l.laid.len() {

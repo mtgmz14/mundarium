@@ -1,16 +1,15 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 6 znalazła trzy poważne problemy: pociągi w murach,
-mosty bez brzegów i mury na stokach. Są naprawione razem z resztą uwag (`CRITIQUE.md`, D150–D159) i czekają na ocenę nowego
-krytyka w rundzie 7.
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 7 nie znalazła poważnych problemów. Dziesięć
+drobniejszych uwag jest w większości naprawionych (`CRITIQUE.md`, D162–D167), a to, co zostaje, jest tam wypisane.
 
-Runda 7 trwa. Obie serie światów
-z obecnej wersji liczą się w chmurze (workflow `balance` na `main`) i czekają na wpisanie do `BALANCE.md`.
+Poprawki zmieniły zasady symulacji (mury, stoki, wojny), więc obie serie światów trzeba policzyć od nowa (workflow `balance` na
+`main`) i dopiero te wpisać do `BALANCE.md`.
 
-Zostało: runda 7 i poprawki po niej, długi test bety 7 na Windows, końcowe pomiary programu zbudowanego jak do
-wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i
-1.0.0.
+Zostało: krótka runda 8 na poprawionej wersji, odczyt pięciogodzinnego testu bety 7 na Windows, końcowe pomiary programu
+zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z
+czystego klona i 1.0.0.
 
 Ostatnie wyniki: seria 400 lat z nowymi wynalazkami i nowymi cenami
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51990348029)): udziały ludów 28/19/29/24 %, żaden nie spada poniżej 5 %, najdłuższa cisza 4
@@ -33,7 +32,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Runda krytyki 7 i poprawki po niej, opis w `CRITIQUE.md`.
+- Krótka runda krytyki 8 na wersji po poprawkach z rundy 7.
 - Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.

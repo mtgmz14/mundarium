@@ -59,6 +59,8 @@ pub struct Hud {
     hand: Option<f32>,
     /// The map shown over the land, and the one asked for by the menu of maps.
     pub layer_now: Layer, layer_last: Layer, pub want_layer: Option<Layer>, layers_open: bool,
+    /// Whose card was seen last.
+    read: Focus,
 }
 impl Hud {
     /// Folds up the list of maps. Says whether it was open.
@@ -368,7 +370,7 @@ impl Hud {
         };
         let ores: Vec<(String, [u8; 3])> = if l == Layer::Ore { Ore::ALL[1..].iter().map(|o| (story::ore(*o).to_string(), ore_colour(*o))).collect() } else { vec![] };
         // Without any poison in the world the map would only look broken.
-        let note = match l { Layer::Realms => t("każde państwo ma swój kolor", "every realm has its colour"), Layer::Radiation if !s.tainted => t("nigdzie nie ma skażenia", "there is none in the world"), _ => "" };
+        let note = match l { Layer::Realms => t("barwy i granice państw", "colours and borders of the realms"), Layer::Radiation if !s.tainted => t("nigdzie nie ma skażenia", "there is none in the world"), _ => "" };
         let bar = if note.is_empty() && ores.is_empty() { u.u(132.0) } else { 0.0 };
         let (tn, gap, box_) = (u.text_width(Face::Bold, 13.5, name), u.u(10.0), u.u(10.0));
         let (fw, mw, nw) = (u.text_width(Face::Text, 12.5, few), u.text_width(Face::Text, 12.5, many), u.text_width(Face::Text, 12.5, note));
@@ -651,6 +653,8 @@ impl Hud {
         let pad = u.u(16.0);
         let inner = r.grow(-pad);
         let scroll = id("card", 0);
+        // Another card begins at its top, however it has been opened.
+        if self.read != self.focus { self.read = self.focus; u.forget(scroll); }
         let y0 = u.begin_scroll(scroll, rect(r.x, r.y + u.u(4.0), r.w - u.u(4.0), r.h - u.u(8.0)));
         let mut c = Card { x: inner.x, w: inner.w, y: y0 + pad - u.u(4.0), jump: None, name: String::new() };
         if let Some(p) = self.ground.filter(|_| self.focus == Focus::None) { ground_card(u, s, &mut c, p); }
@@ -926,10 +930,10 @@ fn person_card(u: &mut Ui, s: &Stage, c: &mut Card, d: &PersonDetail, n: &Now, w
         for k in &d.parents { c.link(u, Icon::Person, &k.name, t("rodzic", "parent"), Focus::Person(k.id), None); }
         for k in d.kids.iter().take(6) { c.link(u, Icon::Person, &k.name, t("dziecko", "child"), Focus::Person(k.id), None); }
     }
-    if !d.story.is_empty() {
+    // The first settlers came into this world grown up.
+    let grown = |e: &(u32, Life)| e.1 == Life::Born && d.age > 1.5 && e.0 == 0;
+    if d.story.iter().any(|e| !grown(e)) {
         c.head(u, t("Życie", "Life"));
-        // The first settlers came into this world grown up.
-        let grown = |e: &(u32, Life)| e.1 == Life::Born && d.age > 1.5 && e.0 == 0;
         for (y, e) in d.story.iter().rev().filter(|e| !grown(e)).take(7) {
             let r = c.row(u.u(20.0));
             u.write(rect(r.x, r.y, u.u(64.0), r.h), Face::Text, 12.0, FAINT, Align::Left, &story::year(1 + *y));

@@ -79,7 +79,7 @@ fn a_house_falls_when_the_ground_under_it_is_torn() {
     let stands = |w: &World| w.buildings.get(b).is_some_and(|b| b.ruin == 0);
     for _ in 0..60 { if !stands(&w) { break; } let _ = w.cast(Power::Raise, p + vec2(1.6, 1.0), p, 0); run(&mut w, 2); }
     let steep = w.relief(Kind::House, p);
-    assert!(steep > 1.9, "the slope is only {steep}");
+    assert!(steep > 1.3, "the slope is only {steep}");
     run(&mut w, YEAR * 3);
     assert!(!stands(&w), "the house still stands on a slope of {steep}");
 }

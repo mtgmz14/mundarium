@@ -171,3 +171,25 @@ państw jest więcej niż 24, i kilka prostych krawędzi bruku oraz zboża.
 
 Przy sprawdzaniu znalazłem jeszcze pamięć rosnącą bez karty graficznej o 12 MB na godzinę (D156) i to, że spóźniona klatka mieszała
 na nowo kolory postaci, zamiast oszczędzać czas.
+
+## Runda 7 (1 stycznia 2027, beta 7)
+
+Nowy krytyk grał około 108 minut w pięciu światach z lat 90–468 i w dwóch nowych, obejrzał ponad 35 zdjęć z karty graficznej, 4K i
+małe okna. **Nie znalazł poważnych problemów.** Trzy poważne uwagi z rundy 6 uznał za naprawione w całości (pociągi, mosty) albo w
+większości (mury na stokach). Chwalił cztery rozpoznawalne kultury, katastrofy ze skutkami, obserwatora i interfejs.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | średni | Ludzie stoją i „śpią” po pas w potokach | Brodzenie kosztuje od pierwszej wody, bezczynni wychodzą na brzeg, a w płytkim potoku mokną tylko kostki (D162) |
+| 2 | średni | Bramy otwierają się na rzekę, most kończy się w wieży | Brama musi mieć przed sobą ląd albo most, a przy moście jest zawsze. Stare mury poprawiają się same (D163) |
+| 3 | średni | Oderwane kawałki muru na stokach | Krótki kawałek staje tylko przy tym, co już stoi (D163) |
+| 4 | średni | Późny świat stoi w miejscu, jedno miasto trzy razy zmienia właściciela | Zdobyte miasto ma spokój, a armie szukają innych celów (D166). Wynalazki nadal kończą się około roku 400 |
+| 5 | średni | Rozmyte strome skały, ludzie na pionowych ścianach, iglice z mocy „Podnieś ląd”, las na urwiskach | Nowy ląd ma stok, drzewa i kamieniarze trzymają się z dala od urwisk (D164). Rozmycie skał bez karty graficznej zostaje: lepszy rysunek kosztowałby płynność |
+| 6 | drobny | Peron w wieży, trzy dworce obok siebie, ruina na torze | Mur i peron trzymają odstęp, gruzy znikają z torów (D163). Każda linia nadal ma własny dworzec |
+| 7 | drobny | Państwo z sześcioma osobami | Szuka opieki wcześniej (D166) |
+| 8 | drobny | 40–54 kl./s z daleka przy prędkości 10× w wielkim świecie | Zostaje: przy 1× jest 57–60 |
+| 9 | drobny | Jasna noc, słabe lampy | Ciemniejsza noc i mocniejsze światło okien i latarni (D167) |
+| 10 | drobny | Dymki mówią dwa razy to samo, panel pamięta przewinięcie, pusty nagłówek „Życie”, dwie etykiety „Turgkul 52” | Wszystko naprawione. Druga etykieta była śladem błędu w rysowaniu: gdy napis wyjeżdżał z pasa ekranu, a reszta pasa stała w miejscu, stary napis zostawał. Test pokazuje ten błąd na starym kodzie |
+
+Poza dziesiątką: kalendarz cofał się po zmianie prędkości z 10× na 1× (D165). Zostają: mały z daleka grzyb atomowy i lej tornada,
+biała piana ze średniej odległości i susza, po której przez kilkanaście sekund nic nie widać.

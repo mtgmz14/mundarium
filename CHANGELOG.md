@@ -1,5 +1,23 @@
 # Changelog / Historia zmian
 
+## W przygotowaniu / In preparation
+
+- People no longer stand waist-deep in brooks: they take the bridge, or get wet feet at most. / Ludzie nie stoją już po pas w
+  potokach. Idą mostem, a jeśli brodzą, moczą najwyżej kostki.
+- Town gates lead onto land or onto a bridge, never into the river. Walls keep away from station platforms, and no lonely pieces
+  stand on hillsides. / Bramy prowadzą na ląd albo na most, nigdy do rzeki. Mury omijają perony, a na zboczach nie stoją samotne
+  kawałki.
+- Raised land slides into slopes instead of growing into needles, and no forest hangs on a cliff. / Podniesiony ląd układa się w
+  stoki zamiast iglic, a las nie wisi na urwisku.
+- Nights are darker, windows and street lamps are brighter. / Noce są ciemniejsze, a okna i latarnie jaśniejsze.
+- The calendar no longer jumps back when time is slowed down. / Kalendarz nie cofa się, gdy czas zwalnia.
+- A conquered town is left in peace for a while, so wars move on. / Zdobyte miasto ma przez jakiś czas spokój, więc wojny toczą się
+  dalej gdzie indziej.
+- Repaired: without a graphics card, a name plate could stay behind on the screen after its horde had moved on. / Naprawione: bez
+  karty graficznej etykieta potrafiła zostać na ekranie, choć orda już odeszła.
+- Panels open at their top, and the tips of powers no longer say the same thing twice. / Panele otwierają się od góry, a dymki mocy
+  nie powtarzają tego samego.
+
 ## 0.9.0-beta.7
 
 - Without a graphics card, a picture that would come too late is the last one moved along with the camera, with people, animals and

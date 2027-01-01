@@ -3,12 +3,13 @@ use crate::chronicle::{Fact, Peril};
 use crate::culture::*;
 use crate::map::*;
 use crate::model::*;
+use crate::nature::CRAG;
 use crate::bridge::over_water;
 use crate::path::{PAVED, PITCH, Way};
 use crate::streets::paved_by;
 use crate::people::RATION;
 use crate::util::*;
-use crate::world::World;
+use crate::world::{TORN, World};
 use glam::{Vec2, vec2};
 
 const PLAN: u64 = 40;
@@ -149,14 +150,19 @@ impl World {
         // Nobody goes to the far end of the land for what lies at the door: the nearest banks and rocks come first.
         let mut cells = self.map.disc(pos, r + 12.0);
         cells.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-        let (mut shore, mut stone, mut ore) = (vec![], vec![], vec![]);
+        let (mut shore, mut stone, mut ore, mut crag) = (vec![], vec![], vec![], vec![]);
         let home = self.land[self.map.cell(pos)];
         for (c, _) in cells {
             if self.map.depth(c) > 0.4 || self.land[c] != home { continue; }
             if shore.len() < 80 && self.map.neighbors4(c).any(|n| self.map.depth(n) > 0.35 && self.map.biome(n).water()) { shore.push(c as u32); }
             if self.map.occ[c] != 0 { continue; }
-            if self.map.ore[c] != 0 && self.map.ore_left[c] > 0 { if ore.len() < 24 { ore.push(c as u32); } } else if self.map.biome(c) == Biome::Rock && stone.len() < 24 { stone.push(c as u32); }
+            if self.map.ore[c] != 0 && self.map.ore_left[c] > 0 { if ore.len() < 24 { ore.push(c as u32); } } else if self.map.biome(c) == Biome::Rock {
+                let l = if self.map.slope(c) < CRAG { &mut stone } else { &mut crag };
+                if l.len() < 24 { l.push(c as u32); }
+            }
         }
+        // Stone is broken at the foot of a cliff. Nobody hangs in its face, unless there is nothing else.
+        if stone.is_empty() { stone = crag; }
         let t = &mut self.towns[id];
         t.shore = { let k = if shore.len() > 40 { 2 } else { 1 }; shore.into_iter().step_by(k).collect() };
         t.quarry = stone.into_iter().chain(ore).collect();
@@ -225,8 +231,8 @@ impl World {
         self.plan_fields(id, known);
         // A landing stage without water is no use to anyone, and houses do not stand on a slope that was not there when they were built.
         let stages: Vec<Id> = self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Dock)).collect();
-        for b in stages { self.undermine(b, 0.36); }
-        if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36); }
+        for b in stages { self.undermine(b, 0.36, TORN); }
+        if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36, TORN); }
         self.give_up_sites(id);
         self.plan_building(id, known, &ready, rooms);
         self.lay_roads(id, known);

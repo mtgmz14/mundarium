@@ -183,12 +183,12 @@ impl Lamps {
                 // Not everybody goes to bed at the same time.
                 let late = hash01(b.seed as i32, 3, 8);
                 let on = smooth(late * 0.5, late * 0.5 + 0.12, night);
-                let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 0.9), Kind::Station => (3.0, 0.30), Kind::Wall | Kind::Mill | Kind::Granary => continue, _ => (4.0, 0.6) };
+                let Some((r, k)) = hearth(b.kind) else { continue };
                 if on > 0.0 { add(&mut self.lamps, (b.pos + vec2(b.angle.cos(), b.angle.sin()) * b.kind.half(), r, lamp_of(b) * k * on * (0.93 + stir * (t * 2.0 + b.seed as f32).sin()))); }
             }
         }
         // Electric light along the streets.
-        if night > 0.1 && posts.any() { for i in 0..open.len() { for p in posts.of(i) { let on = Posts::lit(p, night); if on > 0.0 { add(&mut self.lamps, (p.pos + p.out * 0.2, 2.8, streets::LIGHT * 1.55 * on)); } } } }
+        if night > 0.1 && posts.any() { for i in 0..open.len() { for p in posts.of(i) { let on = Posts::lit(p, night); if on > 0.0 { add(&mut self.lamps, (p.pos + p.out * 0.2, 2.6, streets::LIGHT * 2.7 * on)); } } } }
         // Two lamps on every platform.
         if night > 0.05 { for t in &f.tracks { for &(at, side) in &t.stops { for off in [-3.5f32, 3.5] {
             let (p, on) = along(&t.course, at as f32 + off);
@@ -227,7 +227,7 @@ impl Lamps {
             let (mut other, mut shines) = (false, false);
             Self::rows(size, i, |row, y| {
                 let (light, goal) = (&self.light[row.clone()], &goal[i * ROOM + y * CHUNK..][..row.len()]);
-                for (c, g) in light.as_flattened().iter().zip(goal.as_flattened()) { other |= (c - g).abs() > NIGH; shines |= c.max(*g) > 0.02; }
+                for (c, g) in light.as_flattened().iter().zip(goal.as_flattened()) { other |= (c - g).abs() > NIGH; shines |= c.max(*g) > NIGH; }
             });
             if at_once && other {
                 Self::rows(size, i, |row, y| { let n = row.len(); self.light[row].copy_from_slice(&goal[i * ROOM + y * CHUNK..][..n]); });
@@ -260,6 +260,10 @@ const NIGH: f32 = 0.004;
 /// One in five of those who are on the way together carries a light.
 pub fn torch(p: &PersonView) -> bool { p.flags & pf::PARTY != 0 && p.flags & (pf::CHILD | pf::AFLOAT) == 0 && p.seed % 5 == 2 }
 pub fn torch_light(epoch: u8) -> Vec3 { if epoch >= 4 { vec3(1.0, 0.86, 0.58) } else { vec3(1.0, 0.55, 0.22) } }
+/// How far the light from the windows of a building reaches, and how strong it is.
+fn hearth(k: Kind) -> Option<(f32, f32)> {
+    Some(match k { Kind::Hall => (6.5, 1.5), Kind::House => (3.1, 0.95), Kind::Market | Kind::Shrine | Kind::Factory => (5.2, 1.3), Kind::Station => (3.0, 0.45), Kind::Wall | Kind::Mill | Kind::Granary => return None, _ => (4.0, 0.9) })
+}
 /// Colour of the lamps people burn: resin, tallow, mushrooms or electricity.
 pub fn lamp_of(b: &BuildingView) -> Vec3 { if b.culture == Culture::Yrven { vec3(0.55, 0.95, 0.72) } else if b.epoch >= 4 { vec3(1.0, 0.86, 0.58) } else if b.culture == Culture::Skarn { vec3(1.0, 0.50, 0.18) } else { vec3(1.0, 0.62, 0.28) } }
 
@@ -292,7 +296,7 @@ mod tests {
         };
         for b in f.buildings.iter().filter(|b| b.lit && !matches!(b.kind, Kind::Wall | Kind::Mill | Kind::Granary)) {
             let late = hash01(b.seed as i32, 3, 8);
-            let (r, k) = match b.kind { Kind::Hall => (6.5, 1.1), Kind::House => (3.6, 0.62), Kind::Market => (5.2, 0.9), _ => (4.0, 0.6) };
+            let (r, k) = hearth(b.kind).unwrap();
             add(&mut o, b.pos + vec2(b.angle.cos(), b.angle.sin()) * b.kind.half(), r, lamp_of(b) * k * 0.93 * smooth(late * 0.5, late * 0.5 + 0.12, night));
         }
         for p in f.parties.iter().filter(|p| !p.afloat && night > 0.1) { add(&mut o, p.pos, 4.2 + if p.fighting { 20f32.sqrt() * 0.55 } else { 0.0 }, torch_light(2) * if p.fighting { 0.95 } else { 0.55 } * night); }

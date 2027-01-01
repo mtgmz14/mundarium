@@ -138,7 +138,7 @@ impl World {
     /// A handful of people is no state. After a while they ask the neighbour whom they trust most to take them in.
     fn take_shelter(&mut self, id: Id) -> bool {
         let s = &self.states[id];
-        if s.people >= 10 || self.tick - s.founded < YEAR * 20 || !self.rng.chance(0.03) { return false; }
+        if s.people >= 12 || self.tick - s.founded < YEAR * 10 || !self.rng.chance(0.03) { return false; }
         let s = &self.states[id];
         let Some(home) = self.towns.get(s.capital).map(|t| t.pos) else { return false };
         let trust = |r: &Relation| -> Option<(Id, f32)> {
@@ -590,7 +590,8 @@ impl World {
                 let Some(u) = self.towns.get(t) else { continue };
                 if u.moving { continue; }
                 // Where everything has just been carried off there is nothing to fetch.
-                if self.lore.looted.get(&t).is_some_and(|&x| self.tick - x < YEAR * if self.states[id].culture == Culture::Tazgar { 4 } else { 1 }) { continue; }
+                let rest = self.lore.looted.get(&t).map_or(f32::MAX, |&x| (self.tick - x) as f32 / YEAR as f32);
+                if rest < if self.states[id].culture == Culture::Tazgar { 4.0 } else { 3.0 } { continue; }
                 for &m in &self.states[id].towns {
                     let v = &self.towns[m];
                     if v.people.len() < 24 || v.hunger > 0.5 || v.moving { continue; }
@@ -598,6 +599,8 @@ impl World {
                     if across && !sail { continue; }
                     let mut s = u.pos.distance(v.pos) + u.people.len() as f32 * 0.22 + if u.walled { 16.0 } else { 0.0 } + if across { 45.0 } else { 0.0 } - v.people.len() as f32 * 0.10;
                     if u.culture == self.states[id].culture && u.state != id { s -= 6.0; }
+                    // Nor does a town go to and fro between two armies, as long as there is another one.
+                    s += 45.0 * smooth(12.0, 3.0, rest.min(12.0));
                     if best.is_none_or(|b| s < b.0) { best = Some((s, m, t)); }
                 }
             }

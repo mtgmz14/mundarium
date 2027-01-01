@@ -160,6 +160,9 @@ macro_rules! lap {
     ($i:expr, $e:expr) => {{ #[cfg(feature = "laps")] let t = std::time::Instant::now(); let r = $e; #[cfg(feature = "laps")] $crate::world::laps::add($i, t); r }};
 }
 
+/// A house whose ground rises and falls by more than this cannot stand.
+pub(crate) const TORN: f32 = 1.9;
+
 impl World {
     pub fn new(cfg: WorldCfg) -> World {
         let map = crate::worldgen::generate(&cfg.map);
@@ -545,9 +548,9 @@ impl World {
         !cliff && self.map.disc(p, 2.4).iter().any(|&(c, _)| self.map.water[c] > NO_WATER && self.map.depth(c) > 0.25 && (-0.7..1.2).contains(&(h - self.map.water[c])))
     }
     /// A house whose ground has slipped or been pushed up from below gives way, and so does a landing stage left high and dry.
-    pub(crate) fn undermine(&mut self, id: Id, amount: f32) {
+    pub(crate) fn undermine(&mut self, id: Id, amount: f32, steep: f32) {
         let Some(b) = self.buildings.get(id) else { return };
-        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Wall | Kind::Tower | Kind::Gate | Kind::Mine => true, k => self.relief(k, b.pos) < 1.9 };
+        let stands = match b.kind { Kind::Dock => self.moors(b.pos), Kind::Wall | Kind::Tower | Kind::Gate | Kind::Mine => true, k => self.relief(k, b.pos) < steep };
         if stands { return; }
         let was = self.peril.replace(Peril::Quake);
         self.damage(id, amount);
