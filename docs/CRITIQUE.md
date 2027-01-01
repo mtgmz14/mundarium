@@ -234,3 +234,22 @@ od ludzi w wodzie i bram na rzekę. Chwalił widok miast, katastrofy z bliska i 
 
 Poza dziesiątką zostają: tornado niewidoczne z daleka, kwadraty na morzu w błysku atomowym, ogień gasnący wiosną w mokrym lesie i
 niedźwiedzie między domami.
+
+## Runda 10 (1 stycznia 2027, wersja po poprawkach z rundy 9)
+
+Nowy krytyk grał około 97 minut: siedem gotowych światów, trzy własne, 115 zdjęć z karty graficznej i 206 próbek z trybu obserwatora.
+**Nie znalazł poważnych problemów** i nie wstrzymałby wersji 1.0. Jako najpilniejsze wskazał rzeczy 1 i 2. Potwierdził naprawę mostów
+urwanych na środku rzeki, murów bez wieży, monotonnych pierwszych lat, wraków w rzece i nazw pod panelami.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | średni | Wąskie potoki rwą się na kawałki | Skutek uboczny poprawki z rundy 9. Potok jest znów ciągły, także płynący na ukos (D177) |
+| 2 | średni | Ludzie brodzą przez potok w mieście, obok mostu | Nie przechodzą już na ukos za darmo: idą mostem albo powstaje kładka (D177) |
+| 3 | średni | Bramy i mury przy rzekach bez sensu, samotna brama na cyplu | Krótkie kawałki muru znikają, luźnych końców jest 40 zamiast 61. Pojedyncze mosty nadal dochodzą do muru |
+| 4 | średni | Świat stoi w miejscu od około roku 200 | Zostaje, zapisane w znanych wadach |
+| 5 | średni | Stary świat bez karty graficznej powolny albo rozmyty | Zostaje, zapisane w znanych wadach |
+| 6 | średni | Plac budowy za rzeką stoi na 2 % przez 30 lat | Osada buduje tylko tam, dokąd da się dojść (D177) |
+| 7 | drobny | Rzeki z daleka jak proste kanały, cztery kwadratowe wysepki | Wysepki są teraz jedną ławą żwiru. Proste odcinki rzek zostają |
+| 8 | drobny | Podpisy obserwatora niezgodne z obrazem | Naprawione cztery wskazane: sen, praca w polu, plądrowanie, bitwa (D177) |
+| 9 | drobny | Prostokąty na polach | Pole dojrzewa na obrazie w całości (D177) |
+| 10 | drobny | Rozmyte skały, nakładka mapy w trybie obserwatora, nazwa państwa pod wiadomością, okno 480×300 | Nakładka i nazwa naprawione. Skały i małe okno zostają |

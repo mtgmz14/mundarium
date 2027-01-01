@@ -15,6 +15,10 @@ const TOUCH: f32 = 0.35;
 const ASIDE: [f32; 10] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5];
 /// Fewer pieces than this protect nobody.
 const SCRAP: usize = 5;
+/// Nor do fewer than this with nothing but water around them: two towers and a gate on a spit of land in the river are a riddle
+/// and not a wall. `ALOOF` is how far away the next piece is at least.
+const LONE: usize = 8;
+const ALOOF: f32 = 4.0;
 /// Rock as steep as this is a wall by itself, and on a steeper slope a real one would come apart into slabs.
 const CLIFF: f32 = 1.0;
 /// So far from the middle of a railway the pieces on both sides of it stand, and nearer than this none may stay: a train is
@@ -337,9 +341,11 @@ impl World {
         let mut since_gate = 9;
         let mut open = 0;
         for i in 0..n {
-            let run = |step: usize| (1..SCRAP).take_while(|k| way[(i + k * step) % n].is_some()).count();
+            let run = |step: usize| (1..LONE).take_while(|k| way[(i + k * step) % n].is_some()).count();
             let (ahead, behind) = (run(1), run(n - 1));
-            let Some(at) = way[i].filter(|_| ahead + behind + 1 >= SCRAP) else {
+            let long = ahead + behind + 1;
+            let aloof = || (1..=ALOOF as usize).all(|k| way[(i + ahead + k) % n].is_none() && way[(i + (n - 1) * (behind + k)) % n].is_none());
+            let Some(at) = way[i].filter(|_| long >= LONE || long >= SCRAP && !aloof()) else {
                 // Water and rock keep strangers out as well.
                 if self.map.inside(line[i]) && !self.map.disc(line[i], 2.6).iter().any(|&(c, _)| self.map.depth(c) > 0.05 || self.map.pitch(c) > CLIFF) { open += 1; }
                 continue;
@@ -403,7 +409,7 @@ impl World {
                 let (after, before) = ((i + 1..count).take_while(|&k| way[k].is_some()).count(), (0..i).rev().take_while(|&k| way[k].is_some()).count());
                 let joins = |k: usize| way[k].is_some_and(|p| parts.iter().any(|q| q.at.distance(p) < q.half + 1.5));
                 let alone = !joins(i - before) && !joins(i + after);
-                if (wet || alone) && 1 + after + before < SCRAP { continue; }
+                if (wet || alone) && 1 + after + before < if alone { LONE } else { SCRAP } { continue; }
                 let (a, b) = (way[i.max(1) - 1].unwrap_or(at), way[(i + 1).min(count - 1)].unwrap_or(at));
                 let d = if a == b { let t = turn((i as f32 + 0.5) / count as f32); vec2(-m::sin(t), m::cos(t)) } else { b - a };
                 ring.push((at, m::atan2(d.y, d.x), Kind::Wall));
@@ -437,7 +443,8 @@ impl World {
         let mut idle = vec![false; n];
         for r in (0..n).filter(|&i| of[i] == i) {
             let behind = (0..n).filter(|&i| of[i] == r && Some(r) != largest && (0..n).any(|k| of[k] != r && size(of[k]) > size(r) && between(parts[k].turn, parts[i].turn).abs() * parts[k].far < parts[k].half + 0.3)).count();
-            if size(r) < SCRAP && !(0..n).any(|i| of[i] == r && begun(&parts[i])) || behind * 10 > size(r) * 8 { for i in 0..n { idle[i] |= of[i] == r; } }
+            let aloof = || (0..n).filter(|&i| of[i] == r).all(|i| (0..n).all(|k| of[k] == r || parts[i].gap(&parts[k]) > ALOOF));
+            if (size(r) < SCRAP || size(r) < LONE && aloof()) && !(0..n).any(|i| of[i] == r && begun(&parts[i])) || behind * 10 > size(r) * 8 { for i in 0..n { idle[i] |= of[i] == r; } }
         }
         let mut k = 0;
         parts.retain(|p| { k += 1; if idle[k - 1] { gone.push(p.id); } !idle[k - 1] });
@@ -611,6 +618,22 @@ mod tests {
         assert_eq!(w.buildings.iter().filter(|(_, b)| is_wall(b.kind)).count(), n);
         w.tidy_walls(town);
         assert_eq!(first, towers(&w));
+    }
+    /// Six pieces with nothing around them go. The same six stay where the wall goes on three steps away, as between two houses.
+    #[test]
+    fn only_a_lonely_scrap_of_wall_is_taken_down() {
+        for (from, stays) in [(43, true), (48, false)] {
+            let (mut w, town) = land();
+            raise(&mut w, town);
+            let wall: Vec<Id> = w.buildings.iter().filter(|(_, b)| is_wall(b.kind)).map(|x| x.0).collect();
+            let scrap = from..from + 6;
+            for (k, &b) in wall.iter().enumerate() { if k >= 40 && !scrap.contains(&k) { w.remove_building(b); } }
+            let places: Vec<Vec2> = scrap.clone().map(|k| w.buildings[wall[k]].pos).collect();
+            w.tidy_walls(town);
+            let stand = |w: &World, p: Vec2| w.buildings.iter().any(|(_, b)| is_wall(b.kind) && b.pos.distance(p) < 0.1);
+            assert!(places.len() == 6 && places.iter().all(|&p| stand(&w, p) == stays), "from {from}: {:?}", places.iter().map(|&p| stand(&w, p)).collect::<Vec<_>>());
+            assert!(w.buildings.iter().filter(|(_, b)| is_wall(b.kind)).count() >= 40);
+        }
     }
     #[test]
     fn a_new_wall_has_its_gate_at_the_bridge() {

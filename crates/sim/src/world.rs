@@ -178,7 +178,7 @@ impl World {
         w.land = label_land(&w.map);
         w.stock_beasts();
         for (k, n) in w.cfg.tribes.into_iter().enumerate() {
-            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c) { w.found_tribe(c, w.map.center(cell), 30, true); } }
+            for _ in 0..n { let c = Culture::from_u8(k as u8); if let Some(cell) = w.birthplace(c, 40.0) { w.found_tribe(c, w.map.center(cell), 30, true); } }
         }
         w.index();
         w.record_year();
@@ -551,13 +551,13 @@ impl World {
         let cliff = self.map.disc(p, 1.3).iter().any(|&(c, _)| self.map.height[c] > h + 1.3);
         !cliff && self.map.disc(p, 2.4).iter().any(|&(c, _)| self.map.water[c] > NO_WATER && self.map.depth(c) > 0.25 && (-0.7..1.2).contains(&(h - self.map.water[c])))
     }
+    /// Whether something that is no landing stage stands in water that has come to stay.
+    pub(crate) fn drowned(&self, b: &Building) -> bool { let c = self.map.cell(b.pos); !matches!(b.kind, Kind::Dock | Kind::Mine) && self.map.water[c] - self.map.height[c] > DROWNED }
     /// A house whose ground has slipped or been pushed up from below gives way, and so does one that a new lake has closed over, or
     /// a landing stage left high and dry.
     pub(crate) fn undermine(&mut self, id: Id, amount: f32, steep: f32) {
         let Some(b) = self.buildings.get(id) else { return };
-        let c = self.map.cell(b.pos);
-        let drowned = !matches!(b.kind, Kind::Dock | Kind::Mine) && self.map.water[c] - self.map.height[c] > DROWNED;
-        let stands = !drowned && match b.kind { Kind::Dock => self.moors(b.pos), Kind::Mine => true, Kind::Wall | Kind::Tower | Kind::Gate => self.map.pitch(self.map.cell(b.pos)) < steep, k => self.relief(k, b.pos) < steep };
+        let stands = !self.drowned(b) && match b.kind { Kind::Dock => self.moors(b.pos), Kind::Mine => true, Kind::Wall | Kind::Tower | Kind::Gate => self.map.pitch(self.map.cell(b.pos)) < steep, k => self.relief(k, b.pos) < steep };
         if stands { return; }
         let (pos, razed) = (b.pos, self.razed);
         let was = self.peril.replace(Peril::Quake);

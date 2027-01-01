@@ -87,6 +87,11 @@ fn a_town_names_its_heaviest_grief_and_forgets_in_time() {
         for d in [vec2(1.0, 1.0), vec2(-4.0, 3.0)] { w.cast(Power::Bomb, p + d, p, 1).unwrap(); run(&mut w, 60); }
         run(&mut w, YEAR / 2);
         if !w.towns.has(id) { continue; }
+        // Two bombs that hit gardens are less than an earthquake that took half of the houses, and then that one stays in memory.
+        let grief = |p: Peril| w.lore.grief.get(&id).and_then(|l| l.iter().find(|g| g.0 == p)).map_or(0.0, |g| g.1);
+        let (shaken, bombed) = (grief(Peril::Quake), grief(Peril::Bomb));
+        assert!(bombed > 0.1, "seed {seed}: nobody minds two bombs");
+        if bombed <= shaken { assert_eq!(w.towns[id].scar, Some(Peril::Quake), "seed {seed}: {shaken} {bombed}"); continue; }
         assert_eq!(w.towns[id].scar, Some(Peril::Bomb), "seed {seed}: after {first:?} came bombs, and dread is {}", w.towns[id].dread);
         named += 1;
         let deep = w.towns[id].dread;
@@ -100,9 +105,11 @@ fn a_town_names_its_heaviest_grief_and_forgets_in_time() {
         }
         println!("seed {seed}: dread {deep:.2}, 25 years later {low:.2} {:?}, new grief {fresh}", w.towns.get(id).map(|t| t.scar));
         if w.towns.has(id) { assert_ne!(w.towns[id].scar, Some(Peril::Quake), "seed {seed}"); }
-        if !fresh { assert!(low < deep * 0.5, "seed {seed}: 25 years later: {deep} {low}"); forgot += 1; }
+        if !fresh { assert!(low < deep * 0.5, "seed {seed}: 25 years later: {deep} {low}"); }
+        // Whatever else may have happened since, the bombs themselves are half forgotten.
+        if w.towns.has(id) { let now = w.lore.grief.get(&id).and_then(|l| l.iter().find(|g| g.0 == Peril::Bomb)).map_or(0.0, |g| g.1); assert!(now < bombed * 0.5, "seed {seed}: the bombs weighed {bombed}, and {now} after 25 years"); forgot += 1; }
     }
-    assert!(named >= 6 && forgot >= 2, "{named} towns named the bombs, {forgot} had time to forget");
+    assert!(named >= 6 && forgot >= 3, "{named} towns named the bombs, {forgot} had time to forget");
 }
 
 /// Empties the barns of a town and lets no rain fall on it.

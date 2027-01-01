@@ -8,8 +8,19 @@
   Brzeg na obrazie kończy się tam, gdzie woda, więc wąski pas ziemi między potokami nie znika już pod stopami ludzi.
 - Houses and walls that end up in a new lake or river fall down. / Domy i mury, które znalazły się w nowym jeziorze albo rzece,
   rozpadają się.
+- Narrow brooks flow on without gaps, and people no longer wade through them beside a bridge. / Wąskie potoki płyną bez przerw, a
+  ludzie nie brodzą już przez nie obok mostu.
+- Towns build only where their builders can walk to, and short scraps of wall with a gate that leads nowhere are gone. / Osady budują
+  tylko tam, dokąd da się dojść, a krótkie kawałki muru z bramą donikąd zniknęły.
+- Repaired: without a graphics card, a field could ripen in rectangles of two colours. / Naprawione: bez karty graficznej pole
+  potrafiło dojrzewać w prostokątach o dwóch kolorach.
+- The observer takes a map layer off the land and puts it back afterwards, and its captions match the picture better. / Obserwator
+  zdejmuje nakładkę mapy i potem ją przywraca, a jego podpisy lepiej zgadzają się z obrazem.
 - In a young world the observer also shows building sites and work in the fields. / W młodym świecie obserwator pokazuje też budowy
   i pracę w polu.
+- A people that died out can also come back to a crowded continent, and an airship looks for another mooring when a tower has been
+  built on its own. / Wymarły lud może wrócić także na gęsto zasiedlony kontynent, a sterowiec szuka innego miejsca, gdy na jego
+  miejscu cumowania stanęła wieża.
 - Castaways on a shoal or an islet build a boat and come home. / Rozbitkowie na mieliźnie albo wysepce wracają do domu łodzią.
 - Town gates stand where the road from a bridge arrives, far fewer of them open onto the river, and two side by side become one. Walls keep away from station
   platforms and end in a tower. / Bramy stoją tam, gdzie dochodzi droga z mostu, dużo rzadziej otwierają się na rzekę, a dwie obok siebie łączą się w jedną. Mury

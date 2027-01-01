@@ -101,6 +101,8 @@ pub struct Stage {
     /// Pictures seen since the world was opened.
     pub fresh: u32,
     pub layer: Layer,
+    /// The map that lay over the land before the observer took it off.
+    pub layer_before: Layer,
     pub veil: Overlay, veil_for: Layer, veil_age: f32, pub veil_on: f32, /** Whose land every cell was when the map of countries was painted last. */ countries: Vec<u8>,
     /// There is radiation somewhere in the world.
     pub tainted: bool,
@@ -173,14 +175,14 @@ impl Stage {
     /// Clears the table for another world.
     pub fn open(&mut self, era: u32, w: usize, h: usize, cfg: WorldCfg) {
         let lib = std::mem::take(&mut self.lib);
-        *self = Stage { lib, ground: Ground::new(w, h), cfg, era, layer: self.layer, ..Stage::bare() };
+        *self = Stage { lib, ground: Ground::new(w, h), cfg, era, ..Stage::bare() };
         self.cam = Camera::new(vec2(w as f32, h as f32));
         self.want = self.cam;
     }
     /// An empty table, still without models.
     fn bare() -> Stage {
         let cam = Camera::new(vec2(64.0, 64.0));
-        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, calm: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: Overlay::default(), veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, countries: vec![], tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
+        Stage { lib: Library::default(), ground: Ground::new(16, 16), scene: Scene::default(), layer_before: Layer::None, parcel: None, busy: false, kept: BTreeMap::new(), fx: Fx::new(0.0, Vec2::ZERO), cam, want: cam, flight: None, laid: None, glade: None, cfg: WorldCfg::default(), era: 0, alpha: 1.0, clock: 0.0, calm: 0.0, day: 0.4, day_step: 0.0, pace: 0.0, news: vec![], fresh: 0, layer: Layer::None, veil: Overlay::default(), veil_for: Layer::None, veil_age: 0.0, veil_on: 0.0, countries: vec![], tainted: false, env: Env::new(0.0, 0.4, 0.3, 0.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0), view: cam.view(vec2(16.0, 9.0)), cloth: cam.view(vec2(16.0, 9.0)), drawn: cam.view(vec2(16.0, 9.0)), ahead: Ahead { view: cam.view(vec2(16.0, 9.0)), at: cam.at, dist: cam.dist, way: None, soon: false, still: false, rush: false }, trail: cam, motion: [0.0; 4] }
     }
     pub fn frame(&self) -> Option<&Frame> { self.parcel.as_deref().map(|p| &p.frame) }
     pub fn tick(&self) -> u64 { self.frame().map_or(0, |f| f.tick) }

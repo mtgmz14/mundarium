@@ -5,7 +5,7 @@ use crate::map::*;
 use crate::model::*;
 use crate::nature::CRAG;
 use crate::bridge::over_water;
-use crate::path::{PAVED, PITCH, Way};
+use crate::path::{PAVED, PITCH, Strides, Way};
 use crate::streets::paved_by;
 use crate::people::RATION;
 use crate::util::*;
@@ -44,18 +44,20 @@ impl World {
     // ---- founding ----------------------------------------------------------------------------------------
 
     /// Best spot for a first village of this people, away from everyone else.
-    pub fn birthplace(&mut self, c: Culture) -> Option<usize> {
-        let mut best: Option<(f32, usize)> = None;
+    /// Where everything is settled, a pocket of no man's land at least `room` away from any town has to do.
+    pub fn birthplace(&mut self, c: Culture, room: f32) -> Option<usize> {
+        let (mut best, mut pocket): (Option<(f32, usize)>, Option<(f32, usize)>) = (None, None);
         for _ in 0..500 {
             let i = self.rng.below(self.map.len());
             let p = self.map.center(i);
             if p.x < 14.0 || p.y < 14.0 || p.x > self.map.w as f32 - 14.0 || p.y > self.map.h as f32 - 14.0 { continue; }
             let crowd = self.towns.iter().map(|(_, t)| t.pos.distance(p)).fold(1e9, f32::min);
-            if crowd < 40.0 { continue; }
+            if crowd < room.min(40.0) { continue; }
             let s = self.site_score(c, p) + smooth(40.0, 110.0, crowd) * 0.25;
-            if best.is_none_or(|b| s > b.0) { best = Some((s, i)); }
+            if crowd >= 40.0 { if best.is_none_or(|b| s > b.0) { best = Some((s, i)); } }
+            else if self.map.owner[i] == 0 && pocket.is_none_or(|b| s > b.0) { pocket = Some((s, i)); }
         }
-        best.filter(|b| b.0 > 0.12).map(|b| b.1)
+        best.filter(|b| b.0 > 0.12).or(pocket.filter(|b| b.0 > 0.12)).map(|b| b.1)
     }
     /// How good a place is for a settlement: soil or ore for the people in question, water, level ground.
     pub fn site_score(&self, c: Culture, p: Vec2) -> f32 {
@@ -239,6 +241,9 @@ impl World {
         // A landing stage without water is no use to anyone, and houses do not stand on a slope that was not there when they were built.
         let stages: Vec<Id> = self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| b.kind == Kind::Dock)).collect();
         for b in stages { self.undermine(b, 0.36, TORN); }
+        // Whatever a new lake has closed over falls within the year, all of it and not one house after another.
+        let sunk: Vec<Id> = self.towns[id].buildings.iter().copied().filter(|&b| self.buildings.get(b).is_some_and(|b| self.drowned(b))).collect();
+        for b in sunk { self.undermine(b, 0.20, TORN); }
         if let Some(&b) = { let n = self.towns[id].buildings.len(); let k = self.rng.below(n.max(1)); self.towns[id].buildings.get(k) } { self.undermine(b, 0.36, TORN); }
         self.give_up_sites(id);
         self.plan_building(id, known, &ready, rooms);
@@ -450,6 +455,7 @@ impl World {
         let (pos, r, slot, yrven, epoch) = (t.pos, t.radius, id.slot() as u16, t.culture == Culture::Yrven, t.epoch);
         // Mountain folk lay their fields in terraces. Others learn it when the good land runs out.
         let steep = if t.culture == Culture::Skarn { TERRACE } else { 0.62 + 0.06 * epoch as f32 };
+        let hand = Strides::from(&self.map, self.map.cell(pos), r as usize + 4);
         let mut best = (0.10, 0usize);
         for _ in 0..26 {
             let a = self.rng.f() * std::f32::consts::TAU;
@@ -457,7 +463,7 @@ impl World {
             let q = pos + vec2(m::cos(a), m::sin(a)) * d;
             if !self.map.inside(q) { continue; }
             let c = self.map.cell(q);
-            if !self.arable(c, slot, steep) { continue; }
+            if !self.arable(c, slot, steep) || !hand.at_hand(&self.map, c) { continue; }
             let v = self.map.fert[c] as f32 / 255.0 - (d - 6.0).max(0.0) * 0.008 - if d < 5.5 { 0.2 } else { 0.0 } - if self.map.tree[c] != 0 { if yrven { 0.6 } else { 0.20 } } else { 0.0 };
             if v > best.0 { best = (v, c); }
         }
@@ -704,20 +710,24 @@ impl World {
             }
             return None;
         }
+        // The far bank of a river looks near on a map. Nobody carries beams there as long as there is no bridge.
+        let hand = Strides::from(&self.map, self.map.cell(c), (r * 1.2) as usize + 8);
         if kind == Kind::Hall {
             // In the very middle, or as near to it as there is level and dry ground.
             let near = ((r / 0.85).powi(2) as usize).clamp(160, 900);
-            return (0..near).map(|k| { let (a, d) = (k as f32 * 2.399_963, (k as f32).sqrt() * 0.85); c + vec2(m::cos(a), m::sin(a)) * d }).filter(|&p| self.fits(id, kind, p)).find_map(|p| self.facing(id, kind, p, base).map(|a| (p, a)));
+            let spots = || (0..near).map(|k| { let (a, d) = (k as f32 * 2.399_963, (k as f32).sqrt() * 0.85); c + vec2(m::cos(a), m::sin(a)) * d }).filter(|&p| self.fits(id, kind, p));
+            let turned = |p: Vec2| self.facing(id, kind, p, base).map(|a| (p, a));
+            return spots().filter(|&p| hand.at_hand(&self.map, self.map.cell(p))).find_map(turned).or_else(|| spots().find_map(turned));
         }
         if kind == Kind::Mine {
             let q: Vec<Vec2> = t.quarry.iter().filter(|&&c| self.map.ore[c as usize] != 0).map(|&c| self.map.center(c as usize)).collect();
-            for p in q { for k in 0..8 { let a = k as f32 * 0.785; let s = p + vec2(m::cos(a), m::sin(a)) * 1.6; if self.fits(id, kind, s) && let Some(a) = self.facing(id, kind, s, face(s)) { return Some((s, a)); } } }
+            for p in q { for k in 0..8 { let a = k as f32 * 0.785; let s = p + vec2(m::cos(a), m::sin(a)) * 1.6; if hand.at_hand(&self.map, self.map.cell(s)) && self.fits(id, kind, s) && let Some(a) = self.facing(id, kind, s, face(s)) { return Some((s, a)); } } }
             return None;
         }
         // Mills stand among the fields, factories and barracks on the outskirts.
         let from = match kind { Kind::Mill => r * 0.45, Kind::Factory | Kind::Barracks => 5.0 + r * 0.2, Kind::Monument | Kind::Market | Kind::Shrine | Kind::Granary => 2.6, _ => 3.0 };
         let mut best: Option<(f32, Vec2, f32)> = None;
-        let mut offer = |w: &World, s: f32, p: Vec2, a: f32| { if best.is_none_or(|b| s > b.0) && w.fits(id, kind, p) && let Some(a) = w.facing(id, kind, p, a) { best = Some((s, p, a)); } };
+        let mut offer = |w: &World, s: f32, p: Vec2, a: f32| { if best.is_none_or(|b| s > b.0) && w.map.inside(p) && hand.at_hand(&w.map, w.map.cell(p)) && w.fits(id, kind, p) && let Some(a) = w.facing(id, kind, p, a) { best = Some((s, p, a)); } };
         match culture.traits().layout {
             Layout::Streets => {
                 let rot = |u: f32, v: f32| c + vec2(u * m::cos(base) - v * m::sin(base), u * m::sin(base) + v * m::cos(base));
@@ -1183,7 +1193,34 @@ impl World {
         for k in 0..4 {
             if !self.gone[k] || !self.rng.chance(if empty { 0.20 } else { 0.030 }) { continue; }
             let c = Culture::from_u8(k as u8);
-            if let Some(i) = self.birthplace(c) { let p = self.map.center(i); self.found_tribe(c, p, 18, true); self.gone[k] = false; return; }
+            if let Some(i) = self.birthplace(c, 20.0) { let p = self.map.center(i); self.found_tribe(c, p, 18, true); self.gone[k] = false; return; }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{map::MapCfg, world::WorldCfg};
+    /// A people that came to an end comes back from over the sea, however full the land has become, and does not settle in
+    /// anybody's fields.
+    #[test]
+    fn a_lost_people_finds_room_in_a_full_land() {
+        // Lands so full that nobody finds forty free cells around them.
+        for seed in [1u64, 3, 7, 8] {
+            let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: true, ..Default::default() });
+            // Towns a good walk apart, wherever one can stand.
+            for y in 0..11 { for x in 0..10 {
+                let p = vec2(x as f32 * 27.0 + if y % 2 == 0 { 4.0 } else { 17.0 }, y as f32 * 24.0 + 8.0);
+                if p.max_element() < 250.0 && w.site_score(Culture::Halmar, p) > -0.9 { let t = w.found_tribe(Culture::Halmar, p, 12, false); w.claim(t); }
+            } }
+            let full = w.towns.iter().count();
+            w.gone[Culture::Skarn as usize] = true;
+            for _ in 0..400 { w.newcomers(); }
+            let (id, pos) = w.towns.iter().find(|(_, t)| t.culture == Culture::Skarn).map(|(i, t)| (i, t.pos)).unwrap_or_else(|| panic!("seed {seed}: no room among {full} towns"));
+            let near = w.towns.iter().filter(|(i, _)| *i != id).map(|(_, t)| t.pos.distance(pos)).fold(1e9, f32::min);
+            println!("seed {seed}: {full} towns, the nearest {near:.0} cells away");
+            assert!((20.0..40.0).contains(&near) && !w.gone[Culture::Skarn as usize], "seed {seed}: {near}");
         }
     }
 }

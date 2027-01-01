@@ -1209,3 +1209,33 @@ wojna. Bierze teraz dwanaście światów i sprawdza zapominanie tam, gdzie nie p
 
 Kronika odróżnia pierwszą osadę ludu od następnych przybyszy. Obserwator pokazuje w młodym świecie budowy i pracę w polu, rzadziej
 wieloryby i małe potyczki, a wojsko we własnym mieście nie nazywa się już najeźdźcami.
+
+## D176: Wymarły lud wraca także na pełny kontynent
+W jednym z 24 światów serii Skarnowie przez trzy wieki mieli jedno słabe miasto, wymarli około roku 375 i do roku 1000 nie wrócili,
+choć przełącznik „Wymarłe ludy mogą kiedyś przypłynąć zza morza” był włączony. Przybysze szukali miejsca, od którego do najbliższej
+osady jest co najmniej 40 pól, a na gęsto zasiedlonym kontynencie takiego nie ma. Teraz wystarcza im skrawek niczyjej ziemi, 20 pól od
+sąsiadów. Pustka nadal ma pierwszeństwo, a początek świata się nie zmienił.
+
+## D177: Potoki, place budowy i pola po rundzie 10
+- **Potok to potok, choćby płytki.** Suche brzegi z D175 poszarpały wąskie strugi: gdzie woda miała kilka centymetrów, obraz pokazywał
+  ląd. Komórka z nurtem jest teraz zawsze mokra, a struga płynąca na ukos nie przerywa się na rogach komórek. Odwrotnie działa to na
+  środku rzeki, gdzie cienka ława żwiru zostaje w jednym kawałku, a nie w czterech kwadratowych plamkach.
+- **Przez potok nie skacze się na ukos.** Przejście między dwiema mokrymi komórkami na skos nic nie kosztowało, więc ludzie brodzili w
+  środku miasta obok mostu. Teraz idą mostem albo wydeptują bród, przy którym powstaje kładka.
+- **Buduje się tam, dokąd da się dojść.** Osada mierzyła odległość w linii prostej, więc wybierała też plac za rzeką, a budowniczowie
+  wracali z połowy drogi. W jednym świecie dom stał na 2 % przez trzydzieści lat. Teraz miejsce na budynek i pole liczy się krokami po
+  lądzie. Poza zasięgiem jest 0 z 941 placów, wcześniej było 12.
+- **Kawałek muru, który stoi sam, ma co najmniej 8 części.** Samotna brama z wieżami na cyplu nikogo nie broniła. Pierwsza wersja tej
+  reguły liczyła tak każdy kawałek, także między domami, i niektóre miasta rozbierały przez nią cały mur. Wykrył to test. Kawałek, który
+  ma ciąg dalszy bliżej niż 4 pola, wystarczy teraz jak dawniej od 5 części.
+- **Pole dojrzewa na obrazie w całości.** Bez karty graficznej każdy kawałek ziemi maluje się we własnym czasie, więc na polu bywały
+  prostokąty w dwóch kolorach. Wzrost zboża czeka teraz na wspólną chwilę co 5 sekund. Żniwa widać od razu. Karta rysuje pola jak dotąd.
+- **Obserwator zdejmuje nakładkę mapy** i oddaje ją po wyjściu, a nowy albo wczytany świat zaczyna bez nakładki. Do bitwy potrzeba dwóch
+  stron, do plądrowania domów, a do pracy w polu pola.
+- **Nie powołuje się kogoś, kto dopiero wraca z daleka.** Wędrowcy stawali w drodze do domu, bo państwo wzywało ich do armii 150 pól
+  dalej. Przestojów jest najwyżej 63 kroki zamiast 193.
+- **Kolumna zbiera się na bezpiecznej ziemi.** Uchodźcy spod bomby ustawiali się tak, że ogon kolumny stał w kraterze. Zbiórka rusza
+  teraz kawałek dalej. W kraterze stoi 1 na 19 994 sprawdzeń, a było 84 na 13 098.
+- **Nowe jezioro zabiera wszystkie domy w ciągu roku.** Osada sprawdzała dotąd po jednym wylosowanym budynku, więc w większym mieście
+  dom stał na dnie jeziora ponad dwanaście lat.
+- **Dom, który rozdarty grunt zawali jeszcze w czasie trzęsienia, należy do trzęsienia.** Kronika gubiła takie pojedyncze domy.

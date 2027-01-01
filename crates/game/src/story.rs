@@ -100,7 +100,7 @@ pub fn doing(d: &mundarium_sim::view::PersonDetail) -> &'static str {
         return if d.age < 2.0 { t("Pod opieką rodziny", "In the family's care") } else { t("Bawi się", "Playing") };
     }
     match d.plan {
-        Plan::Flee => t("Ucieka", "Running for their life"), Plan::Fight => t("Walczy", "Fighting"), Plan::Douse => t("Gasi pożar", "Putting out a fire"), Plan::Sleep => t("Śpi", "Asleep"), Plan::Swim => t("Przepływa rzekę", "Swimming across a river"), Plan::Haul => t("Niesie ładunek", "Carrying a load"), Plan::Trade => t("W drodze z towarem", "Travelling with goods"), Plan::Net => t("Łowi na morzu", "Fishing at sea"), Plan::Raft => t("Wraca łodzią do domu", "Coming home by boat"),
+        Plan::Flee => t("Ucieka", "Running for their life"), Plan::Fight => t("Walczy", "Fighting"), Plan::Douse => t("Gasi pożar", "Putting out a fire"), Plan::Sleep if d.task == 0 => t("Idzie spać", "Going to bed"), Plan::Sleep => t("Śpi", "Asleep"), Plan::Swim => t("Przepływa rzekę", "Swimming across a river"), Plan::Haul => t("Niesie ładunek", "Carrying a load"), Plan::Trade => t("W drodze z towarem", "Travelling with goods"), Plan::Net => t("Łowi na morzu", "Fishing at sea"), Plan::Raft => t("Wraca łodzią do domu", "Coming home by boat"),
         Plan::Meet => t("Rozmawia", "Talking"), Plan::Pray => t("Modli się", "Praying"), Plan::Stroll => t("Spaceruje", "Taking a walk"), Plan::Party | Plan::Join => t("W drodze", "On the way"),
         Plan::Work => match (d.task, d.job) {
             (0, _) => t("Pracuje w polu", "Working in the field"),

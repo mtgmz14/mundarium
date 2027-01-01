@@ -174,7 +174,7 @@ fn its_wreck_is_carried_off() {
     let [x] = &w.fleet.wrecks[..] else { panic!("{} wrecks are left of one ship", w.fleet.wrecks.len()) };
     let (at, dir, fell) = (x.pos, x.dir, x.since);
     assert!(at.distance(p) < 6.0, "it hung at {p} and lies at {at}");
-    let left = |w: &mut World| { let mut f = Frame::default(); w.frame(Focus::None, 0, &mut f); f.wrecks.first().map(|x| x.left) };
+    let left = |w: &mut World| { let mut f = Frame::default(); w.frame(Focus::None, 0, &mut f); f.wrecks.iter().find(|x| x.pos.distance(at) < 0.1).map(|x| x.left) };
     let mut was = 1.0;
     while let Some(now) = left(&mut w) {
         assert!(now <= was, "it grows again");

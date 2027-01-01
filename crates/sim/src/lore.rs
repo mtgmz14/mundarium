@@ -96,6 +96,8 @@ impl World {
     pub(crate) fn lose(&mut self, peril: Peril, pos: Vec2, dead: u32, ruins: u32) {
         // Lava belongs to the mountain it comes from.
         if peril == Peril::Volcano && let Some(Hazard::Volcano { dead: toll, .. }) = self.hazards.iter_mut().find(|h| matches!(h, Hazard::Volcano { pos: v, .. } if v.distance(pos) < 60.0)) { toll.add(dead, ruins); return; }
+        // A house that the torn ground brings down while the earth still shakes belongs to the earthquake.
+        if peril == Peril::Quake && let Some(Hazard::Quake { dead: toll, .. }) = self.hazards.iter_mut().find(|h| matches!(h, Hazard::Quake { pos: q, power, .. } if q.distance(pos) < 18.0 + 22.0 * power)) { toll.add(dead, ruins); return; }
         let town = self.host(pos, 30.0).unwrap_or(Id::NONE);
         let now = self.tick;
         match self.lore.losses.iter_mut().find(|l| l.town == town && l.peril == peril && (town.some() || l.pos.distance(pos) < 30.0)) {

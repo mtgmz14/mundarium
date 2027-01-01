@@ -7,7 +7,7 @@ use mundarium_sim::map::*;
 use mundarium_sim::rail::{Track, YARD, track};
 use mundarium_sim::util::{hash01, lerp, sat, smooth};
 use mundarium_sim::view::Chunk;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Samples of the smooth surface per cell, along each axis.
@@ -69,6 +69,10 @@ pub struct Ground {
     boards: HashMap<u32, Vec<Deck>>,
     /// Where houses, walls, roads and rails are.
     firm: Vec<u8>,
+    /// Whether fields ripen in the picture all at once every few seconds, and what has changed on them meanwhile. Where the ground
+    /// is painted piece by piece, each in its own time, half a field would be yellow and the other half still green.
+    pub held: bool,
+    sprouts: BTreeMap<u32, u8>,
     clock: u32,
     /// Chunks that have come at least once.
     known: Vec<bool>,
@@ -90,6 +94,8 @@ fn mark(m: &mut Cells, i: usize, j: usize) { m[(j / FINE).min(CHUNK - 1)] |= 1 <
 const SLACK: [u8; 15] = [0, 3, 10, 14, 14, 0, 18, 0, 14, 0, 12, 6, 0, 0, 0];
 /// The same for a change that leaps to the eye.
 const LEAP: [u8; 15] = [0, 255, 80, 255, 64, 0, 90, 0, 80, 0, 0, 40, 36, 0, 255];
+/// Where the crop stands in these lists.
+const CROP: usize = 12;
 /// Marks of one update: materials to mix, road to lay, trees or anything else that is drawn from the map itself.
 const MIX: u8 = 1;
 const LAY: u8 = 2;
@@ -162,7 +168,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], bold: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), platforms: vec![], spans: vec![Span::default(); chunks], planks: vec![false; n], boards: HashMap::new(), firm: vec![0; n], clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], bold: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), platforms: vec![], spans: vec![Span::default(); chunks], planks: vec![false; n], boards: HashMap::new(), firm: vec![0; n], held: false, sprouts: BTreeMap::new(), clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -230,6 +236,17 @@ impl Ground {
         self.bridge(&shape);
         moved
     }
+    /// Shows how far the crops have come since the last time.
+    pub fn ripen(&mut self) {
+        if self.sprouts.is_empty() { return; }
+        self.clock += 1;
+        for (c, v) in std::mem::take(&mut self.sprouts) {
+            self.map.crop[c as usize] = v;
+            let (x, y) = (c as usize % self.map.w, c as usize / self.map.w);
+            self.derive(x, y);
+            self.touch(y / CHUNK * self.cols() + x / CHUNK, cell(x % CHUNK, y % CHUNK), BOLD);
+        }
+    }
     /// Finds the bridges and crossings anew where a road, the land, the water or a railway has changed. They reach into the
     /// chunks next to it.
     fn bridge(&mut self, shape: &[u8]) {
@@ -288,7 +305,11 @@ impl Ground {
         };
         take(&mut m.biome[c], DIRTY_GROUND); take(&mut m.temp[c], DIRTY_GROUND); take(&mut m.moist[c], DIRTY_GROUND); take(&mut m.fert[c], 0); take(&mut m.grass[c], DIRTY_GROUND);
         take(&mut m.tree[c], DIRTY_TREES); take(&mut m.tree_size[c], GROWN); take(&mut m.ore[c], DIRTY_GROUND); take(&mut m.wear[c], DIRTY_GROUND); take(&mut m.road[c], ROADS);
-        take(&mut m.scorch[c], DIRTY_GROUND | BURNT); take(&mut m.rad[c], DIRTY_GROUND); take(&mut m.crop[c], DIRTY_GROUND); take(&mut m.plot[c], DIRTY_GROUND);
+        take(&mut m.scorch[c], DIRTY_GROUND | BURNT); take(&mut m.rad[c], DIRTY_GROUND);
+        let (old, new) = (m.crop[c], b[CROP]);
+        if self.held && !first && old != 0 && new != 0 && old.abs_diff(new) <= LEAP[CROP] { if old != new { self.sprouts.insert(c as u32, new); } take(&mut { new }, 0); }
+        else { if !self.sprouts.is_empty() { self.sprouts.remove(&(c as u32)); } take(&mut m.crop[c], DIRTY_GROUND); }
+         take(&mut m.plot[c], DIRTY_GROUND);
         take(&mut self.firm[c], FIRM);
         what
     }
@@ -382,15 +403,26 @@ impl Ground {
             }
             // A stream one cell wide would drown in the smoothed land: it keeps a bed of its own. The land beside it keeps its
             // ground, too: whoever stands on a dry cell must not seem to wade, be it on a strip between two brooks. So the bank
-            // runs where the cells under water end. Where two of them touch at a corner the water goes on.
-            let deep = |x: i32, y: i32| { let c = idx(x, y); self.map.water[c] - self.map.height[c] > SHOAL };
+            // runs where the cells under water end. Where two of them touch at a corner the water goes on, and it reaches over the
+            // edges beside that corner, or a brook that runs aslant would look like a row of puddles. However shallow it is, a
+            // brook does not break off.
+            let deep = |x: i32, y: i32| { let c = idx(x, y); let d = self.map.water[c] - self.map.height[c]; d > if self.map.flow[c] == [0, 0] { SHOAL } else { 0.0 } };
             let (x0, x1, y0, y1) = ((i as i32 - 1).div_euclid(2), i as i32 / 2, (j as i32 - 1).div_euclid(2), j as i32 / 2);
             let under = [deep(x0, y0), deep(x1, y0), deep(x0, y1), deep(x1, y1)];
             let bed = smooth(0.22, 0.46, run);
-            if under[0] && under[3] || under[1] && under[2] { if bed > 0.0 { s = lerp(s, s.min(ls / ln - 0.20), bed); } }
+            // In the middle of a river it is the other way round: there the thin thing is a bar of gravel, and it is that which goes on.
+            let bar = under[0] == under[3] && under[1] == under[2] && under[0] != under[1] && (-1..=2).flat_map(|b| (-1..=2).map(move |a| (a, b))).filter(|&(a, b)| deep(x0 + a, y0 + b)).count() > 8;
+            if bar { s = s.max(ls / ln + 0.04); }
+            else if under[0] && under[3] || under[1] && under[2] { if bed > 0.0 { s = lerp(s, s.min(ls / ln - 0.20), bed); } }
             else if ln > 0.02 {
                 let level = ls / ln;
-                if under.contains(&true) { s = lerp(s, s.min(level), bed).max(level - 0.04); } else { s = s.max(level + 0.06); }
+                if under.contains(&true) {
+                    let (a, b) = if x0 == x1 { ((1, 0), (x0, y0, y1)) } else { ((0, 1), (y0, x0, x1)) };
+                    // Between a cell of the brook and a dry one: does it go on over a corner at one end of this edge?
+                    let at = |u: i32, v: i32| if a.0 == 1 { deep(u, v) } else { deep(v, u) };
+                    let aslant = pool < 0.52 && (x0 == x1) != (y0 == y1) && [-1, 1].into_iter().any(|k| { let (p, q) = (at(b.0, b.1), at(b.0 + k, b.1)); p != q && p == at(b.0 + k, b.2) && q == at(b.0, b.2) });
+                    s = if aslant { lerp(s, s.min(level - 0.12), bed) } else { lerp(s, s.min(level), bed).max(level - 0.04) };
+                } else { s = s.max(level + 0.06); }
             }
             // Nor does a road drown that runs along the water.
             if road > 0.30 && ln > 0.02 { s = lerp(s, s.max(ls / ln + 0.07), smooth(0.30, 0.48, road)); }
@@ -685,6 +717,39 @@ mod tests {
         }
         println!("{edges} edges");
         assert!(edges > 5000, "only {edges} edges");
+    }
+    /// While the ground is painted piece by piece, grain that ripens waits until all fields are shown anew, whatever else changes
+    /// beside it. What has been reaped is seen at once, and is not covered with the grain of yesterday afterwards.
+    #[test]
+    fn fields_ripen_all_at_once() {
+        use mundarium_sim::{map::{DIRTY_GROUND, MapCfg}, world::{World, WorldCfg}};
+        let mut w = World::new(WorldCfg { map: MapCfg { seed: 4, size: 128, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+        let mut out = mundarium_sim::view::Frame::default();
+        let mut g = Ground::new(w.map.w, w.map.h);
+        let field: Vec<usize> = (60..66).flat_map(|y| (60..70).map(move |x| y * 128 + x)).collect();
+        let mut show = |w: &mut World, g: &mut Ground, v: &dyn Fn(usize) -> u8| {
+            for &c in &field { w.map.crop[c] = v(c); w.map.mark(c, DIRTY_GROUND); }
+            out.chunks.clear();
+            w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+            g.update(&out.chunks);
+            let all: Vec<u8> = field.iter().map(|&c| g.map.crop[c]).collect();
+            (all, g.fresh().iter().map(|f| f.2.iter().map(|b| b.count_ones()).sum::<u32>()).sum::<u32>())
+        };
+        show(&mut w, &mut g, &|_| 100);
+        g.held = true;
+        let (seen, bold) = show(&mut w, &mut g, &|_| 124);
+        assert!(seen.iter().all(|&v| v == 100) && bold == 0, "{seen:?}");
+        g.ripen();
+        let (seen, bold) = show(&mut w, &mut g, &|_| 124);
+        assert!(seen.iter().all(|&v| v == 124) && bold == 60, "{bold} {seen:?}");
+        // It ripens a little more, and then half of it is reaped.
+        show(&mut w, &mut g, &|_| 148);
+        let reaped = |c: usize| if c % 128 < 65 { 1 } else { 148 };
+        let (seen, _) = show(&mut w, &mut g, &reaped);
+        assert!(seen.iter().filter(|&&v| v == 1).count() == 30 && seen.iter().filter(|&&v| v == 124).count() == 30, "{seen:?}");
+        g.ripen();
+        let (seen, _) = show(&mut w, &mut g, &reaped);
+        assert!(seen.iter().filter(|&&v| v == 1).count() == 30 && seen.iter().filter(|&&v| v == 148).count() == 30, "{seen:?}");
     }
     /// Whoever stands on a dry cell does not seem to wade, be it beside a stream or on a strip between two of them, and every
     /// stream can still be seen.

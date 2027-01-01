@@ -28,6 +28,8 @@ const PATIENCE: f32 = 1.2;
 /// The same for what changes so slowly that nobody sees it happen: trees that grow, grass that is trodden down. Something of
 /// that kind changes in every picture all the time, and laying it once is cheaper than laying it six times.
 const DRIFT: f32 = 7.0;
+/// Every so many seconds the picture shows how the crops have grown, in all fields at once.
+const GROWTH: f32 = 5.0;
 /// For how many seconds more the coarse pictures of places out of sight may lag behind.
 const STALE: f32 = 8.0;
 /// So many pictures get new light often enough while years go by in seconds.
@@ -131,7 +133,7 @@ pub struct Land {
     spare: Vec<Vec<u32>>,
     frame: u64,
     /// Seconds since the start, for changes that may wait.
-    born: Instant, clock: f32,
+    born: Instant, clock: f32, grown: Instant,
     /// Since when the world rushes past without a pause, if it does.
     rushing: Option<f32>,
     /// What the eye looks at and from how far, and whether it stays there.
@@ -253,7 +255,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, rushing: None, eye: (Vec2::ZERO, 0.0), still: false, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, grown: Instant::now(), rushing: None, eye: (Vec2::ZERO, 0.0), still: false, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -307,6 +309,9 @@ impl Land {
             self.cover = vec![0; (g.map.w / 4) * (g.map.h / 4)];
             g.renew();
         }
+        // When years go by in seconds the pictures are far behind the fields anyway.
+        g.held = !self.swift;
+        if self.swift || self.grown.elapsed().as_secs_f32() > GROWTH { g.ripen(); self.grown = Instant::now(); }
         let mut jumps = 0;
         for (i, cells, bold, how) in g.fresh() {
             let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else if how & BOLD != 0 { PATIENCE } else { DRIFT };

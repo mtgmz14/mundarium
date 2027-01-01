@@ -1,17 +1,15 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 9 nie znalazła poważnych problemów, a jej uwagi o
-brzegach, bramach i obserwatorze są poprawione (`CRITIQUE.md`, D175).
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Rundy krytyki 9 i 10 nie znalazły poważnych problemów. Uwagi rundy
+10 o potokach, placach budowy, murach, polach i podpisach są poprawione (`CRITIQUE.md`, D177).
 
-Poprawki znów zmieniły symulację (mury, domy w wodzie), więc obie serie światów trzeba policzyć jeszcze raz i wpisać do `BALANCE.md`.
+Zostało: obie serie światów na tych zasadach, krótka runda 11 na wersji końcowej, końcowe pomiary programu zbudowanego jak do wydania
+(klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i 1.0.0.
 
-Zostało: krótka runda 10 na wersji końcowej, końcowe pomiary programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z
-pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i 1.0.0.
-
-Ostatnie wyniki: seria 400 lat z nowymi wynalazkami i nowymi cenami
-([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51990348029)): udziały ludów 28/19/29/24 %, żaden nie spada poniżej 5 %, najdłuższa cisza 4
-lata, sterowiec lata w 11 z 24 światów, średnio od roku 360. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
+Ostatnie wyniki: seria 400 lat na zasadach po rundzie 9
+([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/53156221314)): udziały ludów 31/21/28/21 %, w jednym z 24 światów
+wymarli Skarnowie (w serii 1000 lat wracają), najdłuższa cisza 5 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
 dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mieszkańców 55,6 zamiast 49 (`PERFORMANCE.md`).
 
 ## Zrobione
@@ -30,7 +28,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Runda 9 skończyła się bez poważnych problemów. Po jej poprawkach (D175) krótka runda 10 na wersji końcowej.
+- Krótka runda 11 na wersji końcowej, bo po rundzie 10 zmieniły się ścieżki, mury i rysowanie potoków (D177).
 - Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.

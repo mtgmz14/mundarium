@@ -60,6 +60,8 @@ fn up(p: &PersonView) -> bool { p.flags & pf::INSIDE == 0 && p.plan != Plan::Sle
 /// How many times faster or slower than the player asked (`chosen`) time should run. What is worth a close look would be over
 /// in a second at ten times the speed, and quiet years of a slow world may pass a little faster.
 fn haste(chosen: f32, slow: bool) -> f32 { if slow { (2.0 / chosen).min(1.0) } else { (5.0 / chosen).clamp(1.0, 2.4) } }
+/// In a field or at its edge.
+fn farmland(s: &Stage, p: Vec2) -> bool { let m = &s.ground.map; let c = m.cell(p); m.crop[c] > 0 || m.neighbors4(c).any(|n| m.crop[n] > 0) }
 fn in_the_wild(f: &Frame, p: Vec2) -> bool { f.towns.iter().all(|t| t.pos.distance(p) > t.radius + 3.0) }
 
 struct Fresh { entry: Entry, born: f32, shown: bool }
@@ -333,12 +335,16 @@ impl Director {
             let name = f.states.iter().find(|x| x.id == p.state).map(|x| realm(x.culture, &x.name)).unwrap_or_default();
             let n = folk(p.n as u64);
             // They have arrived once they stand between the houses of somebody else.
-            let inside = f.towns.iter().any(|t| t.state != p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 0.9);
+            let houses = f.buildings.iter().filter(|b| b.ruin == 0 && !b.kind.barrier() && b.pos.distance_squared(p.heart) < 81.0).count();
+            let inside = houses > 2 && f.towns.iter().any(|t| t.state != p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 0.9);
             // Those who are still at home have only just taken up their arms.
             let home = f.towns.iter().any(|t| t.state == p.state && t.people > 0 && t.pos.distance(p.heart) < t.radius * 1.1);
+            // It takes two to make a battle: those who beat against a wall or look for somebody who has run away do not fight one.
+            let foes = f.people.iter().filter(|x| x.hue != p.hue && x.flags & pf::INSIDE == 0 && (x.plan == Plan::Fight || x.flags & pf::PARTY != 0) && x.pos.distance_squared(p.heart) < 196.0).count();
+            let battle = p.fighting && foes > 1;
             let (icon, title, w) = match p.errand {
                 // A handful of people with sticks is worth a look, but not every time.
-                _ if p.fighting => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 32.0 + 26.0 * smooth(6.0, 24.0, p.n as f32) + p.n as f32 * 0.5),
+                _ if battle => (Icon::Swords, t("Trwa bitwa", "A battle rages"), 32.0 + 26.0 * smooth(6.0, 24.0, p.n as f32) + p.n as f32 * 0.5),
                 Errand::Conquer if p.ready && home => (Icon::Swords, t("Armia wyrusza w pole", "An army sets out"), 32.0 + p.n as f32 * 0.4),
                 Errand::Conquer if p.ready && inside => (Icon::Swords, t("Armia wkracza do osady", "An army enters the town"), 40.0 + p.n as f32 * 0.4),
                 Errand::Conquer if p.ready => (Icon::Swords, t("Armia w marszu", "An army on the march"), 34.0 + p.n as f32 * 0.4),
@@ -351,7 +357,7 @@ impl Director {
                 Errand::Move if p.ready => (Icon::Tazgar, t("Obóz wędruje na nowe pastwiska", "The camp moves to new pastures"), 30.0),
                 _ => continue,
             };
-            all.push(Shot { subject: Subject::Party(p.id), key: key(3, p.id.0 as u64), at: p.heart, dist: if p.fighting { 15.0 + (p.n as f32).min(60.0) * 0.14 } else { 22.0 }, turn: swing(r, 0.035), time: 14.0, weight: w - if p.fighting { 0.0 } else { f.night * 9.0 }, proof: if p.fighting { Proof::Fight(p.id) } else { Proof::Party(p.id) }, pace: 1.0, caption: Caption { icon, title: title.into(), text: if name.is_empty() { n } else { format!("{name} · {n}") }, arms: arms(p.state), place: p.heart }, slow: true, wide: 0, ..still.clone() });
+            all.push(Shot { subject: Subject::Party(p.id), key: key(3, p.id.0 as u64), at: p.heart, dist: if battle { 15.0 + (p.n as f32).min(60.0) * 0.14 } else { 22.0 }, turn: swing(r, 0.035), time: 14.0, weight: w - if battle { 0.0 } else { f.night * 9.0 }, proof: if battle { Proof::Fight(p.id) } else { Proof::Party(p.id) }, pace: 1.0, caption: Caption { icon, title: title.into(), text: if name.is_empty() { n } else { format!("{name} · {n}") }, arms: arms(p.state), place: p.heart }, slow: true, wide: 0, ..still.clone() });
         }
         // Fires that reach houses.
         if f.fires.len() > 5 {
@@ -393,8 +399,9 @@ impl Director {
         }
         for _ in 0..f.people.len().min(40) {
             let x = &f.people[r.below(f.people.len())];
-            if x.act != Act::Hoe || x.flags & pf::INSIDE != 0 { continue; }
-            let n = crew(x.pos, 6.0, Act::Hoe);
+            // Herdsmen and those who pick berries bend down in the same way.
+            if x.act != Act::Hoe || x.flags & pf::INSIDE != 0 || !farmland(s, x.pos) { continue; }
+            let n = f.people.iter().filter(|o| o.act == Act::Hoe && o.flags & pf::INSIDE == 0 && o.pos.distance_squared(x.pos) < 36.0 && farmland(s, o.pos)).count();
             let Some(town) = s.town_at(x.pos, 40.0).filter(|_| n >= 3) else { continue };
             let (name, who) = (&town.name, count(n as u64, ["osoba", "osoby", "osób"], ["person", "people"]));
             all.push(Shot { subject: Subject::Spot(x.pos), key: key(16, town.id.0 as u64), at: x.pos, dist: 14.0 + 4.0 * r.f(), turn: swing(r, 0.026), time: 14.0, weight: 10.0 + fresh + (n as f32).min(8.0) * 0.5 + r.f() * 9.0, caption: Caption { icon: Icon::Harvest, title: t("Praca w polu", "Work in the fields").into(), text: format!("{name} · {who}"), arms: arms(town.state), place: x.pos }, slow: true, wide: 0, ..still.clone() });

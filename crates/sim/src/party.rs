@@ -3,7 +3,7 @@ use crate::chronicle::{Cause, Fact, Fate};
 use crate::culture::*;
 
 use crate::model::*;
-use crate::path::{FORD, SHALLOW, Way, enter};
+use crate::path::{DAMP, FORD, SHALLOW, Way, enter};
 use crate::state::WEAPON;
 use crate::util::*;
 use crate::world::World;
@@ -62,6 +62,14 @@ impl World {
         }
         let n = men.len() as u32;
         let dir = (goal - base).normalize_or(Vec2::X);
+        // They line up behind the first of them. Where the end of the column would stand in the crater or the fire that they are about to
+        // leave, they gather a little further on.
+        if errand != Errand::Defend {
+            let side = vec2(-dir.y, dir.x);
+            let good = |at: Vec2| self.map.depth(self.map.cell(at)) < DAMP && (0..men.len()).all(|i| { let o = place(errand, i, men.len()); let q = at + dir * o.x + side * o.y; !self.map.inside(q) || self.bearable(q) });
+            let on = |k: usize| self.map.center(path[path.len() - k] as usize);
+            if !good(pos) && let Some(k) = (1..=path.len().saturating_sub(1).min(24)).find(|&k| good(on(k))) { pos = on(k); path.truncate(path.len() - k); }
+        }
         let pid = self.parties.add(Party { errand, state, from, town, cell: cell as u32, men: men.clone(), start: n, pos, dir, path, since: self.tick, mustered: false, fighting: 0, loot: 0.0, afloat: false, stuck: 0, lost: 0, quiet: 0 });
         let at = self.map.cell(pos);
         let year = self.year();

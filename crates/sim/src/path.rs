@@ -117,7 +117,7 @@ impl Pather {
             if seen > limit || f > most { return None; }
             let (x, y) = map.xy(c);
             if x == 0 || y == 0 || x as usize == map.w - 1 || y as usize == map.h - 1 { continue; }
-            let (mut open, mut slow, mut soaked) = (0, 0, 0);
+            let (mut open, mut slow, mut soaked, mut wet) = (0, 0, 0, 0);
             for (k, &o) in off.iter().enumerate() {
                 let i = (c as isize + o) as usize;
                 // Nobody squeezes through between two cells of deep water, but a bridge leads across the corner.
@@ -130,7 +130,10 @@ impl Pather {
                     self.node[i] = to;
                 }
                 if to.cost == BLOCKED { continue; }
-                if k < 4 { open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; soaked |= ((to.cost > 8.0 && map.road[i] == 0 && map.depth(i) > DAMP) as u32) << k; }
+                if k < 4 { wet |= ((map.road[i] == 0 && over_water(map, i)) as u32) << k; open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; soaked |= ((to.cost > 8.0 && map.road[i] == 0 && map.depth(i) > DAMP) as u32) << k; }
+                // A brook that runs aslant touches itself only at the corners. It is a brook all the same: whoever wants to cross it wades
+                // through it or looks for planks.
+                if k >= 4 && way != Way::Rail && wet & SIDES[k] == SIDES[k] && !planks_join(map, c, i) { continue; }
                 let rise = to.level - here.level;
                 let steep = rise.abs();
                 if way == Way::Rail {
@@ -151,7 +154,7 @@ impl Pather {
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
                 let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 10.0) * long;
-                // Between two houses, or across a brook that runs aslant, a step over the corner is no better than one through them.
+                // Between two houses a step over the corner is no better than one through them.
                 if k >= 4 && slow & SIDES[k] == SIDES[k] && way != Way::Build && !planks_join(map, c, i) { g += 9.0; }
                 // Nobody cuts a corner that lies under water, unless planks lead over it.
                 else if k >= 4 && soaked & SIDES[k] != 0 && matches!(way, Way::Foot | Way::Swim) && !(planks_join(map, c, i) && (over_water(map, c) || over_water(map, i))) { g += 5.0; }
@@ -167,6 +170,43 @@ impl Pather {
             }
         }
         None
+    }
+}
+
+/// How many steps lead from one place to every other one around it, over land, planks and fords. A step through the water is as
+/// tiresome as a dozen others.
+pub struct Strides { x: i32, y: i32, half: i32, steps: Vec<u16> }
+impl Strides {
+    pub fn from(map: &Map, c: usize, half: usize) -> Strides {
+        let ((x, y), half) = (map.xy(c), half as i32);
+        let side = (half * 2 + 1) as usize;
+        let mut s = Strides { x, y, half, steps: vec![u16::MAX; side * side] };
+        let mut open = BinaryHeap::from([Reverse((0u16, c as u32))]);
+        let k = s.slot(map, c).unwrap();
+        s.steps[k] = 0;
+        while let Some(Reverse((n, c))) = open.pop() {
+            let c = c as usize;
+            if n > s.steps[s.slot(map, c).unwrap()] { continue; }
+            for i in map.neighbors4(c) {
+                let Some(k) = s.slot(map, i) else { continue };
+                if map.road[i] == 0 && (map.depth(i) > FORD || (map.surface(i) - map.surface(c)).abs() > 1.0) { continue; }
+                let n = n + if map.road[i] == 0 && map.depth(i) > DAMP { 12 } else { 1 };
+                if n < s.steps[k] { s.steps[k] = n; open.push(Reverse((n, i as u32))); }
+            }
+        }
+        s
+    }
+    fn slot(&self, map: &Map, c: usize) -> Option<usize> {
+        let (x, y) = map.xy(c);
+        let (a, b) = (x - self.x + self.half, y - self.y + self.half);
+        let side = self.half * 2 + 1;
+        (a >= 0 && b >= 0 && a < side && b < side).then(|| (b * side + a) as usize)
+    }
+    /// Whether the way to a cell is not much longer than it looks.
+    pub fn at_hand(&self, map: &Map, c: usize) -> bool {
+        let (x, y) = map.xy(c);
+        let far = glam::vec2((x - self.x) as f32, (y - self.y) as f32).length();
+        self.slot(map, c).is_some_and(|k| self.steps[k] != u16::MAX && self.steps[k] as f32 <= far * 2.2 + 10.0)
     }
 }
 
@@ -240,7 +280,7 @@ mod tests {
         let l = label_land(&m);
         assert_eq!(l[a], l[b]);
     }
-    /// A brook that runs aslant can be stepped over at the corners, but nobody does that if there are planks close by.
+    /// A brook that runs aslant cannot be stepped over at the corners: it is waded through, and only where no planks are close by.
     #[test]
     fn nobody_hops_over_a_brook_beside_a_bridge() {
         let mut m = flat(32);
@@ -253,11 +293,28 @@ mod tests {
             p.iter().rev().all(|&c| { let ((x, y), (u, v)) = (m.xy(at), m.xy(c as usize)); at = c as usize; !bare(u, v) && !(x != u && y != v && bare(x, v) && bare(u, y)) })
         };
         let p = Pather::default().find(&m, a, b, Way::Foot, 10_000).unwrap();
-        assert!(!dry(&m, &p));
+        assert!(!dry(&m, &p) && p.iter().filter(|&&c| m.depth(c as usize) > 0.0).count() == 1, "{p:?}");
         assert!(!crate::bridge::ashore(&m, 15 * 32 + 15, 16 * 32 + 16, 12));
         for x in 18..21 { m.road[12 * 32 + x] = 1; }
         let p = Pather::default().find(&m, a, b, Way::Foot, 10_000).unwrap();
         assert!(dry(&m, &p), "{:?}", p.iter().map(|&c| m.xy(c as usize)).collect::<Vec<_>>());
+    }
+    /// The far bank is at hand once there is a bridge, and a brook that can be waded through does not count for much.
+    #[test]
+    fn the_far_bank_of_a_river_is_far_away() {
+        let mut m = flat(48);
+        for y in 0..48 { for x in 24..27 { let c = y * 48 + x; m.height[c] = -2.0; m.water[c] = 0.0; } }
+        let (town, near, over) = (24 * 48 + 20, 30 * 48 + 14, 24 * 48 + 29);
+        let at = |m: &Map, c: usize| Strides::from(m, town, 16).at_hand(m, c);
+        assert!(at(&m, near) && !at(&m, over) && !at(&m, 24 * 48 + 25) && !at(&m, 2 * 48 + 20));
+        for x in 24..27 { m.road[25 * 48 + x] = 1; }
+        assert!(at(&m, over));
+        for x in 24..27 { m.road[25 * 48 + x] = 0; }
+        // One can wade through a brook, but not every day through a whole river.
+        for y in 0..48 { for x in 24..27 { m.height[y * 48 + x] = -0.3; } }
+        assert!(!at(&m, over));
+        for y in 0..48 { for x in 25..27 { m.height[y * 48 + x] = 1.0; } }
+        assert!(at(&m, over));
     }
     /// Every step leads to a neighbour, no step enters deep water, and nobody walks far round for a small errand.
     #[test]

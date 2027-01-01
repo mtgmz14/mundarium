@@ -257,7 +257,8 @@ fn castaways_come_home_by_boat() {
 #[test]
 fn people_and_animals_keep_their_feet_dry() {
     let (mut all, mut wet, mut beasts, mut soaked) = (0u64, 0u64, 0u64, 0u64);
-    for (seed, shape) in [(16, Shape::Continent), (33, Shape::Archipelago), (21, Shape::Highlands)] {
+    // Where deer like to drink there are more of them by the water, so six different worlds count together.
+    for (seed, shape) in [(16, Shape::Continent), (33, Shape::Archipelago), (21, Shape::Highlands), (5, Shape::Continent), (8, Shape::Twins), (12, Shape::InnerSea)] {
         let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, tribes: [2; 4], disasters: 0, ..Default::default() });
         run(&mut w, 70);
         for t in 0..3 * YEAR {
@@ -277,7 +278,7 @@ fn people_and_animals_keep_their_feet_dry() {
     }
     let (people, animals) = (wet as f64 * 100.0 / all as f64, soaked as f64 * 100.0 / beasts as f64);
     println!("{wet} of {all} people ({people:.3} %) and {soaked} of {beasts} animals ({animals:.3} %) in the water");
-    assert!(all > 100_000 && beasts > 20_000, "too few to judge: {all} and {beasts}");
+    assert!(all > 200_000 && beasts > 40_000, "too few to judge: {all} and {beasts}");
     assert!(people < 0.15, "{people:.3} % of the people are in the water");
     assert!(animals < 0.15, "{animals:.3} % of the animals are in the water");
 }
@@ -465,16 +466,19 @@ fn walls_stand_in_line() {
             let near = own.iter().map(|&b| w.buildings[b].pos.distance(at)).fold(13.5, f32::min) - 2.5;
             let free: Vec<Vec2> = (0..900).map(|i| at + Vec2::new((i % 30) as f32 - 14.5, (i / 30) as f32 - 14.5)).filter(|&p| { let c = w.map.cell(p); w.map.inside(p) && w.map.occ[c] == 0 && w.map.depth(c) < 0.05 && w.map.crop[c] == 0 && p.distance(at) < near }).take(60).collect();
             open += breaches(&w, town).0;
+            // A wall that does not even go two thirds of the way around shuts nobody out, and a town may decide to take it down.
+            let around = (0..90).filter(|&k| own.iter().any(|&b| { let b = &w.buildings[b]; let d = b.pos - at; (m::atan2(d.y, d.x) - k as f32 / 90.0 * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU).min((k as f32 / 90.0 * std::f32::consts::TAU - m::atan2(d.y, d.x)).rem_euclid(std::f32::consts::TAU)) * d.length() < b.kind.half() + 0.35 })).count();
             for &p in &free { w.add_building(Kind::Wall, town, p, 0.0, culture, epoch, 1.0); }
             (thrown, ring) = (thrown + free.len(), ring + own.len());
-            towns.push((town, own));
+            towns.push((town, own, around * 3 < 90 * 2));
         }
         piled += untidy(&w)[1];
         run(&mut w, 4);
         left += untidy(&w)[1];
-        for (town, own) in towns {
+        for (town, own, patchy) in towns {
             // A town that is no more has no wall to keep.
             if !w.towns.has(town) { ring -= own.len(); continue; }
+            if patchy && !w.towns[town].walled { println!("{} has given up {} pieces", w.town_name(town), own.len()); ring -= own.len(); continue; }
             kept += own.iter().filter(|&&b| stands(&w, b, town)).count();
             now += breaches(&w, town).0;
         }
@@ -484,6 +488,27 @@ fn walls_stand_in_line() {
 }
 
 /// Most fields carry grain every year and most of it reaches the barns; land that is given up turns back into grass.
+/// Nobody begins a house on the far bank of a river as long as there is no way over it that is worth the name.
+#[test]
+fn builders_can_walk_to_their_work() {
+    let (mut sites, mut far) = (0, vec![]);
+    for (seed, shape) in [(1, Shape::Continent), (2, Shape::InnerSea), (3, Shape::Highlands), (4, Shape::Twins)] {
+        let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 256, shape, ..Default::default() }, disasters: 0, ..Default::default() });
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 * 5 {
+            for _ in 0..YEAR / 5 { w.tick(); w.fx.clear(); }
+            let new: Vec<_> = w.buildings.iter().filter(|(i, b)| b.done < 1.0 && b.ruin == 0 && !matches!(b.kind, Kind::Dock | Kind::Wall | Kind::Tower | Kind::Gate | Kind::Station) && w.towns.has(b.town) && seen.insert(*i)).map(|(_, b)| (b.kind, b.pos, w.towns[b.town].pos)).collect();
+            for (kind, pos, town) in new {
+                sites += 1;
+                let long = mundarium_sim::path::Pather::default().find(&w.map, w.map.cell(town), w.map.cell(pos), mundarium_sim::path::Way::Foot, 20_000).map_or(999, |p| p.len());
+                if long as f32 > town.distance(pos) * 2.4 + 12.0 { far.push((seed, kind, pos, town, long)); }
+            }
+        }
+    }
+    println!("{sites} sites, too far: {far:?}");
+    assert!(sites > 600 && far.len() * 200 <= sites, "{} of {sites} sites are out of reach: {far:?}", far.len());
+}
+
 /// Side by side they would look like one field that is ripe on one half only.
 #[test]
 fn neighbouring_fields_can_be_told_apart() {

@@ -252,7 +252,11 @@ impl App {
     fn watch(&mut self, on: bool) {
         if on && !self.observer { self.director.begin(&self.stage); self.hud.power = None; self.hud.select(Focus::None); self.following = false; }
         let before = self.before.take();
+        // The observer shows the world itself; whoever wants a map over it can still lay one.
+        if on && !self.observer { self.stage.layer_before = std::mem::take(&mut self.stage.layer); }
         if !on && self.observer {
+            let l = std::mem::take(&mut self.stage.layer_before);
+            if self.stage.layer == Layer::None { self.stage.layer = l; }
             self.stage.want = self.stage.cam; self.stage.flight = None;
             // Whoever was only looking on when the observer took the camera away gets the place back.
             if let Some((since, c, f)) = before && since.elapsed().as_secs() < 10 { self.stage.fly_over(c.at, c.dist, c.yaw, c.tilt, 0.0, 2.1); self.hud.select(f); self.wish(Wish::Select(f)); }

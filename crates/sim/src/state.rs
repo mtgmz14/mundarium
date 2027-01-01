@@ -629,6 +629,8 @@ impl World {
         let mut v: Vec<(i32, Id)> = t.people.iter().copied().filter_map(|p| {
             let q = &self.people[p];
             let a = q.age(now);
+            // Nobody is called up who is still on the way home from far away: the others would wait for them in vain.
+            if q.pos.distance(t.pos) > t.radius + 45.0 { return None; }
             if q.party.some() || !(16.0..56.0).contains(&a) || q.job == Job::Leader || q.sick > 0 || q.hp < 60.0 || q.dose > 0.5 { return None; }
             Some((if q.job == Job::Soldier { 100 } else { 0 } + if q.is(tr::BRAVE) { 22 } else { 0 } + if q.is(tr::HARDY) { 10 } else { 0 } + if q.job == Job::Hunter { 16 } else { 0 } - if q.is(tr::TIMID) { 30 } else { 0 } - if q.female { 6 } else { 0 } - (a - 28.0).abs() as i32 / 2, p))
         }).collect();

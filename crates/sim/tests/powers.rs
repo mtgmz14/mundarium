@@ -24,17 +24,22 @@ fn settled(seed: u64, years: u64) -> (World, Id, Vec2) {
 /// A lake that has come to stay takes the houses in it, and nothing but landing stages is left standing in the water.
 #[test]
 fn no_house_stands_in_a_new_lake() {
-    let (mut w, id, p) = settled(7, 40);
-    let cells: Vec<usize> = w.map.disc(p, 9.0).into_iter().map(|x| x.0).collect();
-    let level = cells.iter().map(|&c| w.map.height[c]).fold(f32::MIN, f32::max) + 0.5;
-    for &c in &cells { w.map.water[c] = level; }
-    let inside = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && !matches!(b.kind, Kind::Dock | Kind::Mine) && cells.contains(&w.map.cell(b.pos)) && w.map.water[w.map.cell(b.pos)] - w.map.height[w.map.cell(b.pos)] > 0.2).count();
-    let before = inside(&w);
-    // Water runs off where it can; what stays is what counts.
-    run(&mut w, YEAR * 12);
-    let left = inside(&w);
-    println!("{before} houses in the lake at first, {left} after twelve years; the town still stands: {}", w.towns.has(id));
-    assert!(before >= 8 && left == 0, "{left} of {before} houses stand in the water");
+    let mut all = 0;
+    for seed in [7, 9, 11, 13] {
+        let (mut w, id, p) = settled(seed, 40);
+        let cells: Vec<usize> = w.map.disc(p, 9.0).into_iter().map(|x| x.0).collect();
+        let level = cells.iter().map(|&c| w.map.height[c]).fold(f32::MIN, f32::max) + 0.5;
+        for &c in &cells { w.map.water[c] = level; }
+        let inside = |w: &World| w.buildings.iter().filter(|(_, b)| b.ruin == 0 && !matches!(b.kind, Kind::Dock | Kind::Mine) && cells.contains(&w.map.cell(b.pos)) && w.map.water[w.map.cell(b.pos)] - w.map.height[w.map.cell(b.pos)] > 0.2).count();
+        let before = inside(&w);
+        // Water runs off where it can; what stays is what counts.
+        run(&mut w, YEAR * 3);
+        let left = inside(&w);
+        println!("{before} houses in the lake at first, {left} after three years; the town still stands: {}", w.towns.has(id));
+        assert!(left == 0, "{left} of {before} houses stand in the water");
+        all += before;
+    }
+    assert!(all >= 32, "{all} houses are too few to tell");
 }
 
 /// Whoever joins their own kind is not the first of it.
@@ -173,10 +178,18 @@ fn an_earthquake_brings_houses_down_and_moves_the_land() {
         let n = houses.len();
         let before = w.map.height.clone();
         w.cast(Power::Quake, p, p + vec2(8.0, 5.0), 2).unwrap();
-        run(&mut w, 200);
+        // Every house that comes down does so with a crash. One that a shrinking town leaves to the weather in the same days does not,
+        // and if the quake brings down what is left of it, no house is lost.
+        let places: Vec<Vec2> = houses.iter().map(|&b| w.buildings[b].pos).collect();
+        let mut fallen = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let whole: Vec<bool> = houses.iter().map(|&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).collect();
+            w.tick();
+            for x in w.fx.drain(..) { if let Fx::Crash(at, _) = x { fallen.extend(places.iter().position(|q| *q == at).filter(|&i| whole[i])); } }
+        }
         // Herders whose great tent has come down pack up the others and move on. What they take along is not lost.
         if w.towns.get(id).is_none_or(|t| t.moving) { continue; }
-        let left = houses.iter().filter(|&&b| w.buildings.get(b).is_some_and(|b| b.ruin == 0)).count();
+        let left = n - fallen.len();
         let moved = w.map.height.iter().zip(&before).filter(|(a, b)| (**a - **b).abs() > 0.15).count();
         assert!(moved > 20, "only {moved} cells moved");
         // Every house is accounted for: written down with the earthquake, or still being counted, as when a fire has started.

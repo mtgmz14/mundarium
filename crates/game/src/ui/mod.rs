@@ -158,7 +158,7 @@ impl Ui {
     // Surfaces
     pub fn panel(&mut self, r: Rect) { self.block(r); self.sheet(r, 0.94); }
     /// Whether a good part of this lies below a panel. What is written on the world would shine through it.
-    pub fn covered(&self, r: Rect) -> bool { self.covers.iter().any(|c| { let o = c.cut(r); o.w * o.h > r.w * r.h * 0.25 }) }
+    pub fn covered(&self, r: Rect) -> bool { self.covers.iter().any(|c| { let o = c.cut(r); o.w * o.h > r.w * r.h * 0.04 }) }
     /// Dark glass with a brass rim. Nothing that is written on the world shines through it.
     pub fn sheet(&mut self, r: Rect, a: f32) { self.panels.push(r.cut(self.p.clip())); self.glass(r, a); }
     fn glass(&mut self, r: Rect, a: f32) {
