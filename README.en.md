@@ -117,6 +117,16 @@ world, powers, saving, loading, a crash on purpose and removal.
 
 Should the picture from your card be wrong, choose *Processor* under *Settings → Picture → Drawn by*.
 
+## Known flaws
+
+- Progress ends with the age of steam. Borders, wars and people go on changing, but nothing new appears.
+- Rivers seen from afar have long straight stretches.
+- Without a graphics card the picture loses sharpness in motion, and in 4K it runs at 25–48 frames a second. In 1080p it is smooth.
+- Short pieces of wall sometimes remain on rocks, and some bridges end at a wall without a gate.
+- In the smallest window (480×300) the interface covers more than half of the picture. The observer or `H` helps.
+
+A fuller list (in Polish) is in [docs/PROGRESS.md](docs/PROGRESS.md).
+
 ## Building from source
 
 You need [Rust](https://rustup.rs) 1.100 or newer, and on Linux the packages `libasound2-dev` and `pkg-config`.

@@ -116,6 +116,16 @@ Każde wydanie jest po publikacji pobierane z tej strony i próbowane na czystyc
 
 Gdyby obraz z karty był zły, w *Ustawienia → Obraz → Obraz liczy* można wybrać *Procesor*.
 
+## Znane wady
+
+- Rozwój kończy się na epoce pary. Potem dalej zmieniają się granice, wojny i ludzie, ale nie pojawia się nic nowego.
+- Rzeki widziane z daleka mają długie proste odcinki.
+- Bez karty graficznej obraz traci ostrość w ruchu, a w 4K ma 25–48 klatek na sekundę. W 1080p jest płynnie.
+- Na skałach zostają czasem krótkie kawałki muru, a niektóre mosty dochodzą do muru bez bramy.
+- W najmniejszym oknie (480×300) interfejs zasłania ponad połowę obrazu. Pomaga tryb obserwatora albo `H`.
+
+Pełniejsza lista jest w [docs/PROGRESS.md](docs/PROGRESS.md).
+
 ## Budowanie ze źródeł
 
 Potrzebny jest [Rust](https://rustup.rs) 1.100 lub nowszy, a na Linuksie pakiety `libasound2-dev` i `pkg-config`.

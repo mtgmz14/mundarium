@@ -7,9 +7,8 @@ innego świata z włączoną nakładką). Jest naprawiony, tak jak większość 
 **Koniec ulepszeń.** Zostało: runda 12, po której naprawiam tylko poważne błędy, obie serie światów na tych zasadach, końcowe pomiary
 programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), README, budowanie z czystego klona i 1.0.0.
 
-Ostatnie wyniki: seria 400 lat na zasadach po rundzie 9
-([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/53156221314)): udziały ludów 31/21/28/21 %, w jednym z 24 światów
-wymarli Skarnowie (w serii 1000 lat wracają), najdłuższa cisza 5 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
+Ostatnie wyniki: serie na zasadach końcowych (`BALANCE.md`). Po 400 latach udziały ludów to 29/21/28/21 %, po 1000 latach
+28/25/27/20 %, żaden lud nie wymarł, najdłuższa cisza to 5 i 6 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
 dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mieszkańców 55,6 zamiast 49 (`PERFORMANCE.md`).
 
 ## Zrobione
@@ -38,7 +37,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
 ## Znane problemy
 - Rzeki widziane z daleka mają długie proste odcinki i przypominają kanały.
 - Rozwój kończy się na epoce pary. Od około roku 250 zmieniają się granice i ludzie, ale nie pojawia się nic nowego.
-- W jednym z 24 światów serii 1000 lat (ziarno 207, archipelag) na końcu nie było Skarnów. Przyczyna nie jest zbadana.
+- Na zatłoczonym archipelagu jeden lud potrafi zostać z garstką ludzi: w świecie 207 po tysiącu lat żyje 36 Skarnów.
 - Na skałach zostają krótkie kawałki muru, a pojedyncze mosty dochodzą do muru bez bramy.
 - W oknie 480×300 interfejs zasłania ponad połowę obrazu. Tryb obserwatora w tym oknie jest czysty.
 - Skały z bliska są rozmyte.

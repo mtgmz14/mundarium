@@ -15,34 +15,34 @@ przez 6 godzin i 40 minut gry z normalną prędkością.
       cargo run --release -p mundarium-lab -- gather --dir . --save worlds.txt --table table.md --chart people.svg
 
 ## Wynik
-24 światy po 400 lat, [zadanie 53156221314](https://github.com/mtgmz14/mundarium/actions/runs/53156221314).
+24 światy po 400 lat, [zadanie 53212617752](https://github.com/mtgmz14/mundarium/actions/runs/53212617752).
 
 | Pytanie | Wynik |
 |---|---|
-| Czy jakiś świat wymarł? | nie; po 400 latach mieszka w nim średnio 5557 ludzi (od 3006 do 7823), a po pierwszym stuleciu nigdy nie było ich mniej niż 1866 |
-| Czy ludy są równe? | udziały w drugiej połowie dziejów: Halmar 31 %, Tazgar 21 %, Yrven 28 %, Skarn 21 %; w ostatnim roku najliczniejsi są Halmarowie w 9 światach, Tazgarzy w 6, Yrvenowie w 6, Skarnowie w 3 |
-| Czy jakiś lud znika? | wymarli: Skarnowie (210); w pozostałych światach wszystkie cztery żyją do końca; mniej niż 5 % ludzi ma na końcu któryś lud w 1 z 24 światów (210) |
-| Kiedy przychodzą epoki? | 1: rok 51 (44–60), 2: rok 101 (90–116), 3: rok 156 (140–188), 4: rok 233 (195–305); do ostatniej doszły wszystkie światy |
-| Czy coś się dzieje? | na 100 lat: 20,6 wojny, 69 bitew, 23 zdobyte miasta, 4,1 buntu, 1,5 rozłamu, 2,4 upadku państwa, 6,6 sojuszu; wojna trwa przez 55 % lat |
-| Jak długo bywa cicho? | najdłuższa przerwa między ważnymi wpisami kroniki to średnio 2,7 roku (od 1 do 5) |
-| Z czego umierają ludzie? | wiek 55 %, choroby 28 %, bitwy 12 %, dzikie zwierzęta 2 %, katastrofy 0 %, głód 1 % |
-| Ile jest państw? | średnio 12,0 (od 7,5 do 15,2) |
+| Czy jakiś świat wymarł? | nie; po 400 latach mieszka w nim średnio 5554 ludzi (od 3320 do 7402), a po pierwszym stuleciu nigdy nie było ich mniej niż 1654 |
+| Czy ludy są równe? | udziały w drugiej połowie dziejów: Halmar 29 %, Tazgar 21 %, Yrven 28 %, Skarn 21 %; w ostatnim roku najliczniejsi są Halmarowie w 7 światach, Tazgarzy w 3, Yrvenowie w 8, Skarnowie w 6 |
+| Czy jakiś lud znika? | nie, wszystkie cztery żyją do końca w każdym świecie; mniej niż 5 % ludzi ma na końcu któryś lud w 1 z 24 światów (207) |
+| Kiedy przychodzą epoki? | 1: rok 52 (46–58), 2: rok 105 (93–127), 3: rok 167 (137–223), 4: rok 250 (181–351); do ostatniej doszło 23 z 24 światów |
+| Czy coś się dzieje? | na 100 lat: 25,0 wojny, 84 bitwy, 26 zdobytych miast, 5,1 buntu, 1,8 rozłamu, 2,7 upadku państwa, 9,4 sojuszu; wojna trwa przez 61 % lat |
+| Jak długo bywa cicho? | najdłuższa przerwa między ważnymi wpisami kroniki to średnio 2,5 roku (od 1 do 5) |
+| Z czego umierają ludzie? | wiek 53 %, choroby 28 %, bitwy 15 %, dzikie zwierzęta 2 %, katastrofy 0 %, głód 1 % |
+| Ile jest państw? | średnio 13,0 (od 8,2 do 18,1) |
 
 ![Liczebność czterech ludów w 24 światach](pictures/people.svg)
 
 ## Tysiąc lat
-Te same ziarna przez 1000 lat, [zadanie 53156224251](https://github.com/mtgmz14/mundarium/actions/runs/53156224251).
+Te same ziarna przez 1000 lat, [zadanie 53212620624](https://github.com/mtgmz14/mundarium/actions/runs/53212620624).
 
 | Pytanie | Wynik |
 |---|---|
-| Czy jakiś świat wymarł? | nie; po 1000 lat mieszka w nim średnio 5862 ludzi (od 3354 do 7606), a po pierwszym stuleciu nigdy nie było ich mniej niż 1866 |
-| Czy ludy są równe? | udziały w drugiej połowie dziejów: Halmar 27 %, Tazgar 26 %, Yrven 27 %, Skarn 20 %; w ostatnim roku najliczniejsi są Halmarowie w 5 światach, Tazgarzy w 11, Yrvenowie w 5, Skarnowie w 3 |
-| Czy jakiś lud znika? | na końcu w każdym świecie żyją wszystkie cztery, ale w świecie 210 Skarnowie wymarli około roku 375 i wrócili później zza morza; mniej niż 5 % ludzi ma na końcu któryś lud w 3 z 24 światów (210, 217, 222) |
-| Kiedy przychodzą epoki? | 1: rok 51 (44–60), 2: rok 101 (90–116), 3: rok 156 (140–188), 4: rok 233 (195–305); do ostatniej doszły wszystkie światy |
-| Czy coś się dzieje? | na 100 lat: 24,7 wojny, 69 bitew, 24 zdobyte miasta, 2,7 buntu, 1,1 rozłamu, 1,5 upadku państwa, 6,4 sojuszu; wojna trwa przez 46 % lat |
-| Jak długo bywa cicho? | najdłuższa przerwa między ważnymi wpisami kroniki to średnio 3,8 roku (od 2 do 10) |
-| Z czego umierają ludzie? | wiek 60 %, choroby 26 %, bitwy 11 %, dzikie zwierzęta 2 %, katastrofy 0 %, głód 1 % |
-| Ile jest państw? | średnio 11,8 (od 6,1 do 17,1) |
+| Czy jakiś świat wymarł? | nie; po 1000 lat mieszka w nim średnio 5774 ludzi (od 3655 do 7714), a po pierwszym stuleciu nigdy nie było ich mniej niż 1654 |
+| Czy ludy są równe? | udziały w drugiej połowie dziejów: Halmar 28 %, Tazgar 25 %, Yrven 27 %, Skarn 20 %; w ostatnim roku najliczniejsi są Halmarowie w 8 światach, Tazgarzy w 7, Yrvenowie w 6, Skarnowie w 3 |
+| Czy jakiś lud znika? | nie, wszystkie cztery żyją do końca w każdym świecie; mniej niż 5 % ludzi ma na końcu któryś lud w 3 z 24 światów (205, 207, 210) |
+| Kiedy przychodzą epoki? | 1: rok 52 (46–58), 2: rok 105 (93–127), 3: rok 167 (137–223), 4: rok 258 (181–449); do ostatniej doszły wszystkie światy |
+| Czy coś się dzieje? | na 100 lat: 25,5 wojny, 79 bitew, 25 zdobytych miast, 3,4 buntu, 1,5 rozłamu, 1,7 upadku państwa, 7,7 sojuszu; wojna trwa przez 49 % lat |
+| Jak długo bywa cicho? | najdłuższa przerwa między ważnymi wpisami kroniki to średnio 3,7 roku (od 2 do 6) |
+| Z czego umierają ludzie? | wiek 59 %, choroby 26 %, bitwy 13 %, dzikie zwierzęta 2 %, katastrofy 0 %, głód 1 % |
+| Ile jest państw? | średnio 11,7 (od 8,0 do 15,8) |
 
 ## Od pierwszej serii do ostatniej
 Średnie z 24 światów po 400 lat; wojny, bunty i upadki na 100 lat, choroby jako udział w zgonach, cisza w latach.
@@ -53,7 +53,7 @@ Te same ziarna przez 1000 lat, [zadanie 53156224251](https://github.com/mtgmz14/
 | po rundzie krytyki 1 | 5039 (3229–6623) | 27 / 22 / 31 / 20 % | 11,4 | 1,0 | 1,5 | 29 % | 8,8 |
 | pola obsiewane co roku | 8616 (3955–14 269) | 40 / 16 / 18 / 26 % | 11,6 | 1,0 | 1,3 | 30 % | 8,1 |
 | kraj się zapełnia | 4770 (2631–6825) | 31 / 18 / 21 / 29 % | 15,6 | 0,5 | 1,1 | 27 % | 7,8 |
-| końcowa | 5557 (3006–7823) | 31 / 21 / 28 / 21 % | 20,6 | 4,1 | 2,4 | 28 % | 2,7 |
+| końcowa | 5554 (3320–7402) | 29 / 21 / 28 / 21 % | 25,0 | 5,1 | 2,7 | 28 % | 2,5 |
 
 ## Co pokazały serie i co z tym zrobiłem
 | Zauważone | Przyczyna | Zmiana |
@@ -71,30 +71,30 @@ Te same ziarna przez 1000 lat, [zadanie 53156224251](https://github.com/mtgmz14/
 ## Wszystkie światy
 | Ziarno | Kraina | Ludzie po ¼ | po ½ | po ¾ | na końcu | Osady | Państwa | Początek epok | Wojny | Zdobyte miasta | Upadki | Zarazy | Klęski głodu | Najdłuższa cisza | Odcisk |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 201 | dwa lądy | 3316 | 4530 | 4200 | 4418 | 35 | 12 | 50 · 91 · 143 · 218 | 34 | 45 | 5 | 2 | 25 | 3 | `6b330325e4a296bf` |
-| 202 | archipelag | 2202 | 3577 | 3540 | 4084 | 35 | 7 | 59 · 104 · 168 · 242 | 51 | 71 | 4 | 2 | 32 | 5 | `3eb7a361c0f30738` |
-| 203 | morze w środku | 3180 | 5944 | 5773 | 6217 | 45 | 11 | 54 · 93 · 140 · 208 | 35 | 37 | 6 | 3 | 30 | 4 | `20ef3314cac934df` |
-| 204 | góry | 2605 | 6845 | 6491 | 6072 | 55 | 15 | 55 · 104 · 158 · 227 | 100 | 139 | 13 | 3 | 42 | 2 | `5f2f7f5b0d25fb74` |
-| 205 | kontynent | 3354 | 7123 | 7422 | 7823 | 47 | 15 | 58 · 104 · 144 · 198 | 86 | 79 | 7 | 6 | 9 | 2 | `f94f168f2bfb46ca` |
-| 206 | dwa lądy | 3690 | 5525 | 5744 | 5711 | 51 | 11 | 44 · 96 · 145 · 222 | 83 | 102 | 10 | 4 | 27 | 2 | `7fb2de64f6d84b04` |
-| 207 | archipelag | 2516 | 3706 | 3761 | 3715 | 28 | 6 | 50 · 116 · 178 · 274 | 23 | 23 | 7 | 4 | 12 | 4 | `2a15cb273997d78b` |
-| 208 | morze w środku | 2950 | 5327 | 4853 | 5068 | 38 | 11 | 50 · 97 · 164 · 245 | 109 | 106 | 10 | 3 | 44 | 3 | `f9bfc0c0c0979e54` |
-| 209 | góry | 2952 | 5620 | 6494 | 5934 | 52 | 16 | 47 · 93 · 145 · 211 | 129 | 132 | 17 | 4 | 53 | 2 | `a69d41991a4eaf9e` |
-| 210 | kontynent | 2590 | 7009 | 7489 | 6968 | 58 | 14 | 52 · 103 · 147 · 204 | 107 | 155 | 11 | 4 | 22 | 1 | `be9e4f6a4aea1540` |
-| 211 | dwa lądy | 2555 | 5922 | 6310 | 5913 | 54 | 15 | 60 · 115 · 169 · 223 | 139 | 170 | 16 | 2 | 37 | 3 | `301ba838cd3ed862` |
-| 212 | archipelag | 2185 | 3393 | 4005 | 4588 | 30 | 11 | 49 · 101 · 180 · 273 | 27 | 18 | 7 | 4 | 23 | 4 | `10d79948f73d120c` |
-| 213 | morze w środku | 3559 | 5838 | 5617 | 5586 | 37 | 13 | 48 · 97 · 146 · 215 | 60 | 68 | 8 | 1 | 19 | 2 | `cb4e373bcc3c26b0` |
-| 214 | góry | 3327 | 6708 | 6518 | 7151 | 55 | 14 | 50 · 98 · 146 · 205 | 99 | 119 | 12 | 3 | 34 | 2 | `f35f018c239bff19` |
-| 215 | kontynent | 2769 | 5244 | 6786 | 6690 | 57 | 19 | 50 · 96 · 142 · 235 | 164 | 172 | 24 | 3 | 46 | 2 | `d3819ef6b4a801db` |
-| 216 | dwa lądy | 2776 | 4929 | 5461 | 4704 | 47 | 14 | 50 · 113 · 188 · 296 | 136 | 152 | 6 | 3 | 38 | 2 | `dfafeb7123ccb589` |
-| 217 | archipelag | 2078 | 3348 | 3145 | 3109 | 28 | 6 | 55 · 111 · 184 · 303 | 35 | 31 | 4 | 2 | 21 | 4 | `e16ecf6827681a60` |
-| 218 | morze w środku | 3651 | 5248 | 6064 | 5394 | 48 | 16 | 47 · 92 · 151 · 251 | 151 | 152 | 11 | 3 | 38 | 2 | `5e520cdbff0b5d85` |
-| 219 | góry | 2805 | 6162 | 6766 | 6618 | 53 | 14 | 46 · 90 · 141 · 210 | 53 | 55 | 6 | 7 | 12 | 2 | `6bc88b4efa139ab2` |
-| 220 | kontynent | 1866 | 5184 | 7145 | 6848 | 58 | 14 | 56 · 100 · 153 · 198 | 93 | 83 | 18 | 2 | 48 | 3 | `d3549c54ae6f1c36` |
-| 221 | dwa lądy | 2701 | 5424 | 6334 | 5657 | 47 | 11 | 50 · 104 · 140 · 195 | 55 | 71 | 12 | 2 | 36 | 3 | `da00f4d4b005822f` |
-| 222 | archipelag | 2504 | 3040 | 3416 | 3006 | 24 | 9 | 53 · 105 · 169 · 305 | 48 | 47 | 3 | 0 | 10 | 2 | `813c987b038adcb0` |
-| 223 | morze w środku | 3395 | 4503 | 5233 | 5495 | 41 | 15 | 52 · 100 · 155 · 243 | 49 | 49 | 10 | 3 | 15 | 3 | `a8a8e14e3fe96681` |
-| 224 | góry | 3224 | 6846 | 6849 | 6594 | 53 | 14 | 50 · 102 · 146 · 196 | 115 | 97 | 8 | 3 | 29 | 2 | `81e37093a1557ec6` |
+| 201 | dwa lądy | 3251 | 5294 | 4976 | 4661 | 33 | 10 | 56 · 97 · 157 · 261 | 23 | 42 | 3 | 3 | 20 | 5 | `1f36f8a51a8ec97b` |
+| 202 | archipelag | 2696 | 3507 | 3310 | 4075 | 33 | 7 | 51 · 100 · 168 · 264 | 37 | 48 | 7 | 5 | 23 | 3 | `c2b564facc5eca2c` |
+| 203 | morze w środku | 3467 | 5728 | 6102 | 5866 | 43 | 8 | 55 · 107 · 165 · 249 | 59 | 62 | 6 | 3 | 15 | 2 | `f0dc6880451c2506` |
+| 204 | góry | 3692 | 6904 | 6718 | 6291 | 52 | 14 | 51 · 102 · 144 · 204 | 165 | 180 | 14 | 3 | 41 | 2 | `d75ce69b7c66d3e0` |
+| 205 | kontynent | 3462 | 6974 | 6843 | 7039 | 57 | 9 | 54 · 102 · 144 · 181 | 78 | 108 | 14 | 3 | 25 | 2 | `9aec3aae92e287d4` |
+| 206 | dwa lądy | 3958 | 5310 | 5739 | 5821 | 45 | 14 | 54 · 98 · 159 · 234 | 142 | 146 | 11 | 5 | 50 | 2 | `b8b06d6c496006c5` |
+| 207 | archipelag | 1861 | 3321 | 3398 | 3320 | 32 | 7 | 47 · 101 · 185 · 312 | 55 | 45 | 4 | 4 | 31 | 3 | `bd91eb99ca5418b7` |
+| 208 | morze w środku | 3853 | 5874 | 5255 | 5060 | 34 | 11 | 49 · 101 · 153 · 243 | 109 | 116 | 12 | 4 | 11 | 2 | `f141abb2354b63b9` |
+| 209 | góry | 2444 | 5792 | 6528 | 6225 | 59 | 17 | 58 · 100 · 147 · 200 | 122 | 103 | 14 | 3 | 61 | 1 | `7eb36dce97598478` |
+| 210 | kontynent | 3536 | 7111 | 7449 | 7402 | 54 | 15 | 48 · 106 · 155 · 210 | 179 | 172 | 13 | 5 | 38 | 2 | `769bdaeaab53ffd9` |
+| 211 | dwa lądy | 3664 | 7081 | 6749 | 6060 | 54 | 15 | 50 · 110 · 163 · 240 | 143 | 169 | 16 | 3 | 40 | 1 | `5c862c5a5b716f82` |
+| 212 | archipelag | 2528 | 3408 | 3675 | 3944 | 27 | 11 | 47 · 108 · 192 · 320 | 41 | 42 | 3 | 1 | 20 | 4 | `7c44470e55becab9` |
+| 213 | morze w środku | 2673 | 5373 | 5922 | 5339 | 39 | 12 | 51 · 108 · 162 · 235 | 33 | 29 | 5 | 2 | 17 | 3 | `4fbb23bfaf79219f` |
+| 214 | góry | 2349 | 5634 | 6801 | 6584 | 53 | 16 | 49 · 98 · 153 · 282 | 151 | 143 | 20 | 4 | 63 | 1 | `3048168563205414` |
+| 215 | kontynent | 2603 | 5473 | 7065 | 6291 | 59 | 19 | 48 · 96 · 143 · 222 | 228 | 223 | 20 | 2 | 50 | 1 | `68e3ec6d0769ecab` |
+| 216 | dwa lądy | 3108 | 4411 | 5524 | 5505 | 51 | 17 | 52 · 107 · 208 · 346 | 166 | 190 | 21 | 4 | 58 | 2 | `1f1bb2a60e4264e1` |
+| 217 | archipelag | 1783 | 3285 | 3734 | 4106 | 34 | 12 | 47 · 127 · 212 · 351 | 33 | 30 | 7 | 4 | 28 | 3 | `cb521b1dd24118c6` |
+| 218 | morze w środku | 4025 | 5556 | 5601 | 5655 | 47 | 12 | 51 · 100 · 150 · 229 | 194 | 172 | 11 | 4 | 55 | 2 | `d4325c1e8069bbcd` |
+| 219 | góry | 3015 | 6339 | 6739 | 6557 | 51 | 15 | 46 · 103 · 149 · 193 | 56 | 53 | 2 | 4 | 16 | 3 | `746716b9b399f00e` |
+| 220 | kontynent | 2781 | 5776 | 7216 | 6587 | 58 | 14 | 48 · 93 · 137 · 190 | 82 | 77 | 11 | 3 | 64 | 4 | `5c249f7b929024ee` |
+| 221 | dwa lądy | 2732 | 5477 | 5776 | 5914 | 45 | 11 | 52 · 110 · 156 · 226 | 72 | 71 | 11 | 3 | 37 | 3 | `63dcefcf8e8926e9` |
+| 222 | archipelag | 2357 | 3136 | 3620 | 3607 | 27 | 11 | 57 · 118 · 223 · – | 47 | 52 | 3 | 0 | 9 | 3 | `2217c400dcb5ff27` |
+| 223 | morze w środku | 2448 | 4411 | 4756 | 4903 | 42 | 12 | 58 · 121 · 191 · 269 | 100 | 84 | 15 | 5 | 37 | 3 | `6054c01f84ff16a9` |
+| 224 | góry | 3271 | 6526 | 6970 | 6490 | 47 | 15 | 57 · 116 · 198 · 279 | 93 | 101 | 13 | 5 | 41 | 3 | `03c3b298aa9a6e99` |
 
 ## Czego serie nie mówią
 - Liczą światy bez gracza. Jedna bomba atomowa potrafi zmienić historię całego kontynentu i tak ma być.
