@@ -23,7 +23,7 @@ pub struct Caption { pub icon: Icon, pub title: String, pub text: String, /** Co
 pub struct Mark { pub at: Vec2, /** Seconds since the camera came to rest here. */ pub age: f32, pub party: Option<Id> }
 
 #[derive(Clone, Debug)]
-struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, /** How high it stands: the eye looks at the middle of it. */ tall: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof, way: Way }
+struct Shot { subject: Subject, key: u64, at: Vec2, dist: f32, /** How high it stands: the eye looks at the middle of it. */ tall: f32, turn: f32, grow: f32, time: f32, age: f32, weight: f32, pace: f32, caption: Caption, /** Slow time down to look closely. */ slow: bool, wide: u8, /** How much more steeply than usual the eye looks down. */ tilt: f32, proof: Proof, /** A building whose state the caption tells. */ site: Option<Id>, way: Way }
 /// Height of a great work, as tall as they come.
 const GIANT: f32 = 7.0;
 /// How the camera walks round a house that has come between it and a person: seconds until it looks again, where it wants to go, and how fast it goes now.
@@ -40,13 +40,24 @@ impl Proof {
         let Some(f) = s.frame() else { return true };
         match self {
             Proof::Nothing => true,
-            Proof::Fire(p) => flames(s, f, p) >= 3,
+            // A house burns on for a while after the ground around it has gone out.
+            Proof::Fire(p) => flames(s, f, p) >= 3 || f.buildings.iter().any(|b| b.burning && b.ruin == 0 && b.pos.distance_squared(p) < 11.0 * 11.0),
             Proof::Fight(id) => f.parties.iter().any(|p| p.id == id && p.fighting),
             Proof::Party(id) => f.parties.iter().any(|p| p.id == id && gathered(p)),
             Proof::Peril(p) => f.hazards.iter().any(|h| h.pos().distance(p) < 40.0) || flames(s, f, p) >= 3 || !lonely(s, f, p),
             Proof::Out(id) => f.people.iter().find(|p| p.id == id).is_some_and(up),
             Proof::Wild(id) => f.beasts.iter().find(|b| b.id == id).is_some_and(|b| in_the_wild(f, b.pos)),
         }
+    }
+}
+/// What is told of a building site, or of what has become of it: the line under the picture goes on with the work.
+fn progress(b: &BuildingView, town: Option<&TownView>) -> String {
+    let p = ((b.done * 100.0).floor()).min(99.0);
+    match (b.done < 1.0, town.map(|t| &t.name)) {
+        (true, Some(n)) => say!("{n} · w budowie, {p}%", "{n} · under construction, {p}%"),
+        (true, None) => say!("w budowie, {p}%", "under construction, {p}%"),
+        (false, Some(n)) => n.clone(),
+        (false, None) => String::new(),
     }
 }
 /// Burning cells around a place.
@@ -233,6 +244,10 @@ impl Director {
             Some(p) => k.at = p,
             None => k.time = k.time.min(k.age + 2.5),
         }
+        // So does the line about a building: nobody is told that a house is half done which stands there finished.
+        if let Some(i) = k.site {
+            match s.frame().and_then(|f| f.buildings.iter().find(|b| b.id == i && b.ruin == 0)) { Some(b) => k.caption.text = progress(b, s.town_at(b.pos, 40.0)), None => { k.time = k.time.min(k.age + 2.5); k.site = None; } }
+        }
         // The line about a person follows what the person does.
         if let (Subject::Person(i), Some(Detail::Person(d))) = (k.subject, s.frame().map(|f| &f.detail)) { if d.id == i { k.caption = portrait(d, k.at); } }
         if let Some(c) = s.flight.as_ref().map(|f| f.goal().0) { let p = self.aim(s, k.at, c.dist, c.yaw); if let Some(f) = &mut s.flight { f.follow(p); } return; }
@@ -270,7 +285,7 @@ impl Director {
         let big = s.cam.size.max_element();
         let swing = |r: &mut Rng, v: f32| if r.chance(0.5) { v } else { -v };
         let arms = |id: Id| f.states.iter().find(|x| x.id == id).map(|x| (x.hue, x.emblem));
-        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, tall: 0.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing, way: Way::default() };
+        let still = Shot { subject: Subject::World, key: 0, at: Vec2::ZERO, dist: 60.0, tall: 0.0, turn: 0.0, grow: 0.0, time: 12.0, age: 0.0, weight: 0.0, pace: 0.8, caption: Caption { icon: Icon::Globe, title: String::new(), text: String::new(), arms: None, place: Vec2::ZERO }, slow: false, wide: 1, tilt: 0.0, proof: Proof::Nothing, site: None, way: Way::default() };
 
         // What has just happened
         for e in &self.fresh {
@@ -308,6 +323,8 @@ impl Director {
             let men = if matches!(e.0.fact, Fact::Battle { .. }) { f.parties.iter().filter(|p| p.heart.distance(e.0.pos) < 16.0 && gathered(p)).max_by_key(|p| p.close) } else { None };
             if matches!(e.0.fact, Fact::Battle { .. }) && men.is_none() { w -= 60.0; }
             if matches!(e.0.fact, Fact::Disaster { .. } | Fact::Havoc { .. } | Fact::Eruption { .. }) && lonely(s, f, e.0.pos) { w -= 60.0; }
+            // Two who meet have to be there, both of them. A street like any other is no picture of it.
+            if matches!(e.0.fact, Fact::Contact { .. }) { let mut hues = f.people.iter().filter(|p| up(p) && p.hue != 255 && p.pos.distance_squared(e.0.pos) < 81.0).map(|p| p.hue); let one = hues.next(); if !hues.any(|h| Some(h) != one) { w -= 60.0; } }
             let (subject, dist) = men.map_or((Subject::Spot(e.0.pos), dist), |p| (Subject::Party(p.id), 21.0));
             let tall = if matches!(e.0.fact, Fact::WonderDone { .. } | Fact::WonderBegun { .. }) { GIANT } else { 0.0 };
             all.push(Shot { subject, key: place_key(e.0.pos), at: men.map_or(e.0.pos, |p| p.heart), dist, tall, turn: swing(r, 0.022), grow: -0.012, time: 10.0 + e.0.weight as f32, weight: w, pace: 1.0, caption: Caption { icon, title, text: story::year(1 + (e.0.tick / YEAR) as u32), arms: arms(e.0.state), place: e.0.pos }, slow, wide: (dist > 90.0) as u8 + 1, ..still.clone() });
@@ -394,8 +411,7 @@ impl Director {
             let n = crew(b.pos, b.kind.half() + 1.6, Act::Hammer);
             let Some(town) = s.town_at(b.pos, 30.0) else { continue };
             if n == 0 { continue; }
-            let (name, p) = (&town.name, (b.done * 100.0).round());
-            all.push(Shot { subject: Subject::Spot(b.pos), key: key(15, b.id.0 as u64), at: b.pos, dist: 11.0 + b.kind.half() * 2.5 + 2.0 * r.f(), turn: swing(r, 0.030), time: 14.0, weight: 11.0 + fresh + (n as f32).min(4.0) + if b.kind == Kind::House { 0.0 } else { 3.0 } + r.f() * 9.0, caption: Caption { icon: Icon::Tools, title: story::building(b.kind, b.culture, b.epoch).into(), text: say!("{name} · w budowie, {p}%", "{name} · under construction, {p}%"), arms: arms(town.state), place: b.pos }, slow: true, wide: 0, ..still.clone() });
+            all.push(Shot { subject: Subject::Spot(b.pos), site: Some(b.id), key: key(15, b.id.0 as u64), at: b.pos, dist: 11.0 + b.kind.half() * 2.5 + 2.0 * r.f(), turn: swing(r, 0.030), time: 14.0, weight: 11.0 + fresh + (n as f32).min(4.0) + if b.kind == Kind::House { 0.0 } else { 3.0 } + r.f() * 9.0, caption: Caption { icon: Icon::Tools, title: story::building(b.kind, b.culture, b.epoch).into(), text: progress(b, Some(town)), arms: arms(town.state), place: b.pos }, slow: true, wide: 0, ..still.clone() });
         }
         for _ in 0..f.people.len().min(40) {
             let x = &f.people[r.below(f.people.len())];
@@ -409,9 +425,8 @@ impl Director {
         // Great works, standing or growing.
         for b in f.buildings.iter().filter(|b| b.kind == Kind::Wonder && b.ruin == 0) {
             let town = s.town_at(b.pos, 40.0);
-            let p = (b.done * 100.0).round();
-            let text = match (b.done < 1.0, town) { (true, Some(t)) => { let n = &t.name; say!("{n} · w budowie, {p}%", "{n} · under construction, {p}%") } (false, Some(t)) => t.name.clone(), (true, None) => say!("w budowie, {p}%", "under construction, {p}%"), _ => String::new() };
-            all.push(Shot { subject: Subject::Spot(b.pos), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.5 + 4.0 * r.f(), tall: GIANT, turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
+            let text = progress(b, town);
+            all.push(Shot { subject: Subject::Spot(b.pos), site: Some(b.id), key: key(10, b.id.0 as u64), at: b.pos, dist: 17.5 + 4.0 * r.f(), tall: GIANT, turn: swing(r, 0.040), time: 15.0, weight: 13.0 + r.f() * 9.0, pace: 0.9, caption: Caption { icon: Icon::Wonder, title: story::wonder(b.culture).into(), text, arms: town.and_then(|t| arms(t.state)), place: b.pos }, ..still.clone() });
         }
         // Trains, best of all by day and with somebody in them.
         for tr in &f.trains {

@@ -78,8 +78,11 @@ fn soil(p: vec2<f32>, y: f32, n0: vec3<f32>, ao: f32) -> Soil {
     var ripe = g.pal[14].rgb; var young = g.pal[13].rgb;
     if (kind == 2u) { ripe = vec3(0.50, 0.40, 0.13); young = young * vec3(0.75, 1.0, 0.95); }
     if (kind == 3u) { ripe = vec3(0.24, 0.27, 0.06); young = young * vec3(0.62, 0.86, 0.60); }
+    // Pale straw, beaten down by the first frost.
+    let pale = crop > 0.998;
+    if (pale) { ripe = vec3(0.27, 0.215, 0.125); }
     let leaf = mix(young, ripe, sm(0.52, 0.92, crop + grain * 0.10));
-    let cover = sm(0.02, 0.45, crop) * (0.25 + 0.75 * sm(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
+    let cover = select(1.0, 0.62, pale) * sm(0.02, 0.45, crop) * (0.25 + 0.75 * sm(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
     var f = mix(g.pal[15].rgb * (0.80 + 0.30 * row + grain * 0.3 + speck * 0.90), leaf * (0.86 + 0.20 * (1.0 - row) + grain * 0.25 + clump * 0.12 + blade * 0.80), cover);
     // Balks between strips.
     f = mix(f, green * 0.78, sm(0.34, 0.12, best - second) * 0.80);

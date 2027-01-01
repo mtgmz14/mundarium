@@ -7,6 +7,9 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 const BLOCKED: f32 = f32::INFINITY;
+/// What it is worth to get over a town wall: so much farther is the way to a gate that everybody takes. Somebody whom a wall has
+/// shut in altogether climbs over it in the end.
+const CLIMB: f32 = 34.0;
 /// Water shallower than this can be waded through.
 pub const FORD: f32 = 0.6;
 /// A road through deeper water than this needs a bridge: further up than the knee nobody wades every day.
@@ -55,7 +58,7 @@ pub fn enter(map: &Map, c: usize, way: Way) -> f32 {
         if map.tree[c] != 0 { k += 0.55; }
         k -= (map.wear[c] as f32 / 255.0) * 0.3;
     }
-    if map.occ[c] != 0 { k += 16.0; }
+    if map.solid(c) { k += if map.fence[c] == SHUT { CLIMB } else { 16.0 }; }
     // Across the rails, not along them.
     if map.rail[c] != 0 { k += if way == Way::Build { 3.0 } else { 0.5 }; }
     if map.fire[c] != 0 || map.lava[c] > 0.05 { k += 70.0; }
@@ -117,7 +120,7 @@ impl Pather {
             if seen > limit || f > most { return None; }
             let (x, y) = map.xy(c);
             if x == 0 || y == 0 || x as usize == map.w - 1 || y as usize == map.h - 1 { continue; }
-            let (mut open, mut slow, mut soaked, mut wet) = (0, 0, 0, 0);
+            let (mut open, mut slow, mut fenced, mut soaked, mut wet) = (0, 0, 0, 0, 0);
             for (k, &o) in off.iter().enumerate() {
                 let i = (c as isize + o) as usize;
                 // Nobody squeezes through between two cells of deep water, but a bridge leads across the corner.
@@ -130,7 +133,7 @@ impl Pather {
                     self.node[i] = to;
                 }
                 if to.cost == BLOCKED { continue; }
-                if k < 4 { wet |= ((map.road[i] == 0 && over_water(map, i)) as u32) << k; open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; soaked |= ((to.cost > 8.0 && map.road[i] == 0 && map.depth(i) > DAMP) as u32) << k; }
+                if k < 4 { wet |= ((map.road[i] == 0 && over_water(map, i)) as u32) << k; open |= 1 << k; slow |= ((to.cost > 8.0) as u32) << k; fenced |= ((to.cost >= CLIMB && map.fence[i] == SHUT) as u32) << k; soaked |= ((to.cost > 8.0 && map.road[i] == 0 && map.depth(i) > DAMP) as u32) << k; }
                 // A brook that runs aslant touches itself only at the corners. It is a brook all the same: whoever wants to cross it wades
                 // through it or looks for planks.
                 if k >= 4 && way != Way::Rail && wet & SIDES[k] == SIDES[k] && !planks_join(map, c, i) { continue; }
@@ -154,8 +157,10 @@ impl Pather {
                 // A rock face can be climbed, but whoever knows of a way round takes it, and a slope is taken at an angle.
                 let long = if k < 4 { 1.0 } else { std::f32::consts::SQRT_2 };
                 let mut g = here.g + (to.cost + rise.max(0.0) * 1.6 + steep * 0.4 + (steep / long - 0.65).max(0.0) * 10.0) * long;
-                // Between two houses a step over the corner is no better than one through them.
-                if k >= 4 && slow & SIDES[k] == SIDES[k] && way != Way::Build && !planks_join(map, c, i) { g += 9.0; }
+                // Between two houses a step over the corner is no better than one through them, and a wall that runs aslant is a wall.
+                if k >= 4 && slow & SIDES[k] == SIDES[k] && !planks_join(map, c, i) && (way != Way::Build || fenced & SIDES[k] != 0) { g += if fenced & SIDES[k] == 0 { 9.0 } else if map.gateway(c).is_some() && map.gateway(i).is_some() { 0.0 } else { CLIMB }; }
+                // Before a gate and behind it one goes straight on, past the corner of the wall.
+                else if k >= 4 && fenced & SIDES[k] != 0 && map.gateway(c).is_some() != map.gateway(i).is_some() { g += CLIMB; }
                 // Nobody cuts a corner that lies under water, unless planks lead over it.
                 else if k >= 4 && soaked & SIDES[k] != 0 && matches!(way, Way::Foot | Way::Swim) && !(planks_join(map, c, i) && (over_water(map, c) || over_water(map, i))) { g += 5.0; }
                 // Nobody loads a boat to get over a river beside a bridge.
@@ -190,7 +195,7 @@ impl Strides {
             for i in map.neighbors4(c) {
                 let Some(k) = s.slot(map, i) else { continue };
                 if map.road[i] == 0 && (map.depth(i) > FORD || (map.surface(i) - map.surface(c)).abs() > 1.0) { continue; }
-                let n = n + if map.road[i] == 0 && map.depth(i) > DAMP { 12 } else { 1 };
+                let n = n + if map.fence[i] == SHUT { CLIMB as u16 } else if map.road[i] == 0 && map.depth(i) > DAMP { 12 } else { 1 };
                 if n < s.steps[k] { s.steps[k] = n; open.push(Reverse((n, i as u32))); }
             }
         }

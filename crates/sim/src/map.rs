@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// Marks a cell without standing water.
 pub const NO_WATER: f32 = -1000.0;
+/// Stage of a crop that the frost has caught before anybody brought it in: pale straw until winter takes it.
+pub const WITHERED: u8 = 255;
 /// Side of a square block of cells that is reported to the renderer as one changed piece.
 pub const CHUNK: usize = 16;
 
@@ -61,6 +63,8 @@ pub struct River { pub path: Vec<u32>, pub flow: f32 }
 /// Half of the width of a train, and how far from the middle of the rails people wait until it has passed.
 pub const CLEAR: f32 = 0.36;
 pub const APART: f32 = 0.55;
+/// A cell that a town wall closes.
+pub const SHUT: u8 = 1;
 /// A cell that a train is in or about to pass: a point of its rails near the middle of the cell, and the direction off them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Busy { pub cell: u32, pub at: Vec2, pub out: Vec2 }
@@ -117,6 +121,10 @@ pub struct Map {
     /// Slot of the railway line whose strip the cell belongs to, 0 for none. Known from the lines themselves.
     #[serde(skip)]
     pub rail: Vec<u16>,
+    /// What town walls do to the cell: nothing, [`SHUT`], or the way through a gate (see [`Map::gateway`]). Known from the pieces
+    /// themselves.
+    #[serde(skip)]
+    pub fence: Vec<u8>,
     /// Cells where a train passes in this moment or in the next, in order.
     #[serde(skip)]
     pub busy: Vec<Busy>,
@@ -129,7 +137,7 @@ impl Map {
             w, h, height: vec![0.0; n], water: vec![NO_WATER; n], flood: vec![0.0; n], flow: vec![[0; 2]; n], biome: vec![0; n], temp: vec![0; n],
             moist: vec![0; n], fert: vec![0; n], soil: vec![0; n], grass: vec![0; n], tree: vec![0; n], tree_size: vec![0; n], ore: vec![0; n], ore_left: vec![0; n],
             wear: vec![0; n], road: vec![0; n], scorch: vec![0; n], rad: vec![0; n], fire: vec![0; n], lava: vec![0.0; n], gas: vec![0.0; n],
-            crop: vec![0; n], plot: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)], rail: vec![0; n], busy: vec![],
+            crop: vec![0; n], plot: vec![0; n], owner: vec![0; n], occ: vec![0; n], rivers: vec![], dirty: vec![0xff; w.div_ceil(CHUNK) * h.div_ceil(CHUNK)], rail: vec![0; n], fence: vec![0; n], busy: vec![],
         }
     }
     /// Where the train runs that is in a cell or about to pass it.
@@ -139,7 +147,7 @@ impl Map {
         self.train_at(self.cell(to)).is_some_and(|b| { let (was, is) = (b.off(from).abs(), b.off(to).abs()); is < was && is < APART && was >= CLEAR })
     }
     /// Restores what is not stored in saves.
-    pub fn after_load(&mut self) { self.dirty = vec![0xff; self.w.div_ceil(CHUNK) * self.h.div_ceil(CHUNK)]; self.rail = vec![0; self.len()]; }
+    pub fn after_load(&mut self) { self.dirty = vec![0xff; self.w.div_ceil(CHUNK) * self.h.div_ceil(CHUNK)]; self.rail = vec![0; self.len()]; self.fence = vec![0; self.len()]; }
 
     #[inline] pub fn len(&self) -> usize { self.w * self.h }
     pub fn is_empty(&self) -> bool { self.len() == 0 }
@@ -151,6 +159,20 @@ impl Map {
     /// Cell under a position; positions outside the map are clamped to its edge.
     #[inline] pub fn cell(&self, p: Vec2) -> usize {
         (p.y.clamp(0.0, self.h as f32 - 1.0) as usize) * self.w + p.x.clamp(0.0, self.w as f32 - 1.0) as usize
+    }
+    /// Whether a town wall stands between two places. Whoever is on the wall already may get down on either side.
+    pub fn walled_off(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) * 3.0).ceil().max(1.0);
+        self.fence[self.cell(a)] != SHUT && (1..=n as usize).any(|k| self.fence[self.cell(a.lerp(b, k as f32 / n))] == SHUT)
+    }
+    /// Whether nobody can simply walk in here, because of a house or a wall. Below a gate everybody can.
+    #[inline] pub fn solid(&self, c: usize) -> bool { match self.fence[c] { 0 => self.occ[c] != 0, f => f == SHUT } }
+    /// Where in this cell the way through a gate runs, as far as its middle is from that of the cell.
+    #[inline] pub fn gateway(&self, c: usize) -> Option<Vec2> { let f = self.fence[c]; (f > SHUT).then(|| vec2((f >> 3 & 7) as f32 - 3.5, (f & 7) as f32 - 3.5) / 8.0) }
+    /// Opens a cell for the way through a gate, which passes at this place.
+    pub(crate) fn open_gate(&mut self, c: usize, at: Vec2) {
+        let d = ((at - self.center(c)) * 8.0 + 3.5).round().clamp(Vec2::ZERO, Vec2::splat(7.0));
+        self.fence[c] = 0x40 | (d.x as u8) << 3 | d.y as u8;
     }
     #[inline] pub fn inside(&self, p: Vec2) -> bool { p.x >= 0.0 && p.y >= 0.0 && p.x < self.w as f32 && p.y < self.h as f32 }
     #[inline] pub fn mark(&mut self, c: usize, bits: u8) {

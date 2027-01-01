@@ -286,7 +286,7 @@ impl Gpu {
     /// Sends changed pieces of the land to the card.
     pub fn sync(&mut self, g: &mut Ground, scene: &mut Scene, overlay: Option<&super::Overlay>) {
         // The card draws every field anew in every picture.
-        if std::mem::take(&mut g.held) { g.ripen(); }
+        if std::mem::take(&mut g.held) { g.whole = false; g.ripen(); }
         let (w, h) = (g.map.w as u32, g.map.h as u32);
         if self.land.as_ref().is_none_or(|l| (l.w, l.h) != (w, h)) { self.land = Some(self.new_land(g)); g.renew(); }
         let l = self.land.as_mut().unwrap();

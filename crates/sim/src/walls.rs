@@ -1,6 +1,7 @@
 //! Walls around towns: where they run, how breaches are closed, and what is taken down because it protects nobody.
 //! Seen from the middle of its town, a wall stands in every direction once. So it can neither cross itself nor pile up.
 use crate::bridge::{over_water, planked};
+use crate::map::SHUT;
 use crate::model::*;
 use crate::path::DAMP;
 use crate::rail::{PLATFORM, YARD};
@@ -27,6 +28,10 @@ const SIDING: f32 = 1.10;
 const BRUSH: f32 = 0.95;
 /// Two gates are at least so many pieces apart.
 const APART: usize = 8;
+/// Nobody opens a gate where the land rises or falls by more than this on the first four steps outside.
+const BRINK: f32 = 3.2;
+/// Wear on the top of a wall that shows that a gate is missed there.
+const MISSED: u32 = 40;
 /// What a gate at a bridge is worth: more than one on any street.
 const BRIDGE: u32 = 5000;
 /// Over a gap wider than this nobody guesses where the wall once ran.
@@ -154,10 +159,12 @@ impl World {
     }
     /// Whether a piece of a wall may stand here as far as the railways go.
     pub(crate) fn clear_of_rails(&self, p: Vec2) -> bool { self.off_rails(p, SIDING).is_none() }
-    /// Whether one gets anywhere through a gate here: for a few steps outside there is dry land, or a bridge over the water.
+    /// Whether one gets anywhere through a gate here: for a few steps outside there is dry land, or a bridge over the water, and
+    /// it does not fall away to the sea.
     fn leads_out(&self, middle: Vec2, p: Vec2, along: Vec2) -> bool {
         let out = along.normalize_or(Vec2::X).perp();
         let out = if out.dot(p - middle) < 0.0 { -out } else { out };
+        if (self.map.ground(p + out * 4.0) - self.map.ground(p)).abs() > BRINK { return false; }
         [1.0, 1.7, 2.4].into_iter().all(|k| { let q = p + out * k; self.map.inside(q) && (self.map.depth(self.map.cell(q)) <= DAMP || self.map.disc(q, 1.2).iter().any(|&(c, _)| planked(&self.map, c))) })
     }
     /// Whether one walks straight on through a gate here and keeps dry feet. Beside a bridge that runs aslant one has to go
@@ -456,11 +463,11 @@ impl World {
             for (i, a) in near.iter().enumerate() { for b in &near[i + 1..] { let d = *b - *a; if best.is_none_or(|x| d.length_squared() > x.0) { best = Some((d.length_squared(), d)); } } }
             if best.is_none() { best = near.first().map(|a| (0.0, *a - p.at)); }
             let Some((_, d)) = best else { continue };
-            let b = &mut self.buildings[p.id];
+            let b = &self.buildings[p.id];
             // Seen from outside or from inside, a wall is the same; a gate opens outwards.
             let a = m::atan2(d.y, d.x);
             let a = if between(a, b.angle).abs() > PI * 0.5 { a + PI } else { a };
-            if between(a, b.angle).abs() > 0.05 { b.angle = a; }
+            if between(a, b.angle).abs() > 0.05 { self.buildings[p.id].angle = a; self.fence_off(p.at); }
         }
         self.mind_gates(id, &parts);
         self.end_walls(id);
@@ -497,7 +504,21 @@ impl World {
             }
         }
     }
-    /// Where a bridge has come to a wall a gate is broken into it, and one that opens onto the water is walled up.
+    /// How busy the street is that a piece of a wall has cut in two. It leads straight away from the wall on both sides: two streets
+    /// along the wall need no gate.
+    fn street_cut(&self, p: Vec2, along: Vec2) -> Option<u32> {
+        let out = along.normalize_or(Vec2::X).perp();
+        let busy = |q: Vec2| self.map.disc(q, 0.95).into_iter().map(|x| x.0).filter(|&c| self.map.road[c] != 0 && !self.map.solid(c) && !self.map.is_water(c)).map(|c| self.map.road[c] as u32 * 256 + self.map.wear[c] as u32).max();
+        [1.2, 2.4, -1.2, -2.4].into_iter().map(|k| busy(p + out * k)).min().flatten()
+    }
+    /// How often people get over a wall here, because the next gate is too far away. Nothing where a house stands right behind it.
+    fn climbed(&self, p: Vec2, along: Vec2) -> Option<u32> {
+        let out = along.normalize_or(Vec2::X).perp();
+        if [1.3, -1.3].into_iter().any(|k| self.map.solid(self.map.cell(p + out * k))) { return None; }
+        self.map.disc(p, 0.8).into_iter().filter(|&(c, _)| self.map.fence[c] == SHUT).map(|(c, _)| self.map.wear[c] as u32).max().filter(|&n| n > MISSED)
+    }
+    /// Where a bridge or a street has come to a wall, or where many climb over it, a gate is broken into it, and one that opens onto
+    /// the water is walled up.
     fn mind_gates(&mut self, id: Id, parts: &[Part]) {
         let middle = self.towns[id].pos;
         let ready = |p: &&Part| self.buildings[p.id].ready() && self.buildings[p.id].fire <= 0.0;
@@ -518,9 +539,18 @@ impl World {
         }
         // For a few steps nobody breaks through the same wall twice: the other one is walled up.
         let busy = |p: &Part| { let c = self.map.cell(p.at); self.map.road[c] as u32 * 256 + self.map.wear[c] as u32 };
-        let mut streets: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Gate).filter(ready).filter(|p| !kept.contains(&p.id) && !swap.iter().any(|s| s.0 == p.id)).collect();
-        streets.sort_by(|a, b| busy(b).cmp(&busy(a)).then(a.id.cmp(&b.id)));
-        for p in streets { if open.iter().any(|q| q.distance(p.at) < 5.0) { swap.push((p.id, Kind::Wall)); } else { open.push(p.at); } }
+        let mut streets: Vec<(u32, &Part)> = parts.iter().filter(ready).filter(|p| !kept.contains(&p.id) && !swap.iter().any(|s| s.0 == p.id)).filter_map(|p| match p.kind {
+            Kind::Gate => Some((busy(p), p)),
+            // A street that was there before this piece closed a breach, or that people have trodden since.
+            Kind::Wall => self.street_cut(p.at, along(p)).max(self.climbed(p.at, along(p))).filter(|_| self.leads_out(middle, p.at, along(p)) && self.leads_straight(middle, p.at, along(p))).map(|n| (n, p)),
+            _ => None,
+        }).collect();
+        // A gate that is there comes first, or it would move a step to and fro for ever.
+        streets.sort_by_key(|&(n, p)| (p.kind != Kind::Gate, std::cmp::Reverse(n), p.id));
+        for (_, p) in streets {
+            let gate = p.kind == Kind::Gate;
+            if !open.iter().any(|q| q.distance(p.at) < if gate { 5.0 } else { APART as f32 }) { open.push(p.at); if !gate { swap.push((p.id, Kind::Gate)); } } else if gate { swap.push((p.id, Kind::Wall)); }
+        }
         for (old, kind) in swap {
             let Some(b) = self.buildings.get(old) else { continue };
             let (pos, angle, culture, epoch) = (b.pos, b.angle, b.culture, b.epoch);
@@ -602,6 +632,86 @@ mod tests {
         for x in 59..70 { let c = w.map.idx(x, 50).unwrap(); w.map.road[c] = 2; }
         w.tidy_walls(town);
         assert!(matches!(gates(&w)[..], [y] if (49.5..51.6).contains(&y)), "{:?}", gates(&w));
+    }
+    /// From the middle of a town to anywhere outside one goes through a gate, however the wall runs, and back again. Only
+    /// somebody whom it shuts in altogether gets over it.
+    #[test]
+    fn nobody_goes_through_a_wall() {
+        let (mut w, town) = land();
+        raise(&mut w, town);
+        for c in 0..w.map.len() { (w.map.height[c], w.map.water[c]) = (1.1, NO_WATER); }
+        let middle = w.towns[town].pos;
+        // A second gate in the west.
+        let far = w.buildings.iter().min_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x)).map(|(i, b)| (i, b.pos, b.angle)).unwrap();
+        w.remove_building(far.0);
+        w.add_building(Kind::Gate, town, far.1, far.2, Culture::Skarn, 3, 1.0);
+        let over = |w: &World, way: &[u32]| way.iter().any(|&c| w.map.fence[c as usize] == SHUT) || way.windows(2).any(|s| { let ((x, y), (u, v)) = (w.map.xy(s[0] as usize), w.map.xy(s[1] as usize)); (x, y) != (u, v) && w.map.fence[w.map.idx(x, v).unwrap()] == SHUT && w.map.fence[w.map.idx(u, y).unwrap()] == SHUT && !(w.map.gateway(s[0] as usize).is_some() && w.map.gateway(s[1] as usize).is_some()) });
+        for k in 0..40 {
+            let a = k as f32 / 40.0 * TAU;
+            let to = middle + vec2(m::cos(a), m::sin(a)) * 16.0;
+            for (from, to) in [(middle, to), (to, middle)] {
+                let way = w.route(from, w.map.cell(to), false, true).expect("a way");
+                assert!(!over(&w, &way) && way.iter().any(|&c| { let p = w.map.center(c as usize); (p.x - middle.x).abs() > 9.5 && (p.y - middle.y).abs() < 1.3 }), "over the wall at {a:.2}");
+            }
+        }
+        // The same wall read from a save closes the same cells.
+        let before = w.map.fence.clone();
+        w.after_load();
+        assert!(before == w.map.fence && before.iter().filter(|x| **x == SHUT).count() > 64);
+        let shut: Vec<(Id, Vec2, f32)> = w.buildings.iter().filter(|(_, b)| b.kind == Kind::Gate).map(|(i, b)| (i, b.pos, b.angle)).collect();
+        assert_eq!(shut.len(), 2);
+        for shut in shut { w.remove_building(shut.0); for s in [-0.5, 0.5] { let p = shut.1 + vec2(m::cos(shut.2), m::sin(shut.2)) * s; w.add_building(Kind::Wall, town, p, shut.2, Culture::Skarn, 3, 1.0); } }
+        let way = w.route(middle, w.map.cell(middle + Vec2::X * 16.0), false, true).expect("a way");
+        assert!(over(&w, &way));
+        // And where the wall has fallen everybody goes through.
+        let gone: Vec<Id> = w.buildings.iter().filter(|(_, b)| b.pos.x < 39.5).map(|x| x.0).collect();
+        for b in gone { w.damage(b, 1.0); }
+        let way = w.route(middle, w.map.cell(middle - Vec2::X * 16.0), false, true).expect("a way");
+        assert!(!over(&w, &way) && way.iter().all(|&c| w.map.xy(c as usize).0 < 49));
+    }
+    /// The same busy street leads to a gate on even ground, but not where the land falls away behind the wall.
+    #[test]
+    fn no_gate_opens_above_a_cliff() {
+        for (steep, open) in [(0.5, true), (1.0, false)] {
+            let (mut w, town) = land();
+            raise(&mut w, town);
+            for x in 30..46 { let c = w.map.idx(x, 48).unwrap(); w.map.road[c] = 2; }
+            for c in 0..w.map.len() { let x = w.map.xy(c).0; if x < 38 { w.map.height[c] = 12.0 - (38 - x) as f32 * steep; } else if x < 60 { w.map.height[c] = 12.0; } }
+            w.tidy_walls(town);
+            let list: Vec<(Vec2, f32)> = w.buildings.iter().filter(|(_, b)| b.kind == Kind::Gate && b.pos.x < 40.0).map(|(_, b)| (b.pos, b.angle)).collect();
+            assert_eq!(list.len(), open as usize, "{steep} a step: {list:?}");
+        }
+    }
+    /// Where people get over the wall every day, the town opens it in the end.
+    #[test]
+    fn a_gate_is_broken_where_people_climb() {
+        let (mut w, town) = land();
+        raise(&mut w, town);
+        for c in 0..w.map.len() { (w.map.height[c], w.map.water[c]) = (1.1, NO_WATER); }
+        let middle = w.towns[town].pos;
+        let (c, twice) = (w.map.cell(middle - Vec2::X * 10.4), w.map.cell(middle - vec2(9.6, 4.0)));
+        for (wear, more) in [(MISSED as u8, 0), (MISSED as u8 + 30, 1)] {
+            (w.map.wear[c], w.map.wear[twice]) = (wear, wear - 5);
+            w.tidy_walls(town);
+            let list: Vec<Vec2> = w.buildings.iter().filter(|(_, b)| b.kind == Kind::Gate).map(|(_, b)| b.pos).collect();
+            assert!(list.len() == 1 + more && list.iter().all(|p| (p.y - middle.y).abs() < 1.1), "{list:?}");
+        }
+    }
+    /// A street that the wall has cut gets a gate, and a path along the wall on either side does not.
+    #[test]
+    fn a_gate_is_broken_where_a_street_was_cut() {
+        let (mut w, town) = land();
+        raise(&mut w, town);
+        for y in 41..57 { for x in [36, 40] { let c = w.map.idx(x, y).unwrap(); w.map.road[c] = 1; } }
+        w.tidy_walls(town);
+        assert_eq!(gates(&w).len(), 0, "the only gate was on the river");
+        for k in 0..14 { let c = w.map.idx(41 - k.min(7), 42 + k).unwrap(); w.map.road[c] = 0; let c = w.map.idx(46 - k, 46 - k).unwrap(); w.map.road[c] = 2; }
+        w.tidy_walls(town);
+        let list: Vec<Vec2> = w.buildings.iter().filter(|(_, b)| b.kind == Kind::Gate).map(|(_, b)| b.pos).collect();
+        assert!(matches!(list[..], [p] if p.distance(w.towns[town].pos - Vec2::splat(7.35)) < 1.6), "{list:?}");
+        let ids: Vec<Id> = w.buildings.iter().map(|x| x.0).collect();
+        w.tidy_walls(town);
+        assert_eq!(ids, w.buildings.iter().map(|x| x.0).collect::<Vec<Id>>());
     }
     #[test]
     fn a_wall_ends_in_a_tower() {

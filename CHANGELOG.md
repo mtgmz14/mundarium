@@ -2,6 +2,14 @@
 
 ## W przygotowaniu / In preparation
 
+- Repaired: opening another world while a map layer was shown closed the game. / Naprawione: otwarcie innego świata przy włączonej
+  nakładce mapy zamykało grę.
+- Walls really keep people out, and gates stand where streets and footpaths pass. / Mury naprawdę zatrzymują ludzi, a bramy stoją
+  tam, gdzie biegną ulice i ścieżki.
+- One touch of fire sets a whole house ablaze, and small and middling floods do more harm. / Jeden dotyk ognia podpala cały dom, a
+  mała i średnia powódź wyrządzają większe szkody.
+- Grain that was not brought in withers in winter, and nobody builds on poisoned ground. / Niezebrane zboże zimą więdnie, a na
+  skażonej ziemi nikt nie buduje.
 - People and animals keep out of the water: they walk along the bank and take the bridge, and doors open onto dry land. / Ludzie i
   zwierzęta nie stoją już w wodzie. Chodzą brzegiem i mostem, a drzwi domów otwierają się na suchy ląd.
 - Banks are drawn where the water really ends, so a strip of land between two brooks no longer disappears under the people on it. /

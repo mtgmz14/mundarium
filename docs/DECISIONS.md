@@ -1239,3 +1239,22 @@ sąsiadów. Pustka nadal ma pierwszeństwo, a początek świata się nie zmieni�
 - **Nowe jezioro zabiera wszystkie domy w ciągu roku.** Osada sprawdzała dotąd po jednym wylosowanym budynku, więc w większym mieście
   dom stał na dnie jeziora ponad dwanaście lat.
 - **Dom, który rozdarty grunt zawali jeszcze w czasie trzęsienia, należy do trzęsienia.** Kronika gubiła takie pojedyncze domy.
+## D178: Mury, które naprawdę zamykają, i reszta poprawek po rundzie 11
+- **Przez mur nikt nie przechodzi.** Ścieżki liczyły mur jak zwykłą przeszkodę na jednej komórce, więc dało się przejść na ukos między
+  dwiema częściami. W świecie `gory` było 1974 takich przejść w roku, jest 215, a ruch przez bramy wzrósł z 905 do 2673. Zostają miejsca,
+  gdzie ludzie się wspinają.
+- **Brama powstaje tam, gdzie mur przeciął ulicę albo gdzie ludzie się wspinają,** a żadna nie otwiera się nad urwiskiem. Bram jest przez
+  to mniej więcej dwa razy tyle co dawniej.
+- **Jeden dotyk ognia zabiera domy.** Dom, na który spadnie ogień z nieba, pali się od ściany do ściany. Wcześniej sąsiedzi gasili go,
+  zanim coś się stało. Jedno kliknięcie w środku osady zabiera teraz od 0,2 do 3,2 domu, zależnie od rozmiaru i materiału.
+- **Mała i średnia powódź są silniejsze,** największa zostaje jak była. Silniejsza największa nie spływała w minutę, co wykrył test.
+- **Wszystkie pola zmieniają się na obrazie razem.** Bez karty graficznej przy szybkim czasie sąsiednie kawałki ziemi pokazywały różne
+  miesiące. Zmiany czekają teraz na wspólne nowe światło. Niezgodnych kawałków jest 1 zamiast 407 w półtorej minuty, a klatek tyle samo.
+- **Niezebrane zboże zimą więdnie,** zamiast stać złote w śniegu.
+- **Podpis obserwatora odświeża się z każdym krokiem,** więc „w budowie” znika, gdy dom jest gotowy, a o spotkaniu ludów mówi się dopiero
+  wtedy, gdy widać oba.
+- **Nie buduje się na skażonej ziemi,** na której ludzie chorują.
+- **Sterowiec rozgląda się na całą swoją szerokość.** Wypatrywał przeszkód co dwa pola w jednej linii i raz zahaczył o róg ratusza na
+  szczycie wzgórza. Wykrył to istniejący test.
+- **Na tym koniec ulepszeń przed 1.0.0** (decyzja zamawiającego). Po rundzie 12 naprawiam tylko poważne błędy, a resztę zapisuję w znanych
+  wadach.

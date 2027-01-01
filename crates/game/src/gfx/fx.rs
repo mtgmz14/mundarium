@@ -695,8 +695,8 @@ fn mist(b: &mut Brush, s: &Shot) {
     let seen: Vec<(i32, Vec2, f32)> = g.iter().map(|&(c, k)| (c as i32, s.ground.map.center(c as usize), k)).filter(|x| b.view.sees(s.ground.place(x.1), 1.5)).collect();
     let share = (360.0 / seen.len().max(1) as f32).min(1.0);
     let grow = (1.0 / share).sqrt().min(2.0);
-    let some: Vec<(i32, Vec2, f32, f32)> = seen.into_iter().map(|(c, p, k)| (c, p, sat(k * 1.6), h(c, 0, 594))).filter(|x| x.3 <= share).map(|(c, p, a, e)| (c, p, a, e / share)).collect();
-    // It creeps along the ground, black below. Its backs, higher up, catch some light, and here and there a wisp rises from it.
+    let some: Vec<(i32, Vec2, f32, f32)> = seen.into_iter().map(|(c, p, k)| (c, p, sat(0.28 * smooth(0.02, 0.07, k) + k * 1.4), h(c, 0, 594))).filter(|x| x.3 <= share).map(|(c, p, a, e)| (c, p, a, e / share)).collect();
+    // As long as it kills it can be seen. It creeps along the ground, black below. Its backs, higher up, catch some light, and here and there a wisp rises from it.
     let place = |p: Vec2, e: f32, by: f32, slow: f32| { let q = p + vec2((b.t * 0.35 * slow + e * 30.0).sin(), (b.t * 0.28 * slow + e * 50.0).cos()) * by; vec3(q.x, s.ground.surface(q), q.y) };
     let (low, high): (Vec<_>, Vec<_>) = (some.iter().map(|&(_, p, _, e)| place(p, e, 0.35, 1.0)).collect(), some.iter().map(|&(_, p, _, e)| place(p, e, 0.60, 0.7)).collect());
     for (&(c, _, a, e), &q) in some.iter().zip(&low) { b.puff(q + Vec3::Y * (0.24 + 0.45 * e * a), (1.10 + 0.55 * e) * grow, vec3(0.038, 0.050, 0.042), 0.80 * a, c, b.t * 0.25 * (e - 0.5) + e * 6.0); }

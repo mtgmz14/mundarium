@@ -151,6 +151,43 @@ fn the_title_opens_on_a_great_town() {
     }
 }
 
+/// The line under a picture of a building site goes on with the work, and a place is not called burnt out while a house there
+/// still stands in flames.
+#[test]
+fn the_observer_tells_what_can_be_seen() {
+    let (mut stage, link) = (Stage::new(), Link::start());
+    link.send(Cmd::New(Box::new(WorldCfg { map: MapCfg { seed: 9, size: 256, ..Default::default() }, ..Default::default() }), 30));
+    loop { if let Note::Ready { era, w, h, cfg, .. } = link.notes.recv_timeout(Duration::from_secs(120)).unwrap() { stage.open(era, w, h, *cfg); break; } }
+    let mut d = Director::new(5);
+    d.begin(&stage);
+    let (mut sites, mut moved, mut wrong, mut fires, mut last) = (0, 0, vec![], 0, String::new());
+    let (from, mut frames, mut steps) = (Instant::now(), 0u32, 0u32);
+    link.send(Cmd::Speed(10.0));
+    // The observer is in a hurry here, or a minute would show no more than a few places.
+    while from.elapsed() < Duration::from_secs(70) {
+        if steps % 24 == 0 { stage.look(vec2(1280.0, 720.0), false, &|_| mundarium::gfx::soft::loom::Grain::ALL, false); while !stage.follow(&link, 1.0, 1.0) { std::thread::sleep(Duration::from_millis(1)); } frames += 1; }
+        steps += 1;
+        stage.move_camera(0.05);
+        d.step(&mut stage, 0.05, true, 5.0);
+        // Now and then there is something to burn.
+        if steps % (24 * 40) == 24 * 10 { let f = stage.frame().unwrap(); if let Some(t) = f.towns.iter().max_by_key(|t| t.people) { let b = f.buildings.iter().filter(|b| b.pos.distance(t.pos) < t.radius).min_by(|a, b| a.pos.distance(t.pos).total_cmp(&b.pos.distance(t.pos))).map_or(t.pos, |b| b.pos); link.send(Cmd::Cast { power: Power::Fire, pos: b, to: b, size: 2 }); } }
+        let (Some(c), Some(f)) = (d.caption().cloned(), stage.frame()) else { continue };
+        if let Some(said) = c.text.strip_suffix('%').and_then(|t| t.rsplit([' ', '\u{a0}']).next()).and_then(|n| n.parse::<f32>().ok()) {
+            sites += 1;
+            if c.text != last { moved += 1; }
+            if let Some(b) = f.buildings.iter().find(|b| b.pos == c.place) { if b.done >= 1.0 || (b.done * 100.0 - said).abs() > 1.01 { wrong.push(format!("{} at {:.2}", c.text, b.done)); } }
+        }
+        if matches!(c.title.as_str(), "Po pożarze" | "After the fire") {
+            fires += 1;
+            if f.buildings.iter().any(|b| b.burning && b.ruin == 0 && b.pos.distance(c.place) < 8.0) { wrong.push(format!("{} while a house burns", c.title)); }
+        }
+        last = c.text;
+    }
+    println!("{frames} pictures, {steps} steps, {sites} over building sites with {moved} changes, {fires} after a fire, {} wrong", wrong.len());
+    assert!(sites > 100 && moved > 3 && fires > 10, "too little was shown: {sites} steps over sites, {moved} changes, {fires} after a fire");
+    assert!(wrong.len() * 200 <= sites + fires, "{} lines are not true: {:?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+}
+
 /// A large window over a large map wants more pictures of the ground than there is room for. They get plainer until all fit,
 /// instead of driving each other out for ever.
 #[test]
@@ -350,5 +387,36 @@ fn a_crash_saves_the_world() {
     assert_eq!(saves.len(), 1, "{saves:?}");
     let world = mundarium_sim::save::read(&mut &std::fs::read(&saves[0]).unwrap()[..]).unwrap_or_else(|_| panic!("the save is damaged")).1;
     assert_eq!((world.cfg.map.seed, world.year() >= 1), (5, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+/// Another world may come while anything at all stands on the screen: every map over the land, every panel and every card.
+#[test]
+fn another_world_comes_whatever_is_open() {
+    let dir = std::env::temp_dir().join(format!("mundarium-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (script, file) = (dir.join("script.txt"), dir.join("other.mun"));
+    let maps = Layer::ALL.len() - 1;
+    let cards = ["town 0", "state 0", "person", "building", "building Hall", ""];
+    let panels = ["KeyG", "KeyC", "KeyB", ""];
+    let mut lines = format!("wait 0.2\nnew 5 128\nwait 0.5\nspeed 4\nuntil 1\nsave {}\nwait 0.5\n", file.display());
+    let mut worlds = 1;
+    for i in 1..=maps {
+        // By turns a new world, a stored one, and both again while the observer leads, who has laid the map aside.
+        for (j, come) in ["new 6 128".to_string(), format!("load {}", file.display())].iter().enumerate() {
+            lines += &format!("observe off\nwait 0.3\n{}\nkey {}\n", cards[(i + j) % cards.len()], panels[(i * 2 + j) % panels.len()]);
+            lines += &"key KeyL\n".repeat(i);
+            lines += "wait 0.5\n";
+            if (i + j) % 3 == 0 { lines += "observe on\nwait 0.3\n"; }
+            lines += &format!("{come}\nwait 0.6\n");
+            worlds += 1;
+        }
+    }
+    std::fs::write(&script, lines + "quit\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mundarium")).args(["--blind", "--cpu", "--mute", "--play", "--size", "960x540", "--threads", "2", "--data"]).arg(&dir).arg("--script").arg(&script).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let came = said.lines().filter(|l| l.starts_with("> new") || l.starts_with("> load")).count();
+    let told = std::fs::read_to_string(dir.join("crash.txt")).unwrap_or_default();
+    assert!(out.status.success() && came == worlds, "the game broke down at world {came} of {worlds}: {told}\n{}", said.lines().rev().take(8).collect::<Vec<_>>().join("\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }

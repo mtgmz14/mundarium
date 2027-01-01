@@ -87,7 +87,11 @@ fn round(v: f32) -> u32 { v.round().max(0.0) as u32 }
 impl Hud {
     pub fn new() -> Hud { Hud { size: 1, shelves: [true; 3], group: Some(0), ..Default::default() } }
     /// A new world: nothing chosen, nothing to tell.
-    pub fn reset(&mut self, s: &Stage) { let size = self.size; *self = Hud { size, news: s.news.len(), ..Hud::new() }; }
+    pub fn reset(&mut self, s: &Stage) {
+        // What is just fading away has to know for a moment longer what it was.
+        let (size, last_page, layer_last) = (self.size, self.last_page, self.layer_last);
+        *self = Hud { size, last_page, layer_last, news: s.news.len(), ..Hud::new() };
+    }
     pub fn say(&mut self, text: String, icon: Icon) { self.message = Some((text, icon, 0.0)); }
     pub fn select(&mut self, f: Focus) { if f != self.focus { if self.focus != Focus::None && f != Focus::None { self.past.push(self.focus); if self.past.len() > 30 { self.past.remove(0); } } if f == Focus::None { self.past.clear(); } self.focus = f; } self.ground = None; }
     /// The new entries of the chronicle, shown for a moment at the edge.
@@ -361,8 +365,8 @@ impl Hud {
     fn legend(&mut self, u: &mut Ui, s: &Stage) {
         let show = u.ease(id("legend", 0), (self.layer_now != Layer::None) as u8 as f32, 10.0);
         if self.layer_now != Layer::None { self.layer_last = self.layer_now; }
-        if show <= 0.0 { return; }
         let l = self.layer_last;
+        if show <= 0.0 || l == Layer::None { return; }
         let name = layer_name(l);
         let (few, many) = match l {
             Layer::Fertility => (t("jałowa", "barren"), t("żyzna", "rich")), Layer::Warmth => (t("mróz", "frost"), t("upał", "heat")),
@@ -1169,4 +1173,23 @@ fn ground_card(u: &mut Ui, s: &Stage, c: &mut Card, p: Vec2) {
     if m.ore[i] != 0 { c.line(u, Icon::Ore, t("Złoże", "Deposit"), story::ore(Ore::from_u8(m.ore[i]))); }
     if m.rad[i] > 2 { c.bar(u, Icon::Radiation, t("Skażenie", "Radiation"), m.rad[i] as f32 / 200.0, false, ""); }
     if let Some(o) = owner { c.link(u, Icon::Town, &o.name, "", Focus::Town(o.id), Some((o.hue, o.emblem))); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The legend of a map fades away while the next world already stands on the table, without any map over it.
+    #[test]
+    fn a_legend_fades_away_after_its_world() {
+        for l in Layer::ALL {
+            let (mut u, mut h, s) = (Ui::new(), Hud::new(), Stage::new());
+            let mut turn = |h: &mut Hud, l: Layer| { u.start(vec2(1280.0, 720.0), 1.0, 0.016); h.layer_now = l; let before = u.p.list.len(); h.legend(&mut u, &s); let drawn = u.p.list.len() > before; u.finish(); drawn };
+            for _ in 0..30 { turn(&mut h, l); }
+            assert_eq!(turn(&mut h, l), l != Layer::None, "{l:?}");
+            h.reset(&s);
+            assert_eq!(turn(&mut h, Layer::None), l != Layer::None, "{l:?} is gone at once");
+            for _ in 0..90 { turn(&mut h, Layer::None); }
+            assert!(!turn(&mut h, Layer::None), "{l:?} stays for ever");
+        }
+    }
 }

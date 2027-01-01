@@ -215,8 +215,11 @@ impl Painter<'_> {
         let c = |i: usize| [self.pal[i][0], self.pal[i][1], self.pal[i][2]];
         let (mut ripe, mut young) = (c(14), c(13));
         match plot >> 3 & 3 { 2 => { ripe = [0.50, 0.40, 0.13]; young = [young[0] * 0.75, young[1], young[2] * 0.95]; } 3 => { ripe = [0.24, 0.27, 0.06]; young = [young[0] * 0.62, young[1] * 0.86, young[2] * 0.60]; } _ => {} }
+        // Pale straw, beaten down by the first frost.
+        let pale = crops[who] == mundarium_sim::map::WITHERED;
+        if pale { ripe = [0.27, 0.215, 0.125]; }
         let t = smf(0.52, 0.92, crop + grain * 0.10);
-        let cover = smf(0.02, 0.45, crop) * (0.25 + 0.75 * smf(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
+        let cover = if pale { 0.62 } else { 1.0 } * smf(0.02, 0.45, crop) * (0.25 + 0.75 * smf(0.95 - crop * 0.95, 0.75 - crop * 0.7, row));
         let furrow = c(15);
         let edge = smf(0.34, 0.12, best - second) * 0.80;
         Some(std::array::from_fn(|i| {

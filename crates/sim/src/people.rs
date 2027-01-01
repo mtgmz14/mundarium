@@ -10,12 +10,14 @@ use glam::{Vec2, vec2};
 
 /// What one wader adds to the wear of the bed.
 const WADED: u8 = 14;
+/// How much everybody who gets over a town wall adds to what shows that a gate is missed there.
+const CLIMBED: u8 = 8;
 /// Cells covered per tick by an unhurried adult.
 pub const PACE: f32 = 0.145;
 /// Food eaten by an adult in a year.
 pub const RATION: f32 = 12.0;
 /// Nobody lingers on ground with more fallout than this.
-const POISONED: u8 = 45;
+pub(crate) const POISONED: u8 = 45;
 const CARE: u64 = 20;
 
 impl World {
@@ -900,7 +902,8 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     let here = map.cell(p.pos);
     let last = p.path.len() == 1;
     // Everyone keeps to a slightly different line, so that crowds do not merge into one figure. A bridge is narrow, though.
-    let off = |c: usize| map.center(c) + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if crate::bridge::planked(map, c) { 0.24 } else { 0.55 };
+    // Through a gate all go in the middle.
+    let off = |c: usize| map.center(c) + map.gateway(c).unwrap_or_default() + vec2((p.seed & 63) as f32 / 63.0 - 0.5, (p.seed >> 6 & 63) as f32 / 63.0 - 0.5) * if crate::bridge::planked(map, c) || map.gateway(c).is_some() { 0.24 } else { 0.55 };
     let aim = off(next);
     let d = aim - p.pos;
     let l = d.length();
@@ -916,11 +919,11 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
     if p.hp < 40.0 { v *= 0.75; }
     // A train is coming.
     if map.train_at(here).is_some_and(|b| b.off(p.pos).abs() < APART) { v *= 2.0; }
-    // Corners are cut, but not through water.
-    let turn = l <= 0.55 && !last && {
+    // Corners are cut, but not through water, nor at a gate or through a town wall.
+    let turn = l <= 0.55 && !last && map.gateway(next).is_none() && {
         let (from, to) = (p.pos, off(p.path[p.path.len() - 2] as usize));
         let n = (from.distance(to) / 0.35) as usize;
-        (1..=n).all(|k| { let q = from + (to - from) * (k as f32 / (n + 1) as f32); map.depth(map.cell(q)) <= DAMP || map.on_road(q) })
+        !map.walled_off(from, to) && (1..=n).all(|k| { let q = from + (to - from) * (k as f32 / (n + 1) as f32); map.depth(map.cell(q)) <= DAMP || map.on_road(q) })
     };
     if l <= v.max(if last { 0.05 } else if turn { 0.55 } else { 0.12 }) {
         p.path.pop();
@@ -944,6 +947,7 @@ fn step(p: &mut Person, map: &mut Map, next: usize) -> bool {
         // Where many get wet feet, the town lays planks one day. Who only cuts a corner on the way does not count. As most go a long
         // way round before they wade, everyone who does shows how much a bridge is missed.
         else if !map.on_road(p.pos) && map.is_water(c) && map.depth(c) <= FORD { map.wear[c] = map.wear[c].saturating_add(WADED); }
+        else if map.fence[c] == SHUT && map.fence[here] != SHUT { map.wear[c] = map.wear[c].saturating_add(CLIMBED); }
     }
     false
 }

@@ -159,7 +159,7 @@ impl Soft {
         let slow = self.pace;
         self.owed = (self.owed + (if blurred { 9.0 } else { 5.0 }) * slow).min(30.0 * slow);
         // Somebody who has just laid a map over the land is waiting for it.
-        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh || self.land.press > 26.0 { self.land.press.max(26.0) } else if self.land.press > 0.0 { self.land.press } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
+        let spare = if aim <= 0.0 { 1e6 } else if self.land.hasty { 60.0 } else if fresh || self.land.press > 26.0 { self.land.press.max(26.0) } else if self.land.press > 0.0 { self.land.press } else if self.land.heavy > 0 { 8.0 * slow } else if self.owed > 14.0 { (if blurred { 9.0 } else { 4.0 }) * slow } else { 0.0 };
         // After so many milliseconds work that can wait is put aside.
         let patience = if aim <= 0.0 { 1e6 } else { 2.5 };
         let leafy = self.leafy(&calm);

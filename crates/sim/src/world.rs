@@ -193,6 +193,8 @@ impl World {
         for (_, f) in self.fields.iter() { for &c in &f.cells { tilled[c as usize] = true; } }
         for (crop, tilled) in self.map.crop.iter_mut().zip(tilled) { if !tilled { *crop = 0; } }
         self.claim_strips();
+        let walls: Vec<Vec2> = self.buildings.iter().filter(|(_, b)| b.kind.barrier() && b.ruin == 0).map(|(_, b)| b.pos).collect();
+        for p in walls { self.fence_off(p); }
         self.index();
     }
 
@@ -526,11 +528,31 @@ impl World {
         let id = self.buildings.add(Building { kind, town, pos, angle, culture, epoch, seed, done, hp: 1.0, fire: 0.0, tenants: 0, ruin: 0, since: self.tick });
         if kind != Kind::Gate { for c in cells { self.map.occ[c] = id.slot() as u32; } }
         if let Some(t) = self.towns.get_mut(town) { t.buildings.push(id); }
+        if kind.barrier() { self.fence_off(pos); }
         id
     }
     pub fn remove_building(&mut self, id: Id) {
         self.vacate(id);
-        self.buildings.remove(id);
+        if let Some(b) = self.buildings.remove(id) && b.kind.barrier() { self.fence_off(b.pos); }
+    }
+    /// Leaves a building to itself: a ruin, until somebody needs the ground or clears it.
+    pub(crate) fn forsake(&mut self, id: Id) {
+        let Some(b) = self.buildings.get_mut(id) else { return };
+        (b.ruin, b.town, b.tenants, b.fire) = (1, Id::NONE, 0, 0.0);
+        let (pos, wall) = (b.pos, b.kind.barrier());
+        if wall { self.fence_off(pos); }
+    }
+    /// Finds out which cells around a place a wall closes: not only those under the middles of its pieces, which touch at the
+    /// corners alone where it runs aslant, but all that it passes. Through a gate there is a way, a step before it and behind it.
+    pub(crate) fn fence_off(&mut self, at: Vec2) {
+        let near: Vec<(bool, Vec2, Vec2)> = self.buildings.iter().filter(|(_, b)| b.kind.barrier() && b.ruin == 0 && b.pos.distance_squared(at) < 16.0).map(|(_, b)| (b.kind == Kind::Gate, b.pos, vec2(m::cos(b.angle), m::sin(b.angle)))).collect();
+        for (c, _) in self.map.disc(at, 1.7) {
+            self.map.fence[c] = near.iter().any(|&(gate, q, along)| !gate && (-4..=4).any(|k| self.map.cell(q + along * (k as f32 * 0.13)) == c)) as u8 * SHUT;
+            for &(_, q, along) in near.iter().filter(|x| x.0) {
+                let (sum, n) = (-6..=6).map(|k| q + along.perp() * (k as f32 * 0.2)).filter(|&s| self.map.cell(s) == c).fold((Vec2::ZERO, 0), |(sum, n), s| (sum + s, n + 1));
+                if n > 0 { self.map.open_gate(c, sum / n as f32); }
+            }
+        }
     }
     /// Turns out whoever lives in a building and frees the ground under it.
     fn vacate(&mut self, id: Id) {
@@ -590,9 +612,9 @@ impl World {
         if leaves {
             self.vacate(id);
             let b = &mut self.buildings[id];
-            (b.ruin, b.town, b.tenants, b.fire, b.done) = (1, Id::NONE, 0, 0.0, 1.0);
             // Of all its life it remembers only how black it has become.
-            b.hp = if burnt { 0.08 } else { 0.62 };
+            (b.done, b.hp) = (1.0, if burnt { 0.08 } else { 0.62 });
+            self.forsake(id);
         } else { self.remove_building(id); }
         for p in inside { let d = self.rng.range(10.0, 135.0); self.hurt(p, d, Fate::Peril(why)); }
         if kind == Kind::Wonder && stood { self.wonder_lost(pos, town, culture, Some(why)); }

@@ -282,6 +282,8 @@ impl World {
         let near = (-2..=5).flat_map(|x| [-1.1f32, 0.0, 1.1].map(|z| (x, z))).map(|(x, z)| clear(a.pos + a.dir * x as f32 * 1.5 + a.dir.perp() * z)).fold(f32::MIN, f32::max);
         let mut need = near.max(here + over);
         for k in 1..=(far.min(SIGHT) / 2.0) as usize { let s = k as f32 * 2.0; need = need.max(clear(a.pos + want * s) - s * CLIMB); }
+        // Close by it looks out over its whole width and at every cell, or it would see the corner of a hall too late.
+        for s in 1..=far.min(28.0) as usize { for z in [-1.1f32, 1.1] { let s = s as f32; need = need.max(clear(a.pos + want * s + want.perp() * z) - s * CLIMB); } }
         // Land that has just been raised below it, or a mountain that began to grow, is left behind faster.
         let high = a.high + (need - a.high).clamp(-0.032, if a.high < here + 1.9 { 0.20 } else { 0.055 });
         // It does not move before it is clear of the roofs beside it, and waits until it is high enough for what lies ahead.

@@ -47,7 +47,7 @@ pub fn building(kind: Kind, c: Culture, e: u8, v: u32) -> Mesh {
                 for i in 0..6 { let a = i as f32 / 6.0 * TAU + 0.3; let p = vec3(a.cos() * 0.92, 0.0, a.sin() * 0.92); b.col(DARKWOOD).boxy(p + Vec3::Y * 0.05, vec3(0.30, 0.17, 0.30)).col(0xece2cc).boxy(p + Vec3::Y * 0.50, vec3(0.50, 0.05, 0.50)).col(BANNER).mat(mat::BANNER).boxy(p + Vec3::Y * 0.55, vec3(0.50, 0.02, 0.24)); }
                 if c == Culture::Yrven { b.col(0x7f9f4e).mat(mat::EVER).blob(Vec3::Y * 1.12, vec3(0.42, 0.32, 0.42), 3, 6, 0.3); } else { b.col(k.roof).hip(Vec3::Y * 0.60, 0.50, 0.62, 0.20, 0.5); }
             }
-            Kind::Mine => { for (x, z, r, h) in [(-0.45, 0.0, 0.82, 0.95), (-0.20, 0.56, 0.55, 0.62), (-0.25, -0.58, 0.52, 0.66)] { b.col(0x7f776c).blob(vec3(x, h * 0.28, z), vec3(r, h, r), 3, 6, 0.30); } b.col(0x17130f).boxy(vec3(0.34, 0.0, 0.0), vec3(0.16, 0.60, 0.52)); }
+            Kind::Mine => { for (x, z, r, h) in [(-0.45, 0.0, 0.82, 0.95), (-0.20, 0.56, 0.55, 0.62), (-0.25, -0.58, 0.52, 0.66)] { b.col(0x7f776c).crag(vec3(x, h * 0.28, z), vec3(r, h, r), 3, 6, 0.40); } b.col(0x17130f).boxy(vec3(0.34, 0.0, 0.0), vec3(0.16, 0.60, 0.52)); }
             Kind::Mill => {
                 let r = 0.56;
                 b.col(k.wall).lathe(Vec3::ZERO, 8, &[(r, 0.0), (r * 0.66, 1.69)], true).col(k.roof).lathe(Vec3::Y * 1.66, 8, &[(r * 0.86, -0.05), (r * 0.60, 0.26), (0.02, 0.52)], true);

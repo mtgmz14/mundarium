@@ -1,11 +1,11 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Rundy krytyki 9 i 10 nie znalazły poważnych problemów. Uwagi rundy
-10 o potokach, placach budowy, murach, polach i podpisach są poprawione (`CRITIQUE.md`, D177).
+Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda 11 znalazła jeden poważny błąd (zamknięcie gry przy otwieraniu
+innego świata z włączoną nakładką). Jest naprawiony, tak jak większość pozostałych uwag (`CRITIQUE.md`, D178).
 
-Zostało: obie serie światów na tych zasadach, krótka runda 11 na wersji końcowej, końcowe pomiary programu zbudowanego jak do wydania
-(klatki, tryb oszczędny, godzina z pomiarem pamięci), zdjęcia pociągu i sterowca w README, budowanie z czystego klona i 1.0.0.
+**Koniec ulepszeń.** Zostało: runda 12, po której naprawiam tylko poważne błędy, obie serie światów na tych zasadach, końcowe pomiary
+programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), README, budowanie z czystego klona i 1.0.0.
 
 Ostatnie wyniki: seria 400 lat na zasadach po rundzie 9
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/53156221314)): udziały ludów 31/21/28/21 %, w jednym z 24 światów
@@ -28,7 +28,7 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Krótka runda 11 na wersji końcowej, bo po rundzie 10 zmieniły się ścieżki, mury i rysowanie potoków (D177).
+- Runda 12. Naprawiane są tylko poważne błędy, reszta trafia do znanych problemów.
 - Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.
@@ -36,6 +36,12 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   wydanie 1.0.0 i sprawdzenie jego instalatora.
 
 ## Znane problemy
+- Rzeki widziane z daleka mają długie proste odcinki i przypominają kanały.
+- Rozwój kończy się na epoce pary. Od około roku 250 zmieniają się granice i ludzie, ale nie pojawia się nic nowego.
+- W jednym z 24 światów serii 1000 lat (ziarno 207, archipelag) na końcu nie było Skarnów. Przyczyna nie jest zbadana.
+- Na skałach zostają krótkie kawałki muru, a pojedyncze mosty dochodzą do muru bez bramy.
+- W oknie 480×300 interfejs zasłania ponad połowę obrazu. Tryb obserwatora w tym oknie jest czysty.
+- Skały z bliska są rozmyte.
 - Bez karty graficznej w światach z ponad 11 tysiącami mieszkańców widok z daleka ma 33–42 kl./s.
 - Bez karty graficznej w oknie 4K jest 25–48 kl./s, w 1080p około 56–60.
 - Bez karty grunt tuż przed kamerą jest miękki, a krawędzie dachów w 4K mają ząbki.

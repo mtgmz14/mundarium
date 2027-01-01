@@ -162,9 +162,13 @@ pub struct Land {
     heaved: bool, stirred: bool, /** The wave that is being painted follows such a jump. */ leap: bool,
     /// Years go by in seconds.
     swift: bool,
+    /// The light with which the fields were shown as they are, while they go by like that.
+    reaped: u32,
     /// For how many seconds changes of the land wait where the eye may go next.
     lax: f32,
     pub press: f32,
+    /// Pictures that wait for the next light with more to be painted than fits between two frames.
+    pub heavy: usize,
     /// Waves so far, the milliseconds they took, and how many were shown before they were complete.
     pub waves: [usize; 3],
     /// Lowest and highest point of every chunk, and how far the land departs from nets with squares of 1, 2, 4... fine steps.
@@ -255,7 +259,7 @@ impl Shine {
 
 impl Land {
     pub fn new() -> Land {
-        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, grown: Instant::now(), rushing: None, eye: (Vec2::ZERO, 0.0), still: false, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, lax: 0.0, press: 0.0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
+        Land { slots: vec![], index: vec![], items: vec![], nodes: vec![], gains: vec![], before: vec![], traces: vec![Trace::default(); TRACES], bright: [[Vec3::ZERO; 6]; TURNS], wanted: vec![], needed: 0, ease: 1.0, finer: 0, most_finer: 0, tardy: vec![], wave: vec![], risen: Instant::now(), pushed: Instant::now(), spare: vec![], frame: 0, born: Instant::now(), clock: 0.0, grown: Instant::now(), rushing: None, eye: (Vec2::ZERO, 0.0), still: false, now: None, shine: Shine::default(), next: None, next_id: 1, past: None, room: None, turned: Instant::now(), stay: 1.0, side: None, astir: vec![], idle: Shade::default(), shifted: false, since: 0, recast: false, alike: 0, asked: false, hasty: false, heaved: false, stirred: false, leap: false, swift: false, reaped: 0, lax: 0.0, press: 0.0, heavy: 0, waves: [0; 3], bounds: vec![], prints: vec![], moved: vec![], rough: vec![], form: vec![], dips: vec![], cover: vec![], over: None, sea: Sea::new(), mist: Vec3::ZERO, haze: [[0.0, -1.0]; 2], high: 0.0, seen: (Vec2::ZERO, 0.0), stats: LandStats::default(), cost: [3.0, 1.2] }
     }
     /// Forgets everything: another world is coming.
     pub fn reset(&mut self) {
@@ -309,12 +313,18 @@ impl Land {
             self.cover = vec![0; (g.map.w / 4) * (g.map.h / 4)];
             g.renew();
         }
-        // When years go by in seconds the pictures are far behind the fields anyway.
-        g.held = !self.swift;
-        if self.swift || self.grown.elapsed().as_secs_f32() > GROWTH { g.ripen(); self.grown = Instant::now(); }
+        // When years go by in seconds no picture is painted for a field alone: what has happened to them, reaping and ploughing
+        // too, comes with the next light. All of them change before the first picture gets that light and none afterwards, or a
+        // square of ripe grain would stand in a field that has long been ploughed where two pictures meet.
+        let laid = self.next.as_ref().filter(|n| n.ready).map_or(0, |n| n.light.id);
+        let at_once = self.swift && laid != 0 && self.reaped != laid;
+        let over = std::mem::replace(&mut g.whole, self.swift) && !self.swift;
+        g.held = true;
+        if at_once { self.reaped = laid; }
+        if at_once || over || !self.swift && self.grown.elapsed().as_secs_f32() > GROWTH { g.ripen(); self.grown = Instant::now(); }
         let mut jumps = 0;
         for (i, cells, bold, how) in g.fresh() {
-            let due = self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else if how & BOLD != 0 { PATIENCE } else { DRIFT };
+            let due = if at_once && how & BOLD != 0 { 0.0 } else { self.born.elapsed().as_secs_f32() + if how & HASTE != 0 { 0.0 } else if how & BOLD != 0 { PATIENCE } else { DRIFT } };
             let (cx, cz) = (i % g.cols() * CHUNK, i / g.cols() * CHUNK);
             let was = self.bounds[i];
             if how & MOVED != 0 && self.measure(g, i, cx, cz) {
@@ -355,7 +365,7 @@ impl Land {
                     let s = &mut self.slots[k as usize];
                     s.due = if s.dirty.is_some() { s.due.min(due) } else { due };
                     s.dirty = Some(around(s.dirty, r));
-                    if plain && let Some(r) = part(&bold) { s.bold = Some(around(s.bold, r)); }
+                    if plain && let Some(r) = part(&bold) { s.bold = Some(around(s.bold, r)); if at_once && s.next_id == laid { s.next_id = 0; } }
                 } }
             }
         }
@@ -805,6 +815,7 @@ impl Land {
     pub fn plan<'a>(&mut self, g: &'a Ground, scene: &Scene, casters: &'a (dyn Fn(&mut Shade) + Sync), env: &Env, view: &View, art: &'a Art, focus: Vec2, dist: f32, over: f32, spare: f32, most: f32, longest: f32) -> (Shop<'a>, Vec<Desk>) {
         let t0 = Instant::now();
         (self.stats.painted, self.stats.lit, self.stats.turned) = (0, 0, false);
+        self.heavy = 0;
         let mut desks = vec![];
         let desk = |slot: usize, job: Job| Desk { slot, lv: 0, tx: 0, tz: 0, job, paint: Paint::default(), lit: vec![], next: vec![], rect: [0, 0, LAND, LAND], rows: [0; 2], fresh: false, both: false, twin: false, table: None, ms: 0.0 };
         if self.next.as_ref().is_some_and(|n| (n.light.over - over).abs() > 0.01) { self.drop_next(); }
@@ -950,15 +961,20 @@ impl Land {
         } }
         // Of a year that lasts a few seconds, two or three states of the fields are enough.
         let wait = if self.swift { 1.5 } else { 0.0 };
-        if ready && self.cost[1] <= longest {
-            for k in 0..self.slots.len() {
+        if ready && self.cost[1] <= longest && (!self.swift || self.reaped == id) {
+            // What has to be painted as well comes first: it does not fit in everywhere, and the rest does.
+            let clock = self.clock;
+            let changed = |s: &Pic| !s.wave && s.dirty.is_some() && s.due + wait <= clock;
+            let (first, last): (Vec<usize>, Vec<usize>) = (0..self.slots.len()).filter(|&k| { let s = &self.slots[k]; !s.busy && s.part.is_none() && Self::wants(s, id, frame, all) }).partition(|&k| changed(&self.slots[k]));
+            for k in first.into_iter().chain(last) {
                 if time <= 0.0 { break; }
                 let s = &mut self.slots[k];
-                if s.busy || s.part.is_some() || !Self::wants(s, id, frame, all) { continue; }
                 let mut d = desk(k, Job::Relight);
-                if !s.wave && s.due + wait <= self.clock && let Some(r) = s.dirty {
+                if changed(s) && let Some(r) = s.dirty {
                     let more = self.cost[0] * part(Some(r));
                     if self.cost[1] + more <= longest { (d.job, d.rect, s.dirty, s.bold) = (Job::Renew, r, None, None); time -= more; }
+                    // Without it the picture would not match those beside it. The next frame will make room for it.
+                    else if s.bold.is_some() { self.heavy += 1; continue; }
                 }
                 (d.lv, d.tx, d.tz) = (s.lv, s.tx, s.tz);
                 d.paint = std::mem::take(&mut s.paint);
@@ -1523,6 +1539,92 @@ mod tests {
             same += 1;
         }
         assert!(same > 10, "nothing to be seen: {same}");
+    }
+    /// While years go by in seconds, grain grows, is reaped and ploughed in all pictures with the same light, however much there is
+    /// to do and whenever the turn of a picture comes: no square of ripe grain is left standing in a ploughed field.
+    #[test]
+    fn a_field_is_reaped_in_all_pictures_at_once() {
+        use mundarium_sim::{map::{DIRTY_GROUND, MapCfg}, world::{World, WorldCfg}};
+        let (art, scene, pool) = (Art::new(), Scene::default(), Pool::new(2));
+        let mut w = World::new(WorldCfg { map: MapCfg { seed: 4, size: 128, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+        for c in 0..w.map.len() { (w.map.height[c], w.map.water[c], w.map.tree[c]) = (4.0, mundarium_sim::map::NO_WATER, 0); w.map.mark(c, 0xff); }
+        let field: Vec<usize> = (56..72).flat_map(|y| (54..74).map(move |x| y * 128 + x)).collect();
+        for &c in &field { (w.map.crop[c], w.map.grass[c]) = (1, 0); }
+        let mut out = mundarium_sim::view::Frame::default();
+        let mut g = Ground::new(128, 128);
+        w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+        g.update(&out.chunks);
+        let mut cam = Camera::new(vec2(128.0, 128.0));
+        (cam.at, cam.dist) = (vec2(64.0, 64.0), 26.0);
+        cam.settle(&g, 10.0);
+        let v = cam.view(vec2(1280.0, 720.0));
+        let mut round = |land: &mut Land, w: &mut World, g: &mut Ground, env: &Env, grain: u8, spare: f32, longest: f32| {
+            if w.map.crop[field[0]] != grain {
+                for &c in &field { w.map.crop[c] = grain; w.map.mark(c, DIRTY_GROUND); }
+                out.chunks.clear();
+                w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+                g.update(&out.chunks);
+            }
+            land.soil(g);
+            land.prepare(g, &scene, env, &v, None, &art, &pool, cam.at, cam.dist, (0.0, 0.0));
+            let (mut shop, mut desks) = land.plan(g, &scene, &|_: &mut Shade| {}, env, &v, &art, cam.at, cam.dist, 0.0, spare, longest, longest);
+            let mut next = shop.moment();
+            { let (n, k) = (Split::new(&mut next), Split::new(&mut desks)); for i in 0..k.len() { unsafe { land.work(k.at(i), &shop, &n, longest) } } }
+            drop(shop);
+            land.collect(g, next.pop(), desks);
+        };
+        // How yellow every picture shows its part of the field, in its middle.
+        let yellow = |land: &Land| -> Vec<f32> {
+            land.slots.iter().filter(|s| s.full && s.shown == land.frame).filter_map(|s| {
+                let [x0, z0, x1, z1] = s.on_land([0, 0, LAND, LAND]);
+                let (a, b) = ([x0.max(56.0), z0.max(58.0)], [x1.min(72.0), z1.min(70.0)]);
+                if b[0] - a[0] < 1.0 || b[1] - a[1] < 1.0 { return None; }
+                let (t, mut sum) = (texels(s.lv), [0.0f32; 3]);
+                for j in 0..12 { for i in 0..12 {
+                    let at = |k: usize, n: usize, o: f32| (((lerp(a[k], b[k], (n as f32 + 0.5) / 12.0) - o) * t) as usize).min(LAND - 1);
+                    let c = s.lit[at(1, j, z0) * LAND + at(0, i, x0)].to_le_bytes();
+                    for q in 0..3 { sum[q] += c[q] as f32; }
+                } }
+                let (lo, hi) = (sum[0].min(sum[2]), sum[0].max(sum[2]));
+                Some((hi.min(sum[1]) - lo) / (hi + sum[1] + lo + 1.0) + hi.max(sum[1]) / (12.0 * 12.0 * 255.0))
+            }).collect()
+        };
+        let air = |season: f32, pace: f32| Env { pace, ..Env::new(0.0, 0.45, season, 16.0, 0.0, 0.0, Vec2::ZERO, Vec2::ZERO, 0.0) };
+        let mut land = Land::new();
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+        let mut still = [0.0; 2];
+        for (k, grain) in [1u8, 242].into_iter().enumerate() {
+            let t = Instant::now();
+            while t.elapsed().as_secs_f32() < 4.0 { round(&mut land, &mut w, &mut g, &air(0.55, 0.0), grain, 1e6, 1e6); }
+            still[k] = mean(&yellow(&land));
+        }
+        assert!(still[1] > still[0] * 1.3, "ripe and ploughed look alike: {still:?}");
+        let half = (still[0] + still[1]) * 0.5;
+        let (from, mut turns, mut odd, mut seen, mut last) = (Instant::now(), 0, 0, [0; 2], false);
+        let mut k = 0;
+        while from.elapsed().as_secs_f32() < 24.0 {
+            let t = from.elapsed().as_secs_f32();
+            // A year of five seconds: bare until spring, green, ripe, and reaped in one moment.
+            let year = (t / 5.0).fract();
+            let grain = if !(0.25..0.75).contains(&year) { 1 } else { 2 + ((year - 0.25) / 0.35 * 240.0).min(240.0) as u8 };
+            k += 1;
+            // Most pieces of work have little time, a few all they need.
+            round(&mut land, &mut w, &mut g, &air((0.55 + t * 0.02).fract(), 0.2), grain, 5.0, if k % 5 == 0 { 1e6 } else { 2.0 });
+            turns += land.stats.turned as usize;
+            // Time has only just begun to rush: the pictures still show what was there before.
+            if turns < 2 { continue; }
+            let all = yellow(&land);
+            assert!(all.len() > 3, "the field lies in {} pictures only", all.len());
+            let ripe = all.iter().filter(|&&y| y > half).count();
+            // Green fields pass the middle between both, each picture a little sooner or later.
+            if all.iter().any(|&y| (y - half).abs() < (still[1] - still[0]) * 0.2) { continue; }
+            odd += (ripe != 0 && ripe != all.len()) as usize;
+            let now = ripe == all.len();
+            if now != last { seen[now as usize] += 1; last = now; }
+        }
+        println!("{turns} lights, ripe {} and reaped {} times, {odd} of {k} pictures of the field in pieces", seen[1], seen[0]);
+        assert!(seen[0] >= 2 && seen[1] >= 2, "the field was seen ripe and reaped too seldom: {seen:?}");
+        assert!(odd == 0, "in {odd} of {k} frames the field was ripe in one square and reaped in the next");
     }
     /// The light goes on wherever the eye rests, at the edge of the world as well: there is an end of the work, and an hour later
     /// the land is lit for that hour.

@@ -221,7 +221,20 @@ impl World {
             Power::Fire => {
                 let mut cells = self.map.disc(pos, r);
                 if cells.is_empty() { cells.push((c, 0.0)); }
-                for &(c, _) in &cells { if self.rng.chance(0.6) { self.ignite(c, 1.2); } }
+                let mut caught: Vec<Id> = vec![];
+                for &(c, _) in &cells { if self.rng.chance(0.6) && self.ignite(c, 1.2) { caught.extend(self.buildings.id_at(self.map.occ[c] as usize)); } }
+                caught.sort_unstable();
+                caught.dedup();
+                // This is no spark from a hearth: a house it falls on stands in flames from wall to wall, and is mostly lost before
+                // anybody comes running with a bucket. Whoever holds on does not strike it anew.
+                for b in caught {
+                    let Some(h) = self.buildings.get(b).filter(|b| b.fire <= 0.0 && b.ruin == 0) else { continue };
+                    let cells = self.footprint(h.kind, h.pos);
+                    let burns = self.fuel(cells[0]);
+                    for c in cells { self.ignite(c, 1.2); }
+                    self.buildings[b].fire = 1.0;
+                    self.damage(b, 0.70 * burns);
+                }
                 // It may catch all the same, but whoever lit it should know why it goes out so soon.
                 if cells.iter().all(|&(c, _)| self.map.is_water(c)) { return Err(Refusal::Water); }
                 if self.rain_at(pos) > 0.12 { return Err(Refusal::Rain); }
@@ -230,8 +243,8 @@ impl World {
             }
             // One touch brings a wave as high as a door, or a roof if it is a great one; whoever holds on feeds it.
             Power::Flood => {
-                let wave = [0.6, 0.8, 1.0][size.min(2) as usize];
-                let long = [50, 70, 90][size.min(2) as usize];
+                let wave = [0.65, 0.92, 1.0][size.min(2) as usize];
+                let long = [52, 80, 90][size.min(2) as usize];
                 let there = self.hazards.iter_mut().find_map(|h| match h { Hazard::Surge { pos: p, r: q, left } if p.distance(pos) < r * 0.6 && (*q - r).abs() < 0.1 => Some(left), _ => None });
                 if let Some(left) = there { *left = long; } else { self.hazards.push(Hazard::Surge { pos, r, left: long }); }
                 for (c, d) in self.map.disc(pos, r) { let first = self.map.flood[c] < 0.08; self.add_flood(c, if first { wave } else { 0.10 } * smooth(r, r * 0.4, d)); }

@@ -225,9 +225,9 @@ impl World {
         }
     }
     /// A place in the ranks. Bridges, gates and fords squeeze them together: then all go two abreast, one pair behind the other.
-    /// Nobody stands in water deeper than `most`, unless there is nothing else.
+    /// Nobody stands in water deeper than `most`, nor behind a town wall, unless there is nothing else.
     fn foothold(&self, base: Vec2, dir: Vec2, i: usize, to: Vec2, most: f32, narrow: bool) -> Vec2 {
-        let free = |p: Vec2, most: f32| self.map.inside(p) && { let c = self.map.cell(p); self.map.occ[c] == 0 && (self.map.depth(c) <= most || self.map.on_road(p)) };
+        let free = |p: Vec2, most: f32| self.map.inside(p) && { let c = self.map.cell(p); !self.map.solid(c) && (self.map.depth(c) <= most || self.map.on_road(p)) } && !self.map.walled_off(base, p);
         if free(to, if narrow { SHALLOW } else { most }) { return to; }
         let pair = base + vec2(-dir.y, dir.x) * if i.is_multiple_of(2) { 0.17 } else { -0.17 };
         (0..3).map(|k| pair - dir * ((i / 2) as f32 * 0.42 / (1 + k) as f32)).find(|&p| free(p, most)).unwrap_or(base)
@@ -239,10 +239,10 @@ impl World {
         if self.map.depth(self.map.cell(q.pos)) <= SHALLOW { q.act = Act::Walk; }
     }
     /// Where to go first in order to get somewhere. Mostly that is the place itself; but nobody swims through a river after
-    /// those who have taken the bridge, and whoever is cut off by water walks round it.
+    /// those who have taken the bridge, and whoever is cut off by water or by a town wall walks round it.
     fn around(&mut self, id: Id, to: Vec2) -> Vec2 {
         let from = self.people[id].pos;
-        if self.dry_shod(from, to) { self.people[id].path.clear(); return to; }
+        if self.dry_shod(from, to) && !self.map.walled_off(from, to) { self.people[id].path.clear(); return to; }
         // A way that was to lead to another place, before a march or a crossing, is of no use here.
         if self.people[id].path.first().is_some_and(|&end| self.map.center(end as usize).distance_squared(to) > 144.0) { self.people[id].path.clear(); }
         if self.people[id].path.is_empty() {
@@ -280,7 +280,7 @@ impl World {
             if self.map.train_comes(from, p) { self.people[id].act = Act::Stand; return; }
             // On the way past a house nobody steps into a river.
             let most = if turn == 0.0 { FORD + 0.5 } else { SHALLOW };
-            if i != here && act != Act::Sail && (self.map.occ[i] != 0 && self.map.occ[here] == 0 || self.map.depth(i) > most && self.map.depth(here) <= most && !self.map.on_road(p)) { continue; }
+            if i != here && act != Act::Sail && (self.map.solid(i) && !self.map.solid(here) || self.map.depth(i) > most && self.map.depth(here) <= most && !self.map.on_road(p)) { continue; }
             let q = &mut self.people[id];
             q.pos = p; q.dir = q.dir.lerp(k, 0.4).normalize_or(k); q.act = act;
             return;
@@ -308,7 +308,7 @@ impl World {
         let to = from + push.clamp_length_max(0.18);
         if !self.map.inside(to) { return; }
         let (here, there) = (self.map.cell(from), self.map.cell(to));
-        if there != here && (self.map.occ[there] != 0 && self.map.occ[here] == 0 || self.wet(to) && !self.wet(from)) { return; }
+        if there != here && (self.map.solid(there) && !self.map.solid(here) || self.wet(to) && !self.wet(from)) { return; }
         self.people[id].pos = to;
     }
 

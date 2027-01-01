@@ -230,6 +230,22 @@ fn a_fire_that_goes_out_has_a_reason() {
     for (c, _) in w.map.disc(p, 9.0) { w.map.temp[c] = 0; }
     assert_eq!(w.cast(Power::Fire, p, p, 1), Err(Refusal::Snow));
 }
+/// One touch of fire in the thick of a town of wood and thatch costs it houses, although everybody runs with buckets.
+#[test]
+fn one_touch_of_fire_takes_houses() {
+    let (mut towns, mut fell, mut spared) = (0, 0, 0);
+    for seed in [7, 9, 11, 13, 16, 21, 24, 27] {
+        let (mut w, _, p) = settled(seed, 45);
+        let homes: Vec<Vec2> = w.buildings.iter().filter(|(_, b)| b.ruin == 0 && b.pos.distance(p) < 14.0).map(|(_, b)| b.pos).collect();
+        let at = *homes.iter().max_by_key(|p| homes.iter().filter(|q| q.distance(**p) < 4.2).count()).unwrap();
+        if w.cast(Power::Fire, at, at, 2).is_err() { continue; }
+        let mut lost = 0;
+        for _ in 0..500 { w.tick(); lost += w.fx.iter().filter(|x| matches!(x, Fx::Crash(q, _) if q.distance(at) < 20.0)).count(); w.fx.clear(); }
+        println!("seed {seed}: {lost} of {} houses, epoch {}", homes.len(), w.towns.iter().map(|x| x.1.epoch).max().unwrap());
+        towns += 1; fell += lost; spared += (lost == 0) as usize;
+    }
+    assert!(towns >= 5 && fell >= towns * 2 && spared * 3 <= towns, "{fell} houses in {towns} towns, {spared} of them lost none");
+}
 /// What a bomb has brought down lies there as rubble, black from the fire. Survivors stay away from the poisoned middle of
 /// their town.
 #[test]

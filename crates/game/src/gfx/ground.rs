@@ -72,6 +72,8 @@ pub struct Ground {
     /// Whether fields ripen in the picture all at once every few seconds, and what has changed on them meanwhile. Where the ground
     /// is painted piece by piece, each in its own time, half a field would be yellow and the other half still green.
     pub held: bool,
+    /// The same for all that happens to them, reaping and ploughing too.
+    pub whole: bool,
     sprouts: BTreeMap<u32, u8>,
     clock: u32,
     /// Chunks that have come at least once.
@@ -168,7 +170,7 @@ impl Ground {
         let n = w * h;
         let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
         let (fw, fh) = (w * FINE + 1, h * FINE + 1);
-        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], bold: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), platforms: vec![], spans: vec![Span::default(); chunks], planks: vec![false; n], boards: HashMap::new(), firm: vec![0; n], held: false, sprouts: BTreeMap::new(), clock: 0 }
+        Ground { map: Map::new(w, h), level: vec![NO_WATER; n], drift: vec![[0.0; 2]; n], runs: vec![false; chunks], fw, fh, fine: vec![0.0; fw * fh], wet: vec![[0.0, DRY, 0.0, 0.0]; fw * fh], norm: vec![[127, 127, 255, 0]; fw * fh], mats: std::array::from_fn(|_| vec![[0; 4]; n]), cell: vec![[0; 4]; n], road: vec![[0; 2]; n * ROAD * ROAD], ways: vec![0; n], known: vec![false; chunks], todo: vec![0; n], cells: vec![], marks: vec![[0; CHUNK]; chunks], bold: vec![[0; CHUNK]; chunks], news: vec![0; chunks], stamp: vec![0; chunks], stale: vec![], lava: vec![], tracks: vec![], gravel: HashMap::new(), platforms: vec![], spans: vec![Span::default(); chunks], planks: vec![false; n], boards: HashMap::new(), firm: vec![0; n], held: false, whole: false, sprouts: BTreeMap::new(), clock: 0 }
     }
     pub fn cols(&self) -> usize { self.map.w.div_ceil(CHUNK) }
     pub fn rows(&self) -> usize { self.map.h.div_ceil(CHUNK) }
@@ -307,7 +309,11 @@ impl Ground {
         take(&mut m.tree[c], DIRTY_TREES); take(&mut m.tree_size[c], GROWN); take(&mut m.ore[c], DIRTY_GROUND); take(&mut m.wear[c], DIRTY_GROUND); take(&mut m.road[c], ROADS);
         take(&mut m.scorch[c], DIRTY_GROUND | BURNT); take(&mut m.rad[c], DIRTY_GROUND);
         let (old, new) = (m.crop[c], b[CROP]);
-        if self.held && !first && old != 0 && new != 0 && old.abs_diff(new) <= LEAP[CROP] { if old != new { self.sprouts.insert(c as u32, new); } take(&mut { new }, 0); }
+        if self.held && !first && old != 0 && new != 0 && (self.whole || old.abs_diff(new) <= LEAP[CROP]) {
+            // What has come back to what is shown need not be shown.
+            if old != new { self.sprouts.insert(c as u32, new); } else { self.sprouts.remove(&(c as u32)); }
+            take(&mut { new }, 0);
+        }
         else { if !self.sprouts.is_empty() { self.sprouts.remove(&(c as u32)); } take(&mut m.crop[c], DIRTY_GROUND); }
          take(&mut m.plot[c], DIRTY_GROUND);
         take(&mut self.firm[c], FIRM);
@@ -410,10 +416,11 @@ impl Ground {
             let (x0, x1, y0, y1) = ((i as i32 - 1).div_euclid(2), i as i32 / 2, (j as i32 - 1).div_euclid(2), j as i32 / 2);
             let under = [deep(x0, y0), deep(x1, y0), deep(x0, y1), deep(x1, y1)];
             let bed = smooth(0.22, 0.46, run);
+            let mut brook = false;
             // In the middle of a river it is the other way round: there the thin thing is a bar of gravel, and it is that which goes on.
             let bar = under[0] == under[3] && under[1] == under[2] && under[0] != under[1] && (-1..=2).flat_map(|b| (-1..=2).map(move |a| (a, b))).filter(|&(a, b)| deep(x0 + a, y0 + b)).count() > 8;
             if bar { s = s.max(ls / ln + 0.04); }
-            else if under[0] && under[3] || under[1] && under[2] { if bed > 0.0 { s = lerp(s, s.min(ls / ln - 0.20), bed); } }
+            else if under[0] && under[3] || under[1] && under[2] { if bed > 0.0 { s = lerp(s, s.min(ls / ln - 0.20), bed); brook = true; } }
             else if ln > 0.02 {
                 let level = ls / ln;
                 if under.contains(&true) {
@@ -421,11 +428,12 @@ impl Ground {
                     // Between a cell of the brook and a dry one: does it go on over a corner at one end of this edge?
                     let at = |u: i32, v: i32| if a.0 == 1 { deep(u, v) } else { deep(v, u) };
                     let aslant = pool < 0.52 && (x0 == x1) != (y0 == y1) && [-1, 1].into_iter().any(|k| { let (p, q) = (at(b.0, b.1), at(b.0 + k, b.1)); p != q && p == at(b.0 + k, b.2) && q == at(b.0, b.2) });
+                    brook = aslant;
                     s = if aslant { lerp(s, s.min(level - 0.12), bed) } else { lerp(s, s.min(level), bed).max(level - 0.04) };
                 } else { s = s.max(level + 0.06); }
             }
-            // Nor does a road drown that runs along the water.
-            if road > 0.30 && ln > 0.02 { s = lerp(s, s.max(ls / ln + 0.07), smooth(0.30, 0.48, road)); }
+            // Nor does a road drown that runs along the water. But it fills up no brook that goes on between two paths.
+            if road > 0.30 && ln > 0.02 && !brook { s = lerp(s, s.max(ls / ln + 0.07), smooth(0.30, 0.48, road)); }
             let o = j * self.fw + i;
             let wet = if ln > 0.02 {
                 // Behind the crest of a bank the land may lie lower than the lake. No water gets there, and the damp earth
@@ -750,6 +758,21 @@ mod tests {
         g.ripen();
         let (seen, _) = show(&mut w, &mut g, &reaped);
         assert!(seen.iter().filter(|&&v| v == 1).count() == 30 && seen.iter().filter(|&&v| v == 148).count() == 30, "{seen:?}");
+        // What grows and freezes back before it is shown stays as it is.
+        show(&mut w, &mut g, &|_| 120);
+        g.ripen();
+        show(&mut w, &mut g, &|_| 140);
+        show(&mut w, &mut g, &|_| 120);
+        g.ripen();
+        let (seen, _) = show(&mut w, &mut g, &|_| 120);
+        assert!(seen.iter().all(|&v| v == 120), "{seen:?}");
+        // While years rush by reaping waits as well.
+        g.whole = true;
+        let (seen, bold) = show(&mut w, &mut g, &|_| 1);
+        assert!(seen.iter().all(|&v| v == 120) && bold == 0, "{seen:?}");
+        g.ripen();
+        let (seen, bold) = show(&mut w, &mut g, &|_| 1);
+        assert!(seen.iter().all(|&v| v == 1) && bold == 60, "{bold} {seen:?}");
     }
     /// Whoever stands on a dry cell does not seem to wade, be it beside a stream or on a strip between two of them, and every
     /// stream can still be seen.
@@ -775,6 +798,24 @@ mod tests {
         }
         println!("{banks} cells of banks, {strips} of strips, {wet} of them drawn under water; {streams} of streams");
         assert!(banks > 5000 && strips > 500 && streams > 1000 && wet == 0, "{wet} of {banks} dry cells are drawn under water");
+    }
+    /// A brook that runs aslant goes on at the corners of its cells, also where paths come to a footbridge on both banks.
+    #[test]
+    fn a_brook_goes_on_between_two_paths() {
+        use mundarium_sim::{map::{MapCfg, NO_WATER}, world::{World, WorldCfg}};
+        let mut w = World::new(WorldCfg { map: MapCfg { seed: 4, size: 128, ..Default::default() }, tribes: [0; 4], disasters: 0, newcomers: false, ..Default::default() });
+        for c in 0..w.map.len() {
+            let (x, y) = w.map.xy(c);
+            let wet = x == y;
+            (w.map.height[c], w.map.water[c], w.map.flow[c]) = if wet { (1.9, 2.2, [70, 70]) } else { (2.3, NO_WATER, [0, 0]) };
+            // Along one part of it paths run on both sides, and here and there one crosses it.
+            (w.map.tree[c], w.map.tree_size[c], w.map.road[c]) = (0, 0, if x > 60 && ((x - y).abs() == 1 || x % 9 == 0 && (x - y).abs() < 6) { 1 } else { 0 });
+        }
+        let mut g = Ground::new(w.map.w, w.map.h);
+        let mut out = mundarium_sim::view::Frame::default();
+        w.frame(mundarium_sim::view::Focus::None, 0, &mut out);
+        g.update(&out.chunks);
+        for k in 20..108 { let p = vec2(k as f32, k as f32); assert!(g.water(p).1 > 0.03, "the brook breaks off at {p}: {:?}", g.water(p)); }
     }
     /// Whoever crosses a brook that is a hand deep gets wet feet, and does not stand in it up to the belt.
     #[test]

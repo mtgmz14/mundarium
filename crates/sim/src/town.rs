@@ -138,7 +138,7 @@ impl World {
         let wonder = buildings.iter().filter_map(|&b| self.buildings.get(b)).find(|b| b.kind == Kind::Wonder && b.done > 0.3).map(|b| b.culture);
         for b in buildings {
             if tents || self.buildings.get(b).is_some_and(|b| b.done < 1.0) { self.remove_building(b); }
-            else if let Some(b) = self.buildings.get_mut(b) { b.ruin = 1; b.town = Id::NONE; b.tenants = 0; b.fire = 0.0; }
+            else { self.forsake(b); }
         }
         for f in fields { if let Some(f) = self.fields.remove(f) { for c in f.cells { self.map.crop[c as usize] = 0; self.map.mark(c as usize, DIRTY_GROUND); } } }
         for o in &mut self.map.owner { if *o == id.slot() as u16 { *o = 0; } }
@@ -405,7 +405,9 @@ impl World {
         f.grown = (f.grown + grow - if t < 0.0 { 0.012 } else { 0.0 } - if dry > 0.5 && f.grown > 0.2 { 0.008 } else { 0.0 }).clamp(0.0, most);
         let lost = season > 0.945 && f.grown > 0.2;
         if lost { f.sown = false; f.grown = 0.0; }
+        let frozen = season > 0.5 && t < if season > 0.74 { 7.0 } else { 3.0 } && old > 0.2 && self.map.crop[c] != WITHERED;
         if (old * 10.0) as i32 != (f.grown * 10.0) as i32 || lost { self.paint_field(id); }
+        if frozen && !lost { self.show_field(id, WITHERED); }
     }
     /// Gives a field back to the grass.
     fn leave_field(&mut self, id: Id) {
@@ -415,8 +417,12 @@ impl World {
     }
     pub fn paint_field(&mut self, id: Id) {
         let Some(f) = self.fields.get(id) else { return };
-        let v = if f.sown { 2 + (f.grown * 240.0) as u8 } else { 1 };
-        for c in f.cells.clone() { let c = c as usize; self.map.crop[c] = v; self.map.mark(c, DIRTY_GROUND); }
+        // What has withered does not turn green again.
+        let pale = f.sown && f.grown > 0.2 && self.season() > 0.5 && f.cells.first().is_some_and(|&c| self.map.crop[c as usize] == WITHERED);
+        self.show_field(id, if pale { WITHERED } else if f.sown { 2 + (f.grown * 240.0) as u8 } else { 1 });
+    }
+    fn show_field(&mut self, id: Id, v: u8) {
+        for c in self.fields[id].cells.clone() { let c = c as usize; self.map.crop[c] = v; self.map.mark(c, DIRTY_GROUND); }
     }
     fn plan_fields(&mut self, id: Id, known: Known) {
         let t = &self.towns[id];
@@ -659,7 +665,7 @@ impl World {
             // No house leans against a wall, whoever built it.
             if d > h + 0.45 { if matches!(self.map.occ[c], o if o != 0 && self.buildings.at(o as usize).is_some_and(|b| b.kind.barrier())) { return false; } continue; }
             // The station of a town may lie on the land of the next one.
-            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0 && kind != Kind::Station) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] > 70 { return false; }
+            if self.map.occ[c] != 0 || (self.map.owner[c] != slot && self.map.owner[c] != 0 && kind != Kind::Station) || self.map.lava[c] > 0.0 || self.map.fire[c] != 0 || self.map.scorch[c] > 205 || self.map.rad[c] >= crate::people::POISONED { return false; }
             if self.map.road[c] != 0 && d < h { return false; }
             // Nobody lives on the tracks. A station has its platform there.
             if self.map.rail[c] != 0 && kind != Kind::Station { return false; }
@@ -888,8 +894,7 @@ impl World {
         let Some(b) = empty else { return };
         if tents { self.remove_building(b); return; }
         self.towns[id].buildings.retain(|&x| x != b);
-        let b = &mut self.buildings[b];
-        b.ruin = 1; b.town = Id::NONE; b.fire = 0.0;
+        self.forsake(b);
     }
 
     /// Rebuilds old houses in the style of the current age, one at a time. What was built to be remembered stays as it is.

@@ -268,7 +268,10 @@ impl Builder {
     pub fn cyl(&mut self, c: Vec3, r0: f32, r1: f32, h: f32, n: usize) -> &mut Self { self.lathe(c, n, &[(r0, 0.0), (r1, h)], true); if r1 > 0.01 { self.lathe(c, n, &[(r1, h), (0.0, h)], false); } self }
     pub fn dome(&mut self, c: Vec3, r: f32, h: f32, n: usize) -> &mut Self { let p: Vec<(f32, f32)> = (0..=4).map(|i| { let a = i as f32 / 4.0 * std::f32::consts::FRAC_PI_2; (r * a.cos(), h * a.sin()) }).collect(); self.lathe(c, n, &p, true) }
     /// Soft lump, for foliage and bodies. Lower parts are darker, which reads as depth.
-    pub fn blob(&mut self, c: Vec3, r: Vec3, rings: usize, n: usize, rough: f32) -> &mut Self {
+    pub fn blob(&mut self, c: Vec3, r: Vec3, rings: usize, n: usize, rough: f32) -> &mut Self { self.lump(c, r, rings, n, rough, false) }
+    /// The same of broken rock: flat faces with sharp edges between them.
+    pub fn crag(&mut self, c: Vec3, r: Vec3, rings: usize, n: usize, rough: f32) -> &mut Self { self.lump(c, r, rings, n, rough, true) }
+    fn lump(&mut self, c: Vec3, r: Vec3, rings: usize, n: usize, rough: f32, flat: bool) -> &mut Self {
         let (rings, n) = if self.simple { ((rings * 2 / 3).max(3), (n * 2).div_ceil(3)) } else { (rings, n) };
         let mut p = vec![vec![]; rings + 1];
         for (k, row) in p.iter_mut().enumerate() {
@@ -285,7 +288,7 @@ impl Builder {
             let (a, b) = (&p[k], &p[k + 1]);
             // Rows are twisted by half a step, so the diagonal alternates.
             let quads = if k % 2 == 0 { [[a[i], b[i], a[j]], [a[j], b[i], b[j]]] } else { [[a[i], b[j], a[j]], [a[i], b[i], b[j]]] };
-            for t in quads { if (t[1].0 - t[0].0).cross(t[2].0 - t[0].0).length_squared() > 1e-9 { self.smooth([t[0].0, t[1].0, t[2].0], [t[0].1, t[1].1, t[2].1], [t[0].2, t[1].2, t[2].2]); } }
+            for t in quads { if flat { self.tri(t[0].0, t[1].0, t[2].0); } else if (t[1].0 - t[0].0).cross(t[2].0 - t[0].0).length_squared() > 1e-9 { self.smooth([t[0].0, t[1].0, t[2].0], [t[0].1, t[1].1, t[2].1], [t[0].2, t[1].2, t[2].2]); } }
         } }
         self
     }

@@ -196,7 +196,7 @@ impl Menu {
         }
         // Peoples
         let (a, _) = line(u, 18.0);
-        u.caps(rect(a.x, a.y, u.u(300.0), a.h), 11.0, BRASS, Align::Left, t("Ludy na początek", "Peoples at the start"));
+        u.caps(rect(a.x, a.y, u.u(300.0), a.h), 11.0, BRASS, Align::Left, t("Ludy na początek i liczba plemion", "Peoples at the start, in tribes"));
         for row in 0..2 {
             let mut r = q.top(u.u(34.0)); q.top(u.u(4.0));
             for c in 0..2 {

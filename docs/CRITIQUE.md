@@ -245,7 +245,7 @@ urwanych na środku rzeki, murów bez wieży, monotonnych pierwszych lat, wrakó
 |---|---|---|---|
 | 1 | średni | Wąskie potoki rwą się na kawałki | Skutek uboczny poprawki z rundy 9. Potok jest znów ciągły, także płynący na ukos (D177) |
 | 2 | średni | Ludzie brodzą przez potok w mieście, obok mostu | Nie przechodzą już na ukos za darmo: idą mostem albo powstaje kładka (D177) |
-| 3 | średni | Bramy i mury przy rzekach bez sensu, samotna brama na cyplu | Krótkie kawałki muru znikają, luźnych końców jest 40 zamiast 61. Pojedyncze mosty nadal dochodzą do muru |
+| 3 | średni | Bramy i mury przy rzekach bez sensu, samotna brama na cyplu | Samotne krótkie kawałki muru znikają. Podana tu wcześniej liczba luźnych końców (40 zamiast 61) pochodziła z odrzuconej wersji reguły. Dalsza naprawa jest w rundzie 11 |
 | 4 | średni | Świat stoi w miejscu od około roku 200 | Zostaje, zapisane w znanych wadach |
 | 5 | średni | Stary świat bez karty graficznej powolny albo rozmyty | Zostaje, zapisane w znanych wadach |
 | 6 | średni | Plac budowy za rzeką stoi na 2 % przez 30 lat | Osada buduje tylko tam, dokąd da się dojść (D177) |
@@ -253,3 +253,25 @@ urwanych na środku rzeki, murów bez wieży, monotonnych pierwszych lat, wrakó
 | 8 | drobny | Podpisy obserwatora niezgodne z obrazem | Naprawione cztery wskazane: sen, praca w polu, plądrowanie, bitwa (D177) |
 | 9 | drobny | Prostokąty na polach | Pole dojrzewa na obrazie w całości (D177) |
 | 10 | drobny | Rozmyte skały, nakładka mapy w trybie obserwatora, nazwa państwa pod wiadomością, okno 480×300 | Nakładka i nazwa naprawione. Skały i małe okno zostają |
+
+## Runda 11 (1 stycznia 2027, wersja po poprawkach z rundy 10)
+
+Nowy krytyk grał 95 minut: siedem gotowych światów, własny świat przez 103 lata, 16 zdjęć z karty graficznej i 19 minut trybu obserwatora.
+**Znalazł jeden poważny problem:** gra zamykała się z błędem, gdy otwierało się inny świat przy włączonej nakładce mapy. To był skutek
+mojej poprawki z rundy 10, którą sprawdziłem tylko na zdjęciach, bez testu. Błąd jest naprawiony i pilnują go dwa testy.
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | Otwarcie innego świata przy włączonej nakładce zamyka grę | Naprawione, dwa nowe testy |
+| 2 | średni | Droga wchodzi w lity mur, ludzie przechodzą przez ścianę, brama nad przepaścią | Mury naprawdę zamykają, bramy stoją na ulicach, żadna nad urwiskiem (D178). Krótkie kawałki muru na skałach zostają |
+| 3 | średni | Przerwany potok w nowym świecie | Naprawione: potok płynie też na ukos między dwiema ścieżkami |
+| 4 | średni | Jedno kliknięcie ogniem prawie nic nie robi | Dom, na który spadnie ogień, pali się cały (D178) |
+| 5 | średni | Rzeki z daleka jak proste kanały | Zostaje, zapisane w znanych wadach |
+| 6 | średni | Świat kończy się na epoce pary | Zostaje, zapisane w znanych wadach |
+| 7 | średni | Bez karty graficznej obraz się maże w ruchu, a w 4K zwalnia | Zostaje, zapisane w znanych wadach |
+| 8 | drobny | „W budowie” przy gotowym budynku, dwa inne niepasujące podpisy | Naprawione, z testem (D178) |
+| 9 | drobny | Kwadratowe łaty na polach, dojrzałe zboże w śniegu | Naprawione (D178) |
+| 10 | drobny | W oknie 480×300 interfejs zasłania ponad połowę obrazu | Zostaje. Tryb obserwatora w tym oknie jest czysty |
+
+Z drobniejszych uwag poprawiłem jeszcze średnią powódź, kopalnię, która wyglądała jak bryła, znikającą za wcześnie czarną mgłę i nagłówek w
+kreatorze świata.
