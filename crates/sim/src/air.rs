@@ -209,7 +209,7 @@ impl World {
             + self.lie(p).0 + self.map.disc(p, 2.6).into_iter().map(|(c, _)| if self.map.fire[c] != 0 { 1.0 } else if self.map.tree[c] != 0 { 0.06 } else if self.map.crop[c] != 0 { 0.05 } else { 0.0 }).sum::<f32>();
         // Nobody rows out to it, or climbs over a mountain.
         let land = self.land[self.map.cell(t.pos)];
-        let open = |p: Vec2| p.x > 6.0 && p.y > 6.0 && p.x < self.map.w as f32 - 6.0 && p.y < self.map.h as f32 - 6.0 && { let c = self.map.cell(p); self.map.depth(c) < 0.05 && self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.land[c] == land };
+        let open = |p: Vec2| p.x > 6.0 && p.y > 6.0 && p.x < self.map.w as f32 - 6.0 && p.y < self.map.h as f32 - 6.0 && { let c = self.map.cell(p); !self.map.is_water(c) && self.map.occ[c] == 0 && self.map.rail[c] == 0 && self.land[c] == land };
         (0..96).map(|k| { let a = (town.slot() + k) as f32 * 2.399; t.pos + vec2(m::cos(a), m::sin(a)) * t.radius.max(4.0) * (0.22 + 0.0145 * k as f32) }).filter(|&p| open(p) && (!new || self.site(p)))
             .map(|p| (cost(p), p)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }

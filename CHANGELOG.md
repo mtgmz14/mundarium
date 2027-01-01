@@ -4,6 +4,7 @@
 
 - People and animals keep out of the water: they walk along the bank and take the bridge, and doors open onto dry land. / Ludzie i
   zwierzęta nie stoją już w wodzie. Chodzą brzegiem i mostem, a drzwi domów otwierają się na suchy ląd.
+- Castaways on a shoal or an islet build a boat and come home. / Rozbitkowie na mieliźnie albo wysepce wracają do domu łodzią.
 - Town gates stand where the road from a bridge arrives, and far fewer of them open onto the river. Walls keep away from station
   platforms and end in a tower. / Bramy stoją tam, gdzie dochodzi droga z mostu, i dużo rzadziej otwierają się na rzekę. Mury
   omijają perony i kończą się wieżą.

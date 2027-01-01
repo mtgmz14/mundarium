@@ -406,7 +406,7 @@ impl World {
     }
 
     /// Takes down what runs through the town next door, stands in a heap or is left over, and turns what remains into line.
-    fn tidy_walls(&mut self, id: Id) {
+    pub(crate) fn tidy_walls(&mut self, id: Id) {
         let mut parts = self.parts(id);
         // A wall that is still being built begins with a single piece.
         let ring = &self.towns[id].ring;

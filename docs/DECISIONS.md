@@ -1144,6 +1144,9 @@ stronie rzeki, a róg wolno ściąć tylko po suchym. Do wody wchodzi, kto ma ta
 pływak, gaszący pożar. Zwierzęta pasą się do brzegu, pić podchodzą na skraj, a w głębszą wodę uciekają tylko przed śmiercią.
 W pięciu światach w widocznej wodzie jest 0,04–0,09 % ludzi zamiast 0,34–0,55 %, a zwierząt 0,01–0,31 % zamiast 0,76–1,67 %. Pilnuje
 tego test, który na poprzedniej wersji nie przechodzi.
+Skutek uboczny wyłapał stary test mostów: miasto stawia kładkę tam, gdzie wielu brodzi, a gdy prawie nikt nie brodzi, kładek było o
+40 % mniej. Brodzący liczy się teraz mocniej (14 zamiast 4). W 24 światach po 90 latach mostów jest tyle co dawniej (1,41 pola na sto
+osób), a ludzi w wodzie mniej niż przy innych wagach.
 
 ## D169: Brama tam, gdzie kończy się droga z mostu
 Miarka z D163 pytała, czy most dotyka muru, a nie widziała mostów, od których droga szła jeszcze krok lub dwa i dopiero wtedy
@@ -1155,8 +1158,9 @@ dalsze przesuwanie bram groziłoby tym, że popsują się dobre.
 
 ## D170: Strome zbocze nie jest polem ani fundamentem
 Pole, którego ponad jedna trzecia leży na zboczu stromszym niż najbardziej stromy taras Skarnów, zostaje porzucone. Mur, wieża i brama
-na ziemi, która rusza się pod mocą, pękają tak samo jak domy; dotąd były z tego wyłączone. Państwo poniżej dwudziestu osób (wcześniej
-dwunastu) szuka opieki u sąsiada.
+na ziemi, która rusza się pod mocą, pękają tak samo jak domy; dotąd były z tego wyłączone. Państwo, które po trzydziestu latach ma
+mniej niż dwadzieścia osób, szuka opieki u sąsiada, tak jak dotąd garstka poniżej dwunastu po dziesięciu latach. Próg dwudziestu osób
+od dziesiątego roku okazał się za ostry: w małych światach zostawało 5,8 państwa zamiast 6,9, a wojen było mniej.
 
 ## D171: Każdy świat ma własne miejsca na autozapis
 Autozapisy rozróżniała tylko nazwa świata, więc dwa światy o tej samej nazwie wymieniały się tymi samymi trzema plikami i jeden mógł
@@ -1169,3 +1173,17 @@ chwilę po trzęsieniu albo przez moc „Podnieś ląd”, nie trafiał do żadn
 Test trzęsienia ziemi sprawdzał dwanaście miast i uznał, że za dużo z nich wymiera. Na 96 miastach wymarły 4 w nowej i 2 w starej
 wersji, a trzy z tych czterech były akurat na jego liście. Zgodnie z D161 test sprawdza teraz 24 miasta lub więcej, z tą samą granicą
 (najwyżej co szóste).
+
+## D173: Rozbitkowie wracają łodzią
+W świeżym świecie, przygotowanym dla rundy 9, kilkanaście osób z ośmiu miast leżało latami na mieliźnie przy zatopionej osadzie. Do
+domu można było iść albo płynąć wpław najwyżej czternaście komórek, a dalej nie prowadziło nic. Kto nie ma innej drogi, wraca teraz
+łodzią. Przy okazji: miasto, któremu z muru zostało mniej niż czternaście części, przestawało go pilnować, więc resztki stały
+zawsze. Teraz sprząta je każde miasto. Oddział wojska nie ustawia się już na torze przed nadjeżdżającym pociągiem, a sterowiec nie
+cumuje nad kałużą.
+
+## D174: Kronika pisze o właściwym mieście
+Tornado, które zabrało miastu dwa domy i poszło dalej, trafiało do kroniki pod nazwą sąsiada, bo o stratach opowiadało dopiero od
+trzech. Teraz wystarczą dwie. Test tornada liczył też domy, które miasto porzuciło z innych powodów w ciągu dwóch i pół roku, więc
+liczy teraz zaraz po przejściu leja. Test pokoleń zbiera wyniki z trzech światów zamiast z jednego, z progami trzy razy wyższymi, a
+test kolei szuka pasujących miast w czternastu światach zamiast w siedmiu. Kolej da się dziś poprowadzić między 22 % par miast,
+przedtem między 19 %.

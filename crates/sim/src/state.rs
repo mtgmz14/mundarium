@@ -138,7 +138,11 @@ impl World {
     /// A handful of people is no state. After a while they ask the neighbour whom they trust most to take them in.
     fn take_shelter(&mut self, id: Id) -> bool {
         let s = &self.states[id];
-        if s.people >= 20 || self.tick - s.founded < YEAR * 10 || !self.rng.chance(0.03) { return false; }
+        // A handful gives up soon. A village that calls itself a state has a generation to grow, and where few others are left the
+        // world would be poorer without it.
+        let age = self.tick - s.founded;
+        let weak = s.people < 12 && age > YEAR * 10 || s.people < 20 && age > YEAR * 30 && self.states.len() > 4;
+        if !weak || !self.rng.chance(0.03) { return false; }
         let s = &self.states[id];
         let Some(home) = self.towns.get(s.capital).map(|t| t.pos) else { return false };
         let trust = |r: &Relation| -> Option<(Id, f32)> {

@@ -547,7 +547,10 @@ impl World {
         let fortify = known.has(Tech::Masonry) && !t.walled && t.ring.is_empty() && pop > if cu == Culture::Skarn { 60.0 } else { 95.0 } && matches!(cu, Culture::Skarn | Culture::Halmar) && (threatened || warlike || cu == Culture::Skarn) && t.stock[Good::Stone as usize] + t.spare_timber() > 60.0;
         if fortify && self.rng.chance(0.3) { self.plan_walls(id); }
         let t = &self.towns[id];
-        if t.walled && self.rng.chance(0.08) { self.strike_walls(id); self.mend_walls(id); }
+        let walled = t.walled;
+        if walled && self.rng.chance(0.08) { self.strike_walls(id); self.mend_walls(id); }
+        // What wars leave of a wall is cleared away, also where nobody means to have one any more.
+        else if self.rng.chance(0.15) && self.towns[id].buildings.iter().any(|&b| self.buildings.get(b).is_some_and(|b| b.kind.barrier())) { self.tidy_walls(id); }
         if self.towns[id].walled && self.rng.chance(0.015) { self.renew_walls(id); }
         for _ in 0..4 {
             let t = &mut self.towns[id];

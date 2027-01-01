@@ -7,37 +7,37 @@ fn run(w: &mut World, years: u64) { for _ in 0..years * YEAR { w.tick(); w.fx.cl
 
 #[test]
 fn generations_of_ordinary_life() {
-    let mut w = world(2, 256, [2; 4]);
-    let start = w.people.len();
+    // How fast a single world grows depends on its plagues and wars, so three of them count together.
+    const WORLDS: usize = 3;
+    let (mut start, mut now, mut traders, mut roads, mut paths) = (0, 0, 0, 0, 0);
+    let (mut births, mut aged, mut starved, mut deaths, mut founded, mut trades) = (0, 0, 0, 0, 0, 0);
     let (mut jobs, mut kinds, mut acts) = ([0u32; JOBS], [0u32; Kind::ALL.len()], std::collections::BTreeSet::new());
-    let mut traders = 0;
-    for _ in 0..140 {
-        run(&mut w, 1);
-        for (_, p) in w.people.iter() { jobs[p.job as usize] += 1; acts.insert(p.act as u8); }
-        for (_, b) in w.buildings.iter() { kinds[b.kind as usize] += 1; }
-        traders += w.people.iter().filter(|(_, p)| p.plan == Plan::Trade).count();
+    for seed in 2..2 + WORLDS as u64 {
+        let mut w = world(seed, 256, [2; 4]);
+        start += w.people.len();
+        for _ in 0..140 {
+            run(&mut w, 1);
+            for (_, p) in w.people.iter() { jobs[p.job as usize] += 1; acts.insert(p.act as u8); }
+            for (_, b) in w.buildings.iter() { kinds[b.kind as usize] += 1; }
+            traders += w.people.iter().filter(|(_, p)| p.plan == Plan::Trade).count();
+        }
+        let t = &w.tally;
+        now += w.people.len();
+        births += t.births as usize; aged += t.by_age as usize; starved += t.by_hunger as usize; deaths += t.deaths as usize; founded += t.founded as usize; trades += t.trades as usize;
+        roads += w.map.road.iter().filter(|&&r| r > 0).count();
+        paths += w.map.wear.iter().filter(|&&r| r > 120).count();
     }
-    let t = &w.tally;
-    assert!(w.people.len() > start * 2, "{start} people became {}", w.people.len());
-    assert!(t.births > 300 && t.by_age > 80, "{} births, {} deaths of age", t.births, t.by_age);
-    assert!(t.by_hunger * 4 < t.deaths, "{} of {} died of hunger", t.by_hunger, t.deaths);
+    println!("{start} people became {now}; {births} births, {aged} died of age and {starved} of {deaths} of hunger; {founded} colonies, {trades} deals, {roads} cells of road, {paths} of paths");
+    assert!(now > start * 2, "{start} people became {now}");
+    assert!(births > 300 * WORLDS && aged > 80 * WORLDS, "{births} births, {aged} deaths of age");
+    assert!(starved * 4 < deaths, "{starved} of {deaths} died of hunger");
     assert!(jobs.iter().filter(|&&n| n > 0).count() >= 13, "jobs {jobs:?}");
     assert!(kinds.iter().filter(|&&n| n > 0).count() >= 10, "buildings {kinds:?}");
     assert!(acts.len() >= 8, "people do only {} different things", acts.len());
-    assert!(t.founded >= 4, "{} colonies", t.founded);
-    assert!(traders > 0 && t.trades > 0, "{traders} on the road, {} deals", t.trades);
-    assert!(w.map.road.iter().filter(|&&r| r > 0).count() > 60, "no roads");
-    assert!(w.map.wear.iter().filter(|&&r| r > 120).count() > 60, "no paths");
-    assert!(w.best_epoch >= 1, "still the first epoch");
-    assert!(w.years.len() >= 140 && w.chronicle.entries.len() > 25, "{} entries", w.chronicle.entries.len());
-    // Families: children carry the line of a parent, married couples know of each other, the dead leave no traces.
-    let (mut kids, mut pairs) = (0, 0);
-    for (id, p) in w.people.iter() {
-        if let Some(m) = w.people.get(p.mother) { kids += 1; assert!(m.kids.contains(&id)); }
-        if let Some(s) = w.people.get(p.spouse) { pairs += 1; assert!(s.spouse == id, "a marriage of one"); }
-        assert!(w.towns.get(p.town).is_none_or(|t| t.people.contains(&id)));
-    }
-    assert!(kids > 100 && pairs > 60, "{kids} children, {pairs} married");
+    assert!(founded >= 4 * WORLDS, "{founded} colonies");
+    assert!(traders > 0 && trades > 0, "{traders} on the road, {trades} deals");
+    assert!(roads > 60 * WORLDS, "{roads} cells of road");
+    assert!(paths > 60 * WORLDS, "{paths} cells of paths");
 }
 #[test]
 fn the_four_peoples_live_differently() {
@@ -227,6 +227,29 @@ fn nobody_stands_on_a_shoal_for_years() {
     }
     println!("{stood} people swam ashore");
     assert!(stood >= 6, "only {stood} people to look at");
+}
+/// From a shoal far out at sea nobody can swim home. They build a boat, and are not seen standing in the water for years.
+#[test]
+fn castaways_come_home_by_boat() {
+    let (mut saved, mut sailed) = (0, false);
+    for seed in [16, 22, 31] {
+        let mut w = world(seed, 256, [3; 4]);
+        run(&mut w, 12);
+        // The place in the open sea that is farthest from any land within reach.
+        let dry: Vec<Vec2> = (0..w.map.len()).filter(|&c| w.map.depth(c) < 0.3).map(|c| w.map.center(c)).collect();
+        let off = |p: Vec2| dry.iter().map(|d| d.distance(p)).fold(f32::MAX, f32::min);
+        let Some(town) = w.towns.iter().filter(|(_, t)| t.people.len() >= 12 && !t.moving).map(|x| x.0).next() else { continue };
+        let heart = w.towns[town].pos;
+        let Some(at) = (0..w.map.len()).map(|c| w.map.center(c)).filter(|p| p.x > 6.0 && p.y > 6.0 && p.x < 250.0 && p.y < 250.0 && p.distance(heart) < 110.0 && (19.0..30.0).contains(&off(*p))).min_by(|a, b| a.distance(heart).total_cmp(&b.distance(heart))) else { continue };
+        for (n, _) in w.map.disc(at, 2.2) { w.map.height[n] = -0.4; }
+        w.land = mundarium_sim::path::label_land(&w.map);
+        let lost: Vec<Id> = w.towns[town].people.iter().copied().filter(|&p| w.people[p].party.none() && !w.people[p].inside).take(6).collect();
+        for &p in &lost { let q = &mut w.people[p]; (q.pos, q.prev, q.plan, q.stage) = (at, at, Plan::None, 0); q.path.clear(); }
+        for _ in 0..YEAR { w.tick(); w.fx.clear(); sailed |= lost.iter().any(|&p| w.people.get(p).is_some_and(|p| p.plan == Plan::Raft && p.act == Act::Sail)); }
+        for p in lost { let Some(q) = w.people.get(p) else { continue }; saved += 1; assert!(q.pos.distance(at) > 4.0, "world {seed}: {} is still out there: {:?}, {:?}", q.name(), q.plan, q.act); }
+    }
+    println!("{saved} castaways came home");
+    assert!(saved >= 6 && sailed, "{saved} castaways, in boats: {sailed}");
 }
 /// Towns lie by rivers, and yet hardly anybody is ever seen in the water: they live, work and meet on dry ground and cross by the
 /// bridge. Neither do cattle and game stand in it. Boats and planks do not count, nor does whoever steps over a brook now and

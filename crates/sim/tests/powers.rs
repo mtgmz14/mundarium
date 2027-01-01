@@ -110,9 +110,12 @@ fn a_great_tornado_ruins_more_than_a_small_one_and_is_told_by_the_name_of_the_to
             let houses: Vec<Id> = w.towns[id].buildings.iter().copied().filter(|&b| w.buildings[b].ready()).collect();
             // Through the middle of the town, from one edge to the other.
             w.cast(Power::Tornado, p - vec2(r * 0.7, 0.0), p, size).unwrap();
-            run(&mut w, 1500);
-            let told: Vec<(&String, u32)> = w.chronicle.entries.iter().filter(|e| e.tick >= start).filter_map(|e| match &e.fact { Fact::Havoc { peril: Peril::Tornado, near, ruins, .. } => Some((near, *ruins)), _ => None }).collect();
+            // What is lost later has other reasons: towns leave empty houses to the weather.
+            let mut blown = 0;
+            while w.hazards.iter().any(|h| matches!(h, Hazard::Tornado { .. })) && blown < 1500 { run(&mut w, 1); blown += 1; }
             let lost = houses.iter().filter(|&&b| w.buildings.get(b).is_none_or(|b| b.ruin > 0)).count();
+            run(&mut w, 1500 - blown);
+            let told: Vec<(&String, u32)> = w.chronicle.entries.iter().filter(|e| e.tick >= start).filter_map(|e| match &e.fact { Fact::Havoc { peril: Peril::Tornado, near, ruins, .. } => Some((near, *ruins)), _ => None }).collect();
             println!("seed {seed} size {size}: {name} lost {lost} of {} buildings, told {told:?}", houses.len());
             down[k] += told.iter().map(|t| t.1).sum::<u32>();
             // A hamlet with a few huts may come off lightly, and then the houses next door are the news.

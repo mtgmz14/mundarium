@@ -42,7 +42,7 @@ impl World {
     /// A whirlwind walks on for minutes. Its toll is told as soon as it leaves the land of a town, under the name of that town.
     fn passed_by(&mut self, h: &mut Hazard) {
         let Hazard::Tornado { pos, vel, r, dead, .. } = h else { return };
-        if dead.dead() + dead.ruins() < 3 { return; }
+        if dead.dead() + dead.ruins() < 2 { return; }
         let host = |p: Vec2| if self.map.inside(p) { self.map.owner[self.map.cell(p)] as usize } else { 0 };
         let (from, to) = (host(*pos - *vel), host(*pos));
         if from == to { return; }

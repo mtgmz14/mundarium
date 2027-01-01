@@ -2,7 +2,7 @@
 
 ## Teraz
 Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda krytyki 8 znalazła jeden poważny problem: ludzi i zwierzęta w
-wodzie. Jest naprawiony razem z większością drobniejszych uwag (`CRITIQUE.md`, D168–D172), ale potwierdzić musi to runda 9.
+wodzie. Jest naprawiony razem z większością drobniejszych uwag (`CRITIQUE.md`, D168–D174), ale potwierdzić musi to runda 9.
 
 Poprawki zmieniły zasady symulacji (mury, stoki, wojny), więc obie serie światów trzeba policzyć od nowa (workflow `balance` na
 `main`) i dopiero te wpisać do `BALANCE.md`.

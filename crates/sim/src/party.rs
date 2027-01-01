@@ -257,6 +257,9 @@ impl World {
         let d = to - q.pos;
         let l = d.length();
         if l < 0.04 { return; }
+        // Nobody takes a place between the rails while a train comes; whoever stands there is on the way out of it.
+        if self.map.train_at(self.map.cell(to)).is_some_and(|b| b.off(to).abs() < crate::map::APART) { self.people[id].act = Act::Stand; return; }
+        let q = &self.people[id];
         let dir = d / l;
         let from = q.pos;
         let here = self.map.cell(from);

@@ -43,7 +43,11 @@ impl Good { pub const ALL: [Good; GOODS] = [Good::Food, Good::Wood, Good::Stone,
 
 /// The errand a person is currently on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim, /** Fishing out on the water, from a boat. */ Net, /** By train to another town and back, see [`crate::rail::ride`]. */ Ride }
+pub enum Plan { #[default] None, Stroll, Sleep, Work, Haul, Fight, Flee, Party, Join, Trade, Meet, Pray, Douse, /** Through a river, because there is no other way. */ Swim, /** Fishing out on the water, from a boat. */ Net, /** By train to another town and back, see [`crate::rail::ride`]. */ Ride, /** Home over the sea, in a boat made of driftwood. */ Raft }
+impl Plan {
+    /// Whoever is about this takes a boat where the water is deep.
+    pub fn sails(self) -> bool { matches!(self, Plan::Trade | Plan::Net | Plan::Raft) }
+}
 
 /// Lines of a personal life story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

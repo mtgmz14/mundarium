@@ -205,7 +205,7 @@ nadal stoją w wodzie. Dlatego po tej rundzie potrzebna jest następna.
 | 1 | poważny | Ludzie i zwierzęta w wodzie, także obok mostu i w nowym świecie | Naprawione od przyczyny: drzwi, cele, rogi ścieżek, wypas. Ludzi w wodzie jest 5–9 razy mniej, pilnuje tego nowy test (D168) |
 | 2 | średni | Mosty prowadzą w pełny mur, mury urywają się bez wieży | Brama staje tam, gdzie kończy się droga z mostu, a wolny koniec muru dostaje wieżę (D169). W starych światach część zostaje |
 | 3 | średni | Późny świat przestaje się rozwijać | Zostaje, zapisane w znanych wadach |
-| 4 | średni | Państwa po 13–18 osób | Szukają opieki poniżej dwudziestu osób (D170) |
+| 4 | średni | Państwa po 13–18 osób | Kto po trzydziestu latach ma mniej niż dwadzieścia osób, przyłącza się do sąsiada (D170) |
 | 5 | średni | Pola i mury na stromym zboczu po „Podnieś ląd” | Pola są porzucane, mury pękają jak domy (D170) |
 | 6 | średni | Wojny źle się ogląda, podpis „Najeźdźcy w drodze” w środku osady | Podpis mówi teraz o plądrowaniu albo wkraczaniu do osady. Bitwy z góry nadal są małe |
 | 7 | średni | 10× nad całym kontynentem 30–57 kl./s, 4K bez karty 15–21 | Zostaje, zapisane w znanych wadach |

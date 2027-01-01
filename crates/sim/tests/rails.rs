@@ -10,7 +10,7 @@ fn supply(w: &mut World) {
 }
 /// A world with towns of one people that knows how to build railways, and a line planned between two of them.
 fn planned() -> (World, Id) {
-    for seed in [5u64, 21, 30, 7, 9, 12, 14] {
+    for seed in [5u64, 21, 30, 7, 9, 12, 14, 2, 17, 23, 26, 33, 38, 41] {
         let mut w = World::new(WorldCfg { map: MapCfg { seed, size: 192, ..Default::default() }, disasters: 0, ..Default::default() });
         run(&mut w, YEAR * 75);
         for (s, state) in w.states.iter().map(|(i, s)| (i, s.towns.clone())).collect::<Vec<_>>() {
