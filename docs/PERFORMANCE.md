@@ -317,6 +317,19 @@ Bez klęsk ten sam świat ma 59,4–59,8 kl./s (tabela na początku). Pamięć r
 To nie jest wyciek. Po wczytaniu w pamięci zostają dziury po starym świecie, które następne światy wypełniają, więc zużycie się ustala. Beta 7
 na Linuksie zachowuje się tak samo, a na Windowsie przez pięć godzin z dwudziestoma wczytaniami trzymała 448–465 MB.
 
+**Pięć godzin wersji 1.0.0 na Windowsie** ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/53258154570), Windows Server 2025, okno
+1000×640, bez karty graficznej, program pobrany z Releases):
+
+| | |
+|---|---|
+| czas pomiaru | 296,7 minuty, lata 125–887, wyjście bez błędu |
+| mieszkańcy | od 6886 do 11 607 |
+| klatki na sekundę | średnio 59,9; najgorsza dwudziesta część 59,4, najgorsze 10 s 53,5 |
+| 99 % klatek | do 19,4 ms, najdłuższa 632 ms |
+| pamięć w kolejnych godzinach | 452, 465, 466, 469, 468 MB; najwięcej 520 MB |
+
+Od drugiej godziny pamięć stoi w miejscu, więc i tu wycieku nie ma.
+
 ### Wcześniejsze wersje
 Windows Server 2025 na maszynie GitHub Actions (bez karty graficznej), wersja 0.9.0-beta.2, okno 1000×640, świat z seeda 16 od
 roku 126 do 319, w tym zapisy i wczytania w trakcie ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51573899566)):

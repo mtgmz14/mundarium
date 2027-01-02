@@ -9,7 +9,7 @@ odinstalowanie. Wersja przenośna, paczki dla Linuksa (Ubuntu 22.04 i 24.04, Deb
 są sprawdzone. Budowanie z czystego klona się udaje.
 
 Ostatnie wyniki: serie na zasadach końcowych (`BALANCE.md`). Po 400 latach udziały ludów to 29/21/28/21 %, po 1000 latach
-28/25/27/20 %, żaden lud nie wymarł, najdłuższa cisza to 5 i 6 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
+28/25/27/20 %, żaden lud nie wymarł, najdłuższa cisza to 5 i 6 lat. Pięć godzin wersji 1.0.0 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 465–469 MB. Przeloty nad
 dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mieszkańców 55,6 zamiast 49 (`PERFORMANCE.md`).
 
 ## Zrobione
@@ -28,7 +28,6 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Wynik pięciu godzin wersji 1.0.0 na Windowsie (zadanie `endurance`).
 - Następna wersja: naturalniejsze rzeki, nowe epoki po parze, próba na prawdziwej karcie graficznej i na zwykłym Windows 10 i 11.
 
 ## Znane problemy
