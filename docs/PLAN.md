@@ -62,15 +62,15 @@ Moce
 ## Etap 6. Wydanie
 - [x] Ikona, README ze zrzutami, LICENSE, CREDITS, CHANGELOG
 - [x] GitHub Actions: testy na czterech systemach, budowanie i sprawdzanie wydań
-- [ ] Windows: instalator + ZIP; Linux; macOS
-- [ ] Instalator z Releases: instalacja, uruchomienie, zapis, wczytanie, odinstalowanie
+- [x] Windows: instalator + ZIP; Linux; macOS
+- [x] Instalator z Releases: instalacja, uruchomienie, zapis, wczytanie, odinstalowanie (Windows Server 2022 i 2025)
 - [x] Sumy SHA-256, opis SmartScreen
-- [ ] 1.0.0
+- [x] 1.0.0 (https://github.com/mtgmz14/mundarium/releases/tag/v1.0.0)
 
 ## Definicja ukończenia
 - [x] Wszystkie funkcje z planu działają albo są jawnie wycięte
-- [ ] Testy przechodzą, build z czystego klona się udaje
+- [x] Testy przechodzą, build z czystego klona się udaje
 - [x] Cele wydajności zmierzone i spełnione, godzinny test bez awarii i wycieku
 - [x] Minimum 5 rund krytyki; ostatnia znalazła jeden poważny błąd, ten sam krytyk potwierdził naprawę i nie zostawił żadnego
-- [ ] Instalator z GitHub Releases zainstalowany i sprawdzony
-- [ ] README, licencje i zrzuty aktualne
+- [x] Instalator z GitHub Releases zainstalowany i sprawdzony
+- [x] README, licencje i zrzuty aktualne

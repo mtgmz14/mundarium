@@ -1,11 +1,12 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania 1.0.0. Runda 12 znalazła jeden poważny błąd (porzucony świat ginął bez zapisu). Jest naprawiony, a ten sam
+**Wersja 1.0.0 jest wydana** (2 stycznia 2027). Runda 12 znalazła jeden poważny błąd (porzucony świat ginął bez zapisu). Jest naprawiony, a ten sam
 krytyk to potwierdził (`CRITIQUE.md`, D179).
 
-**Koniec ulepszeń.** Końcowe pomiary, godzina z pomiarem pamięci, zdjęcia w README i budowanie z czystego klona są zrobione. Zostało
-wydanie i sprawdzenie jego instalatora.
+Instalator pobrany z Releases przeszedł na Windows Server 2022 i 2025 instalację, grę, zapis, wczytanie, awarię na żądanie i
+odinstalowanie. Wersja przenośna, paczki dla Linuksa (Ubuntu 22.04 i 24.04, Debian 13) i program dla macOS 15 (Intel i Apple Silicon) też
+są sprawdzone. Budowanie z czystego klona się udaje.
 
 Ostatnie wyniki: serie na zasadach końcowych (`BALANCE.md`). Po 400 latach udziały ludów to 29/21/28/21 %, po 1000 latach
 28/25/27/20 %, żaden lud nie wymarł, najdłuższa cisza to 5 i 6 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
@@ -27,7 +28,8 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Wydanie 1.0.0, sprawdzenie jego instalatora i dłuższa gra na Windowsie (zadanie `endurance`).
+- Wynik pięciu godzin wersji 1.0.0 na Windowsie (zadanie `endurance`).
+- Następna wersja: naturalniejsze rzeki, nowe epoki po parze, próba na prawdziwej karcie graficznej i na zwykłym Windows 10 i 11.
 
 ## Znane problemy
 - Rzeki widziane z daleka mają długie proste odcinki i przypominają kanały.
