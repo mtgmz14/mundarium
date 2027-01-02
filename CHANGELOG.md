@@ -1,7 +1,9 @@
 # Changelog / Historia zmian
 
-## W przygotowaniu / In preparation
+## 1.0.0
 
+- Going to another world or making a new one first saves the one you are in, so none is lost. / Przejście do innego świata albo
+  stworzenie nowego najpierw zapisuje ten, w którym grasz, więc żaden nie ginie.
 - Repaired: opening another world while a map layer was shown closed the game. / Naprawione: otwarcie innego świata przy włączonej
   nakładce mapy zamykało grę.
 - Walls really keep people out, and gates stand where streets and footpaths pass. / Mury naprawdę zatrzymują ludzi, a bramy stoją

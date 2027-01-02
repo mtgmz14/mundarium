@@ -275,3 +275,28 @@ mojej poprawki z rundy 10, którą sprawdziłem tylko na zdjęciach, bez testu. 
 
 Z drobniejszych uwag poprawiłem jeszcze średnią powódź, kopalnię, która wyglądała jak bryła, znikającą za wcześnie czarną mgłę i nagłówek w
 kreatorze świata.
+
+## Runda 12 (2 stycznia 2027, wersja po poprawkach z rundy 11)
+
+Nowy krytyk grał półtorej godziny: siedem gotowych światów, około dziesięciu własnych, 32 zdjęcia z karty graficznej, ponad 20 minut trybu
+obserwatora i około 260 rund losowego klikania i wczytywania bez awarii. Potwierdził naprawę awarii z rundy 11, murów, potoków, powodzi i
+podpisu „w budowie”. **Znalazł jeden poważny problem**, który jest naprawiony. Zgodnie z decyzją zamawiającego po tej rundzie naprawiam
+tylko poważne błędy, a pozostałe uwagi trafiają do znanych problemów (`PROGRESS.md`).
+
+| # | Waga | Problem | Co zrobiłem |
+|---|---|---|---|
+| 1 | poważny | „Wczytaj świat” i „Nowy świat” porzucają bieżący świat bez zapisu | Naprawione: gra najpierw go zapisuje (D179), nowy test |
+| 2 | średni | Uszkodzony zapis wyrzuca do tytułu bez komunikatu | Zostaje. Świat, w którym się grało, nie ginie już dzięki naprawie 1 |
+| 3 | średni | Ogień prawie nie działa na murowane miasto | Zostaje |
+| 4 | średni | 4K bez karty graficznej: 15–22 kl./s | Zostaje |
+| 5 | średni | Rozwój kończy się na epoce pary | Zostaje |
+| 6 | średni | „Spotykają się po raz pierwszy” i „Trwa bitwa” czasem nie pokazują obu stron | Zostaje |
+| 7 | drobny | Proste rzeki i równoległe potoki | Zostaje |
+| 8 | drobny | Brama nad stromym brzegiem i na cyplu, samotne kawałki muru na skałach | Zostaje |
+| 9 | drobny | Proste krawędzie na polach, kwadrat szczegółów przez sekundę po skoku kamery | Zostaje |
+| 10 | drobny | Okno 480×300 z otwartym panelem | Zostaje |
+
+Ten sam krytyk sprawdził naprawę punktu 1 w wersji 1.0.0, myszą przez menu: młody świat porzucony przez „Wczytaj świat” i przez „Nowy świat”,
+autozapis ustawiony na „nigdy”, powrót do najstarszego autozapisu tego samego świata i ucięty plik. Za każdym razem porzucony świat był na
+liście i dał się wczytać, a wczytywany plik pozostał nietknięty. **Nie został żaden poważny problem.** Po uszkodzonym pliku „Kontynuuj”
+na ekranie tytułowym pokazuje nieaktualny wpis, co jest w znanych problemach.

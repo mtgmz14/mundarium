@@ -267,12 +267,19 @@ impl App {
     fn order(&mut self, o: Order) {
         match o {
             Order::Resume | Order::Tour => { self.menu.stack.clear(); if !self.playing { self.playing = true; self.watch(matches!(o, Order::Tour)); self.since_auto = 0.0; } self.idle = 0.0; }
-            Order::Start(c, past) => { self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c, past)); }
-            Order::Load(p) => { self.menu.stack.clear(); self.playing = true; self.file = self.store.own(&p); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
+            Order::Start(c, past) => { self.put_away(None); self.menu.stack.clear(); self.playing = true; self.file = None; self.paused = false; self.speed = 0; self.observer = false; self.wait_for(Cmd::New(c, past)); }
+            Order::Load(p) => { self.put_away(Some(&p)); self.menu.stack.clear(); self.playing = true; self.file = self.store.own(&p); self.paused = false; self.observer = false; self.wait_for(Cmd::Load(p)); }
             Order::Save => { self.keep = Some(Keep::Manual); self.menu.stack.clear(); }
             Order::ToTitle => { self.keep = Some(Keep::Auto); self.playing = false; self.menu.stack = vec![Screen::Title]; self.newest = Some((self.name.clone(), self.stage.year())); self.hud.reset(&self.stage); self.observer = false; self.paused = false; }
             Order::Quit => self.leave(),
         }
+    }
+    /// Whoever leaves a world for another one finds it among the automatic saves, just as after going back to the title. The
+    /// simulation does one thing after the other, so it has written the old world down before the new one comes.
+    fn put_away(&mut self, coming: Option<&std::path::Path>) {
+        if !self.playing || self.waiting || self.stage.parcel.is_none() || !self.link.alive() { return; }
+        let path = self.store.auto_path_beside(&self.name, self.stage.cfg.map.seed, coming);
+        self.link.send(Cmd::Save(Box::new(SaveJob { path, name: self.name.clone(), auto: true, stamp: now(), thumb: (0, 0, vec![]) })));
     }
     fn wait_for(&mut self, c: Cmd) { self.waiting = true; self.curtain = 1.0; self.behind = 0.0; self.stage.parcel = None; self.link.send(c); }
     /// How many years a new world is to have when the curtain opens, and how many it has by now.

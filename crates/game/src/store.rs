@@ -129,10 +129,13 @@ impl Store {
     }
     /// Automatic saves take turns in three places, so that the last one is never the only one. Two worlds may bear the same name,
     /// and neither must take the places of the other.
-    pub fn auto_path(&self, name: &str, seed: u64) -> PathBuf {
+    pub fn auto_path(&self, name: &str, seed: u64) -> PathBuf { self.auto_path_beside(name, seed, None) }
+    /// The same, but never `spared`: whoever goes back to an automatic save must not find it overwritten by the world just left.
+    pub fn auto_path_beside(&self, name: &str, seed: u64, spared: Option<&Path>) -> PathBuf {
         let at = |i: usize| self.root.join("saves").join(format!("auto-{}-{seed:x}-{i}.mun", slug(name)));
         let age = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        (1..=3).map(at).min_by_key(age).unwrap()
+        let spared = spared.and_then(|p| p.canonicalize().ok());
+        (1..=3).map(at).filter(|p| spared.is_none() || p.canonicalize().ok() != spared).min_by_key(age).unwrap()
     }
     pub fn picture_path(&self, stamp: u64) -> PathBuf { let d = self.root.join("pictures"); let _ = std::fs::create_dir_all(&d); d.join(format!("mundarium-{stamp}.png")) }
 }
@@ -200,6 +203,11 @@ mod tests {
         assert_eq!(seen.len(), 3);
         assert!(seen.iter().next().unwrap().ends_with("auto-zolty-swiat-1a-1.mun"));
         assert!(!seen.contains(&s.auto_path("Żółty Świat!", 27)), "another world of this name");
+        // The oldest is next, unless it is the one that is being opened.
+        let next = s.auto_path("Żółty Świat!", 26);
+        let other = s.auto_path_beside("Żółty Świat!", 26, Some(&next));
+        assert!(seen.contains(&next) && seen.contains(&other) && next != other, "{next:?} would be lost");
+        assert_eq!(s.auto_path_beside("Żółty Świat!", 26, Some(&other)), next);
         assert_eq!(s.saves().len(), 3, "broken files are listed, so that they can be removed");
         assert!(s.newest().is_none());
         std::fs::remove_dir_all(&s.root).unwrap();

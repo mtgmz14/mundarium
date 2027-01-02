@@ -1,11 +1,11 @@
 # Postęp
 
 ## Teraz
-Etap 6, przygotowanie wydania. Ostatnie wydanie to 0.9.0-beta.7. Runda 11 znalazła jeden poważny błąd (zamknięcie gry przy otwieraniu
-innego świata z włączoną nakładką). Jest naprawiony, tak jak większość pozostałych uwag (`CRITIQUE.md`, D178).
+Etap 6, przygotowanie wydania 1.0.0. Runda 12 znalazła jeden poważny błąd (porzucony świat ginął bez zapisu). Jest naprawiony, a ten sam
+krytyk to potwierdził (`CRITIQUE.md`, D179).
 
-**Koniec ulepszeń.** Zostało: runda 12, po której naprawiam tylko poważne błędy, obie serie światów na tych zasadach, końcowe pomiary
-programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci), README, budowanie z czystego klona i 1.0.0.
+**Koniec ulepszeń.** Zostały końcowe pomiary programu zbudowanego jak do wydania (klatki, tryb oszczędny, godzina z pomiarem pamięci),
+zdjęcia w README, budowanie z czystego klona, wydanie i sprawdzenie jego instalatora.
 
 Ostatnie wyniki: serie na zasadach końcowych (`BALANCE.md`). Po 400 latach udziały ludów to 29/21/28/21 %, po 1000 latach
 28/25/27/20 %, żaden lud nie wymarł, najdłuższa cisza to 5 i 6 lat. Pięć godzin bety 7 na Windowsie bez błędu, 59,9 kl./s, pamięć przez ostatnie cztery godziny stoi na 463–465 MB. Przeloty nad
@@ -27,8 +27,6 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
   Windowsie (DX12) i macOS (Metal).
 
 ## Do zrobienia
-- Runda 12. Naprawiane są tylko poważne błędy, reszta trafia do znanych problemów.
-- Końcowe serie 400 i 1000 lat po zamrożeniu symulacji i nowy `BALANCE.md` (`bal/doc.py` umie już wiersz o wynalazkach).
 - Godzinny test wersji końcowej (`tools/soak.py`), tutaj i na Windowsie (zadanie `endurance`), pomiar FPS i trybu oszczędnego
   programem zbudowanym profilem `release`.
 - Świeże zrzuty README, także pociąg i sterowiec, budowanie z czystego klona, przegląd historii pod kątem prywatnych danych,
@@ -40,9 +38,18 @@ dużą mapą 58,9 kl./s zamiast 56, obserwator nad światem z 10 tysiącami mies
 - Na zatłoczonym archipelagu jeden lud potrafi zostać z garstką ludzi: w świecie 207 po tysiącu lat żyje 36 Skarnów.
 - Na skałach zostają krótkie kawałki muru, a pojedyncze mosty dochodzą do muru bez bramy.
 - W oknie 480×300 interfejs zasłania ponad połowę obrazu. Tryb obserwatora w tym oknie jest czysty.
+- Ucięty plik zapisu wygląda na liście normalnie, a po wczytaniu gra wraca do tytułu bez komunikatu. „Kontynuuj” otwiera wtedy inny
+  świat, choć obok leżą starsze, zdrowe autozapisy.
+- Ogień prawie nie szkodzi miastom z cegły i kamienia.
+- Obserwator przy „Spotykają się po raz pierwszy” i „Trwa bitwa” pokazuje czasem tylko jedną stronę, a podpis bywa szybszy od kamery.
+- Brama potrafi stanąć nad stromym brzegiem albo na cyplu, a trzy bramy blisko siebie.
+- Na polach trafiają się łaty o prostych bokach, a cienie chmur na morzu mają schodkowe brzegi. Po skoku kamery przez około sekundę widać
+  kwadrat ostrzejszej ziemi.
+- „Fala tsunami” zdarza się na małym jeziorze, a sterowce potrafią się przenikać.
+- Na małej mapie z ośmiu wybranych plemion pojawia się czasem 6 albo 7, bez informacji. Kreator nie ma przycisku ustawień domyślnych.
 - Skały z bliska są rozmyte.
 - Bez karty graficznej w światach z ponad 11 tysiącami mieszkańców widok z daleka ma 33–42 kl./s.
-- Bez karty graficznej w oknie 4K jest 25–48 kl./s, w 1080p około 56–60.
+- Bez karty graficznej w oknie 4K jest 15–48 kl./s zależnie od miejsca, w 1080p około 56–60.
 - Bez karty grunt tuż przed kamerą jest miękki, a krawędzie dachów w 4K mają ząbki.
 
 ## Lokalne środowisko (nie trafia do repo)

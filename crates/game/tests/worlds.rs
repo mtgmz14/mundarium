@@ -163,8 +163,9 @@ fn the_observer_tells_what_can_be_seen() {
     let (mut sites, mut moved, mut wrong, mut fires, mut last) = (0, 0, vec![], 0, String::new());
     let (from, mut frames, mut steps) = (Instant::now(), 0u32, 0u32);
     link.send(Cmd::Speed(10.0));
-    // The observer is in a hurry here, or a minute would show no more than a few places.
-    while from.elapsed() < Duration::from_secs(70) {
+    // The observer is in a hurry here, or a minute would show no more than a few places. How many they are depends on the machine:
+    // a slow one goes on looking until it has seen enough.
+    while from.elapsed() < Duration::from_secs(70) || from.elapsed() < Duration::from_secs(400) && !(sites > 100 && moved > 3 && fires > 10) {
         if steps % 24 == 0 { stage.look(vec2(1280.0, 720.0), false, &|_| mundarium::gfx::soft::loom::Grain::ALL, false); while !stage.follow(&link, 1.0, 1.0) { std::thread::sleep(Duration::from_millis(1)); } frames += 1; }
         steps += 1;
         stage.move_camera(0.05);
@@ -379,7 +380,7 @@ fn a_crash_saves_the_world() {
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("script.txt");
     std::fs::write(&script, "wait 1\nnew 5 128\nwait 1\nspeed 4\nuntil 1\ncrash\nwait 60\nquit\n").unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mundarium")).args(["--blind", "--cpu", "--mute", "--play", "--size", "480x270", "--threads", "2", "--data"]).arg(&dir).arg("--script").arg(&script).output().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mundarium")).args(["--blind", "--cpu", "--mute", "--size", "480x270", "--threads", "2", "--data"]).arg(&dir).arg("--script").arg(&script).output().unwrap();
     assert!(!out.status.success(), "it goes on as if nothing had happened");
     let told = std::fs::read_to_string(dir.join("crash.txt")).unwrap();
     assert!(told.contains("on purpose"), "{told}");
@@ -387,6 +388,26 @@ fn a_crash_saves_the_world() {
     assert_eq!(saves.len(), 1, "{saves:?}");
     let world = mundarium_sim::save::read(&mut &std::fs::read(&saves[0]).unwrap()[..]).unwrap_or_else(|_| panic!("the save is damaged")).1;
     assert_eq!((world.cfg.map.seed, world.year() >= 1), (5, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+/// Nobody loses a world by going to another one: neither for a new one nor for one from the list.
+#[test]
+fn a_world_left_for_another_is_kept() {
+    let dir = std::env::temp_dir().join(format!("mundarium-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (script, file) = (dir.join("script.txt"), dir.join("other.mun"));
+    let lines = format!("wait 0.2\nnew 7 128\nwait 0.5\nspeed 4\nuntil 1\nsave {}\nwait 0.5\nnew 5 128\nwait 0.5\nspeed 4\nuntil 1\nnew 6 128\nwait 0.5\nspeed 4\nuntil 2\nload {}\nwait 1.5\ncrash\nwait 60\nquit\n", file.display(), file.display());
+    std::fs::write(&script, lines).unwrap();
+    std::process::Command::new(env!("CARGO_BIN_EXE_mundarium")).args(["--blind", "--cpu", "--mute", "--size", "480x270", "--threads", "2", "--data"]).arg(&dir).arg("--script").arg(&script).output().unwrap();
+    let mut kept: Vec<(u64, u32)> = std::fs::read_dir(dir.join("saves")).unwrap().map(|e| {
+        let w = mundarium_sim::save::read(&mut &std::fs::read(e.unwrap().path()).unwrap()[..]).unwrap_or_else(|_| panic!("a save is damaged")).1;
+        (w.cfg.map.seed, w.year())
+    }).collect();
+    kept.sort_unstable();
+    for (seed, year) in [(5, 1), (6, 2), (7, 1)] { assert!(kept.iter().any(|k| k.0 == seed && k.1 >= year), "world {seed} is gone, there are {kept:?}"); }
+    // The world of the title was never played.
+    assert!(kept.iter().all(|k| (5..=7).contains(&k.0)), "{kept:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 /// Another world may come while anything at all stands on the screen: every map over the land, every panel and every card.

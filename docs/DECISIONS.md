@@ -1258,3 +1258,12 @@ sąsiadów. Pustka nadal ma pierwszeństwo, a początek świata się nie zmieni�
   szczycie wzgórza. Wykrył to istniejący test.
 - **Na tym koniec ulepszeń przed 1.0.0** (decyzja zamawiającego). Po rundzie 12 naprawiam tylko poważne błędy, a resztę zapisuję w znanych
   wadach.
+
+## D179: Porzucony świat trafia do autozapisów
+- „Wczytaj świat” i „Nowy świat” w trakcie gry zostawiały bieżący świat bez zapisu i bez pytania. Świat młodszy niż pierwszy autozapis
+  przepadał cały. To jedyny poważny błąd z rundy 12. Teraz gra najpierw zapisuje stary świat, tak jak przy powrocie do tytułu, także
+  wtedy, gdy autozapis jest wyłączony.
+- Zapis zamiast pytania: okno „czy na pewno?” przeszkadza za każdym razem, a zapis nie przeszkadza nigdy.
+- Autozapisy wymieniają się w trzech miejscach. Plik, który gracz właśnie otwiera, jest z tej kolejki wyłączony, więc porzucony świat
+  nie nadpisze tego wczytywanego.
+- Taki zapis nie ma miniatury, tylko znak globusa. Obrazek wymagałby czekania na kolejną klatkę.
