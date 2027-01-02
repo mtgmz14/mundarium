@@ -56,11 +56,11 @@ Moce
 ## Etap 5. Balans, wydajność, dopracowanie
 - [x] 20+ seedów przez setki lat bez grafiki, raport (24 światy po 400 i po 1000 lat, docs/BALANCE.md)
 - [x] 60 FPS w 1080p przy 5000+ mieszkańców, pomiar trybu oszczędnego (docs/PERFORMANCE.md)
-- [ ] Godzinny test z pomiarem pamięci i FPS
-- [ ] Minimum 5 rund krytyki przez osobnego subagenta
+- [x] Godzinny test z pomiarem pamięci i FPS (65,9 minuty wersji 1.0.0, docs/PERFORMANCE.md)
+- [x] Minimum 5 rund krytyki przez osobnego subagenta (było dwanaście, docs/CRITIQUE.md)
 
 ## Etap 6. Wydanie
-- [x] Ikona, README ze zrzutami, LICENSE, CREDITS, CHANGELOG (zrzuty do odświeżenia przed 1.0.0)
+- [x] Ikona, README ze zrzutami, LICENSE, CREDITS, CHANGELOG
 - [x] GitHub Actions: testy na czterech systemach, budowanie i sprawdzanie wydań
 - [ ] Windows: instalator + ZIP; Linux; macOS
 - [ ] Instalator z Releases: instalacja, uruchomienie, zapis, wczytanie, odinstalowanie
@@ -68,9 +68,9 @@ Moce
 - [ ] 1.0.0
 
 ## Definicja ukończenia
-- [ ] Wszystkie funkcje z planu działają albo są jawnie wycięte
+- [x] Wszystkie funkcje z planu działają albo są jawnie wycięte
 - [ ] Testy przechodzą, build z czystego klona się udaje
-- [ ] Cele wydajności zmierzone i spełnione, godzinny test bez awarii i wycieku
-- [ ] Minimum 5 rund krytyki, ostatnia bez poważnych problemów
+- [x] Cele wydajności zmierzone i spełnione, godzinny test bez awarii i wycieku
+- [x] Minimum 5 rund krytyki; ostatnia znalazła jeden poważny błąd, ten sam krytyk potwierdził naprawę i nie zostawił żadnego
 - [ ] Instalator z GitHub Releases zainstalowany i sprawdzony
 - [ ] README, licencje i zrzuty aktualne

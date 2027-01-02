@@ -92,6 +92,8 @@ pub struct Director {
     pub tempo: f32,
     /// The camera has arrived, and the line under the picture speaks about what is in it.
     there: bool, /** At least half of the way is done. */ near: bool, since: f32,
+    /// What was to be seen here until just now, and what it was called: a house may catch fire again.
+    ended: Option<(Proof, String)>,
     /// How far to the right of the middle things are shown, as a part of the width of the window: the title covers the left side.
     pub aside: f32,
 }
@@ -100,9 +102,9 @@ fn key(a: u64, b: u64) -> u64 { a << 40 ^ b.wrapping_mul(0x9e37_79b9) }
 fn place_key(p: Vec2) -> u64 { key(1, (p.x / 14.0) as u64 * 1000 + (p.y / 14.0) as u64) }
 
 impl Director {
-    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, near: false, since: 0.0, aside: 0.0 } }
+    pub fn new(seed: u64) -> Director { Director { shot: None, fresh: vec![], recent: VecDeque::new(), clock: 0.0, think: 0.0, last_world: -1e3, last_wide: 0, rng: Rng::new(seed), news: 0, tempo: 1.0, there: false, near: false, since: 0.0, ended: None, aside: 0.0 } }
     /// Starts from the present view when the player hands the camera over.
-    pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; self.near = false; }
+    pub fn begin(&mut self, s: &Stage) { self.shot = None; self.think = 0.0; self.news = s.news.len(); self.fresh.clear(); self.tempo = 1.0; self.there = false; self.near = false; self.ended = None; }
     /// The first picture behind the title: a great town at once, without a flight from far away. The largest one is not taken
     /// every time, or every evening would begin the same way.
     pub fn open(&mut self, s: &mut Stage) {
@@ -162,10 +164,11 @@ impl Director {
         self.there |= s.flight.as_ref().is_none_or(|f| f.left() < 0.10);
         self.near |= s.flight.as_ref().is_none_or(|f| f.left() < 0.55);
         self.since = if self.there { self.since + dt } else { 0.0 };
+        if let Some(k) = &mut self.shot && let Some((proof, title)) = self.ended.take_if(|(p, _)| p.holds(s)) { (k.proof, k.caption.title) = (proof, title); }
         if let Some(k) = &mut self.shot && !k.proof.holds(s) {
             // Too late: whatever was to be seen there is over. Still on the way, the camera turns to something else at once.
             // The line under the picture must not speak of flames when there are none.
-            if self.there { k.time = k.time.min(k.age + 3.0); if let Some(t) = k.proof.after() { k.caption.title = t.into(); } } else { k.time = 0.0; k.weight = 0.0; self.think = 0.0; }
+            if self.there { k.time = k.time.min(k.age + 3.0); if let Some(t) = k.proof.after() { self.ended = Some((k.proof, std::mem::replace(&mut k.caption.title, t.into()))); } } else { k.time = 0.0; k.weight = 0.0; self.think = 0.0; }
             k.proof = Proof::Nothing;
         }
         // Trees make room for a figure or a small scene, not for a view over a town.
@@ -189,6 +192,7 @@ impl Director {
     }
 
     fn cut_to(&mut self, s: &mut Stage, mut k: Shot) {
+        self.ended = None;
         self.recent.push_back(Seen { key: k.key, sign: k.caption.icon, at: k.at, when: self.clock });
         if k.subject == Subject::World { self.last_world = self.clock; }
         self.last_wide = k.wide;

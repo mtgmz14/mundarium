@@ -1267,3 +1267,10 @@ sąsiadów. Pustka nadal ma pierwszeństwo, a początek świata się nie zmieni�
 - Autozapisy wymieniają się w trzech miejscach. Plik, który gracz właśnie otwiera, jest z tej kolejki wyłączony, więc porzucony świat
   nie nadpisze tego wczytywanego.
 - Taki zapis nie ma miniatury, tylko znak globusa. Obrazek wymagałby czekania na kolejną klatkę.
+
+## D180: Podpis obserwatora wraca, gdy ogień wraca
+- Test w chmurze (macOS) pokazał podpis „Po pożarze” przy płonącym domu. Podpis zmieniał się raz, gdy ogień zgasł, i nie wracał, jeśli w
+  ciągu następnych trzech sekund obok zajął się kolejny dom. Teraz obserwator pamięta, co się skończyło, i oddaje dawny podpis.
+  To samo dotyczy bitwy.
+- To nie jest ulepszenie, tylko naprawa niezdanego testu. Test jest teraz ostrzejszy: co drugi raz podpala to samo miejsce ponownie. Bez
+  poprawki znalazł 64 nieprawdziwe podpisy, z nią w pięciu przebiegach ani jednego.

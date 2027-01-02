@@ -161,6 +161,8 @@ fn the_observer_tells_what_can_be_seen() {
     let mut d = Director::new(5);
     d.begin(&stage);
     let (mut sites, mut moved, mut wrong, mut fires, mut last) = (0, 0, vec![], 0, String::new());
+    // How often a fire has gone out under the eyes of the observer. Every second time the place is set on fire once more.
+    let (mut out, mut over) = (0, false);
     let (from, mut frames, mut steps) = (Instant::now(), 0u32, 0u32);
     link.send(Cmd::Speed(10.0));
     // The observer is in a hurry here, or a minute would show no more than a few places. How many they are depends on the machine:
@@ -178,13 +180,16 @@ fn the_observer_tells_what_can_be_seen() {
             if c.text != last { moved += 1; }
             if let Some(b) = f.buildings.iter().find(|b| b.pos == c.place) { if b.done >= 1.0 || (b.done * 100.0 - said).abs() > 1.01 { wrong.push(format!("{} at {:.2}", c.text, b.done)); } }
         }
-        if matches!(c.title.as_str(), "Po pożarze" | "After the fire") {
+        let gone = matches!(c.title.as_str(), "Po pożarze" | "After the fire");
+        if gone && !over { out += 1; if out % 2 == 1 { link.send(Cmd::Cast { power: Power::Fire, pos: c.place, to: c.place, size: 2 }); } }
+        over = gone;
+        if gone {
             fires += 1;
             if f.buildings.iter().any(|b| b.burning && b.ruin == 0 && b.pos.distance(c.place) < 8.0) { wrong.push(format!("{} while a house burns", c.title)); }
         }
         last = c.text;
     }
-    println!("{frames} pictures, {steps} steps, {sites} over building sites with {moved} changes, {fires} after a fire, {} wrong", wrong.len());
+    println!("{frames} pictures, {steps} steps, {sites} over building sites with {moved} changes, {fires} after a fire, {out} fires gone out, {} wrong", wrong.len());
     assert!(sites > 100 && moved > 3 && fires > 10, "too little was shown: {sites} steps over sites, {moved} changes, {fires} after a fire");
     assert!(wrong.len() * 200 <= sites + fires, "{} lines are not true: {:?}", wrong.len(), &wrong[..wrong.len().min(8)]);
 }
