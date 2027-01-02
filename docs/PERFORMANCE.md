@@ -5,6 +5,22 @@ KVM („QEMU Virtual CPU version 2.5+”), 4 vCPU ok. 3,9 GHz (SSE4.2, bez AVX),
 
 Wielkości pamięci podręcznych, które podaje QEMU (L2 4 MB, L3 16 MB), nie są prawdziwe. Zmierzone: gdy pracują cztery wątki, każdy ma około 512 kB szybkiej pamięci, a z RAM czyta się 14 GB/s jednym wątkiem i 25 GB/s czterema razem.
 
+## Wersja 1.0.0 w skrócie
+Program zbudowany jak do wydania (`cargo build --release --locked`), ustawienia nowego gracza, 1920×1080, bez karty graficznej, nic innego nie
+działa. Świat z ziarna 16, mapa 512 × 512 („Duża”), rok 155, **6,0 tys. mieszkańców** w 88 osadach. Drugi świat ma tę samą mapę, 9,6 tys.
+mieszkańców i 102 osady. Liczby z kolejnych 10-sekundowych okien, bez pierwszych 10 sekund po wczytaniu (wtedy 49–51 kl./s).
+
+| Widok | 6,0 tys. mieszkańców | 9,6 tys. mieszkańców |
+|---|---|---|
+| gęste miasto z odległości 60 | 59,8 kl./s | 60,0 |
+| tłum z odległości 26 | 57,3–58,7 | 59,8–59,9 |
+| okolica z odległości 200 | 59,2–60,0 | 59,0–59,9 |
+| cały świat (420) | 59,6–59,7 | 49,9–58,3 |
+| **wszystkie widoki, średnio / najgorsze 10 s** | **59,4 / 57,3** | 58,2 / 49,9 |
+| trzy minuty obserwatora, średnio / najgorsze 10 s | **59,8 / 58,0** | – |
+
+3840×2160, pierwszy świat: miasto 47–50 kl./s, okolica 58. Krytyk w rundzie 12 zmierzył w innych światach 15–22.
+
 ## Renderer CPU, 1920×1080, 4 wątki
 Świat: seed 1, mapa 384, rok 90. 200 klatek z sunącą kamerą i bez innego obciążenia, profil `fast`. Mediana / 95. centyl w ms.
 
@@ -262,9 +278,46 @@ się przesunęła: ok. 1 ms.
 | 1920×1080, pauza | 4,8% | **0,9%** | −81% |
 | małe okno 480×270, obserwator | 91% | **52%** | −43% |
 
+Wersja 1.0.0, świat z 6,0 tys. mieszkańców, pomiar przez 40 sekund:
+
+| | okno aktywne | okno w tle | spadek |
+|---|---|---|---|
+| 1920×1080, gęste miasto, prędkość 1× | 260% | **97%** | −63% |
+| 1920×1080, pauza | 208–225% | **1–2%** | −99% |
+| małe okno 480×270, obserwator | 82% | **44%** | −46% |
+
+Aktywne okno w czasie pauzy rysuje dalej i dopiero po około półtorej minuty przestaje (wtedy 0 ms pracy na klatkę). Tak samo robią beta 7 i
+wersja z rundy 11, więc dawne 4,8% dotyczyło obrazu, który już się uspokoił.
+
 Sam limit obrazów (30 na sekundę) dawał 151%. Połowa wątków obniżyła to do 120%, bo dwa wątki na jednym rdzeniu przeszkadzają sobie nawzajem, a 24 obrazy zamiast 30 do 98%.
 
 ## Godzina nieprzerwanej gry
+### Wersja 1.0.0
+Ten komputer, prawdziwe okno 1920×1080 bez karty graficznej, program jak do wydania, `tools/soak.py`. Świat z ziarna 16 (512 × 512), lata 156–322,
+prędkość 2×. Co kilka minut klęska albo inna moc w środku miasta, otwieranie paneli, zmiany map, podróże, a co 15 minut zapis i wczytanie:
+
+| | |
+|---|---|
+| czas pomiaru | 65,9 minuty, wyjście bez błędu |
+| mieszkańcy | od 6067 do 9832 |
+| klatki na sekundę | średnio 56,6; najgorsza dwudziesta część 47,8, najgorsze 10 s 32,3 (w czasie klęsk) |
+| 99 % klatek | do 31,4 ms |
+| pamięć | 652 MB w pierwszych pięciu minutach, 950 MB w ostatnich |
+| najdłuższe klatki | 800–1054 ms, po jednej przy każdym z czterech wczytań świata; poza nimi najwyżej 97 ms |
+
+Bez klęsk ten sam świat ma 59,4–59,8 kl./s (tabela na początku). Pamięć rosła, więc sprawdziłem, czy to wyciek:
+
+| Próba | wynik |
+|---|---|
+| 40 lat tego świata przy prędkości 10×, bez wczytywania | 390 → 392 MB |
+| to samo z wczytaniem co cztery lata | 396, 498, 558, 572, 573, 589, 589, 589, 606, 607 MB: przyrosty maleją |
+| jeden świat wczytany 24 razy pod rząd | od 12. wczytania stoi na 521–522 MB |
+| żyjący świat w 1080p, zapisany i wczytany **70 razy** | 631 → 727 MB, przez ostatnie 15 wczytań 727–734 MB, choć ludzi przybyło z 6 do 10 tysięcy |
+
+To nie jest wyciek. Po wczytaniu w pamięci zostają dziury po starym świecie, które następne światy wypełniają, więc zużycie się ustala. Beta 7
+na Linuksie zachowuje się tak samo, a na Windowsie przez pięć godzin z dwudziestoma wczytaniami trzymała 448–465 MB.
+
+### Wcześniejsze wersje
 Windows Server 2025 na maszynie GitHub Actions (bez karty graficznej), wersja 0.9.0-beta.2, okno 1000×640, świat z seeda 16 od
 roku 126 do 319, w tym zapisy i wczytania w trakcie ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51573899566)):
 
@@ -277,7 +330,7 @@ roku 126 do 319, w tym zapisy i wczytania w trakcie ([zadanie](https://github.co
 | pamięć | 304 MB w pierwszych pięciu minutach, 326 MB w ostatnich, najwyżej 342 MB |
 | najdłuższe klatki | 386, 380, 378 i 357 ms, wszystkie przy zapisie i wczytaniu |
 
-Pamięć trzyma się około 320 MB i czasem spada, więc wycieku nie widać. Test powtórzę z wersją końcową.
+Pamięć trzyma się około 320 MB i czasem spada, więc wycieku nie widać.
 
 Wersja 0.9.0-beta.3, 65,4 minuty, ten sam świat od roku 125 do 292
 ([zadanie](https://github.com/mtgmz14/mundarium/actions/runs/51788186791)): średnio 59,9 kl./s, najgorsze 10 s 56,6, bez błędu.

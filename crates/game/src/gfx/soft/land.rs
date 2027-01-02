@@ -1601,7 +1601,7 @@ mod tests {
         assert!(still[1] > still[0] * 1.3, "ripe and ploughed look alike: {still:?}");
         let half = (still[0] + still[1]) * 0.5;
         let (from, mut turns, mut odd, mut seen, mut last) = (Instant::now(), 0, 0, [0; 2], false);
-        let mut k = 0;
+        let (mut k, mut begun) = (0, false);
         while from.elapsed().as_secs_f32() < 24.0 {
             let t = from.elapsed().as_secs_f32();
             // A year of five seconds: bare until spring, green, ripe, and reaped in one moment.
@@ -1611,11 +1611,16 @@ mod tests {
             // Most pieces of work have little time, a few all they need.
             round(&mut land, &mut w, &mut g, &air((0.55 + t * 0.02).fract(), 0.2), grain, 5.0, if k % 5 == 0 { 1e6 } else { 2.0 });
             turns += land.stats.turned as usize;
-            // Time has only just begun to rush: the pictures still show what was there before.
-            if turns < 2 { continue; }
             let all = yellow(&land);
-            assert!(all.len() > 3, "the field lies in {} pictures only", all.len());
             let ripe = all.iter().filter(|&&y| y > half).count();
+            // Time has only just begun to rush: the pictures still show what was there before, each until its own turn comes. How
+            // many lights that takes depends on the machine, but it is over soon.
+            if !begun {
+                begun = turns >= 2 && (ripe == 0 || ripe == all.len());
+                assert!(begun || t < 5.0, "after {t} seconds {ripe} of {} pictures still show the field of the time before", all.len());
+                if !begun { continue; }
+            }
+            assert!(all.len() > 3, "the field lies in {} pictures only", all.len());
             // Green fields pass the middle between both, each picture a little sooner or later.
             if all.iter().any(|&y| (y - half).abs() < (still[1] - still[0]) * 0.2) { continue; }
             odd += (ripe != 0 && ripe != all.len()) as usize;

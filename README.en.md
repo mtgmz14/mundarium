@@ -8,15 +8,16 @@ It is made for a second screen: the observer camera finds what is worth watching
 
 [Wersja polska](README.md) · [Download](https://github.com/mtgmz14/mundarium/releases) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md)
 
-![A capital of the Halmar at a bay, with a Harvest Cathedral below](docs/pictures/town.jpg)
+![Hartenwick, a capital of the Halmar in the age of gunpowder, with its wall and gates](docs/pictures/town.jpg)
 
 | | |
 |---|---|
 | ![The world in its cabinet](docs/pictures/world.jpg) The world in its cabinet | ![Map of realms](docs/pictures/realms.jpg) Map of realms |
-| ![Winter in a mountain town](docs/pictures/winter.jpg) Winter in the age of steam | ![Night at a bay](docs/pictures/night.jpg) Night at a bay |
+| ![Winter in a town by a river](docs/pictures/winter.jpg) Winter, and ships on the river | ![Night in the capital](docs/pictures/night.jpg) Night in the capital |
 | ![A town of the Skarn](docs/pictures/skarn.jpg) A mining town of the Skarn | ![A town of the Yrven](docs/pictures/yrven.jpg) A forest town of the Yrven |
-| ![A landing](docs/pictures/landing.jpg) A landing from the sea | ![Atomic blast](docs/pictures/atom.jpg) An atomic bomb |
-| ![Observer](docs/pictures/observer.jpg) The observer has found a battle | ![Charts](docs/pictures/charts.jpg) The card of a town, and charts |
+| ![Trains at a station](docs/pictures/train.jpg) Trains in a town of the Tazgar | ![An airship above whales](docs/pictures/airship.jpg) An airship above whales |
+| ![Atomic blast](docs/pictures/atom.jpg) An atomic bomb | ![Observer](docs/pictures/observer.jpg) The observer has found a battle on a bridge at night |
+| ![Charts](docs/pictures/charts.jpg) The card of a town, and charts | |
 
 All pictures are screenshots of the running game, here with the Polish interface, on a computer without a graphics card.
 
@@ -99,7 +100,7 @@ Every key can be changed in the settings.
 
 A graphics card with DirectX 12, Vulkan or Metal, **or** none: the game has a second renderer of its own that uses only
 the processor, and chooses it when there is no card. A 64-bit processor with SSE4.2 (practically every one since 2009) or
-Apple Silicon, about 500 MB of memory. No internet is needed; the game sends nothing anywhere.
+Apple Silicon. Memory: about 500 MB, and up to 1 GB in a large world without a graphics card. No internet is needed; the game sends nothing anywhere.
 
 ### What it was tried on
 
@@ -121,7 +122,7 @@ Should the picture from your card be wrong, choose *Processor* under *Settings �
 
 - Progress ends with the age of steam. Borders, wars and people go on changing, but nothing new appears.
 - Rivers seen from afar have long straight stretches.
-- Without a graphics card the picture loses sharpness in motion, and in 4K it runs at 25–48 frames a second. In 1080p it is smooth.
+- Without a graphics card the picture loses sharpness in motion, and in 4K it runs at 15–58 frames a second, depending on the world and the place. In 1080p it is smooth.
 - Short pieces of wall sometimes remain on rocks, and some bridges end at a wall without a gate.
 - In the smallest window (480×300) the interface covers more than half of the picture. The observer or `H` helps.
 
